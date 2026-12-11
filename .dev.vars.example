@@ -1,0 +1,35 @@
+# Zero-account local development configuration for Coach OS Worker (Astro dev + local D1)
+CF_ACCESS_TEAM_DOMAIN=https://local-demo.cloudflareaccess.com
+CF_ACCESS_AUDIENCE_TAG=local-demo-audience
+CF_ACCESS_LIBRARY_AUDIENCE_TAG=local-demo-service-audience
+CF_ACCESS_MOCK_MODE=true
+CF_ACCESS_LIBRARY_SERVICE_SUB=mock-user-id
+
+# Local mock media server (`npm run demo:media` / `npm run demo:dev`)
+CF_MEDIA_ACCOUNT_ID=demo-account-hash
+CF_MEDIA_API_BASE_URL=http://127.0.0.1:4325
+CF_IMAGES_API_TOKEN=local-demo-images-token
+CF_STREAM_API_TOKEN=local-demo-stream-token
+CF_IMAGES_SIGNING_KEY=local-demo-images-signing-key
+MEDIA_CATALOGUE_READ_ENABLED=true
+MEDIA_CATALOGUE_MANAGE_ENABLED=true
+MEDIA_SIGNED_DELIVERY_ENABLED=true
+MEDIA_STILL_TRANSFORM_ORIGIN=http://127.0.0.1:4325
+
+# Intake form runs without Cloudflare Turnstile locally
+INTAKE_TURNSTILE_OPTIONAL=true
+PUBLIC_TURNSTILE_SITE_KEY=
+
+# Tenant identity & mail (emails log/skip gracefully when RESEND_API_KEY is blank)
+COACH_EMAIL=coach@example.com
+COACH_DISPLAY_NAME=Coach
+COACH_APP_NAME=Coach OS
+COACH_BRAND_TITLE=Coach OS
+COACH_APP_SHORT_NAME=Coach OS
+PUBLIC_ORIGIN=http://127.0.0.1:4321
+COACH_DASHBOARD_ADDRESS=127.0.0.1:4321/dashboard
+COACH_OS_PUBLIC_ORIGIN=http://127.0.0.1:4322
+COACH_DEFAULT_TIME_ZONE=UTC
+MEDIA_METADATA_PREFIX=coachOs
+RESEND_API_KEY=
+TURNSTILE_SECRET_KEY=

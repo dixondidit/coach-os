@@ -1,0 +1,29 @@
+---
+export const prerender = false;
+
+import '../../styles/dashboard.css';
+import LiveSessionCall from '../../components/dashboard/LiveSessionCall';
+import { getWorkerBranding } from '../../lib/workerTenant';
+
+// The live call: full screen, no dashboard header or tabs. The call component
+// loads only in the browser so the video SDK stays out of the Worker bundle.
+const { user } = Astro.locals;
+if (!user?.email) {
+    return Astro.redirect('/');
+}
+const branding = getWorkerBranding();
+---
+
+<html lang="en" data-coach-branding={JSON.stringify(branding)}>
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<title>{`Live session - ${branding.displayName}`}</title>
+		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<meta name="theme-color" content="#000000" />
+		<meta name="robots" content="noindex" />
+	</head>
+	<body data-signed-in-as={user.email} class="bg-black text-white" style="margin:0;background:#000">
+		<LiveSessionCall client:only="react" />
+	</body>
+</html>

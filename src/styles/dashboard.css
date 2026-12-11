@@ -1,0 +1,58 @@
+@import "tailwindcss";
+/* Keep shared dashboard and standalone intake utilities when built directly or by Coach OS. */
+@source "../components/dashboard";
+@source "../components/IntakeForm.tsx";
+@source "../layouts/CoachStandaloneLayout.astro";
+@source "../pages/dashboard";
+@source "../pages/intake";
+@plugin "@tailwindcss/typography";
+
+/*
+  Client dashboard — cobalt. Navy ink carries text and done states; the
+  accent is rationed to today, the open section and the round in progress.
+  Shared with the Coach OS dashboard preview, which builds this stylesheet.
+*/
+@theme {
+	--color-dash-ink: #15213b;
+	--color-dash-accent: #2850c8;
+	--color-dash-accent-deep: #1f3f9e;
+	--color-dash-accent-tint: #e6ecfa;
+	--color-dash-ground: #f5f6f8;
+	--color-dash-line: #e3e6ea;
+	--color-dash-line-soft: #eef0f3;
+	--color-dash-control: #c9cfd8;
+	/* Edge of an unticked control: 3:1 on white and on dash-ground (WCAG 1.4.11). */
+	--color-dash-control-edge: #8b8f95;
+	--color-dash-muted: #5b6472;
+	--color-dash-faint: #6a717b;
+}
+
+/* The dashboard shell uses cobalt for its focus rings. */
+.dashboard-shell :focus-visible {
+	outline-color: var(--color-dash-accent);
+}
+
+/* Keep the page behind an open modal <dialog> from scrolling on wheel or touch. */
+@media screen {
+	html:has(dialog:modal) {
+		overflow: hidden;
+	}
+}
+
+/*
+  Installed on a phone's home screen, the dashboard runs without browser chrome
+  (see /dashboard/guides/install). Drop the rubber-band bounce, the grey tap
+  flash and accidental text selection on controls so it feels like an app.
+*/
+html:has(> body.dashboard-shell) {
+	overscroll-behavior: none;
+}
+.dashboard-shell {
+	overscroll-behavior: none;
+	-webkit-tap-highlight-color: transparent;
+}
+.dashboard-shell :is(a, button, [role="button"], [role="tab"]) {
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-touch-callout: none;
+}

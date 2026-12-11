@@ -1,0 +1,14 @@
+---
+export const prerender = false;
+import DashboardLayout from '../../layouts/DashboardLayout.astro';
+import CommunicationPanel from '../../components/dashboard/CommunicationPanel';
+import { getWorkerBranding } from '../../lib/workerTenant';
+const { user } = Astro.locals;
+if (!user?.email) return Astro.redirect('/');
+const branding = getWorkerBranding();
+---
+<DashboardLayout title="Messages">
+  <div class="px-4 py-5 sm:py-8">
+    <CommunicationPanel branding={branding} endpoint="/api/communication" owner={user.email} clientName="You" client:load />
+  </div>
+</DashboardLayout>

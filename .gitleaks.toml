@@ -1,0 +1,47 @@
+title = "Coach OS Open-Source Secret & Hygiene Scan"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "cloudflare-media-account-id"
+description = "Potential hardcoded Cloudflare account ID in tracked OSS config"
+regex = '''CF_MEDIA_ACCOUNT_ID\s*=\s*["'][0-9a-f]{32}["']'''
+tags = ["cloudflare", "config"]
+
+[[rules]]
+id = "tailscale-non-example-host"
+description = "Non-example Tailscale Funnel host"
+regex = '''https?://[a-z0-9.-]+\.ts\.net\b'''
+tags = ["tailscale", "private-host"]
+
+[[rules]]
+id = "resend-api-key"
+description = "Resend API key"
+regex = '''\bre_[A-Za-z0-9_]{20,}\b'''
+tags = ["resend", "secret"]
+
+[[rules]]
+id = "turnstile-live-site-key"
+description = "Non-dummy Turnstile site key"
+regex = '''\b0x4AAAAA[A-Za-z0-9_-]{12,}\b'''
+tags = ["turnstile"]
+
+[allowlist]
+description = "Synthetic E2E, example, and dummy test values"
+paths = [
+  '''^\.gitleaks\.toml$''',
+  '''^e2e/oss-hygiene\.test\.ts$''',
+]
+regexes = [
+  '''^https?://(?:[a-z0-9-]+\.)?example\.ts\.net$''',
+  '''^e2e-[a-z0-9-]+$''',
+  '''^(?:local-)?demo-[a-z0-9-]+$''',
+  '''^your-(?:account-hash|team)$''',
+  '''^replace-with-[a-z0-9-]+$''',
+  '''^coach-os-[a-z-]+-(?:command|upload)$''',
+  '''^(?:images-read|images-write|stream-write|signed-playback)-token$''',
+  '''^production-service-secret$''',
+  '''^intake-token-123456$''',
+  '''^0x4AAAAAAA_dummy$''',
+]

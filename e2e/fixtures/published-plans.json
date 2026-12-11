@@ -1,0 +1,277 @@
+[
+  {
+    "email": "e2e-client-1@example.invalid",
+    "data": {
+      "name": "E2E Client 1",
+      "email": "e2e-client-1@example.invalid",
+      "joined": "2026-01-05",
+      "trainingPlan": [
+        {
+          "date": "2026-01-12",
+          "title": "Upper & Mobility",
+          "sections": [
+            {
+              "title": "Prep",
+              "notes": "Move slowly through end range without forcing.",
+              "exercises": [
+                {
+                  "exerciseStableId": "exercise:1",
+                  "name": "Shoulder Extension Stretch",
+                  "sets": "1/side",
+                  "reps": "90 seconds",
+                  "duration": "90s",
+                  "notes": "Keep ribs stacked over pelvis.",
+                  "demo": {
+                    "gif": "https://media.example/shoulder-extension.gif"
+                  },
+                  "exerciseMedia": [
+                    {
+                      "exerciseMediaStableId": "exercise-media:1",
+                      "mediaAssetStableId": "media-asset:demo-shoulder-ext",
+                      "mediaType": "animation",
+                      "url": "https://media.example/shoulder-extension.webp",
+                      "isPrimary": true,
+                      "displayOrder": 0,
+                      "caption": "Slow controlled pass",
+                      "accessibilityDescription": "Side view of shoulder extension stretch",
+                      "thumbnail": null
+                    }
+                  ]
+                },
+                {
+                  "exerciseStableId": "exercise:2",
+                  "name": "Scapular Wall Slide",
+                  "sets": 2,
+                  "reps": 10,
+                  "load": 0,
+                  "rest": "45s",
+                  "notes": "Exhale at the top.",
+                  "demo": {
+                    "images": [
+                      "https://media.example/wall-slide-start.jpg",
+                      "https://media.example/wall-slide-top.jpg"
+                    ]
+                  },
+                  "exerciseMedia": [
+                    {
+                      "exerciseMediaStableId": "exercise-media:2",
+                      "mediaAssetStableId": "media-asset:demo-wall-slide",
+                      "mediaType": "image",
+                      "url": "https://media.example/wall-slide.jpg",
+                      "isPrimary": true,
+                      "displayOrder": 0,
+                      "caption": null,
+                      "accessibilityDescription": null,
+                      "thumbnail": null
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "title": "Main Circuit",
+              "exercises": [
+                {
+                  "exerciseStableId": "exercise:3",
+                  "name": "Half-Kneeling Dumbbell Press",
+                  "sets": "3",
+                  "reps": "8/side",
+                  "load": 25,
+                  "rest": "90s",
+                  "notes": "Pause briefly overhead.",
+                  "demo": {
+                    "video": "https://media.example/hk-db-press.mp4"
+                  },
+                  "exerciseMedia": [
+                    {
+                      "exerciseMediaStableId": "exercise-media:3",
+                      "mediaAssetStableId": "media-asset:demo-hk-press",
+                      "mediaType": "video",
+                      "url": "https://media.example/hk-db-press.mp4",
+                      "isPrimary": true,
+                      "displayOrder": 0,
+                      "caption": "Press vertically without rib flare",
+                      "accessibilityDescription": "Coach demonstrating half-kneeling press",
+                      "thumbnail": {
+                        "mediaAssetStableId": "media-asset:demo-hk-press-thumb",
+                        "url": "https://media.example/hk-db-press-thumb.jpg",
+                        "timeSeconds": 4.5
+                      }
+                    }
+                  ]
+                },
+                {
+                  "name": "Single-Arm Cable Row",
+                  "sets": 3,
+                  "reps": "10",
+                  "load": "35 lb",
+                  "rest": "60s",
+                  "demo": {
+                    "images": [
+                      "https://media.example/cable-row.jpg"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "date": "2026-01-14",
+          "title": "Lower Body & Core",
+          "sections": [
+            {
+              "title": "Strength",
+              "notes": "Rest fully between working sets.",
+              "exercises": [
+                {
+                  "exerciseStableId": "exercise:4",
+                  "name": "Goblet Split Squat",
+                  "sets": "4",
+                  "reps": "8/side",
+                  "load": "32 kg",
+                  "rest": "2 min",
+                  "exerciseMedia": [
+                    {
+                      "exerciseMediaStableId": "exercise-media:4",
+                      "mediaAssetStableId": "media-asset:demo-split-squat",
+                      "mediaType": "image",
+                      "url": "https://media.example/split-squat.jpg",
+                      "isPrimary": true,
+                      "displayOrder": 0,
+                      "caption": null,
+                      "accessibilityDescription": null,
+                      "thumbnail": null
+                    }
+                  ]
+                },
+                {
+                  "name": "Dead Bug Hold",
+                  "sets": "0",
+                  "reps": "",
+                  "duration": "45s",
+                  "notes": "Low back stays flat against the mat."
+                }
+              ]
+            },
+            {
+              "title": "Finisher",
+              "exercises": [
+                {
+                  "name": "Side Plank",
+                  "sets": "-",
+                  "reps": "30s/side",
+                  "duration": "30s"
+                },
+                {
+                  "name": "Hollow Body Hold",
+                  "sets": "",
+                  "reps": "20s",
+                  "duration": "20s"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "email": "e2e-client-2@example.invalid",
+    "data": {
+      "name": "E2E Client 2",
+      "email": "e2e-client-2@example.invalid",
+      "joined": "2026-02-01",
+      "trainingPlan": [
+        {
+          "date": "2026-02-03",
+          "title": "Edge Set Shapes & Legacy Media",
+          "sections": [
+            {
+              "title": "Mixed Qualifiers",
+              "notes": "Covers compound, zero, symbol, and text set strings.",
+              "exercises": [
+                {
+                  "name": "Copenhagen Adductor Plank",
+                  "sets": "2 sets",
+                  "reps": "25s",
+                  "duration": "25s",
+                  "rest": "60s"
+                },
+                {
+                  "name": "Banded Pull-Apart",
+                  "sets": "3x",
+                  "reps": "15",
+                  "notes": "Control the return."
+                },
+                {
+                  "name": "Farmer Carry",
+                  "sets": "2-3",
+                  "reps": "40 m",
+                  "load": "2x24 kg",
+                  "rest": "90s"
+                },
+                {
+                  "name": "Push-Up",
+                  "sets": "AMRAP",
+                  "reps": "clean reps",
+                  "notes": "Stop 2 reps shy of failure."
+                },
+                {
+                  "name": "90/90 Hip Switch",
+                  "sets": "Δ ",
+                  "reps": "Δ",
+                  "notes": "Duplicate marker glyph in both fields."
+                },
+                {
+                  "name": "Thoracic Rotation",
+                  "sets": "?",
+                  "reps": "6/side"
+                },
+                {
+                  "exerciseStableId": "exercise:5",
+                  "name": "Quadruped Rockback",
+                  "sets": "1",
+                  "reps": "12",
+                  "exerciseMedia": [
+                    {
+                      "exerciseMediaStableId": "exercise-media:5",
+                      "mediaAssetStableId": "media-asset:demo-rockback",
+                      "mediaType": "image",
+                      "url": "https://media.example/rockback.jpg",
+                      "isPrimary": true,
+                      "displayOrder": 0,
+                      "caption": "Neutral spine",
+                      "accessibilityDescription": "Side view of quadruped rockback",
+                      "thumbnail": null
+                    },
+                    {
+                      "exerciseMediaStableId": "exercise-media:6",
+                      "mediaAssetStableId": "media-asset:demo-rockback-2",
+                      "mediaType": "video",
+                      "url": "https://media.example/rockback-cue.mp4",
+                      "isPrimary": false,
+                      "displayOrder": 1,
+                      "caption": null,
+                      "accessibilityDescription": null,
+                      "thumbnail": null
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "title": "",
+              "exercises": []
+            }
+          ]
+        },
+        {
+          "date": "2026-02-05",
+          "title": "Minimal Session",
+          "sections": []
+        }
+      ]
+    }
+  }
+]

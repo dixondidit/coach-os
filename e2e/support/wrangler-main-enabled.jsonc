@@ -1,0 +1,49 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "coach-os-e2e-main-enabled",
+  "compatibility_date": "2025-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "CF_ACCESS_MOCK_MODE": "true",
+    "CF_ACCESS_MOCK_SERVICE_SUB": "coach-os-e2e-service",
+    "CF_ACCESS_LIBRARY_SERVICE_SUB": "coach-os-e2e-service",
+    "MEDIA_CATALOGUE_READ_ENABLED": "true",
+    "MEDIA_CATALOGUE_MANAGE_ENABLED": "true",
+    "MEDIA_SIGNED_DELIVERY_ENABLED": "true",
+    "CF_MEDIA_ACCOUNT_ID": "e2e-account",
+    "CF_IMAGES_API_TOKEN": "e2e-images-token",
+    "CF_IMAGES_SIGNING_KEY": "e2e-signing-key",
+    "MEDIA_STILL_TRANSFORM_ORIGIN": "https://127.0.0.1:4324",
+    "CF_STREAM_API_TOKEN": "e2e-stream-token",
+    "CF_STREAM_WEBHOOK_SECRET": "e2e-stream-webhook-secret",
+    "CF_MEDIA_API_BASE_URL": "http://127.0.0.1:4321/test/cloudflare",
+    "COACH_EMAIL": "coach@example.com",
+    "COACH_DISPLAY_NAME": "Coach",
+    "COACH_APP_NAME": "Coach OS",
+    "COACH_BRAND_TITLE": "Coach OS",
+    "COACH_APP_SHORT_NAME": "Coach",
+    "PUBLIC_ORIGIN": "https://coaching.example",
+    "COACH_DASHBOARD_ADDRESS": "coaching.example/dashboard",
+    "PUBLIC_HOME_URL": "/",
+    "LOGIN_REDIRECT_URL": "/",
+    "SUPPORT_URL": "/dashboard/guides/install",
+    "SUPPORT_EMAIL": "coach@example.com",
+    "PRIVACY_URL": "/privacy",
+    "COACH_STORAGE_PREFIX": "coach-os",
+    "EMAIL_FROM": "notifications@coaching.example",
+    "COACH_ALERT_EMAIL": "coach@example.com",
+    "VAPID_SUBJECT": "https://coaching.example",
+    "COACH_DEFAULT_TIME_ZONE": "America/Chicago",
+    "MEDIA_METADATA_PREFIX": "coachOs",
+    "MEDIA_LEGACY_METADATA_PREFIX": "legacyBrand",
+    "CLIENT_SESSION_FILENAME_PATTERN": "^pl[_-]",
+    "COACH_DASHBOARD_GUIDES": "[{\"slug\":\"cars\",\"title\":\"CARs\",\"description\":\"Controlled Articular Rotations, step by step.\",\"path\":\"/dashboard/guides/cars\",\"anchorable\":true},{\"slug\":\"pails-rails\",\"title\":\"PAILs & RAILs\",\"description\":\"Build strength at the end of your range, with a timer.\",\"path\":\"/dashboard/guides/pails-rails\",\"anchorable\":true},{\"slug\":\"squat\",\"title\":\"Squat mechanics\",\"description\":\"Sit back so the hamstrings carry the load, not the knees.\",\"path\":\"/dashboard/guides/squat\",\"anchorable\":true},{\"slug\":\"hip-hinge\",\"title\":\"Hip hinge mechanics\",\"description\":\"Bend at the hips so the back of the legs carries the load, not the low back.\",\"path\":\"/dashboard/guides/hip-hinge\",\"anchorable\":true}]"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "coach-os-db",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ]
+}

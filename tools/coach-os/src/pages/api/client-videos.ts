@@ -1,0 +1,26 @@
+export const prerender = false;
+
+import type { APIRoute } from 'astro';
+import { libraryApiErrorResponse, libraryServiceHeaders } from '../../lib/libraryApi';
+
+const privateHeaders = { 'Cache-Control': 'private, no-store' };
+
+/**
+ * Client message videos Stream deletes within 14 days that have no archive
+ * copy yet (issue #278). Today lists them; the archive job's own work list is
+ * read by src/scripts/archive-client-videos.ts, not through here.
+ */
+export const GET: APIRoute = async () => {
+  const configured = process.env.COACH_OS_LIBRARY_API_URL;
+  if (!configured) return Response.json({ error: 'Communication service is not configured' }, { status: 503, headers: privateHeaders });
+  const target = new URL('/api/admin/communication/videos', configured);
+  target.searchParams.set('filter', 'at-risk');
+  try {
+    const response = await fetch(target, { headers: libraryServiceHeaders(), signal: AbortSignal.timeout(30_000), redirect: 'error' });
+    return new Response(response.body, { status: response.status, headers: { 'Content-Type': response.headers.get('Content-Type') || 'application/json', ...privateHeaders } });
+  } catch (error) {
+    const response = libraryApiErrorResponse(error, 'Communication service request failed');
+    response.headers.set('Cache-Control', privateHeaders['Cache-Control']);
+    return response;
+  }
+};

@@ -1,0 +1,32 @@
+---
+export const prerender = false;
+
+import { env } from 'cloudflare:workers';
+import DashboardLayout from '../../layouts/DashboardLayout.astro';
+import UnauthorizedView from '../../components/dashboard/UnauthorizedView.astro';
+import SessionRecaps from '../../components/dashboard/SessionRecaps';
+import { markSessionRecapsRead } from '../../lib/sessionPublicationRoute';
+import { logEvent } from '../../lib/logEvent';
+import { trackVisit } from '../../utils/tracking';
+import { getWorkerTenantConfig } from '../../lib/workerTenant';
+
+const { user } = Astro.locals;
+if (!user?.email) return Astro.redirect('/');
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+const tenant = getWorkerTenantConfig();
+const db = env.DB;
+if (db) {
+  await trackVisit(db, user.email, Astro.url.pathname, tenant.coachEmail);
+  if (!user.impersonating) {
+    try {
+      await markSessionRecapsRead(db, user.email);
+    } catch (error) {
+      logEvent('dashboard.session-recaps-read-failed', { route: Astro.url.pathname }, error);
+    }
+  }
+}
+---
+
+<DashboardLayout title="Sessions">
+  {user?.email ? <SessionRecaps branding={tenant.branding} client:load initialPublicationId={Astro.url.searchParams.get('session') || ''} /> : <UnauthorizedView />}
+</DashboardLayout>

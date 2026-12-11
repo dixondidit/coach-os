@@ -1,0 +1,83 @@
+# Build output
+dist/
+
+# Generated types
+.astro/
+
+# Dependencies
+node_modules/
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.log
+*.log
+
+# Environment variables and deploy config
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+wrangler.toml
+
+# macOS-specific files
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# IDE specific files
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Framework and temp directories
+.astro-i18n/
+.vercel
+.netlify
+.cloudflare
+*.local
+.cache/
+.temp/
+.temp_*
+.turbo
+.debug/
+
+# Testing
+coverage/
+playwright-report/
+test-results/
+.e2e-state/
+.e2e-migration-state/
+
+# Local state, demo runtime, and databases
+.wrangler/
+.demo-state/
+.demo-state.staging-*
+*.db
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Session recordings, dictation, review drafts, and approvals
+.session-data/
+tools/coach-os/session-data/
+**/session-data/
+
+# Python artifacts
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# AI tool state
+**/.claude/
+**/.agents/
+skills-lock.json

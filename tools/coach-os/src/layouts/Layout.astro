@@ -1,0 +1,87 @@
+---
+import '../styles/global.css';
+import {
+	clientSessionFilenamePattern,
+	coachBranding,
+	coachGuides,
+	coachTimeZone,
+} from '../lib/coachConfig';
+
+interface Props {
+	title: string;
+}
+
+const { title } = Astro.props;
+const branding = coachBranding();
+const guides = coachGuides();
+const defaultTimeZone = coachTimeZone();
+const sessionPattern = clientSessionFilenamePattern();
+const pathname = Astro.url.pathname;
+const primaryLinks = [
+	{ href: '/library', label: 'Library' },
+	{ href: '/follow-ups', label: 'Follow-ups' },
+];
+const secondaryLinks = [
+	{ href: '/instruction-vocabulary', label: 'Vocabulary' },
+	{ href: '/media', label: 'Media' },
+	{ href: '/publications', label: 'History' },
+	{ href: '/intake', label: 'Intake' },
+	{ href: '/runs/import', label: 'Garmin import' },
+];
+const isCurrent = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+const secondaryCurrent = secondaryLinks.some((link) => isCurrent(link.href));
+---
+
+<!doctype html>
+<html
+	lang="en"
+	data-coach-branding={JSON.stringify(branding)}
+	data-coach-guides={JSON.stringify(guides)}
+	data-coach-timezone={defaultTimeZone}
+	data-coach-session-pattern={sessionPattern ?? undefined}
+>
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width" />
+		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+		<meta name="generator" content={Astro.generator} />
+		<title>{title} | Coach OS</title>
+	</head>
+	<body class="min-h-screen bg-coach-surface text-coach-ink">
+		<a href="#coach-main" class="coach-skip-link">Skip to main content</a>
+		<header class="coach-shell-header">
+			<nav aria-label="Coach OS" class="coach-shell-nav">
+				<a href="/" class="coach-shell-brand" aria-label="Coach OS, today">COACH <span>OS</span></a>
+				<div class="coach-shell-primary" aria-label="Primary">
+					{primaryLinks.map((link) => <a href={link.href} aria-current={isCurrent(link.href) ? 'page' : undefined}>{link.label}</a>)}
+				</div>
+				<details class="coach-shell-secondary" data-current={secondaryCurrent || undefined}>
+					<summary>More</summary>
+					<div>{secondaryLinks.map((link) => <a href={link.href} aria-current={isCurrent(link.href) ? 'page' : undefined}>{link.label}</a>)}</div>
+				</details>
+			</nav>
+		</header>
+		<main id="coach-main" tabindex="-1">
+			<slot />
+		</main>
+		<script>
+			const more = document.querySelector<HTMLDetailsElement>('.coach-shell-secondary');
+			if (more) {
+				const summary = more.querySelector<HTMLElement>('summary');
+				document.addEventListener('keydown', (event) => {
+					if (event.defaultPrevented || event.key !== 'Escape' || !more.open) return;
+					event.preventDefault();
+					more.open = false;
+					summary?.focus();
+				});
+				document.addEventListener('click', (event) => {
+					if (!more.open) return;
+					if (event.target instanceof Node && !more.contains(event.target)) {
+						more.open = false;
+					}
+				}, true);
+			}
+		</script>
+	</body>
+</html>

@@ -1,0 +1,237 @@
+---
+export const prerender = false;
+
+import { env } from 'cloudflare:workers';
+import DashboardLayout from '../../../layouts/DashboardLayout.astro';
+import { getSiteExtensions } from '../../../lib/siteExtensions';
+import { isCoachAdmin } from '../../../lib/tenantConfig';
+import { getWorkerTenantConfig } from '../../../lib/workerTenant';
+
+const { user } = Astro.locals;
+const db = env.DB;
+const tenant = getWorkerTenantConfig();
+const leadsAdminPath = getSiteExtensions().leadsAdminPath || tenant.leadsAdminPath;
+
+if (!isCoachAdmin(user, tenant)) {
+  return Astro.redirect('/dashboard');
+}
+
+let createdUrl = '';
+let createError = '';
+
+if (Astro.request.method === 'POST') {
+  try {
+    const formData = await Astro.request.formData();
+    const prospectName = String(formData.get('prospect_name') || '').trim();
+    const prospectEmail = String(formData.get('prospect_email') || '').trim().toLowerCase();
+    const expiresInDays = Number(formData.get('expires_in_days') || 30);
+    const safeDays = Number.isFinite(expiresInDays) ? Math.min(Math.max(expiresInDays, 1), 120) : 30;
+    const expiresAt = Math.floor(Date.now() / 1000) + safeDays * 24 * 60 * 60;
+    const token = crypto.randomUUID().replace(/-/g, '');
+
+    await db.prepare(
+      `INSERT INTO intake_links (token, prospect_email, prospect_name, expires_at)
+       VALUES (?, ?, ?, ?)`
+    ).bind(token, prospectEmail || null, prospectName || null, expiresAt).run();
+
+    createdUrl = `${Astro.url.origin}/intake/${token}`;
+  } catch (error) {
+    console.error('Error creating intake link:', error);
+    createError = 'Could not create intake link.';
+  }
+}
+
+let links: any[] = [];
+let submissions: any[] = [];
+
+try {
+  const linkResult = await db.prepare(
+    `SELECT token, prospect_email, prospect_name, expires_at, used_at, created_at
+     FROM intake_links
+     ORDER BY created_at DESC
+     LIMIT 50`
+  ).all();
+  links = linkResult.results || [];
+
+  const submissionResult = await db.prepare(
+    `SELECT id, token, name, email, phone, data, pricing_ack, status, created_at
+     FROM intake_submissions
+     ORDER BY created_at DESC
+     LIMIT 25`
+  ).all();
+  submissions = submissionResult.results || [];
+} catch (error) {
+  console.error('Error fetching intake admin data:', error);
+}
+
+function formatDate(unixTimestamp?: number | null) {
+  if (!unixTimestamp) return 'N/A';
+  return new Date(unixTimestamp * 1000).toLocaleString();
+}
+
+function getLinkStatus(link: any) {
+  const now = Math.floor(Date.now() / 1000);
+  if (link.used_at) return 'used';
+  if (link.expires_at && link.expires_at < now) return 'expired';
+  return 'active';
+}
+
+function parseData(data: string) {
+  try {
+    return JSON.parse(data);
+  } catch {
+    return {};
+  }
+}
+
+function getAnswer(data: any, id: string) {
+  return data.answers?.[id] || data[id] || 'N/A';
+}
+---
+
+<DashboardLayout title="Client Intake">
+  <div class="mx-auto max-w-6xl py-8">
+    <div class="mb-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <h1 class="text-3xl font-bold text-gray-900">Client Intake</h1>
+        <p class="mt-1 text-sm text-gray-500">Create private intake links and review submitted prospect history.</p>
+      </div>
+      <div class="flex gap-4">
+        {leadsAdminPath && <a href={leadsAdminPath} class="text-blue-600 hover:underline">View Leads</a>}
+        <a href="/dashboard/admin/feedback" class="text-blue-600 hover:underline">View Feedback</a>
+      </div>
+    </div>
+
+    <section class="mb-10 rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+      <h2 class="text-lg font-bold text-gray-900">Create Private Link</h2>
+      <form method="post" class="mt-5 grid gap-4 md:grid-cols-[1fr_1fr_150px_auto] md:items-end">
+        <label class="block">
+          <span class="text-sm font-semibold text-gray-700">Prospect name</span>
+          <input name="prospect_name" class="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+        </label>
+        <label class="block">
+          <span class="text-sm font-semibold text-gray-700">Prospect email</span>
+          <input name="prospect_email" type="email" class="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+        </label>
+        <label class="block">
+          <span class="text-sm font-semibold text-gray-700">Expires</span>
+          <select name="expires_in_days" class="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+            <option value="14">14 days</option>
+            <option value="30" selected>30 days</option>
+            <option value="60">60 days</option>
+            <option value="90">90 days</option>
+          </select>
+        </label>
+        <button class="rounded-lg bg-gray-900 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700">Create Link</button>
+      </form>
+
+      {createdUrl && (
+        <div class="mt-5 rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+          <p class="text-sm font-bold text-emerald-950">New intake link</p>
+          <a class="mt-1 block break-all text-sm text-emerald-800 underline" href={createdUrl}>{createdUrl}</a>
+        </div>
+      )}
+
+      {createError && (
+        <div class="mt-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-800">
+          {createError}
+        </div>
+      )}
+    </section>
+
+    <section class="mb-10">
+      <h2 class="mb-4 text-lg font-bold text-gray-900">Recent Submissions</h2>
+      <div class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
+        {submissions.length === 0 ? (
+          <p class="px-6 py-10 text-center text-sm italic text-gray-500">No intake submissions yet.</p>
+        ) : (
+          <div class="divide-y divide-gray-200">
+            {submissions.map((submission) => {
+              const data = parseData(submission.data);
+              return (
+                <article class="p-6">
+                  <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                      <h3 class="text-base font-black text-gray-900">{submission.name}</h3>
+                      <p class="text-sm text-gray-500">{submission.email}{submission.phone ? ` · ${submission.phone}` : ''}</p>
+                    </div>
+                    <span class="text-xs font-semibold text-gray-400">{formatDate(submission.created_at)}</span>
+                  </div>
+                  <div class="mt-4 grid gap-4 md:grid-cols-2">
+                    <div>
+                      <p class="text-xs font-black uppercase tracking-widest text-gray-400">Primary Goal</p>
+                      <p class="mt-1 whitespace-pre-wrap text-sm text-gray-700">{getAnswer(data, 'primaryGoal')}</p>
+                    </div>
+                    <div>
+                      <p class="text-xs font-black uppercase tracking-widest text-gray-400">Injuries</p>
+                      <p class="mt-1 whitespace-pre-wrap text-sm text-gray-700">{getAnswer(data, 'injuries')}</p>
+                    </div>
+                    <div>
+                      <p class="text-xs font-black uppercase tracking-widest text-gray-400">Expectations</p>
+                      <p class="mt-1 whitespace-pre-wrap text-sm text-gray-700">{getAnswer(data, 'expectations')}</p>
+                    </div>
+                    <div>
+                      <p class="text-xs font-black uppercase tracking-widest text-gray-400">Pricing Interest</p>
+                      <p class="mt-1 text-sm text-gray-700">{data.pricingInterestLabel || data.pricingInterest || 'N/A'}</p>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+
+    <section>
+      <h2 class="mb-4 text-lg font-bold text-gray-900">Recent Links</h2>
+      <div class="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
+        <table class="min-w-full divide-y divide-gray-200">
+          <thead class="bg-gray-50">
+            <tr>
+              <th class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">Created</th>
+              <th class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">Prospect</th>
+              <th class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">Expires</th>
+              <th class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">Status</th>
+              <th class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">Link</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-200 bg-white">
+            {links.length === 0 ? (
+              <tr>
+                <td colspan="5" class="px-6 py-10 text-center text-sm italic text-gray-500">No links created yet.</td>
+              </tr>
+            ) : (
+              links.map((link) => {
+                const status = getLinkStatus(link);
+                const url = `${Astro.url.origin}/intake/${link.token}`;
+                return (
+                  <tr>
+                    <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-500">{formatDate(link.created_at)}</td>
+                    <td class="px-6 py-4">
+                      <div class="text-sm font-bold text-gray-900">{link.prospect_name || 'N/A'}</div>
+                      <div class="text-xs text-gray-500">{link.prospect_email || 'N/A'}</div>
+                    </td>
+                    <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-500">{formatDate(link.expires_at)}</td>
+                    <td class="whitespace-nowrap px-6 py-4">
+                      <span class={`rounded-full px-2 py-1 text-xs font-bold ${
+                        status === 'active' ? 'bg-blue-100 text-blue-800' :
+                        status === 'used' ? 'bg-emerald-100 text-emerald-800' :
+                        'bg-gray-100 text-gray-700'
+                      }`}>
+                        {status}
+                      </span>
+                    </td>
+                    <td class="max-w-xs px-6 py-4 text-sm">
+                      <a href={url} class="break-all text-blue-600 underline">{url}</a>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</DashboardLayout>

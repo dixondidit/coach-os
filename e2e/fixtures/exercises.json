@@ -1,0 +1,20 @@
+[
+  {
+    "id": 9001,
+    "name": "E2E Split Squat",
+    "tags": ["Legs"],
+    "modality": "Dumbbell",
+    "primaryDemoUrl": "https://example.invalid/e2e-split-squat.jpg",
+    "isActive": true,
+    "usedInCoachOs": true
+  },
+  {
+    "id": 9002,
+    "name": "E2E Cable Row",
+    "tags": ["Back"],
+    "modality": "Cable",
+    "primaryDemoUrl": null,
+    "isActive": true,
+    "usedInCoachOs": false
+  }
+]

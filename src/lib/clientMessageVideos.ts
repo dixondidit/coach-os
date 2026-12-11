@@ -1,0 +1,354 @@
+import type { D1Database } from '@cloudflare/workers-types';
+import { z } from 'zod';
+import type { CloudflareStreamManagementAdapter } from './cloudflareStreamManagement';
+import { logEvent } from './logEvent';
+import { MediaProviderRequestError } from './cloudflareManagementTransport';
+import { MediaWorkflowError } from './mediaImageWorkflow';
+import { CommunicationError, communicationMessage, clientCommunicationMessage, resolveSendContext, sendCommunication } from './clientCommunication';
+import { CLIENT_SUBMISSION_KIND, COACH_REPLY_KIND } from './clientSubmissionKind';
+import { CLIENT_VIDEO_LIMITS, COACH_VIDEO_LIMITS, videoProblem } from './clientVideoLimits';
+import { clientVideoView, coachVideoView, type ClientVideoRow, type ClientVideoStatus } from './clientVideoViews';
+
+/**
+ * Message videos (issue #278, ADR 0042; coach replies in issue #287, ADR 0043).
+ *
+ * A client attaches a short video to a dashboard message, or the coach attaches one
+ * to a reply. The browser sends the bytes straight to Cloudflare Stream over
+ * tus; this module owns everything else: the limits, the message and video
+ * rows, the Stream webhook, who may play a video, and the Coach OS archive
+ * hand-off. Whose video a row is comes from the message's `sender`. These
+ * videos are message attachments, not Media Assets, so nothing here touches
+ * the media tables.
+ */
+
+export const CLIENT_VIDEO_RETENTION_DAYS = 90;
+export const CLIENT_VIDEO_ARCHIVE_WARNING_DAYS = 14;
+/** ADR 0013's Stream upload window. Long enough to finish a large clip over a weak connection. */
+export const CLIENT_VIDEO_UPLOAD_WINDOW_MS = 2 * 60 * 60 * 1000;
+/** ADR 0017's signed-delivery lifetime. */
+const PLAYBACK_LIFETIME_SECONDS = 4 * 60 * 60;
+const DOWNLOAD_LIFETIME_SECONDS = 60 * 60;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export const clientVideoUploadSchema = z.object({
+  messageId: z.string().uuid(),
+  conversationId: z.string().min(1).max(100).optional(),
+  workoutDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  occurrenceId: z.string().min(1).max(200).optional(),
+  body: z.string().trim().max(4000).default(''),
+  sizeBytes: z.number().int().positive(),
+  // Null when the browser could not read the length; Stream still enforces it.
+  durationSeconds: z.number().nonnegative().nullable().default(null),
+}).strict();
+export type ClientVideoUpload = z.infer<typeof clientVideoUploadSchema>;
+/** A coach reply's video may also ask for the email notification the composer offers. */
+export const coachVideoUploadSchema = clientVideoUploadSchema.extend({ notify: z.boolean().default(false) }).strict();
+
+export type VideoSender = 'coach' | 'client';
+/** The row with the message's sender beside it, which says whose video this is. */
+export type SentVideoRow = ClientVideoRow & { sender: VideoSender };
+const SENT_VIDEO = 'SELECT v.*, m.sender FROM client_message_videos v JOIN client_messages m ON m.id = v.message_id';
+
+export type ClientVideoStream = Pick<CloudflareStreamManagementAdapter,
+  'createTusUpload' | 'inspectVideo' | 'signPlayback' | 'createDownload' | 'signDownload' | 'setScheduledDeletion' | 'setAccessPolicy'>;
+
+async function videoFor(db: D1Database, email: string, messageId: string) {
+  return db.prepare(`${SENT_VIDEO} WHERE v.message_id = ? AND v.client_email = ?`).bind(messageId, email).first<SentVideoRow>();
+}
+
+function uploadFor(row: ClientVideoRow, now: number) {
+  if (row.status !== 'uploading' || !row.upload_url) return null;
+  if (row.upload_expires_at <= now) throw new CommunicationError('The upload window for this video has closed. Send it again.', 410);
+  return { url: row.upload_url, expiresAt: row.upload_expires_at };
+}
+
+/**
+ * Store the message, reserve a one-time tus upload in Stream, and hand the
+ * browser the URL. Repeating the same request for the same message returns the
+ * same upload, so a reloaded page can resume instead of starting over; the same
+ * message id with a different note or destination is refused (409). `email` is
+ * always the client whose Conversation this is; `sender` says who is sending.
+ */
+async function startMessageVideoUpload(options: { db: D1Database; stream: ClientVideoStream; email: string; sender: VideoSender; body: unknown; now?: number }) {
+  const coach = options.sender === 'coach';
+  const parsed = (coach ? coachVideoUploadSchema : clientVideoUploadSchema).safeParse(options.body);
+  if (!parsed.success) throw new CommunicationError('Invalid video upload');
+  const input = parsed.data;
+  const notify = coach && (input as z.infer<typeof coachVideoUploadSchema>).notify;
+  const now = options.now ?? Date.now();
+  const limits = coach ? COACH_VIDEO_LIMITS : CLIENT_VIDEO_LIMITS;
+  const respond = async (row: SentVideoRow) => {
+    const message = await communicationMessage(options.db, options.email, row.message_id);
+    return {
+      message: coach ? { ...message, video: coachVideoView(row, now) } : { ...clientCommunicationMessage(message), video: clientVideoView(row, now) },
+      upload: uploadFor(row, now),
+    };
+  };
+
+  const message = {
+    messageId: input.messageId,
+    conversationId: input.conversationId,
+    body: input.body,
+    workoutDate: input.workoutDate,
+    occurrenceId: input.occurrenceId,
+    notify,
+  };
+  const existing = await videoFor(options.db, options.email, input.messageId);
+  // A client replaying a coach's message id (or the reverse) must not be handed the other side's upload.
+  if (existing && existing.sender !== options.sender) throw new CommunicationError('Message identity already used for different content', 409);
+  if (existing) {
+    // A resume replays the message as first sent: the same note, conversation or workout (issue #518).
+    await sendCommunication(options.db, options.email, options.sender, message, { intent: { video: true } });
+    return respond(existing);
+  }
+  const problem = videoProblem(input, limits);
+  if (problem) throw new CommunicationError(problem, input.durationSeconds !== null && input.durationSeconds > limits.maxDurationSeconds ? 422 : 413);
+  // Refuse a conversation, workout or exercise that is not this client's before reserving anything in Stream.
+  await resolveSendContext(options.db, options.email, input);
+
+  const conversationId = input.conversationId || `message:${input.messageId}`;
+  const scheduledDeletionAt = now + CLIENT_VIDEO_RETENTION_DAYS * DAY_MS;
+  const uploadExpiresAt = now + CLIENT_VIDEO_UPLOAD_WINDOW_MS;
+  const upload = await options.stream.createTusUpload({
+    filename: `${coach ? 'coach-reply' : 'client-submission'}-${input.messageId}`,
+    sizeBytes: input.sizeBytes,
+    expiresAt: new Date(uploadExpiresAt).toISOString(),
+    maxDurationSeconds: limits.maxDurationSeconds,
+    metadata: { kind: coach ? COACH_REPLY_KIND : CLIENT_SUBMISSION_KIND, conversationId, messageId: input.messageId },
+    creator: coach ? 'coach' : options.email,
+    scheduledDeletion: new Date(scheduledDeletionAt).toISOString(),
+  });
+  // If this insert loses a race or fails, the Stream video above is never
+  // referenced; Stream's scheduled deletion removes it, and discovery skips it.
+  const stored = await sendCommunication(options.db, options.email, options.sender, message, {
+    intent: { video: true },
+    label: 'Video',
+    statements: [options.db.prepare(`INSERT INTO client_message_videos
+      (message_id, stream_uid, client_email, status, size_bytes, duration_seconds, upload_url, upload_expires_at, created_at, scheduled_deletion_at)
+      VALUES (?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?)`).bind(input.messageId, upload.providerAssetId, options.email, input.sizeBytes, input.durationSeconds, upload.uploadUrl, uploadExpiresAt, now, scheduledDeletionAt)],
+  });
+  const row = await videoFor(options.db, options.email, stored.message.id);
+  if (!row) throw new CommunicationError('Message identity already used for different content', 409);
+  return respond(row);
+}
+
+/** A client's form check: two minutes, emails the coach when ready. */
+export function startClientVideoUpload(options: { db: D1Database; stream: ClientVideoStream; email: string; body: unknown; now?: number }) {
+  return startMessageVideoUpload({ ...options, sender: 'client' });
+}
+
+/** The coach's reply video to `email`'s Conversation: five minutes, kept out of the Media Catalogue like a client's (ADR 0043). */
+export function startCoachVideoUpload(options: { db: D1Database; stream: ClientVideoStream; email: string; body: unknown; now?: number }) {
+  return startMessageVideoUpload({ ...options, sender: 'coach' });
+}
+
+/**
+ * The browser finished sending bytes; Stream is now processing. Only the side
+ * that is sending may say so: the client's thread shows a coach video's message
+ * id, and flipping it early would drop the coach's announcement.
+ *
+ * `landed` is true once per coach video: the call claims `coach_notified_at`,
+ * which for a coach reply records when the client was told (for a client video
+ * it records the coach's email). It is claimed whatever the status, because
+ * Stream's webhook can move a short clip to processing or ready before the
+ * browser's own call arrives. A client video's `landed` is its first move out
+ * of uploading; nothing is announced for it here.
+ */
+export async function markClientVideoUploaded(db: D1Database, email: string, messageId: string, sender: VideoSender = 'client', now = Date.now()) {
+  const row = await videoFor(db, email, messageId);
+  // Refused like playback: another client's video, the other side's, and a missing one look the same.
+  if (!row || row.sender !== sender) throw new CommunicationError('Forbidden', 403);
+  const result = sender === 'coach'
+    ? await db.prepare("UPDATE client_message_videos SET status = CASE WHEN status = 'uploading' THEN 'processing' ELSE status END, upload_url = NULL, coach_notified_at = ? WHERE message_id = ? AND coach_notified_at IS NULL").bind(now, messageId).run()
+    : await db.prepare("UPDATE client_message_videos SET status = 'processing', upload_url = NULL WHERE message_id = ? AND status = 'uploading'").bind(messageId).run();
+  return { video: clientVideoView((await videoFor(db, email, messageId))!, now), landed: (result.meta?.changes || 0) > 0 };
+}
+
+/**
+ * A signed playback link for the owning client or the coach. The caller has
+ * already established who is asking; `email` is the client the video must
+ * belong to. Anything else is refused the same way, whether or not it exists.
+ */
+export async function signClientVideoPlayback(options: { db: D1Database; stream: ClientVideoStream; email: string; messageId: string; now?: number }) {
+  const now = options.now ?? Date.now();
+  const row = await videoFor(options.db, options.email, options.messageId);
+  if (!row) throw new CommunicationError('Forbidden', 403);
+  if (row.scheduled_deletion_at <= now) throw new CommunicationError('This video has expired', 410);
+  if (row.status !== 'ready' || !row.preview_url) throw new CommunicationError('This video is still processing', 409);
+  const expiresAt = Math.floor(now / 1000) + PLAYBACK_LIFETIME_SECONDS;
+  return { delivery: await options.stream.signPlayback({ providerAssetId: row.stream_uid, previewUrl: row.preview_url, expiresAt, autoplay: true }) };
+}
+
+export type ClientVideoWebhookOutcome = { kind: typeof CLIENT_SUBMISSION_KIND | typeof COACH_REPLY_KIND; messageId: string; status: ClientVideoStatus; notifyCoach: boolean };
+const kindOf = (row: SentVideoRow) => row.sender === 'coach' ? COACH_REPLY_KIND : CLIENT_SUBMISSION_KIND;
+
+/**
+ * Handle a Stream notification for a client video. Returns null when the uid is
+ * not a client video, so the caller can fall through to Media Asset
+ * reconciliation. The webhook body is only a hint: the video is re-read from
+ * Stream.
+ */
+export async function reconcileClientVideoWebhook(options: { db: D1Database; stream: () => ClientVideoStream; streamUid: string; now?: number }): Promise<ClientVideoWebhookOutcome | null> {
+  const row = await options.db.prepare(`${SENT_VIDEO} WHERE v.stream_uid = ?`).bind(options.streamUid).first<SentVideoRow>();
+  if (!row) return null;
+  const now = options.now ?? Date.now();
+  // Built only for client videos, so a Media Asset notification never needs it here.
+  const stream = options.stream();
+  const video = await stream.inspectVideo(options.streamUid);
+  if (video.state === 'error') {
+    const message = video.errorMessage || video.errorCode || 'Cloudflare Stream could not process this video';
+    await options.db.prepare("UPDATE client_message_videos SET status = 'error', error_message = ?, upload_url = NULL WHERE message_id = ? AND status != 'ready'").bind(message, row.message_id).run();
+    return { kind: kindOf(row), messageId: row.message_id, status: 'error', notifyCoach: false };
+  }
+  if (!(video.state === 'ready' && video.readyToStream && video.previewUrl)) {
+    await options.db.prepare("UPDATE client_message_videos SET status = 'processing', upload_url = NULL WHERE message_id = ? AND status = 'uploading'").bind(row.message_id).run();
+    return { kind: kindOf(row), messageId: row.message_id, status: row.status === 'uploading' ? 'processing' : row.status, notifyCoach: false };
+  }
+  // The upload asked for both; confirm Stream applied them before calling it ready.
+  if (!video.requireSignedUrls) await stream.setAccessPolicy(options.streamUid, 'private');
+  let scheduledDeletionAt = video.scheduledDeletionAt ? Date.parse(video.scheduledDeletionAt) : NaN;
+  if (!Number.isFinite(scheduledDeletionAt)) {
+    const applied = await stream.setScheduledDeletion(options.streamUid, new Date(row.scheduled_deletion_at).toISOString());
+    scheduledDeletionAt = applied.scheduledDeletionAt ? Date.parse(applied.scheduledDeletionAt) : row.scheduled_deletion_at;
+  }
+  await options.db.prepare(`UPDATE client_message_videos SET status = 'ready', duration_seconds = ?, width = ?, height = ?, preview_url = ?, scheduled_deletion_at = ?,
+    ready_at = COALESCE(ready_at, ?), upload_url = NULL, error_message = NULL WHERE message_id = ?`)
+    .bind(video.durationSeconds, video.width, video.height, video.previewUrl, Number.isFinite(scheduledDeletionAt) ? scheduledDeletionAt : row.scheduled_deletion_at, now, row.message_id).run();
+  // The coach hears about a client's video, never about his own reply.
+  return { kind: kindOf(row), messageId: row.message_id, status: 'ready', notifyCoach: row.sender === 'client' && row.coach_notified_at === null };
+}
+
+/**
+ * Ask Stream about videos that finished uploading but are not ready yet, and
+ * record what it says. Stream's webhook is only a hint and can stop arriving
+ * (it had not reached production since July 2026 when the first real client
+ * video stuck at "processing"), so reading a conversation and the Coach OS
+ * archive job both call this. Only `processing` rows are checked: an
+ * `uploading` row may still be receiving bytes, and treating it as done would
+ * drop its resumable upload. A row past its scheduled deletion is left alone:
+ * Stream has deleted the video, so asking again can never succeed. `email`
+ * limits the check to one client.
+ *
+ * Returns the messages whose coach email is due, including ready videos whose
+ * earlier email failed. One video Stream cannot answer for never fails the read.
+ */
+export async function refreshPendingClientVideos(options: { db: D1Database; stream: () => ClientVideoStream; email?: string | null; limit?: number; now?: number; log?: (message: string, error: unknown) => void }) {
+  const scope = options.email ? ' AND client_email = ?' : '';
+  const binds = options.email ? [options.email] : [];
+  const pending = await options.db.prepare(`SELECT stream_uid FROM client_message_videos WHERE status = 'processing' AND scheduled_deletion_at > ?${scope} ORDER BY created_at LIMIT ?`)
+    .bind(options.now ?? Date.now(), ...binds, options.limit ?? 10).all<{ stream_uid: string }>();
+  for (const row of pending.results) {
+    try { await reconcileClientVideoWebhook({ db: options.db, stream: options.stream, streamUid: row.stream_uid, now: options.now }); }
+    catch (error) {
+      if (options.log) options.log(`Could not check client video ${row.stream_uid} with Stream`, error);
+      else logEvent('client-video.check-failed', { streamUid: row.stream_uid }, error);
+    }
+  }
+  const due = await options.db.prepare(`SELECT v.message_id FROM client_message_videos v JOIN client_messages m ON m.id = v.message_id AND m.sender = 'client'
+    WHERE v.status = 'ready' AND v.coach_notified_at IS NULL${scope.replace('client_email', 'v.client_email')} ORDER BY v.created_at LIMIT 10`)
+    .bind(...binds).all<{ message_id: string }>();
+  return due.results.map(row => row.message_id);
+}
+
+/**
+ * Tell the coach a client's video is ready to watch. Resend's idempotency key keeps
+ * a repeated webhook from sending twice within its 24-hour window.
+ */
+export async function notifyCoachOfClientVideo(options: {
+  db: D1Database;
+  messageId: string;
+  apiKey: string | undefined;
+  from?: string;
+  to?: string;
+  send?: typeof fetch;
+  now?: number;
+}) {
+  const row = await options.db.prepare(`${SENT_VIDEO} WHERE v.message_id = ?`).bind(options.messageId).first<SentVideoRow>();
+  if (!row || row.sender !== 'client' || row.coach_notified_at !== null || row.status !== 'ready') return 'skipped';
+  const from = options.from?.trim();
+  const to = options.to?.trim();
+  if (!options.apiKey || !from || !to) return 'not-configured';
+  const conversation = await options.db.prepare('SELECT c.title FROM client_messages m JOIN client_conversations c ON c.id = m.conversation_id WHERE m.id = ?').bind(row.message_id).first<{ title: string }>();
+  const response = await (options.send ?? fetch)('https://api.resend.com/emails', {
+    method: 'POST',
+    signal: AbortSignal.timeout(15_000),
+    headers: { Authorization: `Bearer ${options.apiKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': `client-video/${row.message_id}` },
+    body: JSON.stringify({
+      from,
+      to: [to],
+      subject: `New video from ${row.client_email}`,
+      text: `${row.client_email} sent a video${conversation?.title ? ` about ${conversation.title}` : ''}. Open their Communication in Coach OS to watch it.`,
+    }),
+  });
+  if (!response.ok) return 'failed';
+  await options.db.prepare('UPDATE client_message_videos SET coach_notified_at = ? WHERE message_id = ? AND coach_notified_at IS NULL').bind(options.now ?? Date.now(), row.message_id).run();
+  return 'sent';
+}
+
+export type ArchiveListFilter = 'unarchived' | 'at-risk';
+export type ArchiveListItem = { messageId: string; clientEmail: string; sender: VideoSender; status: ClientVideoStatus; readyAt: number | null; scheduledDeletionAt: number; archivedAt: number | null; durationSeconds: number | null; sizeBytes: number; conversationTitle: string };
+
+/**
+ * Videos the Coach OS archive job still has to copy (`unarchived`), or the ones
+ * The coach must hear about because Stream deletes them within two weeks and no
+ * archive copy exists yet (`at-risk`).
+ */
+export async function listClientVideosForArchive(db: D1Database, filter: ArchiveListFilter, now = Date.now()): Promise<ArchiveListItem[]> {
+  const where = filter === 'unarchived'
+    ? "v.status = 'ready' AND v.archived_at IS NULL AND v.scheduled_deletion_at > ?"
+    : "v.status IN ('ready', 'processing') AND v.archived_at IS NULL AND v.scheduled_deletion_at > ? AND v.scheduled_deletion_at <= ?";
+  const bindings = filter === 'unarchived' ? [now] : [now, now + CLIENT_VIDEO_ARCHIVE_WARNING_DAYS * DAY_MS];
+  const result = await db.prepare(`SELECT v.message_id AS messageId, v.client_email AS clientEmail, m.sender, v.status, v.ready_at AS readyAt,
+      v.scheduled_deletion_at AS scheduledDeletionAt, v.archived_at AS archivedAt, v.duration_seconds AS durationSeconds, v.size_bytes AS sizeBytes,
+      c.title AS conversationTitle
+    FROM client_message_videos v JOIN client_messages m ON m.id = v.message_id JOIN client_conversations c ON c.id = m.conversation_id
+    WHERE ${where} ORDER BY v.scheduled_deletion_at ASC LIMIT 200`).bind(...bindings).all<ArchiveListItem>();
+  return result.results || [];
+}
+
+/**
+ * Ask Stream for the MP4 of a ready video. While Stream builds it the answer is
+ * `inprogress`; once ready it carries a one-hour signed download URL.
+ */
+export async function prepareClientVideoArchive(options: { db: D1Database; stream: ClientVideoStream; messageId: string; now?: number }) {
+  const now = options.now ?? Date.now();
+  const row = await options.db.prepare('SELECT * FROM client_message_videos WHERE message_id = ?').bind(options.messageId).first<ClientVideoRow>();
+  if (!row) throw new CommunicationError('Video not found', 404);
+  if (row.scheduled_deletion_at <= now) throw new CommunicationError('This video has expired', 410);
+  if (row.status !== 'ready' || !row.preview_url) throw new CommunicationError('This video is not ready to archive', 409);
+  const download = await options.stream.createDownload(row.stream_uid);
+  const base = { messageId: row.message_id, clientEmail: row.client_email, status: download.status, percentComplete: download.percentComplete };
+  if (download.status !== 'ready') return base;
+  const signed = await options.stream.signDownload({ providerAssetId: row.stream_uid, previewUrl: row.preview_url, expiresAt: Math.floor(now / 1000) + DOWNLOAD_LIFETIME_SECONDS });
+  return { ...base, url: signed.url, expiresAt: signed.expiresAt };
+}
+
+export const archivedReportSchema = z.object({ sizeBytes: z.number().int().positive() }).strict();
+
+/** The archive copy is on the VM's disk; record it once. */
+export async function recordClientVideoArchived(options: { db: D1Database; messageId: string; body: unknown; now?: number }) {
+  const parsed = archivedReportSchema.safeParse(options.body);
+  if (!parsed.success) throw new CommunicationError('Invalid archive report');
+  const row = await options.db.prepare('SELECT * FROM client_message_videos WHERE message_id = ?').bind(options.messageId).first<ClientVideoRow>();
+  if (!row) throw new CommunicationError('Video not found', 404);
+  if (row.status !== 'ready') throw new CommunicationError('Only a ready video can be archived', 409);
+  await options.db.prepare('UPDATE client_message_videos SET archived_at = COALESCE(archived_at, ?), archive_size_bytes = COALESCE(archive_size_bytes, ?) WHERE message_id = ?')
+    .bind(options.now ?? Date.now(), parsed.data.sizeBytes, options.messageId).run();
+  const updated = await options.db.prepare('SELECT archived_at, archive_size_bytes FROM client_message_videos WHERE message_id = ?').bind(options.messageId).first<{ archived_at: number; archive_size_bytes: number }>();
+  return { messageId: options.messageId, archivedAt: updated!.archived_at, archiveSizeBytes: updated!.archive_size_bytes };
+}
+
+/** The JSON answer for a failed client video request. Provider detail stays in the log. */
+export function clientVideoErrorResponse(error: unknown) {
+  const headers = { 'Cache-Control': 'private, no-store' };
+  if (error instanceof CommunicationError) return Response.json({ error: error.message }, { status: error.status, headers });
+  if (error instanceof MediaWorkflowError && error.status === 503) {
+    return Response.json({ error: 'Video messages are not available right now. Try again later.', retryable: true }, { status: 503, headers });
+  }
+  if (error instanceof MediaProviderRequestError) {
+    logEvent('client-video.provider-failed', { status: 502 }, error);
+    return Response.json({ error: 'The video service did not respond. Try again.', retryable: true }, { status: 502, headers });
+  }
+  logEvent('client-video.failed', { status: 500 }, error);
+  return Response.json({ error: 'Video request failed' }, { status: 500, headers });
+}

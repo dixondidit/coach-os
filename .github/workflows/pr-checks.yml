@@ -1,0 +1,152 @@
+name: PR Checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    name: OSS Hygiene & Secret Scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+      - name: Verify bundled Node and npm versions
+        run: node scripts/check-runtime.mjs
+      - name: Run OSS PII and boundary hygiene check
+        run: npm run hygiene:check
+      - name: Run Gitleaks secret scan
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gitleaks/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks/gitleaks.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/gitleaks/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          "$RUNNER_TEMP/gitleaks/gitleaks" version
+          "$RUNNER_TEMP/gitleaks/gitleaks" git --config .gitleaks.toml --redact --verbose .
+
+  checks:
+    name: Build, Unit Tests & Demo Boot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tools/coach-os/package-lock.json
+      - name: Verify bundled Node and npm versions
+        run: node scripts/check-runtime.mjs
+      - name: Install dependencies
+        run: |
+          npm ci --include=dev
+          npm --prefix tools/coach-os ci --include=dev
+      - name: Check Worker build (default _astro assets, test mode)
+        env:
+          PUBLIC_TURNSTILE_SITE_KEY: 1x00000000000000000000AA
+        run: npm run build -- --mode test
+      - name: Check Worker build with _coach asset prefix
+        env:
+          ASTRO_BUILD_ASSETS: _coach
+          PUBLIC_TURNSTILE_SITE_KEY: 1x00000000000000000000AA
+        run: |
+          npm run build -- --mode test
+          test -d dist/client/_coach
+          test ! -d dist/client/_astro
+      - name: Build & type-check Coach OS Studio
+        run: |
+          npm --prefix tools/coach-os run build
+          ./node_modules/.bin/tsc -p tools/coach-os/tsconfig.json --noEmit
+      - name: Install FFmpeg for synthetic media preparation tests
+        env:
+          FFMPEG_RELEASE: https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1
+        run: |
+          mkdir -p "$RUNNER_TEMP/ffmpeg"
+          cd "$RUNNER_TEMP/ffmpeg"
+          curl -fsSL --retry 3 -o ffmpeg.gz "$FFMPEG_RELEASE/ffmpeg-linux-x64.gz"
+          curl -fsSL --retry 3 -o ffprobe.gz "$FFMPEG_RELEASE/ffprobe-linux-x64.gz"
+          sha256sum --check --strict <<'SUMS'
+          bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa  ffmpeg.gz
+          25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067  ffprobe.gz
+          SUMS
+          gunzip ffmpeg.gz ffprobe.gz
+          chmod +x ffmpeg ffprobe
+          ./ffmpeg -hide_banner -encoders | grep -q libmp3lame
+          ./ffprobe -version | head -n 1
+          echo "$RUNNER_TEMP/ffmpeg" >> "$GITHUB_PATH"
+      - name: Run Core unit tests
+        run: npm run test:unit
+      - name: Verify Coach OS SQLite upgrade and deploy scripts
+        run: |
+          npm run test:coach-db-upgrade
+          npm run test:coach-deploy
+      - name: Verify D1 migration and schema contracts
+        run: npm run test:migration
+      - name: Seed and verify zero-account local demo stack
+        run: |
+          npm run demo:seed
+          npm run demo:verify
+
+  browser:
+    name: Core E2E Browser Suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tools/coach-os/package-lock.json
+      - name: Install dependencies and Playwright Chromium
+        run: |
+          node scripts/check-runtime.mjs
+          npm ci --include=dev
+          npm --prefix tools/coach-os ci --include=dev
+          npx playwright install chromium --with-deps
+      - name: Run main Core Playwright selection
+        run: |
+          node e2e/run.mjs --skip-node-checks \
+            e2e/dashboard-preview.smoke.spec.ts \
+            e2e/public-forms.smoke.spec.ts \
+            e2e/install-guide.smoke.spec.ts \
+            e2e/offline-app.smoke.spec.ts \
+            e2e/client-communication.smoke.spec.ts \
+            e2e/today-dashboard.smoke.spec.ts \
+            e2e/plan-builder.smoke.spec.ts \
+            e2e/follow-up-triage.smoke.spec.ts \
+            e2e/guide-links.smoke.spec.ts
+      - name: Run isolated Media Catalogue smoke spec
+        run: node e2e/run.mjs --skip-node-checks e2e/media-catalogue.smoke.spec.ts
+      - name: Run isolated Exercise Library smoke spec
+        run: node e2e/run.mjs --skip-node-checks e2e/exercise-library.smoke.spec.ts
+      - name: Run Session Publication browser suite
+        run: npm run test:session-publication:browser

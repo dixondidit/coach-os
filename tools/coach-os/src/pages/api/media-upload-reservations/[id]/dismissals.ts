@@ -1,0 +1,9 @@
+export const prerender = false;
+
+import type { APIRoute } from 'astro';
+import { proxyMediaManagement } from '../../../../lib/mediaManagementProxy';
+
+export const POST: APIRoute = ({ request, params }) => proxyMediaManagement(
+  request,
+  `/api/admin/media/reservations/${encodeURIComponent(decodeURIComponent(params.id || ''))}/dismissals`,
+);

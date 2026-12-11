@@ -1,0 +1,44 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import { db } from '../../db';
+import { clients } from '../../db/schema';
+import { asc, ne } from 'drizzle-orm';
+
+const clientRows = await db.select().from(clients)
+    .where(ne(clients.status, 'archived'))
+    .orderBy(asc(clients.displayOrder), asc(clients.name));
+---
+
+<Layout title="Select Client | Builder">
+    <div class="mx-auto max-w-3xl px-6 py-8">
+        <header class="mb-6">
+            <p class="text-xs font-bold uppercase tracking-[0.12em] text-coach-accent">Builder</p>
+            <h1 class="mt-1 text-3xl font-extrabold tracking-tight text-coach-ink">Training Plan Builder</h1>
+            <p class="mt-1.5 text-sm text-coach-muted">Select a client to open their workspace.</p>
+        </header>
+
+        <section class="rounded-xl border border-coach-border bg-coach-card p-6">
+            <h2 class="mb-4 text-xs font-bold uppercase tracking-[0.08em] text-coach-muted">Clients</h2>
+            <div class="grid gap-3">
+                {clientRows.length === 0 ? (
+                    <p class="py-4 text-center text-sm text-coach-muted">
+                        No clients found. Add one from <a href="/" class="font-semibold text-coach-accent underline hover:text-coach-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus">Today</a> or run <code class="rounded bg-coach-surface px-1.5 py-0.5 text-xs">sync:pull</code>.
+                    </p>
+                ) : (
+                    clientRows.map((client) => (
+                        <a
+                            href={`/builder/${encodeURIComponent(client.email)}`}
+                            class="group flex items-center justify-between rounded-lg border border-coach-border bg-coach-surface/60 p-4 transition-colors hover:border-coach-accent hover:bg-coach-accent-soft/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus"
+                        >
+                            <span>
+                                <span class="block font-bold text-coach-ink group-hover:text-coach-accent">{client.name}</span>
+                                <span class="block text-xs text-coach-muted">{client.email}</span>
+                            </span>
+                            <span aria-hidden="true" class="text-xl font-bold text-coach-accent opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">→</span>
+                        </a>
+                    ))
+                )}
+            </div>
+        </section>
+    </div>
+</Layout>

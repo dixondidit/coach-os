@@ -1,0 +1,46 @@
+---
+import '../styles/dashboard.css';
+import type { CoachBranding } from '../lib/coachBranding';
+import { getWorkerBranding } from '../lib/workerTenant';
+
+interface Props {
+  title?: string;
+  description?: string;
+  branding?: CoachBranding;
+}
+
+const branding = Astro.props.branding ?? getWorkerBranding();
+const pageTitle = Astro.props.title ?? branding.displayName;
+const description = Astro.props.description ?? '';
+const homeHref = branding.publicHomeUrl && branding.publicHomeUrl !== '/dashboard'
+  ? branding.publicHomeUrl
+  : null;
+---
+
+<!doctype html>
+<html lang="en" data-coach-branding={JSON.stringify(branding)}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{pageTitle}</title>
+    {description && <meta name="description" content={description} />}
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body class="dashboard-shell min-h-screen bg-dash-ground text-dash-ink antialiased">
+    <header class="border-b border-dash-line bg-white">
+      <div class="mx-auto flex h-14 max-w-3xl items-center justify-between px-6">
+        {homeHref ? (
+          <a href={homeHref} class="text-[15px] font-bold tracking-tight text-dash-ink hover:text-dash-accent">
+            {branding.displayName}
+          </a>
+        ) : (
+          <span class="text-[15px] font-bold tracking-tight text-dash-ink">{branding.displayName}</span>
+        )}
+      </div>
+    </header>
+    <main>
+      <slot />
+    </main>
+  </body>
+</html>

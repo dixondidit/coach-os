@@ -1,0 +1,113 @@
+---
+export const prerender = false;
+
+import { env } from 'cloudflare:workers';
+import { marked } from 'marked';
+import { trackVisit } from '../../utils/tracking';
+import DashboardLayout from '../../layouts/DashboardLayout.astro';
+import UnauthorizedView from '../../components/dashboard/UnauthorizedView.astro';
+import WeeklyManager from '../../components/dashboard/WeeklyManager';
+import LiveSessionBanner from '../../components/dashboard/LiveSessionBanner';
+import ClientSwitcher from '../../components/dev/ClientSwitcher.astro';
+import { resolveClientDashboardTarget, type ClientDashboardProfile } from '../../lib/clientDashboardData';
+import { loadDashboardDays, planWindows, type DashboardDays } from '../../lib/dashboardPlanWindow';
+import { isDateKey, weekStart, weekWindow } from '../../lib/planWeeks';
+import { localClock } from '../../lib/clientTime';
+import { roundsWrittenOut } from '../../lib/clientRoundsWrittenOut';
+import { autoRestTimer } from '../../lib/clientAutoRestTimer';
+import { getWorkerTenantConfig } from '../../lib/workerTenant';
+
+const { user } = Astro.locals;
+
+// Redirect if not logged in (middleware should handle this, but for safety)
+if (!user || !user.email) {
+    return Astro.redirect('/');
+}
+
+const tenant = getWorkerTenantConfig();
+
+// Data Fetching
+let clientData: ClientDashboardProfile | null = null;
+let notesHtml = '';
+const db = env.DB;
+
+// Track Visit, after the response: nothing on the page waits for it.
+if (db && user.email) {
+    Astro.locals.cfContext.waitUntil(trackVisit(db, user.email, Astro.url.pathname, tenant.coachEmail));
+}
+
+// The same lookup the write routes check marks against (issue #371). A D1
+// failure shows "could not load" with a 503, never the legacy January content
+// or "Account Not Active".
+let loadFailed = false;
+try {
+    const target = await resolveClientDashboardTarget(db, user.email);
+    clientData = target.archived ? null : target.clientData;
+    if (clientData?.coachNotes) {
+        notesHtml = await marked.parse(clientData.coachNotes, { breaks: true });
+    }
+} catch (e) {
+    loadFailed = true;
+    Astro.response.status = 503;
+    console.error(`Error fetching client data for ${user.email}:`, e);
+}
+
+// Today's week and one either side (issue #503), and the same around `?date=`
+// when it names a day in another week. Today's is always there because the
+// service worker keeps whichever dashboard page loaded last for offline use,
+// and offline the island opens on today. Today is the coach's zone; the browser's
+// own day can differ by one, which the spare weeks cover. The island fetches
+// other weeks as the client reaches them.
+const today = localClock(new Date(), tenant.defaultTimeZone).date;
+const requestedDate = Astro.url.searchParams.get('date');
+const loaded = [weekWindow(today)];
+if (isDateKey(requestedDate) && weekStart(requestedDate) !== weekStart(today)) loaded.push(weekWindow(requestedDate));
+
+const settle = async <T,>(label: string, fallback: T, load: () => Promise<T>) => {
+    try { return await load(); }
+    catch (error) { console.error(`${label} lookup failed:`, error); return fallback; }
+};
+let days: DashboardDays = { plan: [], checks: {}, loggedSets: [], runs: [], progressFailed: false };
+let writtenOut = false;
+let autoRest = false;
+if (db && clientData?.trainingPlan) {
+    const email = user.email;
+    [days, writtenOut, autoRest] = await Promise.all([
+        loadDashboardDays(db, email, planWindows(clientData.trainingPlan, loaded), loaded),
+        // Write workouts out round by round (issue #419). Without it the workout draws as everyone else's.
+        settle('Rounds written out', writtenOut, () => roundsWrittenOut(db, email)),
+        // Auto-start rest timer (issue #485). Without it the client can still start any rest chip manually.
+        settle('Auto-start rest timer', autoRest, () => autoRestTimer(db, email)),
+    ]);
+}
+
+---
+
+<DashboardLayout title="Workout">
+    {import.meta.env.DEV && <ClientSwitcher />}
+    {clientData && <LiveSessionBanner branding={tenant.branding} client:load />}
+    {clientData ? (
+        <WeeklyManager 
+            client:load 
+            branding={tenant.branding}
+            clientName={clientData.name ?? ''}
+            notesHtml={notesHtml}
+            plan={days.plan}
+            loaded={loaded}
+            checks={days.checks}
+            loggedSets={days.loggedSets}
+            runs={days.runs}
+            progressFailed={days.progressFailed}
+            roundsWrittenOut={writtenOut}
+            autoRestTimer={autoRest}
+            owner={user.impersonating ? undefined : user.email}
+        />
+    ) : loadFailed ? (
+        <div class="max-w-2xl mx-auto text-center py-12" role="alert">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4">Your workouts couldn't load</h2>
+            <p class="text-gray-600">Something went wrong on our side. Refresh the page in a moment to try again.</p>
+        </div>
+    ) : (
+        <UnauthorizedView />
+    )}
+</DashboardLayout>

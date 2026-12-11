@@ -1,0 +1,18 @@
+---
+import Layout from '../layouts/Layout.astro';
+import FollowUpTriage from '../components/FollowUpTriage';
+import { resolveFollowUpsDir } from '../lib/clientFilesPaths';
+import { applyCoachDefaults } from '../lib/coachDefaults';
+import { coachDay } from '../lib/dateKeys';
+import { loadSettledQueue, triageView } from '../lib/followUpTriageRoute';
+
+// Follow-ups (issue #431): what the nightly job queued for the coach to decide.
+// Reading settles the queue, so every default on silence has landed first.
+applyCoachDefaults();
+const today = coachDay();
+const view = triageView(loadSettledQueue(resolveFollowUpsDir(process.env, process.cwd()), today), today);
+---
+
+<Layout title="Follow-ups">
+  <FollowUpTriage client:load initial={view} />
+</Layout>

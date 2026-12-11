@@ -1,0 +1,27 @@
+---
+import Layout from '../layouts/Layout.astro';
+import MediaCatalogue from '../components/MediaCatalogue';
+import { browseMediaCatalogue, readCachedMediaCatalogue } from '../lib/mediaCatalogueCache';
+import { MEDIA_CATALOGUE_VIEWS, type MediaCatalogueView } from '../lib/mediaCatalogueView';
+
+const search = Astro.url.searchParams.get('q') || '';
+const requestedPage = Number.parseInt(Astro.url.searchParams.get('page') || '1', 10);
+const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+const requestedPageSize = Number.parseInt(Astro.url.searchParams.get('pageSize') || '24', 10);
+const pageSize = Number.isSafeInteger(requestedPageSize) && requestedPageSize > 0 && requestedPageSize <= 48 ? requestedPageSize : 24;
+const requestedView = Astro.url.searchParams.get('view');
+// Read from the one list, so a view the workshop offers survives a page load.
+// Hardcoded here as well as in the request schema, `needs-review` rendered as
+// `all` on arrival and only became itself after the first client fetch.
+const view = MEDIA_CATALOGUE_VIEWS.includes(requestedView as MediaCatalogueView) ? requestedView as MediaCatalogueView : 'all';
+const cached = await readCachedMediaCatalogue();
+const initialPage = browseMediaCatalogue(cached, { search, page, pageSize, view }, {
+  source: cached ? 'cache' : 'empty',
+  online: false,
+  error: cached ? 'Production catalogue has not been refreshed during this page view.' : null,
+});
+---
+
+<Layout title="Media Catalogue">
+  <MediaCatalogue client:load initialPage={initialPage} />
+</Layout>

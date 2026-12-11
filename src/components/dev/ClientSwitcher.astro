@@ -1,0 +1,69 @@
+---
+import { env } from 'cloudflare:workers';
+
+if (!import.meta.env.DEV) {
+  return;
+}
+
+let sortedClients: { name: string; email: string }[] = [];
+
+try {
+  const db = env.DB;
+  const result = await db.prepare(
+    `SELECT name, email FROM clients WHERE status != 'archived' ORDER BY display_order, name`
+  ).all();
+  sortedClients = (result.results || []) as { name: string; email: string }[];
+} catch (error) {
+  console.error('Dev client registry lookup failed:', error);
+}
+
+const currentImpersonation = Astro.url.searchParams.get('impersonate');
+---
+
+<div id="dev-client-switcher" class="fixed bottom-4 right-4 z-50 bg-gray-900 text-white p-3 rounded-lg shadow-2xl border border-gray-700 flex flex-col gap-2 w-64 font-mono text-xs">
+  <div class="flex justify-between items-center">
+    <label for="impersonate-select" class="font-bold text-blue-400">DEV: View As</label>
+    <button id="close-switcher" class="text-gray-500 hover:text-white" title="Hide Switcher">✕</button>
+  </div>
+  
+  <select id="impersonate-select" class="bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white focus:outline-none focus:border-blue-500">
+    <option value="">Myself (Mock/Real)</option>
+    {sortedClients.map((client) => (
+      <option value={client.email} selected={currentImpersonation === client.email}>
+        {client.name} ({client.email})
+      </option>
+    ))}
+  </select>
+  
+  <div class="text-[10px] text-gray-500">
+    Current: {currentImpersonation || 'Default'}
+  </div>
+</div>
+
+<script>
+  const select = document.getElementById('impersonate-select') as HTMLSelectElement;
+  const container = document.getElementById('dev-client-switcher');
+  const closeBtn = document.getElementById('close-switcher');
+
+  if (select) {
+    select.addEventListener('change', (e) => {
+      const target = e.target as HTMLSelectElement;
+      const val = target.value;
+      
+      const url = new URL(window.location.href);
+      if (val) {
+        url.searchParams.set('impersonate', val);
+      } else {
+        url.searchParams.delete('impersonate');
+      }
+      
+      window.location.href = url.toString();
+    });
+  }
+
+  if (closeBtn && container) {
+      closeBtn.addEventListener('click', () => {
+          container.style.display = 'none';
+      });
+  }
+</script>

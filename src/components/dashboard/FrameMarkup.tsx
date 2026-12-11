@@ -1,0 +1,668 @@
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import {
+  DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupScale, MARKUP_MAX_FRAMES, MARKUP_TOOLS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, emptyHistory, frameSecondsFrom, frameTimeLabel, isMark, moveShapes, NO_ZOOM, pinchZoom, placeShapes, redoShapes, stepTime, stillInBox, stillPoint, undoShapes,
+  type CompareLayout, type MarkupHistory, type MarkupTool, type Point, type Shape, type Zoom,
+} from '../../lib/frameMarkup';
+import { deleteMarkupDraft, loadMarkupDraft, saveMarkupDraft, type MarkupDraft, type MarkupDraftPanel } from '../../lib/markupDrafts';
+import { COACH_IMAGE_MAX_SIZE_BYTES } from '../../lib/coachReplyLimits';
+import VoiceOverRecorder, { type VoiceOverState, type VoiceOverTake } from './VoiceOverRecorder';
+
+/** A flattened still on its way to the reply, with the moment of the client's video it shows. */
+export type MarkupStill = { file: File; width: number; height: number; sourceTimeMs: number };
+
+/**
+ * A frame grabbed from a live call (#582), offered in place of a message video.
+ * `timeMs` is its moment in the call; `thumb` belongs to the caller.
+ */
+export type GrabbedStill = { timeMs: number; width: number; height: number; image: Blob; thumb: string };
+
+/** A library demo still the coach can put beside a frame (issue #293). The markup view releases `thumb` when it closes. */
+export type LibraryStill = { id: string; name: string; thumb?: string; load: () => Promise<Blob> };
+
+/**
+ * A still in the reply. A compare still (issue #293) holds two panels and is
+ * keyed by its earliest grabbed frame; `image` is the panels put together, so
+ * drawing, drafts and sending treat it like any other still.
+ */
+type Frame = { timeMs: number; width: number; height: number; image: Blob; thumb: string; history: MarkupHistory; compare?: { layout: CompareLayout; panels: MarkupDraftPanel[] } };
+type TextEntry = { at: Point; value: string };
+const RATES = [0.25, 0.5, 1] as const;
+const COMPARE_LAYOUTS: { layout: CompareLayout; label: string }[] = [{ layout: 'side', label: 'Side by side' }, { layout: 'stacked', label: 'Stacked' }];
+
+/** The grabbed frame as a lossless PNG, exactly as the video showed it. */
+function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number) {
+  return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('The frame could not be captured.')), type, quality));
+}
+
+/** What a still's marks are sized for: the still, or a compare still's smaller panel. */
+const markSize = (frame: Frame) => frame.compare ? compareMarkSize(frame.compare.panels, frame.compare.layout) : frame;
+
+/** One still with its marks drawn in, as the JPEG the client receives. */
+async function flatten(frame: Frame, bitmap: ImageBitmap) {
+  const canvas = Object.assign(document.createElement('canvas'), { width: frame.width, height: frame.height });
+  const context = canvas.getContext('2d')!;
+  context.drawImage(bitmap, 0, 0, frame.width, frame.height);
+  drawShapes(context, frame.history.shapes, markSize(frame));
+  let blob = await canvasBlob(canvas, 'image/jpeg', 0.9);
+  if (blob.size > COACH_IMAGE_MAX_SIZE_BYTES) blob = await canvasBlob(canvas, 'image/jpeg', 0.7);
+  return new File([blob], `markup-${frame.timeMs}ms.jpg`, { type: 'image/jpeg' });
+}
+
+/** The panels put together as one picture, on a dark ground that shows as the gap between them. */
+async function composeCompare(panels: readonly MarkupDraftPanel[], layout: CompareLayout) {
+  const geometry = compareGeometry(panels, layout);
+  const canvas = Object.assign(document.createElement('canvas'), { width: geometry.width, height: geometry.height });
+  const context = canvas.getContext('2d')!;
+  context.fillStyle = '#111';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  for (const [index, panel] of panels.entries()) {
+    const bitmap = await createImageBitmap(panel.image);
+    const place = geometry.placements[index];
+    context.drawImage(bitmap, place.x, place.y, place.width, place.height);
+    bitmap.close();
+  }
+  return { geometry, image: await canvasBlob(canvas, 'image/png'), bitmap: await createImageBitmap(canvas) };
+}
+
+const typing = (target: EventTarget | null) => target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type !== 'range' && target.type !== 'checkbox');
+
+/**
+ * Coach OS frame markup (issue #289, map #286). The coach opens a client's video
+ * from its message, slows it down, steps it frame by frame, grabs up to four
+ * frames, draws on them, and sends them as one reply. The video is the
+ * same-origin archive copy (#288): Stream's player is cross-origin, so its
+ * frames cannot be read. Marks stay vectors until Send flattens each still at
+ * the video's own resolution. Everything unsent is kept in IndexedDB, so a
+ * reload loses nothing; sending or discarding deletes it. Record voice-over
+ * (issue #291) records the player with live drawings and the coach's voice, and
+ * sends it as a reply video instead. On a phone (issue #294) the still fills
+ * the space the layout leaves, two fingers zoom it, and the tools sit under it.
+ */
+export default function FrameMarkup({ sourceMessageId, scope, conversationId, title, clientName, notifyByDefault = false, loadSource, grabbed, openWith, loadLibraryStills, onSend, onSendVoiceOver, onClose }: {
+  /** The draft's key: the client's video message, or any id unique to the stills' source, such as a live session. */
+  sourceMessageId: string;
+  scope: string;
+  conversationId: string;
+  title: string;
+  clientName: string;
+  /** The client's Always notify by email setting (issue #337); a saved draft keeps its own choice. */
+  notifyByDefault?: boolean;
+  /** The client's video to grab frames from. Without it, the stills come from `grabbed`. */
+  loadSource?: (onProgress: (percent: number | null) => void) => Promise<string>;
+  /** Frames grabbed from a live call (#582), offered where the video would be. */
+  grabbed?: GrabbedStill[];
+  /** The grabbed frame to open on, added to the stills when it is not there yet. */
+  openWith?: number;
+  /** The demo stills of the Exercise this video is about, to compare a frame with (issue #293). */
+  loadLibraryStills?: () => Promise<LibraryStill[]>;
+  /** Resolves once the reply is stored; the uploads carry on in the composer. */
+  onSend: (stills: MarkupStill[], body: string, notify: boolean, messageId: string) => Promise<void>;
+  /** Resolves once the reply is stored; the video uploads in the composer. Only with `loadSource`. */
+  onSendVoiceOver?: (take: VoiceOverTake, body: string, notify: boolean) => Promise<void>;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const video = useRef<HTMLVideoElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const textInput = useRef<HTMLInputElement>(null);
+  const bitmaps = useRef(new Map<number, ImageBitmap>());
+  const drawing = useRef<Shape | null>(null);
+  const samples = useRef<{ mediaTime: number; presentedFrames: number }[]>([]);
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+  const finished = useRef(false);
+  // One compare still is put together at a time, so a double click cannot build two.
+  const composing = useRef(false);
+  // Fingers on the still (issue #294): two pinch-zoom it; a label placed by a finger waits for the finger to lift.
+  const zoomBox = useRef<HTMLDivElement>(null);
+  const touches = useRef(new Map<number, Point>());
+  const pinch = useRef<{ ids: [number, number]; from: [Point, Point]; zoom: Zoom } | null>(null);
+  const pendingText = useRef<{ id: number; at: Point } | null>(null);
+
+  const [source, setSource] = useState<{ state: 'loading' | 'ready' | 'failed'; url?: string; progress: number | null; error?: string }>({ state: loadSource ? 'loading' : 'ready', progress: null });
+  const [loaded, setLoaded] = useState(false);
+  const [messageId, setMessageId] = useState('');
+  const [frames, setFrames] = useState<Frame[]>([]);
+  const [bitmapsReady, setBitmapsReady] = useState(0);
+  const [view, setView] = useState<'video' | number>('video');
+  const [tool, setTool] = useState<MarkupTool>('arrow');
+  const [colour, setColour] = useState<string>(MARKUP_COLOURS[0].value);
+  const [textEntry, setTextEntryState] = useState<TextEntry | null>(null);
+  // The open label, read synchronously: a blur and a click can both try to commit it.
+  const textRef = useRef<TextEntry | null>(null);
+  const setTextEntry = (entry: TextEntry | null) => { textRef.current = entry; setTextEntryState(entry); };
+  const framesRef = useRef<Frame[]>([]);
+  const [body, setBody] = useState('');
+  const [notify, setNotify] = useState(notifyByDefault);
+  const [playing, setPlaying] = useState(false);
+  const [rate, setRate] = useState<number>(1);
+  const [time, setTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [seeking, setSeeking] = useState(false);
+  const [frameSeconds, setFrameSeconds] = useState<number | null>(null);
+  const [error, setError] = useState('');
+  const [sending, setSending] = useState(false);
+  const [comparing, setComparing] = useState(false);
+  const [library, setLibrary] = useState<{ state: 'idle' | 'loading' | 'ready' | 'failed'; stills: LibraryStill[] }>({ state: 'idle', stills: [] });
+  const [voiceOver, setVoiceOver] = useState<VoiceOverState | null>(null);
+  const [zoom, setZoom] = useState<Zoom>(NO_ZOOM);
+  // The phone layout folds the reply text away until it is wanted.
+  const [replyOpen, setReplyOpen] = useState(false);
+  const active = view === 'video' ? null : frames.find(frame => frame.timeMs === view) ?? null;
+  framesRef.current = frames;
+
+  useEffect(() => {
+    if (dialog.current && !dialog.current.open) dialog.current.showModal();
+    let current = true;
+    void loadMarkupDraft(sourceMessageId).catch(() => undefined).then(async (draft) => {
+      if (!current) return;
+      if (draft) {
+        for (const frame of draft.frames) bitmaps.current.set(frame.timeMs, await createImageBitmap(frame.image));
+        if (!current) return;
+        setFrames(draft.frames.map(frame => ({ timeMs: frame.timeMs, width: frame.width, height: frame.height, image: frame.image, thumb: URL.createObjectURL(frame.image), history: emptyHistory(frame.shapes), ...(frame.compare ? { compare: frame.compare } : {}) })));
+        setBody(draft.body); setNotify(draft.notify); setMessageId(draft.messageId);
+        if (draft.frames.length) setView(draft.frames[0].timeMs);
+        setBitmapsReady(count => count + 1);
+      } else setMessageId(crypto.randomUUID());
+      setLoaded(true);
+    });
+    void loadSource?.(progress => { if (current) setSource({ state: 'loading', progress }); }).then(
+      url => { if (current) setSource({ state: 'ready', url, progress: null }); },
+      failure => { if (current) setSource({ state: 'failed', progress: null, error: (failure as Error).message }); },
+    );
+    return () => { current = false; };
+  }, [sourceMessageId]);
+  const libraryRef = useRef<LibraryStill[]>([]);
+  libraryRef.current = library.stills;
+  useEffect(() => () => {
+    framesRef.current.forEach(frame => URL.revokeObjectURL(frame.thumb));
+    libraryRef.current.forEach(still => { if (still.thumb) URL.revokeObjectURL(still.thumb); });
+  }, []);
+
+  // Keep the draft in step with every change; an empty draft is no draft. A label still being typed is saved as placed.
+  function draftOf(reply: { body: string; notify: boolean }, pending: Shape | null = null): MarkupDraft {
+    return {
+      sourceMessageId, scope, conversationId, title, messageId, ...reply, updatedAt: Date.now(),
+      frames: frames.map(frame => ({ timeMs: frame.timeMs, width: frame.width, height: frame.height, image: frame.image, shapes: pending && frame.timeMs === view ? [...frame.history.shapes, pending] : frame.history.shapes, ...(frame.compare ? { compare: frame.compare } : {}) })),
+    };
+  }
+  useEffect(() => {
+    if (!loaded || finished.current) return;
+    const empty = frames.length === 0 && !body.trim();
+    const pending: Shape | null = textEntry?.value.trim() ? { tool: 'text', colour, at: textEntry.at, text: textEntry.value.trim() } : null;
+    const draft = draftOf({ body, notify }, pending);
+    saving.current = saving.current.then(() => empty ? deleteMarkupDraft(sourceMessageId) : saveMarkupDraft(draft)).catch(() => undefined);
+  }, [loaded, frames, body, notify, textEntry]);
+
+  /** A voice-over being recorded, or recorded and not sent, is lost on close; ask first. */
+  function close(force = false) {
+    if (!force && voiceOver && voiceOver.phase !== 'setup' && !window.confirm('Close the mark-up? The voice-over will be lost.')) return;
+    finished.current = true;
+    if (dialog.current?.open) dialog.current.close();
+    void saving.current.then(onClose);
+  }
+
+  // The player.
+  useEffect(() => {
+    const element = video.current;
+    if (!element || !playing || !('requestVideoFrameCallback' in element)) return;
+    let handle = 0;
+    const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
+      samples.current.push({ mediaTime: meta.mediaTime, presentedFrames: meta.presentedFrames });
+      if (samples.current.length > 90) samples.current.shift();
+      const measured = frameSecondsFrom(samples.current);
+      if (measured) setFrameSeconds(measured);
+      setTime(element.currentTime);
+      handle = element.requestVideoFrameCallback(onFrame);
+    };
+    handle = element.requestVideoFrameCallback(onFrame);
+    return () => element.cancelVideoFrameCallback(handle);
+  }, [playing]);
+  function togglePlay() {
+    const element = video.current;
+    if (!element) return;
+    if (element.paused) void element.play().catch(() => undefined); else element.pause();
+  }
+  function step(direction: -1 | 1) {
+    const element = video.current;
+    if (!element || !element.duration) return;
+    element.pause();
+    element.currentTime = stepTime(element.currentTime, direction, frameSeconds ?? DEFAULT_FRAME_SECONDS, element.duration);
+  }
+  function changeRate(next: number) {
+    setRate(next);
+    if (video.current) video.current.playbackRate = next;
+  }
+
+  /** Draw the frame on screen into a still at the video's own resolution. */
+  async function grab() {
+    const element = video.current;
+    if (!element || element.seeking || !element.videoWidth) return;
+    element.pause();
+    setError('');
+    const timeMs = Math.round(element.currentTime * 1000);
+    const existing = frames.find(frame => frame.timeMs === timeMs || frame.compare?.panels.some(panel => panel.timeMs === timeMs));
+    if (existing) { setView(existing.timeMs); return; }
+    if (frames.length >= MARKUP_MAX_FRAMES) { setError(`A reply carries up to ${MARKUP_MAX_FRAMES} stills. Remove one to grab another.`); return; }
+    const capture = Object.assign(document.createElement('canvas'), { width: element.videoWidth, height: element.videoHeight });
+    capture.getContext('2d')!.drawImage(element, 0, 0, capture.width, capture.height);
+    try {
+      const image = await canvasBlob(capture, 'image/png');
+      bitmaps.current.set(timeMs, await createImageBitmap(capture));
+      const frame: Frame = { timeMs, width: capture.width, height: capture.height, image, thumb: URL.createObjectURL(image), history: emptyHistory() };
+      setFrames(previous => [...previous, frame].sort((a, b) => a.timeMs - b.timeMs));
+      setView(timeMs);
+    } catch (failure) { setError((failure as Error).message); }
+  }
+
+  /** Add a frame grabbed from the live call (#582), or show it when it is already a still. */
+  async function addGrabbed(still: GrabbedStill) {
+    setError('');
+    const existing = framesRef.current.find(frame => frame.timeMs === still.timeMs || frame.compare?.panels.some(panel => panel.timeMs === still.timeMs));
+    if (existing) { setView(existing.timeMs); return; }
+    if (framesRef.current.length >= MARKUP_MAX_FRAMES) { setError(`A reply carries up to ${MARKUP_MAX_FRAMES} stills. Remove one to add another.`); return; }
+    try {
+      bitmaps.current.set(still.timeMs, await createImageBitmap(still.image));
+      const frame: Frame = { timeMs: still.timeMs, width: still.width, height: still.height, image: still.image, thumb: URL.createObjectURL(still.image), history: emptyHistory() };
+      setFrames(previous => previous.some(item => item.timeMs === frame.timeMs) ? previous : [...previous, frame].sort((a, b) => a.timeMs - b.timeMs));
+      setBitmapsReady(count => count + 1);
+      setView(still.timeMs);
+    } catch (failure) { setError((failure as Error).message || 'The frame could not be opened.'); }
+  }
+  // Opened from a grabbed frame: it joins the stills once any saved draft is back.
+  useEffect(() => {
+    const still = grabbed?.find(item => item.timeMs === openWith);
+    if (loaded && still) void addGrabbed(still);
+  }, [loaded]);
+
+  // The drawing view.
+  function redraw() {
+    const element = canvas.current;
+    const bitmap = active ? bitmaps.current.get(active.timeMs) : null;
+    if (!element || !active || !bitmap) return;
+    const context = element.getContext('2d')!;
+    context.clearRect(0, 0, element.width, element.height);
+    context.drawImage(bitmap, 0, 0, element.width, element.height);
+    drawShapes(context, drawing.current ? [...active.history.shapes, drawing.current] : active.history.shapes, markSize(active));
+  }
+  useEffect(redraw, [active, bitmapsReady]);
+  // Another still, or the same one at a new size, starts unzoomed.
+  useEffect(() => { setZoom(NO_ZOOM); pinch.current = null; pendingText.current = null; touches.current.clear(); }, [view, active?.width, active?.height]);
+  function updateActive(change: (history: MarkupHistory) => MarkupHistory) {
+    if (!active) return;
+    setFrames(previous => previous.map(frame => frame.timeMs === active.timeMs ? { ...frame, history: change(frame.history) } : frame));
+  }
+  function pointAt(event: React.PointerEvent<HTMLCanvasElement> | PointerEvent): Point {
+    const element = canvas.current!;
+    return stillPoint({ x: event.clientX, y: event.clientY }, element.getBoundingClientRect(), element);
+  }
+  /** A finger's place from the still's unzoomed corner, which is where pinch-zoom measures from. */
+  function fromCorner(event: React.PointerEvent<HTMLCanvasElement>): Point {
+    const corner = zoomBox.current!.parentElement!.getBoundingClientRect();
+    return { x: event.clientX - corner.left, y: event.clientY - corner.top };
+  }
+  function pointerDown(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (!active || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    event.preventDefault();
+    if (event.pointerType === 'touch') {
+      touches.current.set(event.pointerId, fromCorner(event));
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* not capturable */ }
+      if (touches.current.size === 2) {
+        // A second finger turns the touch into a pinch: the mark the first finger started is dropped.
+        const [first, second] = [...touches.current.entries()];
+        drawing.current = null;
+        pendingText.current = null;
+        pinch.current = { ids: [first[0], second[0]], from: [first[1], second[1]], zoom };
+        redraw();
+        return;
+      }
+      if (pinch.current || touches.current.size > 2) return;
+    }
+    const at = pointAt(event);
+    if (tool === 'text') {
+      // iOS opens the keyboard only for a focus made as the finger lifts, so a finger places the label then.
+      if (event.pointerType !== 'mouse') { pendingText.current = { id: event.pointerId, at }; return; }
+      commitText(); setTextEntry({ at, value: '' }); return;
+    }
+    // A synthetic or already-released pointer cannot be captured; drawing still follows it over the canvas.
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* not capturable */ }
+    drawing.current = tool === 'pen' ? { tool, colour, points: [at] } : { tool, colour, from: at, to: at };
+    redraw();
+  }
+  function pointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (event.pointerType === 'touch' && touches.current.has(event.pointerId)) {
+      touches.current.set(event.pointerId, fromCorner(event));
+      const gesture = pinch.current;
+      if (gesture) {
+        const [a, b] = gesture.ids.map(id => touches.current.get(id));
+        if (a && b && zoomBox.current) setZoom(pinchZoom(gesture.zoom, gesture.from, [a, b], { width: zoomBox.current.offsetWidth, height: zoomBox.current.offsetHeight }));
+        return;
+      }
+    }
+    const shape = drawing.current;
+    if (!shape) return;
+    if (shape.tool === 'pen') {
+      const events = 'getCoalescedEvents' in event.nativeEvent ? event.nativeEvent.getCoalescedEvents() : [];
+      for (const item of events.length ? events : [event.nativeEvent]) shape.points.push(pointAt(item));
+    } else if (shape.tool !== 'text') shape.to = pointAt(event);
+    redraw();
+  }
+  function pointerUp(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (event.pointerType === 'touch') {
+      touches.current.delete(event.pointerId);
+      // Fingers left over from a pinch draw nothing until they have all lifted.
+      if (pinch.current) { if (!touches.current.size) pinch.current = null; return; }
+    }
+    const label = pendingText.current;
+    if (label?.id === event.pointerId) {
+      pendingText.current = null;
+      if (event.type !== 'pointerup') return;
+      commitText();
+      // Rendered now, so the label's autofocus happens inside this lift.
+      flushSync(() => setTextEntry({ at: label.at, value: '' }));
+      return;
+    }
+    const shape = drawing.current;
+    drawing.current = null;
+    if (!shape || !active) return;
+    if (event.type === 'pointerup' && isMark(shape, markSize(active))) updateActive(history => commitShapes(history, [...history.shapes, shape]));
+    else redraw();
+  }
+  function commitText() {
+    const entry = textRef.current;
+    if (!entry) return;
+    const text = entry.value.trim();
+    setTextEntry(null);
+    if (text && active) updateActive(history => commitShapes(history, [...history.shapes, { tool: 'text', colour, at: entry.at, text }]));
+  }
+  function removeFrame(timeMs: number) {
+    bitmaps.current.get(timeMs)?.close();
+    bitmaps.current.delete(timeMs);
+    setFrames(previous => previous.filter(frame => { if (frame.timeMs === timeMs) URL.revokeObjectURL(frame.thumb); return frame.timeMs !== timeMs; }));
+    setTextEntry(null);
+    setComparing(false);
+    setView('video');
+  }
+
+  /** Show what this still can be compared with; the library is asked once, when first wanted. */
+  function openCompare() {
+    commitText();
+    setComparing(open => !open);
+    if (!loadLibraryStills || library.state === 'loading' || library.state === 'ready') return;
+    setLibrary({ state: 'loading', stills: [] });
+    loadLibraryStills().then(stills => setLibrary({ state: 'ready', stills }), () => setLibrary({ state: 'failed', stills: [] }));
+  }
+  /**
+   * Put the still on screen and a second picture together as one compare
+   * still (issue #293). A second grabbed still joins it, so the reply carries
+   * the pair once; each keeps its marks. Grabbed frames go in time order, a
+   * library still last.
+   */
+  async function compareWith(other: { frame: Frame } | { still: LibraryStill }) {
+    const first = active;
+    if (!first || first.compare || sending || composing.current) return;
+    composing.current = true;
+    commitText();
+    setError('');
+    try {
+      const otherFrame = 'frame' in other ? other.frame : null;
+      const own = [first, ...(otherFrame ? [otherFrame] : [])].sort((a, b) => a.timeMs - b.timeMs);
+      const panels: MarkupDraftPanel[] = own.map(frame => ({ timeMs: frame.timeMs, label: frameLabel(frame), width: frame.width, height: frame.height, image: frame.image }));
+      if ('still' in other) {
+        let image = await other.still.load();
+        const bitmap = await createImageBitmap(image);
+        // An animated demo becomes its first frame, kept as a PNG like a grabbed frame.
+        if (image.type !== 'image/jpeg' && image.type !== 'image/png') {
+          const copy = Object.assign(document.createElement('canvas'), { width: bitmap.width, height: bitmap.height });
+          copy.getContext('2d')!.drawImage(bitmap, 0, 0);
+          image = await canvasBlob(copy, 'image/png');
+        }
+        panels.push({ timeMs: null, label: `${other.still.name} demo`, width: bitmap.width, height: bitmap.height, image });
+        bitmap.close();
+      }
+      const layout = defaultCompareLayout(panels);
+      const { geometry, image, bitmap } = await composeCompare(panels, layout);
+      const shapes = own.flatMap((frame, index) => placeShapes(frame.history.shapes, geometry.placements[index]));
+      const compare: Frame = { timeMs: own[0].timeMs, width: geometry.width, height: geometry.height, image, thumb: URL.createObjectURL(image), history: emptyHistory(shapes), compare: { layout, panels } };
+      for (const frame of own) { bitmaps.current.get(frame.timeMs)?.close(); bitmaps.current.delete(frame.timeMs); }
+      bitmaps.current.set(compare.timeMs, bitmap);
+      const joined = new Set(own.map(frame => frame.timeMs));
+      setFrames(previous => [...previous.filter(frame => { if (joined.has(frame.timeMs)) URL.revokeObjectURL(frame.thumb); return !joined.has(frame.timeMs); }), compare].sort((a, b) => a.timeMs - b.timeMs));
+      setComparing(false);
+      setView(compare.timeMs);
+      setBitmapsReady(count => count + 1);
+    } catch (failure) { setError((failure as Error).message || 'The compare still could not be made.'); }
+    finally { composing.current = false; }
+  }
+  /** Side by side or stacked; the marks move with their panels. */
+  async function changeLayout(layout: CompareLayout) {
+    const frame = active;
+    if (!frame?.compare || frame.compare.layout === layout || composing.current) return;
+    composing.current = true;
+    commitText();
+    try {
+      const before = compareGeometry(frame.compare.panels, frame.compare.layout).placements;
+      const { geometry, image, bitmap } = await composeCompare(frame.compare.panels, layout);
+      const move = (shapes: Shape[]) => moveShapes(shapes, before, geometry.placements);
+      bitmaps.current.get(frame.timeMs)?.close();
+      bitmaps.current.set(frame.timeMs, bitmap);
+      setFrames(previous => previous.map(item => {
+        if (item.timeMs !== frame.timeMs) return item;
+        URL.revokeObjectURL(item.thumb);
+        return { ...item, width: geometry.width, height: geometry.height, image, thumb: URL.createObjectURL(image), compare: { ...frame.compare!, layout }, history: { shapes: move(item.history.shapes), past: item.history.past.map(move), future: item.history.future.map(move) } };
+      }));
+      setBitmapsReady(count => count + 1);
+    } catch (failure) { setError((failure as Error).message || 'The layout could not change.'); }
+    finally { composing.current = false; }
+  }
+
+  async function send() {
+    if (!frames.length || sending || composing.current) return;
+    commitText();
+    setSending(true); setError('');
+    try {
+      const stills = await Promise.all(frames.map(async frame => ({ file: await flatten(frame, bitmaps.current.get(frame.timeMs)!), width: frame.width, height: frame.height, sourceTimeMs: frame.timeMs })));
+      await onSend(stills, body.trim(), notify, messageId);
+      finished.current = true;
+      saving.current = saving.current.then(() => deleteMarkupDraft(sourceMessageId)).catch(() => undefined);
+      close(true);
+    } catch (failure) { setError((failure as Error).message || 'The stills could not be sent. Try again.'); }
+    finally { setSending(false); }
+  }
+  function discard() {
+    if (!window.confirm(voiceOver?.take ? 'Discard this mark-up? The voice-over, stills and drawings will be lost.' : 'Discard this mark-up? The stills and drawings will be lost.')) return;
+    finished.current = true;
+    saving.current = saving.current.then(() => deleteMarkupDraft(sourceMessageId)).catch(() => undefined);
+    close(true);
+  }
+
+  function startVoiceOver() {
+    commitText();
+    setView('video');
+    setError('');
+    setVoiceOver({ phase: 'setup', take: null });
+  }
+  function leaveVoiceOver() {
+    if (voiceOver?.take && !window.confirm('Leave the voice-over? This recording will be lost.')) return;
+    setVoiceOver(null);
+  }
+  /** Send the voice-over as a reply video with the reply text. Stills still waiting keep their draft, without the text that went. */
+  async function sendVoiceOver() {
+    const take = voiceOver?.take;
+    if (!take || sending) return;
+    setSending(true); setError('');
+    try {
+      if (!onSendVoiceOver) return;
+      await onSendVoiceOver(take, body.trim(), notify);
+      finished.current = true;
+      const rest = frames.length ? draftOf({ body: '', notify: notifyByDefault }) : null;
+      saving.current = saving.current.then(() => rest ? saveMarkupDraft(rest) : deleteMarkupDraft(sourceMessageId)).catch(() => undefined);
+      close(true);
+    } catch (failure) { setError((failure as Error).message || 'The voice-over could not be sent. Try again.'); }
+    finally { setSending(false); }
+  }
+
+  function keyDown(event: KeyboardEvent) {
+    // A recorded voice-over is being previewed: the client's video is out of sight.
+    if (typing(event.target) || voiceOver?.take) return;
+    const mod = event.metaKey || event.ctrlKey;
+    if (active) {
+      if (mod && event.key.toLowerCase() === 'z') { event.preventDefault(); updateActive(event.shiftKey ? redoShapes : undoShapes); }
+      else if (mod && event.key.toLowerCase() === 'y') { event.preventDefault(); updateActive(redoShapes); }
+      return;
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); step(event.key === 'ArrowLeft' ? -1 : 1); }
+    else if (event.key === ' ' && !(event.target instanceof HTMLButtonElement)) { event.preventDefault(); togglePlay(); }
+  }
+  // On the window, not the dialog: a button that disables itself (Redo at the end of history) drops focus to the body.
+  const keyHandler = useRef(keyDown);
+  keyHandler.current = keyDown;
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => keyHandler.current(event);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
+
+  function frameLabel(frame: Frame) {
+    return frame.compare ? `Compare: ${frame.compare.panels.map(panel => panel.label).join(' and ')}` : `Still at ${frameTimeLabel(frame.timeMs / 1000)}`;
+  }
+  // Where the still sits in its box, unzoomed: a label is placed inside the zoomed box, so it zooms with it.
+  // Zoomed, the box on screen is scaled, so its layout size is read instead.
+  const element = canvas.current;
+  const shown = element && active ? (zoomBox.current?.style.transform ? { width: element.offsetWidth, height: element.offsetHeight } : element.getBoundingClientRect()) : null;
+  const fit = active && shown ? stillInBox({ left: 0, top: 0, width: shown.width, height: shown.height }, active) : null;
+  const scale = fit?.scaleX ?? 1;
+  return <dialog
+    ref={dialog}
+    className="comm-markup"
+    aria-label={`Mark up ${clientName}'s video`}
+    onCancel={event => { event.preventDefault(); if (textEntry) setTextEntry(null); else close(); }}
+  >
+    <header className="comm-markup-header">
+      <h2>Mark up · {title}</h2>
+      <button type="button" onClick={() => close()}>Close</button>
+    </header>
+    <div className="comm-markup-body">
+      <div className="comm-markup-stage">
+        <div className={`comm-markup-player${voiceOver ? ' comm-markup-voiceover' : ''}`} hidden={view !== 'video'}>
+          {source.state === 'loading' && <p role="status">Preparing the video…{source.progress === null ? '' : ` ${source.progress}%`}</p>}
+          {source.state === 'failed' && <p role="alert">{source.error || 'The video could not load.'}</p>}
+          {source.url && <video
+            ref={video}
+            src={source.url}
+            playsInline
+            muted
+            preload="auto"
+            aria-label="Client video"
+            onLoadedMetadata={event => { setDuration(event.currentTarget.duration); event.currentTarget.playbackRate = rate; }}
+            onTimeUpdate={event => setTime(event.currentTarget.currentTime)}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onSeeking={() => { setSeeking(true); samples.current = []; }}
+            onSeeked={event => { setSeeking(false); setTime(event.currentTarget.currentTime); }}
+            onClick={togglePlay}
+          />}
+          {voiceOver && <VoiceOverRecorder video={video.current} disabled={sending} onChange={setVoiceOver} onExit={leaveVoiceOver} />}
+          {source.url && !voiceOver?.take && <div className="comm-markup-controls">
+            <button type="button" onClick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
+            <button type="button" aria-label="Previous frame" title="Previous frame (←)" onClick={() => step(-1)}>← Frame</button>
+            <button type="button" aria-label="Next frame" title="Next frame (→)" onClick={() => step(1)}>Frame →</button>
+            <span className="comm-markup-group" role="group" aria-label="Playback speed">{RATES.map(value => <button key={value} type="button" aria-pressed={rate === value} onClick={() => changeRate(value)}>{value}×</button>)}</span>
+            <input type="range" aria-label="Scrub" min={0} max={duration || 0} step="any" value={Math.min(time, duration || 0)} onChange={event => { if (video.current) video.current.currentTime = Number(event.target.value); }} />
+            <output aria-label="Current time">{frameTimeLabel(time)} / {frameTimeLabel(duration)}</output>
+            {!voiceOver && <button type="button" className="comm-primary comm-markup-grab" disabled={seeking || source.state !== 'ready'} onClick={() => void grab()}>Grab frame</button>}
+            {!voiceOver && <button type="button" className="comm-markup-record" disabled={source.state !== 'ready' || !duration} onClick={startVoiceOver}>Record voice-over</button>}
+          </div>}
+          {grabbed && <div className="comm-markup-grabbed" role="group" aria-label="Grabbed frames">
+            {grabbed.length === 0 && <p className="comm-muted">No frames grabbed yet.</p>}
+            {grabbed.map(still => {
+              const added = frames.some(frame => frame.timeMs === still.timeMs || frame.compare?.panels.some(panel => panel.timeMs === still.timeMs));
+              return <button key={still.timeMs} type="button" aria-pressed={added} onClick={() => void addGrabbed(still)}>
+                <img src={still.thumb} alt="" /><span>{frameTimeLabel(still.timeMs / 1000)}{added ? ' · added' : ''}</span>
+              </button>;
+            })}
+            <p className="comm-muted">Pick a grabbed frame to mark it up. Up to {MARKUP_MAX_FRAMES} stills.</p>
+          </div>}
+          {source.url && !voiceOver && <p className="comm-muted comm-markup-keys">← / → step one frame{frameSeconds ? ` (${Math.round(1 / frameSeconds)} fps)` : ''} · Space plays or pauses · Up to {MARKUP_MAX_FRAMES} stills</p>}
+        </div>
+        {active && <div className="comm-markup-editor">
+          <div className="comm-markup-tools">
+            <span className="comm-markup-group" role="group" aria-label="Drawing tool">{MARKUP_TOOLS.map(item => <button key={item.tool} type="button" aria-pressed={tool === item.tool} onClick={() => { commitText(); setTool(item.tool); }}>{item.label}</button>)}</span>
+            <span className="comm-markup-group" role="group" aria-label="Colour">{MARKUP_COLOURS.map(item => <button key={item.value} type="button" className="comm-markup-colour" aria-pressed={colour === item.value} aria-label={item.name} title={item.name} onClick={() => setColour(item.value)}><span style={{ background: item.value }} /></button>)}</span>
+            <span className="comm-markup-group">
+              <button type="button" disabled={!active.history.past.length} onClick={() => updateActive(undoShapes)} title="Undo (⌘Z)">Undo</button>
+              <button type="button" disabled={!active.history.future.length} onClick={() => updateActive(redoShapes)} title="Redo (⇧⌘Z)">Redo</button>
+              <button type="button" disabled={!active.history.shapes.length} onClick={() => updateActive(history => commitShapes(history, []))}>Clear</button>
+            </span>
+            {active.compare
+              ? <span className="comm-markup-group" role="group" aria-label="Layout">{COMPARE_LAYOUTS.map(item => <button key={item.layout} type="button" aria-pressed={active.compare!.layout === item.layout} onClick={() => void changeLayout(item.layout)}>{item.label}</button>)}</span>
+              : <span className="comm-markup-group"><button type="button" aria-expanded={comparing} onClick={openCompare}>Compare with…</button></span>}
+          </div>
+          {comparing && !active.compare && <div className="comm-markup-compare" role="group" aria-label="Compare with">
+            {frames.filter(frame => !frame.compare && frame.timeMs !== active.timeMs).map(frame => <button key={frame.timeMs} type="button" onClick={() => void compareWith({ frame })}>
+              <img src={frame.thumb} alt="" /><span>{frameLabel(frame)}</span>
+            </button>)}
+            {library.stills.map(still => <button key={still.id} type="button" onClick={() => void compareWith({ still })}>
+              {still.thumb && <img src={still.thumb} alt="" />}<span>{still.name} demo</span>
+            </button>)}
+            {library.state === 'loading' && <p role="status" className="comm-muted">Finding library stills…</p>}
+            {library.state === 'failed' && <p className="comm-muted">The library stills could not load.</p>}
+            <p className="comm-muted">Grab another frame{loadLibraryStills ? ', or pick a library demo still,' : ''} to put beside this one.</p>
+          </div>}
+          <div className={`comm-markup-canvas${zoom.scale > 1 ? ' comm-markup-zoomed' : ''}`}>
+            <div ref={zoomBox} className="comm-markup-zoom" style={zoom.scale > 1 ? { transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` } : undefined}>
+              <canvas
+                ref={canvas}
+                width={active.width}
+                height={active.height}
+                aria-label={`${frameLabel(active)}. Draw on it.`}
+                onPointerDown={pointerDown}
+                onPointerMove={pointerMove}
+                onPointerUp={pointerUp}
+                onPointerCancel={pointerUp}
+                // Keeps focus in a label just placed; the canvas itself takes no focus.
+                onMouseDown={event => event.preventDefault()}
+              />
+              {textEntry && <input
+                ref={textInput}
+                key={`${textEntry.at.x},${textEntry.at.y}`}
+                autoFocus
+                className="comm-markup-text"
+                aria-label="Label text"
+                value={textEntry.value}
+                // The phone layout raises the smallest size to 16px, below which iOS zooms the page into a focused field.
+                style={{ left: (fit?.left ?? 0) + textEntry.at.x * scale, top: (fit?.top ?? 0) + textEntry.at.y * scale, color: colour, fontSize: `max(var(--markup-label-min, 12px), ${markupScale(markSize(active)).font * scale}px)` }}
+                onChange={event => setTextEntry({ ...textEntry, value: event.target.value })}
+                onKeyDown={event => {
+                  if (event.key === 'Enter') { event.preventDefault(); commitText(); }
+                  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setTextEntry(null); }
+                }}
+                onBlur={commitText}
+              />}
+            </div>
+            {zoom.scale > 1 && <button type="button" className="comm-markup-fit" onClick={() => setZoom(NO_ZOOM)}>Fit</button>}
+          </div>
+          <p className="comm-muted">{frameLabel(active)}<span className="comm-markup-hint"> · {tool === 'text' ? 'Click where the label goes, type, then press Enter.' : 'Drag on the still to draw.'}</span> <button type="button" onClick={() => removeFrame(active.timeMs)}>Remove this still</button></p>
+        </div>}
+      </div>
+      <aside className={`comm-markup-side${replyOpen ? ' comm-markup-reply-open' : ''}`}>
+        <ol className="comm-markup-frames" aria-label="Stills">
+          <li><button type="button" aria-pressed={view === 'video'} onClick={() => { commitText(); setComparing(false); setView('video'); }}>{grabbed ? 'Grabbed' : 'Video'}</button></li>
+          {frames.map(frame => <li key={frame.timeMs}><button type="button" disabled={Boolean(voiceOver)} aria-pressed={view === frame.timeMs} aria-label={frameLabel(frame)} onClick={() => { commitText(); setComparing(false); setView(frame.timeMs); }}>
+            <img src={frame.thumb} alt="" className={frame.compare ? 'comm-markup-pair' : undefined} /><span>{frame.compare ? 'Compare · ' : ''}{frameTimeLabel(frame.timeMs / 1000)}{frame.history.shapes.length ? ' ✎' : ''}</span>
+          </button></li>)}
+        </ol>
+        <p className="comm-muted">{frames.length} of {MARKUP_MAX_FRAMES} stills</p>
+        <label>Reply (optional)<textarea rows={4} maxLength={4000} value={body} onChange={event => setBody(event.target.value)} placeholder="What to look for…" /></label>
+        <label className="comm-email"><input type="checkbox" checked={notify} onChange={event => setNotify(event.target.checked)} /> Also notify by email</label>
+        {error && <p role="alert" className="comm-error">{error}</p>}
+        <button type="button" className="comm-markup-reply-toggle" aria-expanded={replyOpen} onClick={() => setReplyOpen(open => !open)}>{body.trim() ? 'Edit reply' : 'Add reply'}</button>
+        {voiceOver
+          ? <button type="button" className="comm-primary" disabled={!voiceOver.take || sending || !loaded} onClick={() => void sendVoiceOver()}>{sending ? 'Sending…' : 'Send voice-over'}</button>
+          : <button type="button" className="comm-primary" disabled={!frames.length || sending || !loaded} onClick={() => void send()}>{sending ? 'Sending…' : frames.length > 1 ? `Send ${frames.length} stills` : 'Send still'}</button>}
+        <button type="button" className="comm-markup-discard" disabled={sending} onClick={discard}>Discard mark-up</button>
+        <p className="comm-muted comm-markup-note">{voiceOver ? 'A voice-over goes as its own reply video; stills wait here for their own reply.' : 'Unsent stills are kept on this Mac until you send or discard them.'}</p>
+      </aside>
+    </div>
+  </dialog>;
+}

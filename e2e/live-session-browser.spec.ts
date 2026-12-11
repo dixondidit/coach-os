@@ -1,0 +1,1337 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * The rep count and timer (#600), the demo or image shown in the client's
+ * picture (#601), marks drawn on a shown image (#602), and the agenda line
+ * (#611), on both ends of a
+ * live session, against the harness's
+ * stand-in RealtimeKit (`session-publication-browser/fakeRealtimeKit.tsx`).
+ */
+
+type Harness = {
+  broadcasts: { type: string; payload: Record<string, unknown> }[];
+  failNext: number;
+  throwNext: number;
+  addClient: () => void;
+  removeClient: () => void;
+  receive: (type: string, payload: Record<string, unknown>) => void;
+};
+const harness = (page: Page) => ({
+  receive: (payload: Record<string, unknown>) => page.evaluate((payload) => (window as unknown as { liveHarness: Harness }).liveHarness.receive('signal-board', { sentAt: 'now', ...payload }), payload),
+  boards: () => page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts.filter((item) => item.type === 'signal-board').map((item) => item.payload)),
+  shows: () => page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts.filter((item) => item.type === 'shown-media').map((item) => item.payload)),
+  agendas: () => page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts.filter((item) => item.type === 'agenda-line').map((item) => item.payload)),
+  agenda: (payload: unknown) => page.evaluate((payload) => (window as unknown as { liveHarness: Harness }).liveHarness.receive('agenda-line', payload as Record<string, unknown>), payload),
+  show: (payload: Record<string, unknown>) => page.evaluate((payload) => (window as unknown as { liveHarness: Harness }).liveHarness.receive('shown-media', { sentAt: 'now', name: '', ...payload }), payload),
+  run: (script: 'addClient' | 'removeClient') => page.evaluate((script) => (window as unknown as { liveHarness: Harness }).liveHarness[script](), script),
+  failNext: (count: number) => page.evaluate((count) => { (window as unknown as { liveHarness: Harness }).liveHarness.failNext = count; }, count),
+  throwNext: (count: number) => page.evaluate((count) => { (window as unknown as { liveHarness: Harness }).liveHarness.throwNext = count; }, count),
+});
+
+async function joinAsClient(page: Page) {
+  await page.route('**/api/communication/live-sessions/active', (route) => route.fulfill({ json: { session: { id: 'live-1', startedAt: 1 }, configured: true } }));
+  await page.route('**/api/communication/live-sessions/live-1/join', (route) => route.fulfill({ json: { token: 'fixture' } }));
+  await page.goto('/?view=live-client');
+  await page.getByRole('button', { name: 'Join session' }).click();
+  await expect(page.getByRole('button', { name: 'Leave' })).toBeVisible();
+}
+
+const SIGNED_DEMO = 'https://imagedelivery.net/hash/goblet/public?exp=1&sig=demo';
+const SIGNED_UPLOAD = 'https://imagedelivery.net/hash/img-1/public?exp=1&sig=upload';
+/** A wide test card, so a contained image letterboxes top and bottom. */
+const CARD = '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900"><rect width="1600" height="900" fill="#16a34a"/><circle cx="800" cy="450" r="300" fill="#fff"/></svg>';
+
+async function startAsCoach(page: Page, requests: string[] = [], path = '/?view=live-coach') {
+  // The browser's upload of an image goes straight to Cloudflare Images.
+  await page.route('https://upload.imagedelivery.net/**', (route) => {
+    requests.push(`${route.request().method()} upload`);
+    return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, json: { success: true } });
+  });
+  await page.route('**/api/**', (route) => {
+    const url = new URL(route.request().url());
+    requests.push(`${route.request().method()} ${url.pathname}`);
+    if (url.pathname === '/api/library-exercise-index') {
+      const entry = (canonicalName: string, demo: unknown, aliases: string[] = []) => ({ stableId: canonicalName, canonicalName, isActive: true, tags: [], aliases, media: [], demo });
+      return route.fulfill({ json: { version: 'v1', exercises: [
+        entry('Goblet squat', { id: 'media-asset:goblet', kind: 'image' }),
+        entry('Split squat', { id: 'media-asset:split', kind: 'video' }, ['Bulgarian']),
+        entry('Squat to box', null),
+      ] } });
+    }
+    if (url.pathname === '/api/media-assets/media-asset%3Agoblet/preview') return route.fulfill({ json: { preview: { url: SIGNED_DEMO, expiresAt: 1 } } });
+    if (url.pathname === '/api/live-sessions/live-1/images') return route.fulfill({ status: 201, json: { imageId: 'img-1', uploadUrl: 'https://upload.imagedelivery.net/hash/img-1' } });
+    if (url.pathname === '/api/live-sessions/live-1/images/img-1') return route.fulfill({ json: { url: SIGNED_UPLOAD, expiresAt: 1 } });
+    if (url.pathname === '/api/live-sessions') {
+      return route.fulfill({ json: { session: { id: 'live-1', clientEmail: 'browser.fixture@example.com', status: 'active', transcribeOnEnd: false, startedAt: 1, endedAt: null }, token: 'fixture', recording: { enabled: false, revision: 1, engine: 'workers-ai' } } });
+    }
+    if (url.pathname === '/api/session-recording-settings') return route.fulfill({ json: { recording: { enabled: false, revision: 1 } } });
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(path);
+  await startCall(page);
+}
+
+/** Starts the call from the idle pane and brings the client in. */
+async function startCall(page: Page) {
+  await page.getByRole('button', { name: /Start live session/ }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Client not here yet' })).toBeVisible();
+  await harness(page).run('addClient');
+  await expect(page.getByRole('region', { name: "On the client's screen" })).toBeVisible();
+}
+
+const box = async (page: Page, name: string) => (await page.getByRole(name === 'Reps and timer' ? 'region' : 'group', { name, exact: true }).boundingBox())!;
+
+test('the board shows the count and timer under the picture, or on the right of a phone on its side, and only while something is up', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await joinAsClient(page);
+  const live = harness(page);
+  const board = page.getByRole('region', { name: 'Reps and timer' });
+  await expect(board).toHaveCount(0);
+
+  await live.receive({ count: 7, timer: 'off', remainingMs: 0, timerId: 0 });
+  await expect(page.getByRole('group', { name: 'Rep count' })).toContainText('7');
+  await expect(page.getByRole('group', { name: 'Rep count' })).toContainText('REPS');
+  const under = await box(page, 'Reps and timer');
+  expect(under.y).toBeCloseTo(820 * 0.7, 0);
+  // The controls bar stays in the picture, above the board.
+  const controls = (await page.getByRole('button', { name: 'Leave' }).boundingBox())!;
+  expect(controls.y + controls.height).toBeLessThanOrEqual(under.y);
+
+  // The widest numbers fit at every screen size the board must serve.
+  for (const [width, height] of [[1180, 820], [1440, 900], [390, 844], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    for (const payload of [{ count: 999, timer: 'paused', remainingMs: 3_599_000, timerId: 1 }, { count: 0, timer: 'paused', remainingMs: 3_599_000, timerId: 1 }, { count: 999, timer: 'off', remainingMs: 0, timerId: 0 }]) {
+      await live.receive(payload);
+      const names = [payload.count ? 'Rep count' : null, payload.timer === 'off' ? null : 'Timer'].filter((item): item is string => !!item);
+      await expect(page.getByRole('group')).toHaveCount(names.length);
+      for (const name of names) {
+        await expect.poll(async () => {
+          const [area, shown] = [await box(page, 'Reps and timer'), await box(page, name)];
+          return shown.x >= area.x - 1 && shown.y >= area.y - 1 && shown.x + shown.width <= area.x + area.width + 1 && shown.y + shown.height <= area.y + area.height + 1;
+        }, { message: `${name} inside the board at ${width}x${height}`, timeout: 2000 }).toBe(true);
+      }
+      // Two numbers stack on a tall board (portrait, or on the right) and sit side by side on a wide one.
+      if (names.length === 2) {
+        // Polled: the layout settles a frame after the viewport changes.
+        await expect.poll(async () => {
+          const [reps, timer] = [await box(page, 'Rep count'), await box(page, 'Timer')];
+          return timer.y >= reps.y + reps.height;
+        }, { message: `stacked at ${width}x${height}`, timeout: 2000 }).toBe(width < height || height <= 500);
+      }
+      // LIVE_BOARD_SHOTS=<folder> keeps a picture of each layout for review.
+      if (process.env.LIVE_BOARD_SHOTS) await page.screenshot({ path: `${process.env.LIVE_BOARD_SHOTS}/board-${width}x${height}-${payload.count ? 'count' : ''}${payload.timer === 'off' ? '' : 'timer'}.png` });
+    }
+  }
+
+  // A phone on its side: the board is the right 40%, full height.
+  const right = await box(page, 'Reps and timer');
+  expect(right.x).toBeCloseTo(844 * 0.6, 0);
+  expect(right.height).toBeCloseTo(390, 0);
+
+  await live.receive({ count: 0, timer: 'off', remainingMs: 0, timerId: 0 });
+  await expect(board).toHaveCount(0);
+});
+
+test('a timer counts down on the client, chimes at zero, shows an inverted 0:00, then leaves', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-07T10:00:00Z') });
+  // Each chime is three beeps, one oscillator each.
+  await page.addInitScript(() => {
+    const create = AudioContext.prototype.createOscillator;
+    AudioContext.prototype.createOscillator = function () {
+      const counter = window as unknown as { beeps?: number };
+      counter.beeps = (counter.beeps ?? 0) + 1;
+      return create.call(this);
+    };
+  });
+  await joinAsClient(page);
+  const live = harness(page);
+  const timer = page.getByRole('group', { name: 'Timer' });
+  const beeps = () => page.evaluate(() => (window as unknown as { beeps?: number }).beeps ?? 0);
+
+  await live.receive({ count: 0, timer: 'paused', remainingMs: 12_000, timerId: 1 });
+  await expect(timer).toHaveText('0:12');
+  await expect(timer).toHaveAttribute('data-state', 'paused');
+  await page.clock.runFor(5000);
+  await expect(timer).toHaveText('0:12');
+
+  await live.receive({ count: 0, timer: 'running', remainingMs: 3000, timerId: 2 });
+  await expect(timer).toHaveText('0:03');
+  await page.clock.runFor(1000);
+  await expect(timer).toHaveText('0:02');
+  await page.clock.runFor(2100);
+  await expect(timer).toHaveAttribute('data-state', 'ended');
+  expect(await beeps()).toBe(3);
+
+  // The coach's timer ends before the client's copy, which started later by the time the start took to arrive. His next
+  // count says the same timer ended, which is not a Stop: this one runs on, ends on the dot between display ticks, and chimes.
+  await live.receive({ count: 0, timer: 'running', remainingMs: 2100, timerId: 3 });
+  await page.clock.runFor(600);
+  await live.receive({ count: 4, timer: 'ended', remainingMs: 0, timerId: 3 });
+  await expect(timer).toHaveText('0:02');
+  await page.clock.runFor(1500);
+  await expect(timer).toHaveText('0:00');
+  await expect(timer).toHaveAttribute('data-state', 'ended');
+  expect(await beeps()).toBe(6);
+  // A board with no timer means he pressed Stop, however little is left.
+  await live.receive({ count: 4, timer: 'running', remainingMs: 500, timerId: 4 });
+  await live.receive({ count: 4, timer: 'off', remainingMs: 0, timerId: 0 });
+  await expect(timer).toHaveCount(0);
+  await page.clock.runFor(600);
+  expect(await beeps()).toBe(6);
+  // An end for a different timer means this screen missed his replacement, so the older one goes without a chime.
+  await live.receive({ count: 4, timer: 'running', remainingMs: 2000, timerId: 5 });
+  await live.receive({ count: 4, timer: 'ended', remainingMs: 0, timerId: 6 });
+  await expect(timer).toHaveCount(0);
+  await page.clock.runFor(2100);
+  expect(await beeps()).toBe(6);
+  await live.receive({ count: 4, timer: 'running', remainingMs: 100, timerId: 7 });
+  await page.clock.runFor(100);
+  await page.clock.runFor(3100);
+  await expect(timer).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Rep count' })).toContainText('4');
+});
+
+test('marks stay on the video when the board appears and the picture shrinks', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await joinAsClient(page);
+  await page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.receive('telestration', { shapes: JSON.stringify([['a', 0, 1000, 1000, 9000, 9000]]), sentAt: 'now' }));
+  const video = page.getByLabel('Your video, marked up by Coach');
+  const canvas = page.locator('canvas.telestration-canvas');
+  await expect(canvas).toHaveAttribute('data-marks', '1');
+  await harness(page).receive({ count: 3, timer: 'off', remainingMs: 0, timerId: 0 });
+  await expect(page.getByRole('group', { name: 'Rep count' })).toBeVisible();
+  await expect.poll(async () => {
+    const [v, c] = [await video.boundingBox(), await canvas.boundingBox()];
+    return v && c && [c.x - v.x, c.y - v.y, c.width - v.width, c.height - v.height].every((delta) => Math.abs(delta) < 1) && v.height < 820 * 0.71;
+  }).toBe(true);
+});
+
+test('the coach counts by button and key, starts and pauses timers, and every change reaches the client whole', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-07T10:00:00Z') });
+  await startAsCoach(page);
+  const live = harness(page);
+  const count = page.getByLabel("Count on the client's screen");
+  const lastBoard = async () => (await live.boards()).at(-1);
+
+  // The client joining gets the board as it stands, which clears anything a reloaded pane left on their screen.
+  // It goes again two seconds later, in case the first landed before the client's screen was listening.
+  await expect.poll(lastBoard).toMatchObject({ count: 0, timer: 'off' });
+  await page.clock.runFor(2000);
+  await expect.poll(async () => (await live.boards()).length).toBe(2);
+
+  await page.getByRole('button', { name: 'One more rep' }).click();
+  await expect(count).toHaveText('1');
+  // Space after a click adds one, and does not click the focused + again.
+  await page.keyboard.press(' ');
+  await expect(count).toHaveText('2');
+  await page.getByRole('button', { name: 'Mic on' }).click();
+  await expect(page.getByRole('button', { name: 'Mic off' })).toBeVisible();
+  await page.keyboard.press(' ');
+  await expect(count).toHaveText('3');
+  await expect(page.getByRole('button', { name: 'Mic off' })).toBeVisible();
+  expect(await lastBoard()).toMatchObject({ count: 3, timer: 'off' });
+
+  // Typing in the custom time box is typing, not counting.
+  await page.getByLabel('Custom time').fill('');
+  await page.getByLabel('Custom time').pressSequentially('1 0');
+  await expect(count).toHaveText('3');
+  await page.getByLabel('Custom time').fill('');
+  await page.getByRole('heading', { name: "On the client's screen" }).click();
+
+  await page.keyboard.press('Backspace');
+  await expect(count).toHaveText('2');
+  await page.keyboard.press('2');
+  expect(await lastBoard()).toMatchObject({ count: 2, timer: 'running', remainingMs: expect.any(Number) });
+  const timer = page.getByLabel("Timer on the client's screen");
+  await expect(timer).toHaveText('1:00');
+  await page.clock.runFor(10_000);
+  await expect(timer).toHaveText('0:50');
+  if (process.env.LIVE_BOARD_SHOTS) {
+    await page.locator('.live-pane').screenshot({ path: `${process.env.LIVE_BOARD_SHOTS}/coach-docked.png` });
+    await page.getByRole('button', { name: 'Expand' }).click();
+    await page.screenshot({ path: `${process.env.LIVE_BOARD_SHOTS}/coach-expanded.png` });
+    await page.getByRole('button', { name: 'Collapse' }).click();
+  }
+  await page.keyboard.press('t');
+  expect((await lastBoard())?.remainingMs).toBeGreaterThan(49_000);
+  expect(await lastBoard()).toMatchObject({ timer: 'paused' });
+  await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible();
+  await page.keyboard.press('0');
+  expect(await lastBoard()).toMatchObject({ count: 0, timer: 'paused' });
+
+  // With the Cockpit hidden under another mode the pane stays mounted, and its hotkeys stand down.
+  const sent = (await live.boards()).length;
+  await page.getByRole('button', { name: 'Open Build' }).click();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press(' ');
+  await page.keyboard.press('1');
+  await page.getByRole('button', { name: 'Open Cockpit' }).click();
+  await expect(count).toHaveText('0');
+  expect((await live.boards()).length).toBe(sent);
+
+  // A client who rejoins gets the board again.
+  await live.run('removeClient');
+  await live.run('addClient');
+  await expect.poll(async () => (await live.boards()).length).toBe(sent + 1);
+  await page.clock.runFor(2000);
+  await expect.poll(async () => (await live.boards()).length).toBe(sent + 2);
+
+  // A preset replaces the paused timer and ends on the coach's clock too.
+  await page.getByRole('button', { name: '0:30' }).click();
+  await expect(timer).toHaveText('0:30');
+  await page.clock.runFor(30_100);
+  await expect(timer).toHaveText('0:00');
+  await expect(timer).toHaveAttribute('data-state', 'ended');
+  await page.clock.runFor(3100);
+  await expect(timer).toHaveCount(0);
+  // The end itself sends nothing: the client ends on its own clock.
+  const ran = await lastBoard();
+  expect(ran).toMatchObject({ timer: 'running', timerId: expect.any(Number) });
+  // The next count says that same timer ended, so a client whose copy is still running lets it finish; a new timer and Stop say otherwise.
+  await page.keyboard.press(' ');
+  expect(await lastBoard()).toMatchObject({ count: 1, timer: 'ended', timerId: ran?.timerId });
+  await page.keyboard.press('1');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  expect(await lastBoard()).toMatchObject({ count: 1, timer: 'off' });
+});
+
+test('a failed send retries once, then says the count did not reach the client; G grabs a frame', async ({ page }) => {
+  await startAsCoach(page);
+  const live = harness(page);
+  await live.failNext(1);
+  await page.getByRole('button', { name: 'One more rep' }).click();
+  await expect.poll(async () => (await live.boards()).at(-1)).toMatchObject({ count: 1 });
+  await expect(page.getByText('The count did not reach the client')).toHaveCount(0);
+
+  await live.failNext(2);
+  await page.getByRole('button', { name: 'One more rep' }).click();
+  await expect(page.getByText('The count did not reach the client')).toBeVisible();
+  await page.getByRole('button', { name: 'One more rep' }).click();
+  await expect(page.getByText('The count did not reach the client')).toHaveCount(0);
+  expect((await live.boards()).at(-1)).toMatchObject({ count: 3 });
+
+  // G grabs a frame, as the Grab frame button does.
+  await page.keyboard.press('g');
+  await expect(page.getByText('Grabbed 640×480')).toBeVisible();
+});
+
+const inside = (inner: { x: number; y: number; width: number; height: number }, outer: { x: number; y: number; width: number; height: number }) =>
+  inner.x >= outer.x - 1 && inner.y >= outer.y - 1 && inner.x + inner.width <= outer.x + outer.width + 1 && inner.y + inner.height <= outer.y + outer.height + 1;
+
+test('a shown image takes the picture in place of the coach, beside the board and under the self tile, until Hide', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.route('https://imagedelivery.net/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: CARD }));
+  await joinAsClient(page);
+  const live = harness(page);
+  const shots = process.env.LIVE_SHOW_SHOTS;
+  const [coach, self] = [page.locator('video').first(), page.locator('video').nth(1)];
+  await expect(coach).toBeVisible();
+
+  await live.show({ kind: 'image', url: SIGNED_DEMO, name: 'Goblet squat' });
+  const media = page.getByRole('region', { name: 'Goblet squat demo' });
+  await expect(media.getByRole('img')).toBeVisible();
+  await expect(media.getByText('Goblet squat', { exact: true })).toBeVisible();
+  // His video is hidden, not removed, so the element carrying his audio stays.
+  await expect(coach).toBeHidden();
+  await expect(page.locator('audio')).toHaveCount(1);
+  // The self tile stays on top in the corner, and the controls stay in the picture.
+  await expect(self).toBeVisible();
+  const tile = (await self.boundingBox())!;
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, { x: tile.x + tile.width / 2, y: tile.y + tile.height / 2 })).toBe('VIDEO');
+  await expect(page.getByRole('button', { name: 'Leave' })).toBeVisible();
+  // Nothing to close on the client's side: Coach hides it.
+  await expect(media.getByRole('button')).toHaveCount(0);
+  if (shots) await page.screenshot({ path: `${shots}/client-image-1180x820.png` });
+
+  // With a count up, the media stays in the picture and the board keeps its own part of the screen.
+  for (const [width, height] of [[1180, 820], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    await live.receive({ count: 8, timer: 'off', remainingMs: 0, timerId: 0 });
+    const board = page.getByRole('region', { name: 'Reps and timer' });
+    await expect(board).toBeVisible();
+    await expect.poll(async () => {
+      const [area, shown] = [(await board.boundingBox())!, (await media.boundingBox())!];
+      const picture = side(width, height) ? { x: 0, y: 0, width: area.x, height } : { x: 0, y: 0, width, height: area.y };
+      return inside(shown, picture) && inside((await media.getByRole('img').boundingBox())!, picture);
+    }, { message: `media inside the picture at ${width}x${height}` }).toBe(true);
+    if (shots) await page.screenshot({ path: `${shots}/client-image-count-${width}x${height}.png` });
+  }
+
+  await live.show({ kind: 'off', url: '' });
+  await expect(media).toHaveCount(0);
+  await expect(coach).toBeVisible();
+});
+
+const side = (width: number, height: number) => width > height && height <= 500;
+
+test('a shown video plays the Stream player looped and muted; a bad link or an old demo message is ignored; an image that will not load says so', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.route('https://customer-x.cloudflarestream.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<body style="background:#000"></body>' }));
+  let misses = 0;
+  await page.route('https://imagedelivery.net/**', (route) => {
+    misses += 1;
+    return route.fulfill({ status: 404, body: '' });
+  });
+  await joinAsClient(page);
+  const live = harness(page);
+
+  await live.show({ kind: 'video', url: 'https://customer-x.cloudflarestream.com/token/iframe?autoplay=false&loop=false&controls=true', name: 'Split squat' });
+  const player = page.locator('iframe[title="Split squat demo"]');
+  await expect(player).toBeVisible();
+  const src = new URL((await player.getAttribute('src'))!);
+  expect([src.searchParams.get('loop'), src.searchParams.get('muted'), src.searchParams.get('autoplay'), src.searchParams.get('controls')]).toEqual(['true', 'true', 'true', 'false']);
+  await expect(player).toHaveAttribute('tabindex', '-1');
+  expect(inside((await player.boundingBox())!, { x: 0, y: 0, width: 844, height: 390 })).toBe(true);
+
+  // A link off Cloudflare, and #582's message, change nothing.
+  await live.show({ kind: 'image', url: 'https://evil.example/a.png', name: 'Nope' });
+  await page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.receive('exercise-demo', { name: 'Row', notes: '', mediaId: 'media-asset:1', mediaKind: 'image', sentAt: 'now' }));
+  await expect(player).toBeVisible();
+
+  // An image is tried again once after a moment, then says it could not load.
+  await live.show({ kind: 'image', url: SIGNED_UPLOAD });
+  await expect(page.getByRole('region', { name: 'Image from Coach' }).getByText('Could not load')).toBeVisible({ timeout: 5000 });
+  expect(misses).toBe(2);
+});
+
+test('the coach shows any library demo from search or the Day Ledger, hides it with X, and resends it when the client rejoins', async ({ page }) => {
+  const requests: string[] = [];
+  await startAsCoach(page, requests);
+  const live = harness(page);
+  const shown = page.getByLabel("Shown on the client's screen");
+  const search = page.getByRole('combobox', { name: 'Search exercises' });
+  const count = page.getByLabel("Count on the client's screen");
+  const lastShow = async () => (await live.shows()).at(-1);
+
+  // The client joining gets what is shown, nothing included, now and again two seconds later.
+  await expect.poll(lastShow).toMatchObject({ kind: 'off', url: '' });
+  await expect.poll(async () => (await live.shows()).length, { timeout: 4000 }).toBe(2);
+  expect(requests).not.toContain('GET /api/library-exercise-index');
+
+  // S focuses the search, which reads the library once; typing filters it, demos only.
+  await page.getByRole('heading', { name: "On the client's screen" }).click();
+  await page.keyboard.press('s');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+  await search.pressSequentially('squat');
+  const options = page.getByRole('listbox', { name: 'Exercises to show' }).getByRole('option');
+  await expect(options).toHaveText(['Goblet squatImage', 'Split squatVideo']);
+  await search.fill('bulg');
+  await expect(options).toHaveText(['Split squatVideo']);
+  await search.fill('gob');
+  await page.keyboard.press('Enter');
+  await expect.poll(lastShow).toEqual({ kind: 'image', url: SIGNED_DEMO, name: 'Goblet squat', sentAt: expect.any(String) });
+  await expect(shown).toHaveText('Goblet squat');
+  expect(requests.filter((item) => item === 'GET /api/library-exercise-index')).toHaveLength(1);
+  if (process.env.LIVE_SHOW_SHOTS) {
+    await page.locator('.live-pane').screenshot({ path: `${process.env.LIVE_SHOW_SHOTS}/coach-show-shown.png` });
+    await search.fill('squat');
+    await page.locator('.live-pane').screenshot({ path: `${process.env.LIVE_SHOW_SHOTS}/coach-show-results.png` });
+  }
+
+  // A demo production cannot sign, such as one only staged in Coach OS, is not sent.
+  const beforeStaged = (await live.shows()).length;
+  await search.fill('split');
+  await page.getByRole('option', { name: /Split squat/ }).click();
+  await expect(page.getByText('That demo could not load. It may not be published yet.')).toBeVisible();
+  await expect(shown).toHaveText('Goblet squat');
+  expect((await live.shows()).length).toBe(beforeStaged);
+
+  // Typing in the search box is typing: no hide, no count, no timer.
+  const sentBoards = (await live.boards()).length;
+  const sentShows = (await live.shows()).length;
+  await search.fill('');
+  await search.pressSequentially('x s 1 2 t');
+  await page.keyboard.press('Backspace');
+  await expect(shown).toHaveText('Goblet squat');
+  await expect(count).toHaveText('0');
+  await expect(page.getByLabel("Timer on the client's screen")).toHaveCount(0);
+  expect((await live.boards()).length).toBe(sentBoards);
+  expect((await live.shows()).length).toBe(sentShows);
+  // Esc leaves the box, and the hotkeys work again: X hides.
+  await page.keyboard.press('Escape');
+  await expect(search).not.toBeFocused();
+  await page.keyboard.press('x');
+  await expect.poll(lastShow).toMatchObject({ kind: 'off' });
+  await expect(shown).toHaveText('Nothing');
+
+  // The Day Ledger's Show on call goes the same way, and the row echoes it.
+  await page.getByRole('button', { name: 'Show Goblet squat on call' }).click();
+  await expect(page.getByRole('button', { name: 'Show Goblet squat on call' })).toHaveText('Shown');
+  await expect.poll(lastShow).toMatchObject({ kind: 'image', url: SIGNED_DEMO, name: 'Goblet squat' });
+  await expect(shown).toHaveText('Goblet squat');
+
+  // A client who rejoins gets it again, twice.
+  const before = (await live.shows()).length;
+  await live.run('removeClient');
+  await live.run('addClient');
+  await expect.poll(async () => (await live.shows()).length, { timeout: 4000 }).toBe(before + 2);
+  expect(await lastShow()).toMatchObject({ kind: 'image', url: SIGNED_DEMO, name: 'Goblet squat' });
+
+  // Hide sends nothing shown.
+  await page.getByRole('button', { name: 'Hide' }).click();
+  await expect.poll(lastShow).toMatchObject({ kind: 'off' });
+});
+
+test('a pasted image is reserved, uploaded and shown with no name, never posted to Messages; a failed send says so', async ({ page }) => {
+  const requests: string[] = [];
+  await startAsCoach(page, requests);
+  const live = harness(page);
+  const shown = page.getByLabel("Shown on the client's screen");
+  await expect.poll(async () => (await live.shows()).length).toBeGreaterThan(0);
+
+  const search = page.getByRole('combobox', { name: 'Search exercises' });
+  // Pasting text into the search box types it, and uploads nothing.
+  await search.focus();
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'goblet');
+    const pasted = document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    // A synthetic paste never inserts text, so do what the browser does when the paste is not cancelled.
+    if (pasted) document.execCommand('insertText', false, data.getData('text/plain'));
+  });
+  await expect(search).toHaveValue('goblet');
+  await search.fill('');
+  await search.blur();
+  expect(requests.filter((item) => /images|upload/.test(item))).toEqual([]);
+
+  // An image pasted with nothing focused, after a click on the call picture, goes on the client's screen.
+  await page.locator('.live-videos').click();
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'whiteboard.png', { type: 'image/png' }));
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(async () => (await live.shows()).at(-1)).toEqual({ kind: 'image', url: SIGNED_UPLOAD, name: '', sentAt: expect.any(String) });
+  await expect(shown).toHaveText('An image');
+  const calls = requests.filter((item) => /images|upload|communication/.test(item));
+  expect(calls).toEqual(['POST /api/live-sessions/live-1/images', 'POST upload', 'GET /api/live-sessions/live-1/images/img-1']);
+
+  // A file the call cannot take is refused before anything is reserved.
+  await page.locator('input[type=file][aria-label="Image to show"]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hi') });
+  await expect(page.getByText('That file is not an image this app can send', { exact: false })).toBeVisible();
+  expect(requests.filter((item) => item === 'POST /api/live-sessions/live-1/images')).toHaveLength(1);
+
+  // A Hide whose sends both fail says so and keeps Hide offered; the next one clears it.
+  await live.failNext(2);
+  await page.getByRole('button', { name: 'Hide' }).click();
+  await expect(page.getByText('The hide did not reach the client')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Hide' })).toBeVisible();
+  await page.getByRole('button', { name: 'Hide' }).click();
+  await expect(page.getByText('The hide did not reach the client')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Hide' })).toHaveCount(0);
+  await expect.poll(async () => (await live.shows()).at(-1)).toMatchObject({ kind: 'off' });
+});
+
+test('Hide is offered while a demo is still loading and cancels it; a Show on call it cancels goes back to idle', async ({ page }) => {
+  await startAsCoach(page);
+  const live = harness(page);
+  // Both join sends (at once, and 2 s later) are in before the baseline below is read.
+  await expect.poll(async () => (await live.shows()).length).toBeGreaterThanOrEqual(2);
+  // Hold the signing request until the test lets it go.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/media-assets/**/preview', async (route) => {
+    await held;
+    await route.fulfill({ json: { preview: { url: SIGNED_DEMO, expiresAt: 1 } } });
+  });
+  const ledger = page.getByRole('button', { name: 'Show Goblet squat on call' });
+  await ledger.click();
+  await expect(page.getByLabel("Shown on the client's screen")).toHaveText('Loading the demo');
+  const sent = (await live.shows()).length;
+  await page.getByRole('button', { name: 'Hide' }).click();
+  release();
+  // Idle, not "Shown" (which would last 2.5 s): the show was cancelled.
+  await expect(ledger).toBeEnabled({ timeout: 1000 });
+  await page.waitForTimeout(300);
+  await expect(ledger).toHaveText('Show on call', { timeout: 100 });
+  expect((await live.shows()).slice(sent)).toEqual([expect.objectContaining({ kind: 'off' })]);
+  await expect(page.getByLabel("Shown on the client's screen")).toHaveText('Nothing');
+});
+
+/** The coach's sent mark sets, each decoded to its shapes as `[tool code, colour, ...coordinates out of 10000]`. */
+const markSets = (page: Page) => page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts
+  .filter((item) => item.type === 'telestration')
+  .map((item) => JSON.parse(String(item.payload.shapes)) as (string | number)[][]));
+/** The order of the coach's sends after the first `from`, by type. */
+/** Sends other than the board and agenda line, which go with every join and change of their own. */
+const notBoard = (type: string) => type !== 'signal-board' && type !== 'agenda-line';
+const sentTypes = (page: Page, from = 0) => page.evaluate((from) => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts.slice(from).map((item) => item.type), from);
+const sentCount = (page: Page) => page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts.length);
+
+/** A mouse drag between two page points, as a coach drawing an arrow. */
+async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 6 });
+  await page.mouse.up();
+}
+
+/** Where an `<img>` actually draws its picture inside its box with object-fit contain, in page pixels. */
+const containedRect = (image: ReturnType<Page['locator']>) => image.evaluate((element: HTMLImageElement) => {
+  const box = element.getBoundingClientRect();
+  const scale = Math.min(box.width / element.naturalWidth, box.height / element.naturalHeight);
+  const [width, height] = [element.naturalWidth * scale, element.naturalHeight * scale];
+  return { x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height };
+});
+
+/**
+ * Waits until a drag on the coach's stage would draw: drawing is on (the last
+ * show or Hide reached the client), the media has its intrinsic size, and the
+ * canvas named for the surface sits exactly over it. Scrolls the stage into
+ * view first: a click lower in the pane (a tray button) can scroll it partly
+ * off screen, where a mouse drag would miss. Returns where the picture is
+ * drawn inside the element (contain), in viewport pixels.
+ */
+async function readyToDraw(page: Page, surface: 'image' | 'video') {
+  await expect(page.getByRole('toolbar', { name: 'Draw on the call' })).not.toHaveAttribute('aria-disabled', 'true');
+  const label = surface === 'image' ? 'Draw on the shown image' : "Draw on the client's video";
+  const selector = surface === 'image' ? 'img.live-stage-image' : 'video.live-remote';
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.locator(selector).scrollIntoViewIfNeeded();
+  let picture: { x: number; y: number; width: number; height: number } | null = null;
+  await expect.poll(async () => {
+    picture = await page.evaluate(({ label, selector }) => {
+      const canvas = document.querySelector(`canvas[aria-label="${label}"]`);
+      const media = document.querySelector<HTMLImageElement | HTMLVideoElement>(selector);
+      if (!canvas || !media) return null;
+      const [width, height] = media instanceof HTMLImageElement ? [media.naturalWidth, media.naturalHeight] : [media.videoWidth, media.videoHeight];
+      const [over, box] = [canvas.getBoundingClientRect(), media.getBoundingClientRect()];
+      // The whole stage is on screen, so every point of a drag lands on it.
+      if (box.top < 0 || box.bottom > window.innerHeight) return null;
+      if (!width || !height || !box.width || [over.x - box.x, over.y - box.y, over.width - box.width, over.height - box.height].some((delta) => Math.abs(delta) > 1)) return null;
+      const scale = Math.min(box.width / width, box.height / height);
+      return { x: box.x + (box.width - width * scale) / 2, y: box.y + (box.height - height * scale) / 2, width: width * scale, height: height * scale };
+    }, { label, selector });
+    return picture !== null;
+  }, { message: `ready to draw on the ${surface}` }).toBe(true);
+  return picture!;
+}
+
+/** A point at fractions of a rectangle. */
+const at = (rect: { x: number; y: number; width: number; height: number }, fx: number, fy: number) => ({ x: rect.x + rect.width * fx, y: rect.y + rect.height * fy });
+
+test('a grabbed frame is shown on call through the image upload, drawn on in place of the live video, resent before its marks, and Hide returns both ends to video', async ({ page }) => {
+  const requests: string[] = [];
+  await startAsCoach(page, requests);
+  await page.route('https://imagedelivery.net/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: CARD }));
+  const live = harness(page);
+  const shots = process.env.LIVE_SHOW_SHOTS;
+  await page.keyboard.press('g');
+  await expect(page.getByText('Grabbed 640×480')).toBeVisible();
+
+  const showFrame = page.getByRole('button', { name: /^Show the frame at .* on call$/ });
+  if (shots) await page.locator('.live-tray').screenshot({ path: `${shots}/coach-tray-show-on-call.png` });
+  await showFrame.click();
+  await expect(showFrame).toHaveText('Shown');
+  await expect.poll(async () => (await live.shows()).at(-1)).toEqual({ kind: 'image', url: SIGNED_UPLOAD, name: '', sentAt: expect.any(String) });
+  expect(requests.filter((item) => /images|upload/.test(item))).toEqual(['POST /api/live-sessions/live-1/images', 'POST upload', 'GET /api/live-sessions/live-1/images/img-1']);
+
+  // The image takes the stage; the client's video is hidden, and its audio element stays.
+  const image = page.getByRole('img', { name: "The image on the client's screen" });
+  await expect(image).toBeVisible();
+  await expect(page.locator('.live-remote')).toBeHidden();
+  await expect(page.locator('.live-pane audio')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Back to live' })).toBeVisible();
+
+  // A drag from a quarter to three quarters of the picture lands there in the image's own 0..1, not the stage's.
+  const picture = await readyToDraw(page, 'image');
+  await drag(page, at(picture, 0.25, 0.25), at(picture, 0.75, 0.75));
+  await expect.poll(async () => (await markSets(page)).at(-1)?.length).toBe(1);
+  const [arrow] = (await markSets(page)).at(-1)!;
+  expect(arrow[0]).toBe('a');
+  const wanted = [2500, 2500, 7500, 7500];
+  arrow.slice(2).forEach((value, index) => expect(Math.abs(Number(value) - wanted[index])).toBeLessThan(150));
+  if (shots) await page.locator('.live-pane').screenshot({ path: `${shots}/coach-frame-on-stage-marked.png` });
+
+  // A client who rejoins gets the picture, then its marks, and the marks only once the picture has arrived:
+  // here the first resend of the picture fails, so no marks follow it, and the one two seconds later carries both.
+  const before = await sentCount(page);
+  await live.run('removeClient');
+  await live.failNext(1);
+  await live.run('addClient');
+  await page.waitForTimeout(500);
+  expect((await sentTypes(page, before)).filter(notBoard)).toEqual([]);
+  await expect.poll(async () => (await sentTypes(page, before)).filter(notBoard), { timeout: 4000 }).toEqual(['shown-media', 'telestration']);
+  expect((await markSets(page)).at(-1)).toHaveLength(1);
+
+  // A Hide that does not reach the client leaves drawing off: the client may still see the still.
+  const stage = (await page.locator('.live-videos').boundingBox())!;
+  await live.failNext(3);
+  await page.getByRole('button', { name: 'Hide' }).click();
+  await expect(page.getByText('The hide did not reach the client')).toBeVisible();
+  await expect(page.getByText("Drawing waits until the client's screen has changed.")).toBeVisible();
+  const offSent = (await markSets(page)).length;
+  await drag(page, at(stage, 0.3, 0.3), at(stage, 0.6, 0.6));
+  await page.waitForTimeout(200);
+  expect((await markSets(page)).length).toBe(offSent);
+
+  // A Hide that arrives clears the marks and the picture, and the stage is live again.
+  const beforeHide = await sentCount(page);
+  await page.getByRole('button', { name: 'Hide' }).click();
+  await expect.poll(async () => (await sentTypes(page, beforeHide)).filter(notBoard)).toEqual(['telestration', 'shown-media']);
+  expect((await markSets(page)).at(-1)).toEqual([]);
+  expect((await live.shows()).at(-1)).toMatchObject({ kind: 'off' });
+  await expect(image).toHaveCount(0);
+  await expect(page.locator('.live-remote')).toBeVisible();
+  await expect(page.getByLabel("Draw on the client's video")).toBeVisible();
+
+  // A rejoin resends the empty set too, so a client that missed a Clear loses its stale marks.
+  const beforeRejoin = await sentCount(page);
+  await live.run('removeClient');
+  await live.run('addClient');
+  await expect.poll(async () => (await sentTypes(page, beforeRejoin)).filter(notBoard)).toEqual(['shown-media', 'telestration']);
+  expect((await markSets(page)).at(-1)).toEqual([]);
+
+  // Drawing on the live video works again.
+  const video = await readyToDraw(page, 'video');
+  await drag(page, at(video, 0.3, 0.3), at(video, 0.6, 0.6));
+  await expect.poll(async () => (await markSets(page)).at(-1)?.length).toBe(1);
+});
+
+test('marks on the live video clear when an image is shown; drawing waits for Draw on it, Back to live clears and keeps the image up, and a demo video turns drawing off', async ({ page }) => {
+  await startAsCoach(page);
+  await page.route('https://imagedelivery.net/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: CARD }));
+  await page.route('**/api/media-assets/media-asset%3Asplit/playback', (route) => route.fulfill({ json: { playback: { iframeUrl: 'https://customer-x.cloudflarestream.com/token/iframe' } } }));
+  const live = harness(page);
+  const stage = (await page.locator('.live-videos').boundingBox())!;
+  const toolbar = page.getByRole('toolbar', { name: 'Draw on the call' });
+  const marksSent = async () => (await markSets(page)).length;
+
+  // A mark on the live video.
+  const video = await readyToDraw(page, 'video');
+  await drag(page, at(video, 0.3, 0.3), at(video, 0.6, 0.6));
+  await expect.poll(async () => (await markSets(page)).at(-1)?.length).toBe(1);
+
+  // Pasting an image clears it, before the image goes.
+  const beforePaste = await sentCount(page);
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'whiteboard.png', { type: 'image/png' }));
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(async () => (await live.shows()).at(-1)).toMatchObject({ kind: 'image', url: SIGNED_UPLOAD });
+  expect((await markSets(page)).at(-1)).toEqual([]);
+  expect((await sentTypes(page, beforePaste)).filter(notBoard)).toEqual(['telestration', 'shown-media']);
+
+  // The client sees the image, so drawing on the live video is off until Draw on it.
+  await expect(toolbar).toHaveAttribute('aria-disabled', 'true');
+  await expect(toolbar.getByRole('button', { name: 'Arrow' })).toBeDisabled();
+  await expect(toolbar.getByText('Drawing is off while the client sees the image.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('img', { name: "The image on the client's screen" })).toHaveCount(0);
+  const offSent = await marksSent();
+  await drag(page, at(stage, 0.3, 0.3), at(stage, 0.6, 0.6));
+  await page.waitForTimeout(200);
+  expect(await marksSent()).toBe(offSent);
+  if (process.env.LIVE_SHOW_SHOTS) await page.locator('.live-pane').screenshot({ path: `${process.env.LIVE_SHOW_SHOTS}/coach-show-row-draw-on-it.png` });
+
+  await page.getByRole('button', { name: 'Draw on it' }).click();
+  await expect(page.getByRole('img', { name: "The image on the client's screen" })).toBeVisible();
+  await expect(toolbar).not.toHaveAttribute('aria-disabled', 'true');
+  const picture = await readyToDraw(page, 'image');
+  await drag(page, at(picture, 0.2, 0.5), at(picture, 0.8, 0.5));
+  await expect.poll(async () => (await markSets(page)).at(-1)?.length).toBe(1);
+
+  // Back to live clears the marks and returns the stage, and the image stays on the client's screen.
+  const shows = (await live.shows()).length;
+  await page.getByRole('button', { name: 'Back to live' }).click();
+  await expect.poll(async () => (await markSets(page)).at(-1)).toEqual([]);
+  await expect(page.getByRole('img', { name: "The image on the client's screen" })).toHaveCount(0);
+  await expect(page.locator('.live-remote')).toBeVisible();
+  await expect(page.getByLabel("Shown on the client's screen")).toHaveText('An image');
+  await expect(page.getByRole('button', { name: 'Draw on it' })).toBeVisible();
+  expect((await live.shows()).length).toBe(shows);
+
+  // A demo video: drawing is off, and there is nothing to draw on.
+  const search = page.getByRole('combobox', { name: 'Search exercises' });
+  await search.fill('split');
+  await page.getByRole('option', { name: /Split squat/ }).click();
+  await expect.poll(async () => (await live.shows()).at(-1)).toMatchObject({ kind: 'video', name: 'Split squat' });
+  await expect(page.getByRole('button', { name: 'Draw on it' })).toHaveCount(0);
+  await expect(toolbar).toHaveAttribute('aria-disabled', 'true');
+  await expect(toolbar.getByText('Drawing is off while the client sees the demo.')).toBeVisible();
+  const videoSent = await marksSent();
+  await drag(page, at(stage, 0.3, 0.3), at(stage, 0.6, 0.6));
+  await page.waitForTimeout(200);
+  expect(await marksSent()).toBe(videoSent);
+});
+
+test('marks on a shown still sit inside the letterboxed picture on the client, never on their own camera; off removes both, and a video draws none', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.route('https://imagedelivery.net/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: CARD }));
+  await page.route('https://customer-x.cloudflarestream.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<body style="background:#000"></body>' }));
+  await joinAsClient(page);
+  const live = harness(page);
+  const marks = (shapes: unknown[]) => page.evaluate((shapes) => (window as unknown as { liveHarness: Harness }).liveHarness.receive('telestration', { shapes: JSON.stringify(shapes), sentAt: 'now' }), shapes);
+  const media = page.getByRole('region', { name: 'Image from Coach' });
+  const canvas = page.locator('canvas.telestration-canvas');
+
+  await live.show({ kind: 'image', url: SIGNED_UPLOAD });
+  await expect(media.getByRole('img')).toBeVisible();
+  // A white line from 10% to 90% of the picture, both ways.
+  await marks([['l', 1, 1000, 1000, 9000, 9000]]);
+  await expect(canvas).toHaveAttribute('data-marks', '1');
+  await expect(page.getByLabel('Your video, marked up by Coach')).toHaveCount(0);
+
+  for (const [width, height] of [[1180, 820], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => {
+      const picture = await containedRect(media.getByRole('img'));
+      // The painted pixels' bounds, in page pixels.
+      const drawn = await canvas.evaluate((element: HTMLCanvasElement) => {
+        const context = element.getContext('2d')!;
+        const { data, width: w, height: h } = context.getImageData(0, 0, element.width, element.height);
+        let [left, top, right, bottom] = [w, h, -1, -1];
+        for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) {
+          if (data[(y * w + x) * 4 + 3] === 0) continue;
+          left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+        }
+        const box = element.getBoundingClientRect();
+        const scale = element.width / box.width;
+        return right < 0 ? null : { x: box.x + left / scale, y: box.y + top / scale, width: (right - left + 1) / scale, height: (bottom - top + 1) / scale };
+      });
+      if (!drawn) return 'nothing drawn';
+      // Inside the picture, and spanning about 10% to 90% of it (a stroke's width either side).
+      const near = (a: number, b: number) => Math.abs(a - b) < 12;
+      return inside(drawn, picture) && near(drawn.x, picture.x + picture.width * 0.1) && near(drawn.x + drawn.width, picture.x + picture.width * 0.9)
+        && near(drawn.y, picture.y + picture.height * 0.1) && near(drawn.y + drawn.height, picture.y + picture.height * 0.9);
+    }, { message: `marks on the still at ${width}x${height}`, timeout: 3000 }).toBe(true);
+    if (process.env.LIVE_SHOW_SHOTS) await page.screenshot({ path: `${process.env.LIVE_SHOW_SHOTS}/client-still-marked-${width}x${height}.png` });
+  }
+
+  // The same image sent again, as a rejoin resend does, keeps the marks.
+  await live.show({ kind: 'image', url: SIGNED_UPLOAD });
+  await expect(canvas).toHaveAttribute('data-marks', '1');
+  // Off removes the picture and its marks, and the client's own camera does not take over.
+  await live.show({ kind: 'off', url: '' });
+  await expect(media).toHaveCount(0);
+  await expect(canvas).toHaveCount(0);
+  await expect(page.getByLabel('Your video, marked up by Coach')).toHaveCount(0);
+
+  // A demo video draws no marks.
+  await live.show({ kind: 'video', url: 'https://customer-x.cloudflarestream.com/token/iframe', name: 'Split squat' });
+  await marks([['l', 1, 1000, 1000, 9000, 9000]]);
+  await expect(page.locator('iframe[title="Split squat demo"]')).toBeVisible();
+  await page.waitForTimeout(200);
+  await expect(canvas).toHaveCount(0);
+  await expect(page.getByLabel('Your video, marked up by Coach')).toHaveCount(0);
+});
+
+/** The part two rectangles share. */
+const overlap = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) => {
+  const [x, y] = [Math.max(a.x, b.x), Math.max(a.y, b.y)];
+  return { x, y, width: Math.min(a.x + a.width, b.x + b.width) - x, height: Math.min(a.y + a.height, b.y + b.height) - y };
+};
+
+test('the self tile lets a stroke pass under it to the picture, and fades while the pointer is on the stage, normal and expanded, on the video and a shown still', async ({ page }) => {
+  // Tall enough that the expanded stage is near the picture's 4:3, so the tile sits over the picture, not a pillarbox.
+  await page.setViewportSize({ width: 700, height: 900 });
+  await startAsCoach(page);
+  // A 4:3 still, like the grabbed frame it stands for, so it fills the stage as the video does.
+  await page.route('https://imagedelivery.net/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: CARD.replace(/1600/g, '1200') }));
+  const shots = process.env.LIVE_SHOW_SHOTS;
+  const tile = page.locator('video.live-self');
+  const opacity = () => tile.evaluate((element) => Number(getComputedStyle(element).opacity));
+  // The top left corner is outside the stage, docked or expanded.
+  const away = () => page.mouse.move(2, 2);
+
+  /** A drag that starts and ends inside the tile draws one arrow in that corner of the picture. */
+  const drawUnderTile = async (surface: 'video' | 'image', shot: string) => {
+    const picture = await readyToDraw(page, surface);
+    await away();
+    await expect.poll(opacity, { message: 'the tile as before with the pointer off the stage' }).toBe(1);
+    if (shots) await page.locator('.live-pane').screenshot({ path: `${shots}/self-tile-${shot}-pointer-away.png` });
+    const under = overlap((await tile.boundingBox())!, picture);
+    expect(under.width).toBeGreaterThan(40);
+    expect(under.height).toBeGreaterThan(30);
+    const [from, to] = [at(under, 0.2, 0.2), at(under, 0.8, 0.8)];
+    await drag(page, from, to);
+    await expect.poll(async () => (await markSets(page)).at(-1)?.length).toBe(1);
+    const marks = (await markSets(page)).at(-1)!;
+    const wanted = [from, to].flatMap((point) => [(point.x - picture.x) / picture.width * 10000, (point.y - picture.y) / picture.height * 10000]);
+    marks[0].slice(2).forEach((value, index) => expect(Math.abs(Number(value) - wanted[index])).toBeLessThan(150));
+    // The corner the tile covers: the right and bottom of the picture.
+    wanted.forEach((value) => expect(value).toBeGreaterThan(6000));
+    // The pointer is still on the stage, so the tile stays faded.
+    await expect.poll(opacity, { message: 'the tile fades with the pointer on the stage' }).toBeLessThan(0.2);
+    if (shots) await page.locator('.live-pane').screenshot({ path: `${shots}/self-tile-${shot}-pointer-over.png` });
+    await away();
+    await expect.poll(opacity, { message: 'the tile comes back when the pointer leaves' }).toBe(1);
+    await page.getByRole('button', { name: 'Clear' }).click();
+    await expect.poll(async () => (await markSets(page)).at(-1)).toEqual([]);
+  };
+
+  await drawUnderTile('video', 'video');
+  await page.getByRole('button', { name: 'Expand' }).click();
+  await drawUnderTile('video', 'expanded-video');
+  await page.getByRole('button', { name: 'Collapse' }).click();
+
+  await page.keyboard.press('g');
+  await page.getByRole('button', { name: /^Show the frame at .* on call$/ }).click();
+  await expect(page.getByRole('img', { name: "The image on the client's screen" })).toBeVisible();
+  await drawUnderTile('image', 'still');
+  await page.getByRole('button', { name: 'Expand' }).click();
+  await drawUnderTile('image', 'expanded-still');
+});
+
+/** The live tray's unfinished still uploads as IndexedDB holds them (#604). */
+const storedUploads = (page: Page) => page.evaluate(() => new Promise<{ messageId: string; landed: number[] }[]>((resolve) => {
+  const opened = indexedDB.open('coach-os-still-uploads');
+  // Never create the database here: the app's first open must make its store.
+  opened.onupgradeneeded = () => opened.transaction!.abort();
+  opened.onerror = () => resolve([]);
+  opened.onsuccess = () => {
+    const db = opened.result;
+    if (!db.objectStoreNames.contains('uploads')) { db.close(); resolve([]); return; }
+    const read = db.transaction('uploads').objectStore('uploads').getAll();
+    read.onsuccess = () => { db.close(); resolve(read.result.map((item: { messageId: string; landed: number[] }) => ({ messageId: item.messageId, landed: item.landed }))); };
+  };
+}));
+
+/**
+ * Stubs the reply the live tray stores and the image uploads it makes, over
+ * `startAsCoach`'s catch-alls (the later route wins): the
+ * start answers with one upload URL per still, `upload(url)` decides each
+ * image upload, and every request is logged in order.
+ */
+async function stubStillReply(page: Page, upload: (url: string) => 'ok' | 'fail' | 'hold') {
+  const log: string[] = [];
+  const starts: { messageId: string; images: unknown[] }[] = [];
+  await page.route('https://upload.imagedelivery.net/hash/still-*', (route) => {
+    const url = route.request().url();
+    const decision = upload(url);
+    log.push(`${decision} ${url.split('/').at(-1)}`);
+    if (decision === 'hold') return;
+    return route.fulfill({ status: decision === 'ok' ? 200 : 500, headers: { 'access-control-allow-origin': '*' }, json: { success: decision === 'ok' } });
+  });
+  await page.route('**/api/client-communication/images**', (route) => {
+    const url = new URL(route.request().url());
+    log.push(`${route.request().method()} ${url.pathname}`);
+    if (url.pathname === '/api/client-communication/images') {
+      const sent = route.request().postDataJSON() as { messageId: string; images: unknown[] };
+      starts.push(sent);
+      return route.fulfill({ json: { message: { id: sent.messageId }, uploads: sent.images.map((_image, position) => ({ position, url: `https://upload.imagedelivery.net/hash/still-${position}` })) } });
+    }
+    return route.fulfill({ json: { message: { id: url.pathname.split('/').at(-2) }, landed: true } });
+  });
+  return { log, starts };
+}
+
+/** Grabs `count` frames, opens the first in frame markup, adds the rest, and sends them. */
+async function sendGrabbedStills(page: Page, count: number) {
+  for (let index = 0; index < count; index += 1) {
+    await page.keyboard.press('g');
+    await expect(page.getByRole('list', { name: 'Grabbed frames' }).getByRole('listitem')).toHaveCount(index + 1);
+  }
+  await page.getByRole('button', { name: /^Mark up the frame at / }).first().click();
+  const dialog = page.getByRole('dialog');
+  const grabbed = dialog.getByRole('group', { name: 'Grabbed frames' }).getByRole('button');
+  for (let index = 1; index < count; index += 1) {
+    await dialog.getByRole('button', { name: 'Grabbed', exact: true }).click();
+    await grabbed.nth(index).click();
+  }
+  await expect(dialog.getByRole('list', { name: 'Stills' }).getByRole('listitem')).toHaveCount(count + 1);
+  await dialog.getByRole('button', { name: count === 1 ? 'Send still' : `Send ${count} stills` }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+test('a still upload cut off by a reload comes back in the tray with Retry, which finishes the same message, sending only what had not landed', async ({ page }) => {
+  let holdSecond = true;
+  await startAsCoach(page);
+  const { log, starts } = await stubStillReply(page, (url) => (url.endsWith('still-1') && holdSecond ? 'hold' : 'ok'));
+  await sendGrabbedStills(page, 2);
+  await expect(page.getByRole('status').filter({ hasText: 'Sending 2 stills…' })).toBeVisible();
+  // The first image is in and recorded; the second is on its way when the page goes.
+  await expect.poll(() => storedUploads(page)).toEqual([{ messageId: starts[0].messageId, landed: [0] }]);
+  await expect.poll(() => log.includes('hold still-1')).toBe(true);
+  holdSecond = false;
+  await page.reload();
+
+  const restored = page.getByRole('alert').filter({ hasText: '2 stills did not finish sending before the page reloaded.' });
+  await expect(restored).toBeVisible();
+  if (process.env.LIVE_SHOW_SHOTS) await page.locator('.live-pane').screenshot({ path: `${process.env.LIVE_SHOW_SHOTS}/restored-still-upload.png` });
+  const afterReload = log.length;
+  await restored.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('status').filter({ hasText: "Sent 2 stills to Browser Fixture's messages." })).toBeVisible();
+  // The same message: no second start, the unlanded image once, then the confirmation for the stored message id.
+  expect(log.slice(afterReload)).toEqual(['ok still-1', `POST /api/client-communication/images/${starts[0].messageId}/uploaded`]);
+  expect(starts).toHaveLength(1);
+  expect(log.filter((item) => item === 'ok still-0')).toHaveLength(1);
+  await expect.poll(() => storedUploads(page)).toEqual([]);
+
+  // Finished, it does not come back.
+  await page.reload();
+  await expect(page.getByRole('button', { name: /Start live session/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+});
+
+test('Dismiss on a failed still upload lets it go: nothing more is sent, the stored reply is left as it is, and it does not come back after a reload', async ({ page }) => {
+  await startAsCoach(page);
+  const { log, starts } = await stubStillReply(page, () => 'fail');
+  await sendGrabbedStills(page, 1);
+  const failed = page.getByRole('alert').filter({ hasText: 'An image did not upload (500)' });
+  await expect(failed).toBeVisible();
+  await expect.poll(() => storedUploads(page)).toEqual([{ messageId: starts[0].messageId, landed: [] }]);
+
+  await failed.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(failed).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+  await expect.poll(() => storedUploads(page)).toEqual([]);
+  // No retry, no confirmation and no delete: the reply stays stored as it was, and its window closing shows it as not finished.
+  await page.waitForTimeout(300);
+  expect(log).toEqual(['POST /api/client-communication/images', 'fail still-0']);
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: /Start live session/ })).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+  expect(log).toHaveLength(2);
+});
+
+test('with still upload storage blocked by another tab, a send still uploads and finishes in memory', async ({ page }) => {
+  // Another tab holding an old version keeps the open blocked: it never succeeds.
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (this: IDBFactory, name: string, version?: number) {
+      if (name !== 'coach-os-still-uploads') return open.call(this, name, version);
+      const request = {} as IDBOpenDBRequest;
+      setTimeout(() => request.onblocked?.(new Event('blocked') as IDBVersionChangeEvent));
+      return request;
+    } as IDBFactory['open'];
+  });
+  await startAsCoach(page);
+  const { log, starts } = await stubStillReply(page, () => 'ok');
+  await sendGrabbedStills(page, 2);
+  await expect(page.getByRole('status').filter({ hasText: "Sent 2 stills to Browser Fixture's messages." })).toBeVisible();
+  expect(log).toEqual(['POST /api/client-communication/images', 'ok still-0', 'ok still-1', `POST /api/client-communication/images/${starts[0].messageId}/uploaded`]);
+});
+
+const AGENDA_SHOTS = process.env.LIVE_AGENDA_SHOTS;
+
+test('the agenda line sits at the left end of the board, now large and next dim, beside a count or timer or alone, and leaves the numbers as they were when off', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await joinAsClient(page);
+  const live = harness(page);
+  const board = page.getByRole('region', { name: 'Reps and timer' });
+  const agenda = page.getByRole('group', { name: 'Agenda', exact: true });
+  const count = page.getByRole('group', { name: 'Rep count' });
+
+  // On with a list: the board comes up for it alone, the current line large and the next dim under it.
+  await live.agenda({ on: true, now: 'Goblet squat', next: 'Wall march', sentAt: 'now' });
+  await expect(board).toBeVisible();
+  await expect(agenda.locator('[data-agenda=now]')).toHaveText('Goblet squat');
+  await expect(agenda.locator('[data-agenda=next]')).toHaveText('NEXTWall march');
+  const [nowSize, nextSize] = await agenda.locator('p').evaluateAll((items) => items.map((item) => parseFloat(getComputedStyle(item).fontSize)));
+  expect(nextSize).toBeLessThan(nowSize * 0.6);
+  expect(nowSize).toBeGreaterThan(40);
+  const alone = await box(page, 'Agenda');
+  expect(alone.x).toBeLessThan(1180 * 0.1);
+  expect(inside(alone, await box(page, 'Reps and timer'))).toBe(true);
+  if (AGENDA_SHOTS) await page.screenshot({ path: `${AGENDA_SHOTS}/client-tablet-agenda-only.png` });
+
+  // A count measured with the agenda off, then on, then off again: on, it moves right of the agenda; off, it is back where it was.
+  await live.agenda({ on: false, now: 'Goblet squat', next: 'Wall march', sentAt: 'now' });
+  await live.receive({ count: 7, timer: 'off', remainingMs: 0, timerId: 0 });
+  await expect(agenda).toHaveCount(0);
+  const before = await box(page, 'Rep count');
+  const beforeFont = await count.evaluate((item) => getComputedStyle(item).fontSize);
+  await live.agenda({ on: true, now: 'Goblet squat', next: 'Wall march', sentAt: 'now' });
+  await expect(agenda).toBeVisible();
+  await expect.poll(async () => (await box(page, 'Agenda')).x + (await box(page, 'Agenda')).width <= (await box(page, 'Rep count')).x).toBe(true);
+  expect(inside(await box(page, 'Rep count'), await box(page, 'Reps and timer'))).toBe(true);
+  if (AGENDA_SHOTS) await page.screenshot({ path: `${AGENDA_SHOTS}/client-tablet-agenda-count.png` });
+  await live.receive({ count: 0, timer: 'paused', remainingMs: 45_000, timerId: 1 });
+  await expect(page.getByRole('group', { name: 'Timer' })).toHaveText('0:45');
+  await expect.poll(async () => (await box(page, 'Agenda')).x + (await box(page, 'Agenda')).width <= (await box(page, 'Timer')).x).toBe(true);
+  if (AGENDA_SHOTS) await page.screenshot({ path: `${AGENDA_SHOTS}/client-tablet-agenda-timer.png` });
+  await live.receive({ count: 7, timer: 'off', remainingMs: 0, timerId: 0 });
+  await live.agenda({ on: false, now: '', next: '', sentAt: 'now' });
+  await expect(agenda).toHaveCount(0);
+  await expect.poll(async () => JSON.stringify(await box(page, 'Rep count'))).toBe(JSON.stringify(before));
+  expect(await count.evaluate((item) => getComputedStyle(item).fontSize)).toBe(beforeFont);
+
+  // A long name truncates on one line inside its end of the board; the last line has no next.
+  await live.agenda({ on: true, now: `Single leg Romanian deadlift to overhead press with a pause ${'and more '.repeat(4)}`, next: '', sentAt: 'now' });
+  const now = agenda.locator('[data-agenda=now]');
+  await expect(agenda.locator('[data-agenda=next]')).toHaveCount(0);
+  expect(await now.evaluate((item) => item.scrollWidth > item.clientWidth && getComputedStyle(item).textOverflow === 'ellipsis')).toBe(true);
+  expect((await now.textContent())!.length).toBeLessThanOrEqual(80);
+  expect((await box(page, 'Agenda')).x + (await box(page, 'Agenda')).width).toBeLessThanOrEqual((await box(page, 'Rep count')).x + 1);
+
+  // Phones: the agenda goes on top of a tall board, the numbers under it, all inside.
+  await live.agenda({ on: true, now: 'Goblet squat', next: 'Wall march', sentAt: 'now' });
+  for (const [width, height] of [[390, 844], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    for (const payload of [{ count: 7, timer: 'off', remainingMs: 0, timerId: 0 }, { count: 0, timer: 'off', remainingMs: 0, timerId: 0 }]) {
+      await live.receive(payload);
+      await expect.poll(async () => inside(await box(page, 'Agenda'), await box(page, 'Reps and timer')), { message: `agenda inside at ${width}x${height}` }).toBe(true);
+      if (payload.count) {
+        await expect.poll(async () => {
+          const [line, reps, area] = [await box(page, 'Agenda'), await box(page, 'Rep count'), await box(page, 'Reps and timer')];
+          return line.y + line.height <= reps.y + 1 && inside(reps, area);
+        }, { message: `stacked at ${width}x${height}` }).toBe(true);
+      }
+      if (AGENDA_SHOTS && width < height) await page.screenshot({ path: `${AGENDA_SHOTS}/client-phone-portrait-agenda${payload.count ? '-count' : ''}.png` });
+      if (AGENDA_SHOTS && width > height) await page.screenshot({ path: `${AGENDA_SHOTS}/client-phone-landscape-agenda${payload.count ? '-count' : ''}.png` });
+    }
+  }
+
+  // All three up, on a wide board and a tall one: each inside the board, none over another.
+  await live.receive({ count: 12, timer: 'paused', remainingMs: 3_599_000, timerId: 1 });
+  for (const [width, height] of [[1180, 820], [1440, 900], [390, 844], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => {
+      const [area, line, reps, time] = await Promise.all(['Reps and timer', 'Agenda', 'Rep count', 'Timer'].map((name) => box(page, name)));
+      const apart = (a: typeof area, b: typeof area) => { const shared = overlap(a, b); return shared.width <= 0 || shared.height <= 0; };
+      return [line, reps, time].every((item) => inside(item, area)) && apart(line, reps) && apart(line, time) && apart(reps, time);
+    }, { message: `agenda, count and timer apart inside the board at ${width}x${height}` }).toBe(true);
+    if (AGENDA_SHOTS) await page.screenshot({ path: `${AGENDA_SHOTS}/client-${width}x${height}-agenda-count-timer.png` });
+  }
+  await live.receive({ count: 0, timer: 'off', remainingMs: 0, timerId: 0 });
+
+  // Anything malformed reads as off, and off with nothing else up takes the board away.
+  await live.agenda({ on: 'yes', now: 'Goblet squat', next: '', sentAt: 'now' });
+  await expect(agenda).toHaveCount(0);
+  await expect(board).toHaveCount(0);
+  await live.agenda({ on: true, now: 'Goblet squat', next: '', sentAt: 'now' });
+  await expect(agenda).toBeVisible();
+  await live.agenda({ on: true, now: 7, next: '', sentAt: 'now' });
+  await expect(board).toHaveCount(0);
+});
+
+test('the coach turns the agenda on with O, steps it by arrow and click, adds and drops lines, and the client gets now and next on every change and on rejoin; the button turns it off', async ({ page }) => {
+  await startAsCoach(page);
+  const live = harness(page);
+  const row = page.getByRole('group', { name: 'Agenda', exact: true });
+  const toggle = row.getByRole('button', { name: "Agenda on the client's screen" });
+  const current = row.locator('li[aria-current=step]');
+  const echo = row.getByLabel("Agenda line on the client's screen");
+  const lastAgenda = async () => (await live.agendas()).at(-1);
+  const lines = () => row.getByRole('list', { name: 'Agenda lines' }).locator('.live-agenda-item').allTextContents();
+
+  // Today's workout in plan order, off, on the first line; the client joining gets that, off.
+  expect(await lines()).toEqual(['Goblet squat', 'Wall march', 'Box step', 'Band pull']);
+  await expect(current).toHaveText(/Goblet squat/);
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(echo).toHaveText('Not shown');
+  await expect.poll(lastAgenda).toEqual({ on: false, now: 'Goblet squat', next: 'Wall march', sentAt: expect.any(String) });
+  // Both join sends are in (the second two seconds after the first), so none lands inside a count below.
+  await expect.poll(async () => (await live.agendas()).length, { timeout: 4000 }).toBe(2);
+
+  // O puts it on; the message carries only the flag and the two lines.
+  await page.getByRole('heading', { name: "On the client's screen" }).click();
+  await page.keyboard.press('o');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(echo).toHaveText('Goblet squat then Wall march');
+  expect(await lastAgenda()).toEqual({ on: true, now: 'Goblet squat', next: 'Wall march', sentAt: expect.any(String) });
+  expect(Object.keys((await lastAgenda())!).sort()).toEqual(['next', 'now', 'on', 'sentAt']);
+
+  // The arrows step, and stop at the first line without sending.
+  await page.keyboard.press('ArrowRight');
+  await expect(current).toHaveText(/Wall march/);
+  expect(await lastAgenda()).toMatchObject({ now: 'Wall march', next: 'Box step' });
+  await page.keyboard.press('ArrowLeft');
+  await expect(current).toHaveText(/Goblet squat/);
+  const sent = (await live.agendas()).length;
+  await page.keyboard.press('ArrowLeft');
+  await expect(current).toHaveText(/Goblet squat/);
+  expect((await live.agendas()).length).toBe(sent);
+  // A key is taken from the page only when it is used: an arrow steps the agenda, and other arrows are left alone.
+  const prevented = (key: string) => page.evaluate((key) => !window.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true })), key);
+  expect(await prevented('ArrowRight')).toBe(true);
+  await expect(current).toHaveText(/Wall march/);
+  expect(await prevented('ArrowUp')).toBe(false);
+
+  // A click makes a line current; at the last, next is empty.
+  await row.getByRole('button', { name: 'Band pull', exact: true }).click();
+  await expect(current).toHaveText(/Band pull/);
+  expect(await lastAgenda()).toMatchObject({ on: true, now: 'Band pull', next: '' });
+  await page.keyboard.press('ArrowRight');
+  await expect(current).toHaveText(/Band pull/);
+
+  // A typed line goes in after the current one. Typing is typing: arrows and O in the box do nothing to the agenda.
+  const input = row.getByLabel('Add an agenda line');
+  const typed = (await live.agendas()).length;
+  await input.fill('Water brea');
+  await input.press('k');
+  await input.press('ArrowLeft');
+  await input.press('o');
+  await expect(input).toHaveValue('Water breaok');
+  await expect(current).toHaveText(/Band pull/);
+  expect((await live.agendas()).length).toBe(typed);
+  await input.fill('Water break');
+  await input.press('Enter');
+  await expect(input).toHaveValue('');
+  expect(await lines()).toEqual(['Goblet squat', 'Wall march', 'Box step', 'Band pull', 'Water break']);
+  await expect(current).toHaveText(/Band pull/);
+  expect(await lastAgenda()).toMatchObject({ on: true, now: 'Band pull', next: 'Water break' });
+
+  // Dropping the current line makes the one that takes its place current; at the end, the one before.
+  await row.getByRole('button', { name: 'Drop Band pull' }).click();
+  await expect(current).toHaveText(/Water break/);
+  expect(await lastAgenda()).toMatchObject({ now: 'Water break', next: '' });
+  await row.getByRole('button', { name: 'Drop Water break' }).click();
+  await expect(current).toHaveText(/Box step/);
+  expect(await lastAgenda()).toMatchObject({ now: 'Box step', next: '' });
+  await row.getByRole('button', { name: 'Box step', exact: true }).focus();
+  await row.getByRole('button', { name: 'Wall march', exact: true }).click();
+  await expect(echo).toHaveText('Wall march then Box step');
+  if (AGENDA_SHOTS) {
+    await page.locator('.live-pane').screenshot({ path: `${AGENDA_SHOTS}/coach-agenda-row.png` });
+    await page.getByRole('button', { name: 'Expand' }).click();
+    await page.screenshot({ path: `${AGENDA_SHOTS}/coach-agenda-row-expanded.png` });
+    await page.getByRole('button', { name: 'Collapse' }).click();
+  }
+
+  // A client who rejoins gets the agenda as it stands.
+  const before = (await live.agendas()).length;
+  await live.run('removeClient');
+  await live.run('addClient');
+  // Twice, two seconds apart; both are in before the failures below are queued, so neither takes one.
+  await expect.poll(async () => (await live.agendas()).length, { timeout: 4000 }).toBe(before + 2);
+  expect(await lastAgenda()).toEqual({ on: true, now: 'Wall march', next: 'Box step', sentAt: expect.any(String) });
+
+  // A failed send retries once, then says so; the next change that arrives clears the note.
+  await live.failNext(2);
+  await page.keyboard.press('ArrowRight');
+  await expect(row.getByRole('alert')).toHaveText('The agenda did not reach the client');
+  await page.keyboard.press('ArrowLeft');
+  await expect(row.getByRole('alert')).toHaveCount(0);
+
+  // Off by the row's button: the client is told off.
+  await toggle.click();
+  await expect(echo).toHaveText('Not shown');
+  expect(await lastAgenda()).toMatchObject({ on: false });
+});
+
+test('with no workout today the agenda starts empty, leaves the arrows to the page, and a typed line becomes current', async ({ page }) => {
+  await startAsCoach(page, [], '/?view=live-coach&agenda=none');
+  const live = harness(page);
+  const row = page.getByRole('group', { name: 'Agenda', exact: true });
+  await expect(row.getByRole('list', { name: 'Agenda lines' })).toHaveCount(0);
+  await expect.poll(async () => (await live.agendas()).at(-1)).toMatchObject({ on: false, now: '', next: '' });
+  const prevented = (key: string) => page.evaluate((key) => !window.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true })), key);
+  expect(await prevented('ArrowRight')).toBe(false);
+
+  await row.getByLabel('Add an agenda line').fill('Talk through the week');
+  await row.getByRole('button', { name: 'Add' }).click();
+  await expect(row.locator('li[aria-current=step]')).toHaveText(/Talk through the week/);
+  // Today's workout loading now leaves a list Coach has started alone.
+  await page.evaluate(() => (window as unknown as { setAgendaSeed: (names: string[]) => void }).setAgendaSeed(['Goblet squat', 'Wall march']));
+  await expect(row.locator('.live-agenda-item')).toHaveText(['Talk through the week']);
+  await page.getByRole('heading', { name: "On the client's screen" }).click();
+  await page.keyboard.press('O');
+  expect((await live.agendas()).at(-1)).toMatchObject({ on: true, now: 'Talk through the week', next: '' });
+  expect(await prevented('ArrowRight')).toBe(true);
+});
+
+test('today\'s workout loading after the call joined fills the untouched empty agenda, keeping On', async ({ page }) => {
+  await startAsCoach(page, [], '/?view=live-coach&agenda=none');
+  const live = harness(page);
+  const row = page.getByRole('group', { name: 'Agenda', exact: true });
+  await page.getByRole('heading', { name: "On the client's screen" }).click();
+  await page.keyboard.press('o');
+  await expect(row.getByRole('button', { name: "Agenda on the client's screen" })).toHaveAttribute('aria-pressed', 'true');
+  // Another day's workout (a Cockpit left open overnight) fills nothing.
+  await page.evaluate(() => (window as unknown as { setAgendaSeed: (names: string[], day?: string) => void }).setAgendaSeed(['Dead bug'], '2000-01-01'));
+  await expect(row.getByRole('list', { name: 'Agenda lines' })).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { setAgendaSeed: (names: string[]) => void }).setAgendaSeed(['Goblet squat', 'Wall march']));
+  await expect(row.locator('.live-agenda-item')).toHaveText(['Goblet squat', 'Wall march']);
+  await expect(row.locator('li[aria-current=step]')).toHaveText(/Goblet squat/);
+  await expect.poll(async () => (await live.agendas()).at(-1)).toMatchObject({ on: true, now: 'Goblet squat', next: 'Wall march' });
+});
+
+test('a call started after a Cockpit reload begins its agenda fresh and off, and the join resend clears the client\'s line', async ({ page }) => {
+  await startAsCoach(page);
+  const live = harness(page);
+  const row = page.getByRole('group', { name: 'Agenda', exact: true });
+  await page.getByRole('heading', { name: "On the client's screen" }).click();
+  await page.keyboard.press('o');
+  await page.keyboard.press('ArrowRight');
+  await row.getByLabel('Add an agenda line').fill('Water break');
+  await row.getByLabel('Add an agenda line').press('Enter');
+  await expect.poll(async () => (await live.agendas()).at(-1)).toMatchObject({ on: true, now: 'Wall march', next: 'Water break' });
+
+  await page.reload();
+  await startCall(page);
+  await expect(row.locator('.live-agenda-item')).toHaveText(['Goblet squat', 'Wall march', 'Box step', 'Band pull']);
+  await expect(row.locator('li[aria-current=step]')).toHaveText(/Goblet squat/);
+  await expect(row.getByRole('button', { name: "Agenda on the client's screen" })).toHaveAttribute('aria-pressed', 'false');
+  // The client still shows the old line until this arrives: off.
+  await expect.poll(async () => (await live.agendas()).at(-1)).toEqual({ on: false, now: 'Goblet squat', next: 'Wall march', sentAt: expect.any(String) });
+});
+
+test('an agenda send the SDK throws on at once (its rate limit) is retried past the rate window and arrives, and a second throw says so', async ({ page }) => {
+  await startAsCoach(page);
+  const live = harness(page);
+  const row = page.getByRole('group', { name: 'Agenda', exact: true });
+  await expect.poll(async () => (await live.agendas()).length, { timeout: 4000 }).toBe(2);
+  await page.getByRole('heading', { name: "On the client's screen" }).click();
+
+  await live.throwNext(1);
+  const pressedAt = await page.evaluate(() => Date.now());
+  await page.keyboard.press('ArrowRight');
+  await expect(row.locator('li[aria-current=step]')).toHaveText(/Wall march/);
+  await expect.poll(async () => (await live.agendas()).at(-1), { timeout: 3000 }).toMatchObject({ now: 'Wall march', next: 'Box step' });
+  // Built at the retry, which waits out the SDK's one-second window.
+  expect(Date.parse(String((await live.agendas()).at(-1)!.sentAt)) - pressedAt).toBeGreaterThanOrEqual(1000);
+  await expect(row.getByRole('alert')).toHaveCount(0);
+
+  await live.throwNext(2);
+  await page.keyboard.press('ArrowRight');
+  await expect(row.getByRole('alert')).toHaveText('The agenda did not reach the client', { timeout: 3000 });
+  // The board's senders go through the same helper: a throw there reads as a failed send too.
+  await live.throwNext(2);
+  await page.getByRole('button', { name: 'One more rep' }).click();
+  await expect(page.getByText('The count did not reach the client')).toBeVisible();
+});
+
+test('a failed agenda send whose state a rejoin resend delivered does not retry or say it did not arrive', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-08T10:00:00Z') });
+  await startAsCoach(page);
+  const live = harness(page);
+  const row = page.getByRole('group', { name: 'Agenda', exact: true });
+  await page.clock.runFor(2000);
+  await expect.poll(async () => (await live.agendas()).length).toBe(2);
+  await page.getByRole('heading', { name: "On the client's screen" }).click();
+
+  // The step's own send fails; the client rejoins and its resend delivers that same state.
+  await live.failNext(1);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await page.evaluate(() => (window as unknown as { liveHarness: { failed: string[] } }).liveHarness.failed)).at(-1)).toBe('agenda-line');
+  await live.run('removeClient');
+  await live.run('addClient');
+  await expect.poll(async () => (await live.agendas()).at(-1)).toMatchObject({ now: 'Wall march', next: 'Box step' });
+  // A failure waiting for the step's retry: it never comes, as the client has the state.
+  await live.failNext(1);
+  const sent = (await live.agendas()).length;
+  await page.clock.runFor(1200);
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  expect((await live.agendas()).length).toBe(sent);
+  expect(await page.evaluate(() => (window as unknown as { liveHarness: { failNext: number } }).liveHarness.failNext)).toBe(1);
+});
+
+test('after a rejoin only this connection\'s sends count as delivered: a failed resend of a state the old screen had retries, then says so', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-08T10:00:00Z') });
+  await startAsCoach(page);
+  const live = harness(page);
+  const row = page.getByRole('group', { name: 'Agenda', exact: true });
+  await page.clock.runFor(2000);
+  await expect.poll(async () => (await live.agendas()).length).toBe(2);
+  await page.getByRole('heading', { name: "On the client's screen" }).click();
+  await page.keyboard.press('o');
+  await expect.poll(async () => (await live.agendas()).at(-1)).toMatchObject({ on: true, now: 'Goblet squat' });
+
+  // The client rejoins and the rejoin's first sends (shown media, board, then agenda) all fail.
+  await live.run('removeClient');
+  await live.failNext(3);
+  await live.run('addClient');
+  await expect.poll(async () => (await page.evaluate(() => (window as unknown as { liveHarness: { failed: string[] } }).liveHarness.failed)).slice(-3)).toEqual(['shown-media', 'signal-board', 'agenda-line']);
+  // The same state again (a click on the current line), failing twice: the new screen never had it, so it retries, then says so.
+  await live.failNext(2);
+  await row.getByRole('button', { name: 'Goblet squat', exact: true }).click();
+  await page.clock.runFor(1200);
+  await expect(row.getByRole('alert')).toHaveText('The agenda did not reach the client');
+  expect(await page.evaluate(() => (window as unknown as { liveHarness: { failNext: number } }).liveHarness.failNext)).toBe(0);
+});
+

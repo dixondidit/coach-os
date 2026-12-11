@@ -1,0 +1,84 @@
+---
+import Layout from '../layouts/Layout.astro';
+import LibraryManager from '../components/LibraryManager';
+import LibraryBaselineControl from '../components/LibraryBaselineControl';
+import { db } from '../db';
+import { libraryBaselines, libraryChangeFields, libraryDraftExercises } from '../db/schema';
+import { desc } from 'drizzle-orm';
+import { applyStagedLibraryChanges, applyStagedVocabulary, baselineExercises, parseLibraryBaselineSnapshot } from '../lib/libraryBaseline';
+import { libraryIssueDefinitions, type LibraryBrowseIssue } from '../../../../src/lib/libraryQuality';
+import { parseStoredLibraryChange } from '../lib/libraryChange';
+import { toLibraryBrowseExercise } from '../lib/libraryBrowse';
+import { parseGuideFilter } from '../lib/libraryGuideLinks';
+
+const [latestBaseline] = await db.select().from(libraryBaselines).orderBy(desc(libraryBaselines.pulledAt)).limit(1);
+const snapshot = latestBaseline ? parseLibraryBaselineSnapshot(JSON.parse(latestBaseline.snapshotJson)) : undefined;
+const stagedChanges = await db.select().from(libraryChangeFields);
+const workingVocabulary = snapshot ? applyStagedVocabulary(snapshot.vocabulary, stagedChanges) : [];
+const allExercises = snapshot ? applyStagedLibraryChanges(baselineExercises(snapshot), stagedChanges, workingVocabulary) : [];
+const drafts = await db.select().from(libraryDraftExercises);
+const resolveDraftTerms = (json: string) => (JSON.parse(json) as string[]).map((id) => workingVocabulary.find((term) => term.stableId === id)).filter((term): term is typeof workingVocabulary[number] => Boolean(term));
+const draftExercises = drafts.map((draft, index) => ({
+    id: -(index + 1),
+    stableId: draft.stableId,
+    name: draft.canonicalName,
+    committedName: draft.canonicalName,
+    baselineName: '',
+    tags: JSON.stringify(resolveDraftTerms(draft.tagStableIds).map((term) => term.name)),
+    tagTerms: resolveDraftTerms(draft.tagStableIds),
+    baselineTagIds: [],
+    modality: null,
+    modalityTerms: resolveDraftTerms(draft.modalityStableIds),
+    baselineModalityIds: [],
+    guides: [],
+    baselineGuides: [],
+    default_demo_url: draft.primaryDemoUrl,
+    committedDemoUrl: draft.primaryDemoUrl,
+    baselineDemoUrl: null,
+    primaryDemoMediaAssetStableId: draft.primaryDemoMediaAssetStableId,
+    committedMediaAssetStableId: draft.primaryDemoMediaAssetStableId,
+    baselineMediaAssetStableId: null,
+    primaryDemoThumbnailTimeSeconds: draft.primaryDemoThumbnailTimeSeconds,
+    committedThumbnailTimeSeconds: draft.primaryDemoThumbnailTimeSeconds,
+    baselineThumbnailTimeSeconds: null,
+    primaryDemoTitle: null,
+    media: JSON.parse(draft.mediaJson),
+    baselineMedia: [],
+    isActive: true,
+    baselineIsActive: true,
+    historicalPrescriptionCount: 0,
+    directAssignmentCount: 0,
+    aliasCount: 0,
+    aliases: [],
+    malformedLegacyFields: [],
+    baselineMalformedLegacyFields: [],
+    isDraft: true,
+}));
+const initialStagedChanges = stagedChanges.map(parseStoredLibraryChange);
+
+const initialModality = Astro.url.searchParams.get('modality') || undefined;
+const initialGuide = parseGuideFilter(Astro.url.searchParams.get('guide'));
+const initialTag = Astro.url.searchParams.get('tag') || undefined;
+const initialSearch = Astro.url.searchParams.get('q') || undefined;
+const initialSort = Astro.url.searchParams.get('sort') === 'name-desc' ? 'name-desc' : 'name-asc';
+const requestedPage = Number.parseInt(Astro.url.searchParams.get('page') || '1', 10);
+const initialPage = Number.isFinite(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+const initialUnused = Astro.url.searchParams.get('unused') === '1';
+const requestedUsage = Astro.url.searchParams.get('usage');
+const initialUsage = requestedUsage === 'used' || requestedUsage === 'unused' ? requestedUsage : initialUnused ? 'unused' : 'all';
+const initialView = Astro.url.searchParams.get('view') === 'attention' ? 'attention' : 'all';
+const requestedIssue = Astro.url.searchParams.get('issue');
+const initialIssue: LibraryBrowseIssue | 'all' = requestedIssue && (requestedIssue === 'unresolved-prescription' || requestedIssue in libraryIssueDefinitions) ? requestedIssue as LibraryBrowseIssue : 'all';
+const requestedLifecycle = Astro.url.searchParams.get('lifecycle');
+const initialLifecycle = requestedLifecycle === 'archived' || requestedLifecycle === 'all' ? requestedLifecycle : 'active';
+const initialRefilming = Astro.url.searchParams.get('refilm') === '1';
+const publicationMessage = Astro.url.searchParams.get('published') === '1' ? 'Published change' : undefined;
+---
+
+<Layout title="Exercise Library">
+    <details class="library-sync mx-auto max-w-[1600px] px-6 pt-4" open={!snapshot}>
+        <summary>Library sync</summary>
+        <LibraryBaselineControl client:load baselineVersion={snapshot?.version} />
+    </details>
+    <LibraryManager client:load initialExercises={[...draftExercises, ...allExercises].map(toLibraryBrowseExercise)} vocabulary={workingVocabulary} unresolvedPrescriptions={snapshot?.unresolvedPrescriptions || []} resolutions={snapshot?.resolutions || []} initialStagedChanges={initialStagedChanges} baselineVersion={snapshot?.version} stagedChangeCount={stagedChanges.length} initialModality={initialModality} initialGuide={initialGuide} initialTag={initialTag} initialSearch={initialSearch} initialSort={initialSort} initialPage={initialPage} initialUnused={initialUnused} initialUsage={initialUsage} initialView={initialView} initialIssue={initialIssue} initialLifecycle={initialLifecycle} initialRefilming={initialRefilming} publicationMessage={publicationMessage} />
+</Layout>

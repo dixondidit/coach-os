@@ -1,0 +1,47 @@
+---
+export const prerender = false;
+
+import { env } from 'cloudflare:workers';
+import DashboardLayout from '../../layouts/DashboardLayout.astro';
+import ClientResources from '../../components/dashboard/ClientResources';
+import UnauthorizedView from '../../components/dashboard/UnauthorizedView.astro';
+import { trackVisit } from '../../utils/tracking';
+import { getWorkerTenantConfig, syncWorkerGuides } from '../../lib/workerTenant';
+
+const { user } = Astro.locals;
+const db = env.DB;
+
+if (!user || !user.email) {
+    return Astro.redirect('/');
+}
+
+const tenant = getWorkerTenantConfig();
+const guides = syncWorkerGuides();
+
+// Track Visit
+if (db && user.email) {
+    await trackVisit(db, user.email, Astro.url.pathname, tenant.coachEmail);
+}
+
+let resources: any[] = [];
+
+try {
+    if (db) {
+        const result = await db.prepare(
+            `SELECT * FROM client_resources WHERE client_email = ? ORDER BY created_at DESC`
+        ).bind(user.email).all();
+        
+        resources = result.results || [];
+    }
+} catch (e) {
+    console.error("Resources Fetch Error:", e);
+}
+---
+
+<DashboardLayout title="Resources">
+    {user && user.email ? (
+        <ClientResources branding={tenant.branding} guides={guides} client:load resources={resources} />
+    ) : (
+        <UnauthorizedView />
+    )}
+</DashboardLayout>

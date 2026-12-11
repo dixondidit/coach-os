@@ -1,0 +1,70 @@
+{
+  "name": "coach-os-studio",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dixondidit/coach-os.git"
+  },
+  "type": "module",
+  "packageManager": "npm@11.19.0",
+  "engines": {
+    "node": ">=24.21.0 <25",
+    "npm": ">=11.19.0 <12"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "better-sqlite3@13.0.3": true,
+    "fsevents": false
+  },
+  "scripts": {
+    "dev": "astro dev --port 4322",
+    "build": "astro build",
+    "preview": "astro preview",
+    "astro": "astro",
+    "sync:pull": "tsx src/scripts/ingest.ts",
+    "sessions:import": "tsx src/scripts/import-session-review.ts",
+    "sessions:restore-published": "tsx src/scripts/restore-published-session-recaps.ts",
+    "client:agenda": "tsx src/scripts/session-agenda.ts",
+    "client:import-runs": "tsx src/scripts/import-client-runs.ts",
+    "client:erase": "tsx src/scripts/erase-client.ts",
+    "data:retention": "tsx src/scripts/data-retention.ts",
+    "media:reconcile": "tsx src/scripts/reconcile-media.ts",
+    "videos:archive": "tsx src/scripts/archive-client-videos.ts",
+    "db:upgrade": "node --import tsx src/scripts/upgrade-database.ts",
+    "db:push": "npm run db:upgrade",
+    "db:backfill-library": "tsx src/scripts/backfill-exercise-library.ts",
+    "sessions:worker": "tsx src/scripts/process-session-jobs.ts",
+    "sessions:sweep-audio": "tsx src/scripts/sweep-session-audio.ts",
+    "sessions:dev": "tsx src/scripts/start-session-runtime.ts",
+    "sessions:watch": "tsx src/scripts/watch-session-inbox.ts",
+    "sessions:watch:local": "tsx src/scripts/watch-session-inbox.ts --watch --inbox .session-data/inbox --state .session-data/inbox-state.json --endpoint http://127.0.0.1:4322/api/session-jobs"
+  },
+  "dependencies": {
+    "@astrojs/node": "^11.1.13",
+    "@astrojs/react": "^6.0.6",
+    "@cloudflare/realtimekit": "^2.2.0",
+    "@cloudflare/realtimekit-react": "^2.2.0",
+    "@dnd-kit/core": "^6.3.1",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/three": "^0.186.0",
+    "astro": "^7.4.12",
+    "better-sqlite3": "13.0.3",
+    "dotenv": "^17.4.2",
+    "drizzle-orm": "^0.45.3",
+    "lucide-react": "^0.563.0",
+    "marked": "^17.0.6",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "tailwindcss": "^4.1.18",
+    "three": "^0.186.1",
+    "tsx": "^4.23.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/typography": "^0.5.20",
+    "@types/better-sqlite3": "9.6.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0"
+  }
+}

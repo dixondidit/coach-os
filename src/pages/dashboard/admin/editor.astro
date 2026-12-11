@@ -1,0 +1,192 @@
+---
+export const prerender = false;
+
+import { env } from 'cloudflare:workers';
+import DashboardLayout from '../../../layouts/DashboardLayout.astro';
+import { isCoachAdmin } from '../../../lib/tenantConfig';
+import { getWorkerTenantConfig } from '../../../lib/workerTenant';
+
+const { user } = Astro.locals;
+const db = env.DB;
+
+// 1. Strict Auth Check
+if (!isCoachAdmin(user, getWorkerTenantConfig())) {
+    return Astro.redirect('/dashboard');
+}
+
+// 2. Load Client List
+let sortedClients: { name: string; email: string }[] = [];
+
+try {
+    const result = await db.prepare(
+        `SELECT name, email FROM clients WHERE status != 'archived' ORDER BY display_order, name`
+    ).all();
+    sortedClients = (result.results || []) as { name: string; email: string }[];
+} catch (error) {
+    console.error('Client registry lookup failed:', error);
+}
+
+// 3. Handle Selected Client
+const selectedClientEmail = Astro.url.searchParams.get('client');
+let initialJson = '';
+let expectedData: string | null = null;
+let statusMessage = '';
+
+if (selectedClientEmail) {
+    try {
+        const dbResult = await db.prepare(
+            `SELECT data FROM client_plans WHERE email = ?`
+        ).bind(selectedClientEmail).first();
+
+        if (dbResult && dbResult.data) {
+            console.log(`Loaded ${selectedClientEmail} from Database`);
+            initialJson = dbResult.data as string;
+            expectedData = initialJson;
+            statusMessage = 'Loaded from Database';
+        } else {
+            statusMessage = 'No plan in the database for this client';
+        }
+    } catch (e) {
+        console.error("Error loading client data:", e);
+        statusMessage = 'Error loading data';
+    }
+}
+---
+
+<DashboardLayout title="Training Plan Editor">
+    <div class="max-w-6xl mx-auto py-8">
+        <div class="flex justify-between items-center mb-8">
+            <h1 class="text-3xl font-bold text-gray-900">Training Plan Editor</h1>
+            <a href="/dashboard/admin/feedback" class="text-blue-600 hover:underline">Back to Admin</a>
+        </div>
+
+        {/* Client Selector */}
+        <div class="bg-white p-6 rounded-lg shadow mb-8">
+            <label class="block text-sm font-medium text-gray-700 mb-2">Select Client</label>
+            <select 
+                class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border"
+                onchange="window.location.href = '?client=' + this.value"
+            >
+                <option value="">-- Choose a Client --</option>
+                {sortedClients.map((client) => (
+                    <option 
+                        value={client.email}
+                        selected={client.email === selectedClientEmail}
+                    >
+                        {client.name} ({client.email})
+                    </option>
+                ))}
+            </select>
+        </div>
+
+        {selectedClientEmail && (
+            <div class="bg-white p-6 rounded-lg shadow">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-medium text-gray-900">Editing: {selectedClientEmail}</h2>
+                    <span class="text-sm text-gray-500 italic">{statusMessage}</span>
+                </div>
+
+                <form id="editor-form">
+                    <input type="hidden" id="expected-plan-data" value={JSON.stringify(expectedData)} />
+                    <input type="hidden" name="email" value={selectedClientEmail} />
+                    <div class="mb-4">
+                        <textarea 
+                            id="json-editor"
+                            name="data"
+                            rows="25"
+                            class="font-mono text-sm block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 p-4 border bg-gray-50"
+                            spellcheck="false"
+                        >{initialJson}</textarea>
+                    </div>
+                    
+                    <div class="flex justify-end gap-4">
+                        <button 
+                            type="button" 
+                            id="format-btn"
+                            class="px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none"
+                        >
+                            Format JSON
+                        </button>
+                        <button 
+                            type="submit" 
+                            id="save-btn"
+                            class="px-6 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                        >
+                            Save Changes
+                        </button>
+                    </div>
+                </form>
+                <div id="message-area" class="mt-4 hidden p-4 rounded-md"></div>
+            </div>
+        )}
+    </div>
+</DashboardLayout>
+
+<script>
+    const form = document.getElementById('editor-form');
+    const formatBtn = document.getElementById('format-btn');
+    const textarea = document.getElementById('json-editor') as HTMLTextAreaElement;
+    const messageArea = document.getElementById('message-area');
+    const expectedDataInput = document.getElementById('expected-plan-data') as HTMLInputElement | null;
+    let expectedData: string | null = expectedDataInput ? JSON.parse(expectedDataInput.value) : null;
+
+    if (formatBtn && textarea) {
+        formatBtn.addEventListener('click', () => {
+            try {
+                const val = JSON.parse(textarea.value);
+                textarea.value = JSON.stringify(val, null, 2);
+            } catch (e) {
+                alert("Invalid JSON: Cannot format");
+            }
+        });
+    }
+
+    if (form) {
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const formData = new FormData(e.target as HTMLFormElement);
+            const email = formData.get('email');
+            const data = formData.get('data');
+            const saveBtn = document.getElementById('save-btn') as HTMLButtonElement;
+
+            if (saveBtn) {
+                saveBtn.disabled = true;
+                saveBtn.innerText = 'Saving...';
+            }
+
+            try {
+                const res = await fetch('/api/admin/save-plan', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email, data, expectedData })
+                });
+
+                const result = await res.json() as any;
+                if (res.ok) expectedData = data as string;
+
+                if (messageArea) {
+                    messageArea.classList.remove('hidden');
+                    if (res.ok) {
+                        messageArea.className = "mt-4 p-4 rounded-md bg-green-100 text-green-700";
+                        messageArea.innerText = "Success! Plan updated instantly.";
+                    } else {
+                        messageArea.className = "mt-4 p-4 rounded-md bg-red-100 text-red-700";
+                        messageArea.innerText = `Error: ${result.error} ${result.details ? JSON.stringify(result.details) : ''}`;
+                    }
+                }
+            } catch (err) {
+                console.error(err);
+                if (messageArea) {
+                    messageArea.classList.remove('hidden');
+                    messageArea.className = "mt-4 p-4 rounded-md bg-red-100 text-red-700";
+                    messageArea.innerText = "Network Error";
+                }
+            } finally {
+                if (saveBtn) {
+                    saveBtn.disabled = false;
+                    saveBtn.innerText = 'Save Changes';
+                }
+            }
+        });
+    }
+</script>

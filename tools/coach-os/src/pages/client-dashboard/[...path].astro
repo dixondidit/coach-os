@@ -1,0 +1,41 @@
+---
+import '../../../../../src/styles/dashboard.css';
+import ClientDashboardScreen from '../../components/ClientDashboardScreen';
+import {
+  clientSessionFilenamePattern,
+  coachBranding,
+  coachGuides,
+  coachTimeZone,
+} from '../../lib/coachConfig';
+
+const branding = coachBranding();
+const guides = coachGuides();
+const defaultTimeZone = coachTimeZone();
+const sessionPattern = clientSessionFilenamePattern();
+
+const [address, tab = 'workout', ...rest] = (Astro.params.path || '').split('/');
+let email = '';
+try { email = decodeURIComponent(address).trim().toLowerCase(); } catch { /* Invalid URL. */ }
+// Guides open inside the preview at guides/<slug>, mirroring /dashboard/guides/<slug>.
+const guide = tab === 'guides' && rest.length === 1 ? guides.find(item => item.slug === rest[0])?.slug ?? '' : '';
+const validPath = guide || (!rest.length && ['workout', 'progress', 'messages', 'library', 'sessions', 'resources'].includes(tab));
+if (!/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(email) || email.length > 254 || !validPath) {
+  return new Response('Client dashboard not found', { status: 404 });
+}
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+Astro.response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+Astro.response.headers.set('Content-Security-Policy', "frame-ancestors 'self'");
+---
+<!doctype html>
+<html
+  lang="en"
+  data-coach-branding={JSON.stringify(branding)}
+  data-coach-guides={JSON.stringify(guides)}
+  data-coach-timezone={defaultTimeZone}
+  data-coach-session-pattern={sessionPattern ?? undefined}
+>
+  <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width" /><title>Client dashboard preview</title></head>
+  <body class="dashboard-shell min-h-screen bg-dash-ground text-dash-ink">
+    <ClientDashboardScreen client:load clientEmail={email} tab={tab} guide={guide} sessionId={Astro.url.searchParams.get('session') || ''} branding={branding} guides={guides} />
+  </body>
+</html>

@@ -1,0 +1,110 @@
+---
+export const prerender = false;
+
+import { env } from 'cloudflare:workers';
+import DashboardLayout from '../../layouts/DashboardLayout.astro';
+import ClientExerciseLibrary from '../../components/dashboard/ClientExerciseLibrary';
+import UnauthorizedView from '../../components/dashboard/UnauthorizedView.astro';
+import { trackVisit } from '../../utils/tracking';
+import { getWorkerTenantConfig } from '../../lib/workerTenant';
+import type { ProgramDay } from '../../lib/programGroups';
+import { clientLibraryExercises, type ClientLibraryExercise, type ClientLibraryRow } from '../../lib/clientExerciseLibrary';
+import { currentExerciseMediaByStableId, type CurrentExerciseMediaRow } from '../../lib/currentExerciseMedia';
+
+const { user } = Astro.locals;
+const db = env.DB;
+
+if (!user || !user.email) {
+    return Astro.redirect('/');
+}
+
+const tenant = getWorkerTenantConfig();
+
+// Track Visit, after the response: nothing on the page waits for it.
+if (db && user.email) {
+    Astro.locals.cfContext.waitUntil(trackVisit(db, user.email, Astro.url.pathname, tenant.coachEmail));
+}
+
+let exercises: ClientLibraryExercise[] = [];
+let assignedIds: number[] = [];
+
+try {
+    if (db) {
+        // 1. Fetch training plan to extract historical exercise names
+        const planResult = await db.prepare(
+            `SELECT data FROM client_plans WHERE email = ?`
+        ).bind(user.email).first();
+
+        const trainingPlan = planResult?.data ? (JSON.parse(planResult.data as string) as { trainingPlan?: ProgramDay[] }).trainingPlan || [] : [];
+
+        // 2. Fetch manually assigned exercises
+        const assignedResult = await db.prepare(
+            `SELECT exercise_id FROM client_exercises WHERE client_email = ?`
+        ).bind(user.email).all();
+        
+        assignedIds = (assignedResult?.results || []).map((r: any) => r.exercise_id);
+
+        // 3. Read normalized identity, vocabulary and Primary Demo projections.
+        const normalized = await db.prepare(`
+            SELECT exercises.id, exercise_identities.stable_id AS stableId, exercises.name, exercises.is_active AS isActive,
+              COALESCE((SELECT json_group_array(tags.name) FROM exercise_tags JOIN tags ON tags.id = exercise_tags.tag_id WHERE exercise_tags.exercise_id = exercises.id AND tags.governance_status NOT IN ('archived', 'merged')), '[]') AS tags,
+              (SELECT modalities.name FROM exercise_modalities JOIN modalities ON modalities.id = exercise_modalities.modality_id WHERE exercise_modalities.exercise_id = exercises.id AND modalities.governance_status NOT IN ('archived', 'merged') ORDER BY exercise_modalities.display_order LIMIT 1) AS modality,
+              (SELECT url FROM exercise_media WHERE exercise_media.exercise_id = exercises.id AND is_primary = 1 ORDER BY display_order LIMIT 1) AS default_demo_url,
+              (SELECT media_assets.stable_id FROM exercise_media JOIN exercise_media_details ON exercise_media_details.exercise_media_id = exercise_media.id JOIN media_assets ON media_assets.id = exercise_media_details.media_asset_id WHERE exercise_media.exercise_id = exercises.id AND exercise_media.is_primary = 1 ORDER BY exercise_media.display_order LIMIT 1) AS mediaAssetStableId,
+              (SELECT exercise_media_details.stable_id FROM exercise_media JOIN exercise_media_details ON exercise_media_details.exercise_media_id = exercise_media.id WHERE exercise_media.exercise_id = exercises.id AND exercise_media.is_primary = 1 ORDER BY exercise_media.display_order LIMIT 1) AS exerciseMediaStableId,
+              (SELECT media_type FROM exercise_media WHERE exercise_media.exercise_id = exercises.id AND is_primary = 1 ORDER BY display_order LIMIT 1) AS primaryMediaType,
+              (SELECT exercise_media_details.thumbnail_time_seconds FROM exercise_media JOIN exercise_media_details ON exercise_media_details.exercise_media_id = exercise_media.id WHERE exercise_media.exercise_id = exercises.id AND exercise_media.is_primary = 1 ORDER BY exercise_media.display_order LIMIT 1) AS thumbnailTimeSeconds,
+              COALESCE((SELECT json_group_array(exercise_aliases.normalized_alias) FROM exercise_aliases WHERE exercise_aliases.exercise_id = exercises.id), '[]') AS aliases
+            FROM exercises JOIN exercise_identities ON exercise_identities.exercise_id = exercises.id
+        `).all();
+        const normalizedMedia = await db.prepare(`
+            SELECT exercise_media.exercise_id AS exerciseId,
+              exercise_identities.stable_id AS exerciseStableId,
+              exercise_media_details.stable_id AS exerciseMediaStableId,
+              media_assets.stable_id AS mediaAssetStableId,
+              exercise_media.url,
+              exercise_media.media_type AS mediaType,
+              exercise_media.is_primary AS isPrimary,
+              exercise_media.display_order AS displayOrder,
+              exercise_media_details.caption,
+              exercise_media_details.accessibility_description AS accessibilityDescription,
+              thumbnail_assets.stable_id AS thumbnailMediaAssetStableId,
+              exercise_media_details.thumbnail_time_seconds AS thumbnailTimeSeconds,
+              media_assets.management_status AS mediaManagementStatus,
+              media_assets.access_policy AS mediaAccessPolicy,
+              media_assets.lifecycle_status AS mediaLifecycleStatus,
+              thumbnail_assets.management_status AS thumbnailManagementStatus,
+              thumbnail_assets.access_policy AS thumbnailAccessPolicy,
+              thumbnail_assets.lifecycle_status AS thumbnailLifecycleStatus
+            FROM exercise_media
+            JOIN exercise_identities ON exercise_identities.exercise_id = exercise_media.exercise_id
+            LEFT JOIN exercise_media_details ON exercise_media_details.exercise_media_id = exercise_media.id
+            LEFT JOIN media_assets ON media_assets.id = exercise_media_details.media_asset_id
+            LEFT JOIN media_assets AS thumbnail_assets ON thumbnail_assets.id = exercise_media_details.thumbnail_media_asset_id
+            ORDER BY exercise_media.exercise_id, exercise_media.display_order, exercise_media.id
+        `).all();
+        const mediaRows = (normalizedMedia.results || []) as Array<CurrentExerciseMediaRow & { exerciseId: number }>;
+        const currentMedia = currentExerciseMediaByStableId(mediaRows);
+        const rows: ClientLibraryRow[] = ((normalized.results || []) as Array<ClientLibraryRow & { aliases: string }>).map((row) => ({
+            ...row,
+            exerciseMedia: currentMedia.get(row.stableId),
+            normalizedAliases: JSON.parse(row.aliases) as string[],
+        }));
+        exercises = clientLibraryExercises(trainingPlan, assignedIds, rows);
+    }
+} catch (e) {
+    console.error("Library Fetch Error:", e);
+}
+---
+
+<DashboardLayout title="Exercise Library">
+    {user && user.email ? (
+        <ClientExerciseLibrary 
+            client:load 
+            exercises={exercises} 
+            assignedIds={assignedIds}
+        />
+    ) : (
+        <UnauthorizedView />
+    )}
+</DashboardLayout>

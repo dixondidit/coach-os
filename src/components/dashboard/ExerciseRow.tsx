@@ -1,0 +1,629 @@
+import { useDashboardRuntime } from '../../lib/dashboardRuntime';
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import {
+  isRenderableImageUrl,
+  legacyPrescriptionDemo,
+  orderedPrescriptionMedia,
+  prescriptionStill,
+  prescriptionStillKey,
+  type PrescriptionMediaSnapshot,
+  type PrescriptionStill,
+} from '../../lib/prescriptionMedia';
+import { signClientMedia, stillRequest, type ClientMediaRequest, type SignedDelivery } from '../../lib/clientMediaSigning';
+import type { MarkSide } from '../../lib/completionMarks';
+import { governedRoundDetails, type RoundDetail } from '../../lib/programGroups';
+import type { GuideLinkedPrescription } from '../../lib/exerciseGuideDelivery';
+import InstructionMarkers from '../InstructionMarkers';
+import { BookOpen, Check, ChevronDown, Pencil, Play, Video } from 'lucide-react';
+import { WorkoutDateContext, formCheckPath } from './workoutDateContext';
+import { formatLastTimeShort, formatLoggedSet, formatPlannedSet } from '../../lib/loggedSets';
+import LogSheet, { slotLabel, type RowLog } from './LogSheet';
+
+export type { RowLog } from './LogSheet';
+
+type DeliveryState = 'idle' | 'loading' | 'ready' | 'unavailable';
+
+const isDirectVideo = (url: string) => /\.(?:mp4|mov|webm|m4v|ogv)(?:[?#].*)?$/i.test(url);
+
+type Props = {
+  /** A delivered Prescription; `guides` are its Exercise's current Guide Links (ADR 0041). */
+  prescription: GuideLinkedPrescription;
+  /** Draw the row as its own bordered card — for a list that is not already a ledger. */
+  framed?: boolean;
+  /** Stretch the details toggle across the entire row (used in Library where opening the demo is the only row action). */
+  rowToggle?: boolean;
+  /**
+   * What one row of a ramp is called. Inside a superset or circuit the rows
+   * are the block's rounds; in a straight-set block a client calls them sets.
+   */
+  roundLabel?: 'Set' | 'Round';
+  /** The round the client is on, from the section tracker — lights that row of a ramp. */
+  currentRound?: number;
+  /** Current round for LogSheet's single-round scope when distinct from ramp highlighting (e.g. sided blocks). */
+  logRound?: number;
+  /** Active side inside a side-ordered block, when applicable. */
+  currentSide?: MarkSide;
+  /**
+   * The round count of the group governing this prescription. A ramp draws
+   * exactly this many rows — never a saved row beyond it, and a dash for a
+   * round with no saved detail (P2-10). Omitted, the saved rows are drawn.
+   */
+  rounds?: number;
+  /**
+   * The row's tick inside a workout — this exercise, in the round and side the
+   * client is on (ADR 0045). Omitted outside a workout, where nothing is ticked.
+   * `disabled` while the day's saved marks could not be read.
+   */
+  check?: { checked: boolean; onToggle: () => void; disabled?: boolean };
+  /**
+   * The row's Logged Sets inside a workout (ADR 0046): a Log button and last
+   * time's top set beside it, and a Plan / Did table once anything is logged.
+   */
+  log?: RowLog;
+};
+
+/**
+ * One prescription on the Ledger — a row, not a card.
+ *
+ * The name is the dominant text; the prescription sits to its right in mono,
+ * reps first and load, RPE or hold as a muted second line, so a client reads
+ * "what" then "how much" in one glance. The row never says how many rounds it
+ * runs for — the section header owns that. A ramp opens out into a per-round
+ * table under the name so every round is readable without touching anything.
+ *
+ * The row's end carries the Prescription's resting still — a frame of its
+ * Primary Demo — so the client recognises the move without touching anything.
+ * Tapping the still opens the row: a video arrives already playing, since the
+ * tap is the activation (ADR 0039); an image opens full size; coach notes open
+ * with either. A Prescription with notes but no still keeps a quiet chevron.
+ * The open panel also offers the Exercise's Guides, "Go deeper: Squat
+ * mechanics", between the notes and the media; a Guide alone opens a row.
+ *
+ * Inside a workout a row can carry its Logged Sets (ADR 0046). A small Log
+ * button under the name opens the log sheet, with last time's heaviest set
+ * beside it (mock 2C); once the day has logged values, a Plan / Did table set
+ * by set takes the place of the prescription (mock 3B), so the plan is still
+ * read in full next to what was done.
+ */
+export default function ExerciseRow({ prescription, framed = false, rowToggle = false, roundLabel = 'Set', currentRound, logRound, currentSide, rounds, check, log }: Props) {
+  const { apiUrl } = useDashboardRuntime();
+  const [isExpanded, setIsExpanded] = useState(false);
+  const formCheck = useFormCheck(prescription.occurrenceId);
+  const media = useMemo(() => rowMedia(prescription), [prescription]);
+  const { still, hasExpandableContent } = media;
+  const uniform = prescription.perRound[0] || { reps: '', load: '', rpe: '', duration: '' };
+  const rampRows: Array<RoundDetail | undefined> = rounds === undefined ? prescription.perRound : governedRoundDetails(prescription, rounds);
+  // RPE reaches the client only where it was authored (#132), in a round it is shown for.
+  const hasRpe = prescription.uniform ? Boolean(uniform.rpe) : rampRows.some((detail) => Boolean(detail?.rpe));
+  const hasDuration = prescription.uniform ? Boolean(uniform.duration) : rampRows.some((detail) => Boolean(detail?.duration));
+  const [logging, setLogging] = useState(false);
+  const logButton = useRef<HTMLButtonElement>(null);
+  const logged = Boolean(log?.values.some((values) => values !== null));
+  const lastHint = log ? formatLastTimeShort(log.lastTime) : null;
+  const closeLog = () => { setLogging(false); logButton.current?.focus(); };
+
+  const hasSecondaryStrip = Boolean(log?.canLog || formCheck || lastHint);
+  const showTable = Boolean((log && logged) || !prescription.uniform);
+
+  return (
+    <div data-exercise-occurrence={prescription.occurrenceId || prescription.name} className={framed ? 'overflow-hidden rounded-xl border border-dash-line bg-white' : 'bg-white'}>
+      <div className={`flex gap-3 pr-2.5 ${check ? 'pl-2' : 'pl-4'} ${hasSecondaryStrip || showTable ? 'pt-2.5 pb-1.5' : rowToggle && !hasExpandableContent ? 'py-3.5' : 'py-2.5'} items-center ${rowToggle && hasExpandableContent ? `relative transition-colors ${isExpanded ? 'bg-dash-accent-tint/25' : 'hover:bg-dash-ground/60'}` : ''}`}>
+        {check && (
+          <button
+            type="button"
+            aria-pressed={check.checked}
+            aria-label={`${prescription.name} done`}
+            onClick={check.onToggle}
+            disabled={check.disabled}
+            className="group -mx-1 -my-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <span aria-hidden="true" className={`flex h-[22px] w-[22px] items-center justify-center rounded-full transition-colors ${check.checked ? 'bg-dash-ink text-white' : 'border-[1.5px] border-dash-control-edge bg-white group-hover:border-dash-ink'}`}>
+              {check.checked && <Check size={12} strokeWidth={3.5} />}
+            </span>
+          </button>
+        )}
+        <div className="min-w-0 flex-1">
+          <h3 className={`text-base font-semibold leading-snug ${check?.checked ? 'text-dash-faint' : 'text-dash-ink'}`}>{prescription.name}</h3>
+          <InstructionMarkers
+            markers={prescription.markers}
+            density="full"
+            ariaLabel="Exercise instructions"
+            className="mt-1.5"
+          />
+        </div>
+        {prescription.uniform && !logged && <UniformPrescription detail={uniform} muted={check?.checked} />}
+        {hasExpandableContent
+          ? (
+            <RowStill
+              key={still ? stillIdentity(still) : 'none'}
+              still={still}
+              name={prescription.name}
+              playable={media.playable}
+              isExpanded={isExpanded}
+              onToggle={() => setIsExpanded((value) => !value)}
+              apiUrl={apiUrl}
+              stretchRow={rowToggle}
+            />
+          )
+          : <span className="w-[52px] shrink-0" aria-hidden="true" />}
+      </div>
+      {hasSecondaryStrip && (
+        <div className={`flex items-center justify-between gap-2 pb-2 pr-2.5 ${check ? 'pl-[42px]' : 'pl-4'}`}>
+          <div className="flex min-w-0 items-center gap-1.5">
+            {log?.canLog && (
+              <LogIconButton
+                ref={logButton}
+                label={`Log ${prescription.name}`}
+                logged={logged}
+                onClick={() => setLogging(true)}
+              />
+            )}
+            {lastHint && <span className="min-w-0 truncate font-mono text-xs tabular-nums text-dash-muted">{lastHint}</span>}
+          </div>
+          {formCheck && <FormCheckLink formCheck={formCheck} exerciseName={prescription.name} />}
+        </div>
+      )}
+      {showTable && (
+        <div className={`pb-2.5 pr-3 ${check ? 'pl-[42px]' : 'pl-4'}`}>
+          {log && logged ? (
+            <PlanDidTable name={prescription.name} log={log} roundLabel={roundLabel} currentRound={currentRound} />
+          ) : (
+            <table className="w-full max-w-xs border-separate border-spacing-0 font-mono text-sm tabular-nums">
+              <thead>
+                <tr className="text-[10px] font-bold uppercase tracking-[0.1em] text-dash-faint">
+                  <th className="pb-1 text-left font-bold">{roundLabel}</th>
+                  <th className="pb-1 text-left font-bold">Reps</th>
+                  <th className="pb-1 text-left font-bold">Load</th>
+                  {hasRpe && <th className="pb-1 text-left font-bold">RPE</th>}
+                  {hasDuration && <th className="pb-1 text-left font-bold">Hold</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {rampRows.map((detail, index) => {
+                  // The tracked round lights up; the ones before it fade as done.
+                  const state = currentRound === undefined ? 'plain' : index + 1 === currentRound ? 'current' : index + 1 < currentRound ? 'done' : 'plain';
+                  const base = state === 'current' ? 'border-t border-dash-accent-tint bg-dash-accent-tint py-1 pr-3' : 'border-t border-dash-line-soft py-1 pr-3';
+                  const tone = state === 'current' ? 'font-semibold text-dash-accent' : state === 'done' ? 'text-dash-faint' : 'text-dash-muted';
+                  const lead = state === 'current' ? `${base} ${tone} rounded-l-md pl-1.5` : `${base} font-semibold text-dash-faint`;
+                  const reps = state === 'plain' ? `${base} font-semibold text-dash-ink` : `${base} ${tone}`;
+                  return (
+                    <tr key={index} data-round-state={state}>
+                      <td className={lead}>{index + 1}</td>
+                      <td className={reps}>{detail ? detail.reps : '—'}</td>
+                      <td className={`${base} ${tone}`}>{detail?.load || '—'}</td>
+                      {hasRpe && <td className={`${base} ${tone}`}>{detail?.rpe || '—'}</td>}
+                      {hasDuration && <td className={`${base} ${tone}`}>{detail?.duration || '—'}</td>}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+      {isExpanded && hasExpandableContent && <RowDetails prescription={prescription} media={media} />}
+      {logging && log && <LogSheet exerciseName={prescription.name} log={log} roundLabel={roundLabel} currentRound={logRound ?? currentRound} currentSide={currentSide} onClose={closeLog} />}
+    </div>
+  );
+}
+
+/**
+ * Compact icon trigger for logging sets (ADR 0046). Carries a 44px tap target
+ * and fills with cobalt tint once numbers are recorded; the legend at the
+ * bottom of the workout names the symbol once for the whole page.
+ */
+export function LogIconButton({ ref, label, logged, onClick }: {
+  ref?: RefObject<HTMLButtonElement | null>;
+  label: string;
+  logged: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      ref={ref}
+      type="button"
+      aria-label={label}
+      aria-haspopup="dialog"
+      data-logged={logged ? 'true' : 'false'}
+      title={logged ? 'Edit logged sets' : 'Log sets'}
+      onClick={onClick}
+      className="group -my-2 -ml-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+    >
+      <span
+        aria-hidden="true"
+        className={`inline-flex h-7 w-7 items-center justify-center rounded-full border-[1.5px] transition-colors ${
+          logged
+            ? 'border-dash-accent bg-dash-accent-tint text-dash-accent group-hover:bg-dash-accent group-hover:text-white'
+            : 'border-dash-control-edge bg-white text-dash-ink group-hover:border-dash-ink'
+        }`}
+      >
+        <Pencil size={13} strokeWidth={2.25} />
+      </span>
+    </button>
+  );
+}
+
+/**
+ * Quiet, accessible icon link directly to this exercise's form-check
+ * conversation (#486). Carries a 44px tap target so clients can film a set in
+ * one tap without expanding details or autoplaying the demo video (ADR 0039).
+ * The legend at the bottom of the workout explains the symbol once.
+ */
+export function FormCheckLink({ formCheck, exerciseName }: { formCheck: FormCheck; exerciseName: string }) {
+  return (
+    <a
+      href={formCheck.href}
+      aria-label={formCheck.workoutLevel ? `Workout form check, from ${exerciseName}` : `Form check for ${exerciseName}`}
+      title={formCheck.workoutLevel ? 'Workout form check' : 'Send form check'}
+      className="group -my-2 -mr-1.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-dash-muted transition-colors hover:text-dash-accent"
+    >
+      <span
+        aria-hidden="true"
+        className="inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors group-hover:bg-dash-ground"
+      >
+        <Video size={15} strokeWidth={2} />
+      </span>
+    </a>
+  );
+}
+
+/**
+ * What a row's end and its open panel draw from: the resting still, whether
+ * the Primary Demo plays, and whether the row opens at all. A bare row keeps
+ * no still or chevron (ADR 0039); its direct Form check link lives in the row
+ * action strip instead (#486).
+ * Memoise it per prescription: the still's identity keys its signing.
+ */
+export function rowMedia(prescription: GuideLinkedPrescription) {
+  const orderedMedia = orderedPrescriptionMedia(prescription);
+  const legacy = legacyPrescriptionDemo(prescription);
+  const guides = prescription.guides ?? [];
+  const hasMedia = orderedMedia.length > 0 || legacy.images.length > 0 || Boolean(legacy.video);
+  const primary = orderedMedia[Math.max(0, orderedMedia.findIndex((item) => item.isPrimary))];
+  return {
+    orderedMedia,
+    legacy,
+    guides,
+    still: prescriptionStill(prescription),
+    playable: primary?.mediaType === 'video',
+    hasExpandableContent: hasMedia || Boolean(prescription.notes) || guides.length > 0,
+  };
+}
+
+/** A row's open panel: coach notes, Guides, and media. */
+export function RowDetails({ prescription, media }: { prescription: GuideLinkedPrescription; media: ReturnType<typeof rowMedia> }) {
+  const { apiUrl, dashboardUrl } = useDashboardRuntime();
+  const { orderedMedia, legacy, guides } = media;
+  return (
+    <div className="space-y-4 border-t border-dash-line-soft bg-dash-ground p-4">
+      {prescription.notes && <div className="rounded-lg border border-dash-line bg-white p-3"><h4 className="mb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-dash-muted">Coach notes</h4><div className="whitespace-pre-wrap text-sm leading-relaxed text-dash-ink">{prescription.notes}</div></div>}
+      {guides.length > 0 && (
+        <ul aria-label="Guides" className="space-y-1.5">
+          {guides.map((guide) => (
+            <li key={guide.slug}>
+              <a href={dashboardUrl(guide.path)} className="inline-flex items-center gap-2 text-sm font-semibold text-dash-accent hover:underline">
+                <BookOpen size={15} aria-hidden="true" />
+                {`Go deeper: ${guide.title}`}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+      {orderedMedia.length > 0
+        ? <OrderedExerciseMedia exerciseName={prescription.name} media={orderedMedia} apiUrl={apiUrl} />
+        : <LegacyExerciseMedia exerciseName={prescription.name} images={legacy.images} video={legacy.video} />}
+    </div>
+  );
+}
+
+export type FormCheck = { href: string; workoutLevel: boolean };
+
+/**
+ * Inside a workout a client can film a set and send it to the coach (#278); not
+ * from a preview. A row without an occurrence id gets the workout-level form
+ * check (#524 L12).
+ */
+export function useFormCheck(occurrenceId: string | undefined): FormCheck | null {
+  const { dashboardUrl, readOnly } = useDashboardRuntime();
+  const workoutDate = useContext(WorkoutDateContext);
+  return workoutDate && !readOnly
+    ? { href: dashboardUrl(formCheckPath(workoutDate, occurrenceId, typeof window === 'undefined' ? undefined : window.location.href)), workoutLevel: !occurrenceId }
+    : null;
+}
+
+/**
+ * Plan beside Did, one line per set (and per side), once anything on the row
+ * is logged (mock 3B). The plan keeps the coach's words; Did is the client's
+ * numbers, in ink. The tracked round lights up as it does on a ramp.
+ */
+function PlanDidTable({ name, log, roundLabel, currentRound }: { name: string; log: RowLog; roundLabel: string; currentRound?: number }) {
+  return (
+    <table aria-label={`${name} plan and logged`} className="mt-2 w-full max-w-xs border-separate border-spacing-0 font-mono text-sm tabular-nums">
+      <thead>
+        <tr className="text-[10px] font-bold uppercase tracking-[0.1em] text-dash-faint">
+          <th className="pb-1 text-left font-bold">{roundLabel}</th>
+          <th className="pb-1 text-left font-bold">Plan</th>
+          <th className="pb-1 text-left font-bold">Did</th>
+        </tr>
+      </thead>
+      <tbody>
+        {log.slots.map((slot, index) => {
+          const state = currentRound === undefined ? 'plain' : slot.round === currentRound ? 'current' : slot.round < currentRound ? 'done' : 'plain';
+          const base = state === 'current' ? 'border-t border-dash-accent-tint bg-dash-accent-tint py-1 pr-3' : 'border-t border-dash-line-soft py-1 pr-3';
+          const lead = state === 'current' ? `${base} rounded-l-md pl-1.5 font-semibold text-dash-accent` : `${base} font-semibold text-dash-faint`;
+          const plan = state === 'done' ? 'text-dash-faint' : 'text-dash-muted';
+          const values = log.values[index];
+          return (
+            <tr key={index} data-round-state={state}>
+              <td className={`${lead} whitespace-nowrap`}>{slotLabel(slot)}</td>
+              <td className={`${base} ${plan}`}>{formatPlannedSet(log.details[index])}</td>
+              <td className={`${base} font-bold text-dash-ink`}>{values ? formatLoggedSet(values) : '—'}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+/**
+ * A uniform prescription, right-aligned: the count or time-denominated hold on
+ * top, load/RPE/hold muted beneath it. Bare rep counts omit the word "reps"
+ * because holds carry their own time unit. Nothing authored draws nothing.
+ */
+function UniformPrescription({ detail, muted = false }: { detail: RoundDetail; muted?: boolean }) {
+  const load = detail.load && detail.load !== '-' ? detail.load : '';
+  const primary = detail.reps || detail.duration || '';
+  const secondary = [
+    load,
+    detail.rpe && `RPE ${detail.rpe}`,
+    detail.reps && detail.duration ? `${detail.duration} hold` : '',
+  ].filter(Boolean);
+  if (!primary && secondary.length === 0) return null;
+  return (
+    <div className={`max-w-[46%] shrink-0 text-right font-mono text-[15px] font-semibold leading-tight tabular-nums ${muted ? 'text-dash-faint' : 'text-dash-ink'}`}>
+      {primary && <div>{primary}</div>}
+      {secondary.length > 0 && (
+        <div className="mt-0.5 text-xs font-medium text-dash-muted">
+          {secondary.map((item, index) => <span key={index}>{index > 0 && ' · '}{item}</span>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function stillIdentity(still: PrescriptionStill) {
+  return still.source === 'url' ? `url:${still.url}` : prescriptionStillKey(still);
+}
+
+/**
+ * The button at the row's end: the Prescription's resting still when it has
+ * one, with a play badge over a video, or the quiet chevron a row with only
+ * notes or a bare link has always had. The badge keeps to a corner: the whole
+ * still is the tap target, so the glyph only has to say "video", and the
+ * subject of the frame, always centred by the portrait crop, stays in view.
+ * A still signs only once the row is near the viewport, so a long Library
+ * signs what is looked at rather than all of it; the link it gets is shared
+ * with the open panel and the print sheet.
+ */
+export function RowStill({ still, name, playable, isExpanded, onToggle, apiUrl, stretchRow = false }: {
+  still: PrescriptionStill | null;
+  name: string;
+  playable: boolean;
+  isExpanded: boolean;
+  onToggle: () => void;
+  apiUrl: (input: string | URL) => string;
+  stretchRow?: boolean;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const near = useNearViewport(ref);
+  const [src, setSrc] = useState<string | null>(still?.source === 'url' ? still.url : null);
+  const [failed, setFailed] = useState(false);
+  // One name per exercise; aria-expanded carries open or closed.
+  const label = `Show details for ${name}`;
+  const stretchClass = stretchRow ? "after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-dash-accent" : '';
+
+  useEffect(() => {
+    if (!near || !still || still.source !== 'signed') return;
+    let cancelled = false;
+    // When no signed link can be produced the snapshot's own reference is the
+    // second rung (ADR 0034), as it is in the open panel; a private one that
+    // cannot be fetched unsigned fails into the placeholder, never a broken image.
+    const fallback = still.fallbackUrl ?? null;
+    signClientMedia(stillRequest(still), { apiUrl }).then(
+      (delivery) => { if (!cancelled) setSrc(delivery.url || fallback); },
+      () => { if (!cancelled) setSrc(fallback); },
+    );
+    return () => { cancelled = true; };
+  }, [near, still]);
+
+  if (!still) {
+    return (
+      <span className="flex w-[52px] shrink-0 justify-center">
+        <button type="button" onClick={onToggle} className={`group -my-1.5 flex h-11 w-11 items-center justify-center rounded-full ${stretchClass}`} aria-label={label} aria-expanded={isExpanded}>
+          <span className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${isExpanded ? 'bg-dash-ink text-white' : 'text-dash-faint group-hover:bg-dash-ground group-hover:text-dash-ink'}`}>
+            {isExpanded
+              ? <ChevronDown size={18} className="rotate-180" aria-hidden="true" />
+              : playable ? <Play size={16} fill="currentColor" aria-hidden="true" /> : <ChevronDown size={18} aria-hidden="true" />}
+          </span>
+        </button>
+      </span>
+    );
+  }
+
+  const showing = Boolean(src) && !failed;
+  return (
+    <button ref={ref} type="button" onClick={onToggle} aria-label={label} aria-expanded={isExpanded} className={`${stretchRow ? 'static' : 'relative overflow-hidden'} h-16 w-[52px] shrink-0 rounded-lg bg-dash-ground transition-colors hover:bg-dash-line-soft ${stretchClass}`}>
+      <span className="relative block h-full w-full overflow-hidden rounded-lg">
+        {src && <img src={src} alt="" onError={() => setFailed(true)} className={`absolute inset-0 h-full w-full object-cover ${failed ? 'opacity-0' : ''}`} />}
+        <span aria-hidden="true" className={`absolute inset-0 ${isExpanded ? 'bg-dash-ink/20' : ''}`}>
+          {isExpanded
+            ? <CornerBadge><ChevronDown size={11} className="rotate-180" /></CornerBadge>
+            : playable
+              ? showing
+                ? <CornerBadge><Play size={9} fill="currentColor" /></CornerBadge>
+                : <span className="flex h-full w-full items-center justify-center text-dash-faint"><Play size={11} fill="currentColor" /></span>
+              : null}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/** The small disc in the still's bottom-right corner that carries its glyph. */
+function CornerBadge({ children }: { children: ReactNode }) {
+  return <span className="absolute bottom-1 right-1 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-dash-ink/60 text-white">{children}</span>;
+}
+
+/** True once the element has come within a screen of the viewport, and stays true. */
+function useNearViewport(ref: RefObject<Element | null>) {
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const element = ref.current;
+    if (near || !element) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setNear(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: '300px 0px' });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [near]);
+  return near;
+}
+
+function OrderedExerciseMedia({ exerciseName, media, apiUrl }: { exerciseName: string; media: PrescriptionMediaSnapshot[]; apiUrl: (input: string | URL) => string }) {
+  const initialIndex = Math.max(0, media.findIndex((item) => item.isPrimary));
+  const [selectedIndex, setSelectedIndex] = useState(initialIndex);
+  const [deliveries, setDeliveries] = useState<Record<string, SignedDelivery>>({});
+  const [states, setStates] = useState<Record<string, DeliveryState>>({});
+  const selected = media[selectedIndex] || media[0];
+  const selectedKey = selected.exerciseMediaStableId;
+  const selectedLabel = accessibleLabel(exerciseName, selected);
+  // A published snapshot names what the Media Asset is and carries the provider
+  // URL beside it. Until that asset is adopted no signed link can be produced,
+  // so the URL is what renders — the identity is dormant, not broken.
+  const fallbackUrl = selected.url && /^https?:\/\//i.test(selected.url) ? selected.url : undefined;
+  // The provider URL is the fallback for when no signed link can be produced —
+  // unmanaged media, or a signing attempt that failed. Reaching for it while
+  // signing is still in flight would fetch a private asset unsigned, which is a
+  // request that can only 401 and flash a broken image at the client.
+  const thumbnailAssetId = selected.thumbnail?.mediaAssetStableId;
+  // The poster is the same still the row rests on, so it is already signed.
+  const poster: ClientMediaRequest | null = thumbnailAssetId
+    ? { kind: 'delivery', mediaAssetStableId: thumbnailAssetId, variant: 'still' }
+    : selected.mediaType === 'video' && selected.mediaAssetStableId
+      ? { kind: 'thumbnail', mediaAssetStableId: selected.mediaAssetStableId, timeSeconds: selected.thumbnail?.timeSeconds ?? 0 }
+      : null;
+  const posterKey = poster ? `poster:${selectedKey}` : null;
+  const isManagedVideo = selected.mediaType === 'video' && Boolean(selected.mediaAssetStableId);
+
+  useEffect(() => {
+    setSelectedIndex(initialIndex);
+  }, [initialIndex, media]);
+
+  useEffect(() => {
+    if ((selected.mediaType === 'image' || selected.mediaType === 'animation') && selected.mediaAssetStableId) {
+      void loadSigned({ kind: 'delivery', mediaAssetStableId: selected.mediaAssetStableId }, selectedKey);
+    } else if (poster && posterKey) {
+      void loadSigned(poster, posterKey);
+    }
+  }, [selectedKey, selected.mediaType, selected.mediaAssetStableId, posterKey]);
+
+  // The panel is open because the client tapped the row, and for a video that
+  // tap is the activation: the player is authorised at once and opens playing
+  // (ADR 0039). Nothing is signed for a video the client has not asked for.
+  const selectedState = states[selectedKey] || 'idle';
+  useEffect(() => {
+    if (isManagedVideo && selectedState === 'idle') void activatePlayback();
+  }, [selectedKey, isManagedVideo, selectedState]);
+
+  function activatePlayback() {
+    return loadSigned({ kind: 'playback', mediaAssetStableId: selected.mediaAssetStableId!, posterTimeSeconds: selected.thumbnail?.timeSeconds, autoplay: true }, selectedKey);
+  }
+
+  async function loadSigned(request: ClientMediaRequest, key: string) {
+    if (states[key] === 'loading' || states[key] === 'ready') return;
+    setStates((current) => ({ ...current, [key]: 'loading' }));
+    try {
+      const delivery = await signClientMedia(request, { apiUrl });
+      setDeliveries((current) => ({ ...current, [key]: delivery }));
+      setStates((current) => ({ ...current, [key]: 'ready' }));
+    } catch {
+      setStates((current) => ({ ...current, [key]: 'unavailable' }));
+    }
+  }
+
+  const delivery = deliveries[selectedKey];
+  const state = selectedState;
+  const imageSrc = delivery?.url
+    || (!selected.mediaAssetStableId || state === 'unavailable' ? fallbackUrl : undefined);
+  const thumbnail = posterKey ? deliveries[posterKey]?.url : undefined;
+  const thumbnailState = posterKey ? states[posterKey] || 'idle' : 'idle';
+
+  return (
+    <section aria-label={`Exercise media for ${exerciseName}`}>
+      {media.length > 1 && (
+        <div className="mb-3 flex gap-2 overflow-x-auto" aria-label="Ordered media">
+          {media.map((item, index) => {
+            const label = accessibleLabel(exerciseName, item);
+            return <button type="button" key={item.exerciseMediaStableId} aria-label={`Show media ${index + 1}: ${label}`} aria-current={index === selectedIndex ? 'true' : undefined} onClick={() => setSelectedIndex(index)} className={`shrink-0 rounded px-3 py-2 text-xs font-bold ${index === selectedIndex ? 'bg-dash-accent text-white' : 'border border-dash-line bg-white text-dash-ink'}`}>{index === 0 ? 'Primary' : `View ${index + 1}`}{item.caption ? ` · ${item.caption}` : ''}</button>;
+          })}
+        </div>
+      )}
+      <div className="relative flex min-h-[240px] w-full items-center justify-center overflow-hidden rounded-lg bg-black">
+        {(selected.mediaType === 'image' || selected.mediaType === 'animation') && (
+          imageSrc
+            ? <img src={imageSrc} alt={selectedLabel} className="h-full max-h-[70vh] w-full object-contain" />
+            : state === 'loading' || state === 'idle' ? <p className="p-4 text-sm text-white">Loading private media…</p>
+              : <Unavailable onRetry={() => void loadSigned({ kind: 'delivery', mediaAssetStableId: selected.mediaAssetStableId! }, selectedKey)} />
+        )}
+        {selected.mediaType === 'video' && (
+          state === 'ready' && delivery?.iframeUrl
+            ? <div className="aspect-video w-full"><iframe width="100%" height="100%" src={delivery.iframeUrl} title={selectedLabel} style={{ border: 0 }} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen /></div>
+            : state === 'unavailable' ? (
+              fallbackUrl
+                ? <a href={fallbackUrl} target="_blank" rel="noreferrer" className="rounded bg-white px-4 py-2 font-bold text-dash-accent">Watch {selected.caption || exerciseName}</a>
+                : <Unavailable onRetry={() => setStates((current) => ({ ...current, [selectedKey]: 'idle' }))} />
+            )
+              : <div className="relative flex min-h-[240px] w-full items-center justify-center p-5 text-sm font-bold text-white">{thumbnail && <img src={thumbnail} alt="" className="absolute inset-0 h-full w-full object-contain opacity-60" />}<span className="relative rounded bg-black/70 px-4 py-2">{isManagedVideo ? 'Authorizing private video…' : `Play ${selected.caption || exerciseName}`}</span></div>
+        )}
+        {selected.mediaType === 'external' && (
+          thumbnailState === 'loading' ? <p className="p-4 text-sm text-white">Loading preview…</p>
+            : thumbnail ? <div className="relative h-full min-h-[240px] w-full"><img src={thumbnail} alt={selectedLabel} className="absolute inset-0 h-full w-full object-contain" /><a href={selected.url} target="_blank" rel="noreferrer" className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded bg-black/75 px-4 py-2 font-bold text-white">Open external media</a></div>
+              : selected.url && isRenderableImageUrl(selected.url) ? <img src={selected.url} alt={selectedLabel} className="h-full max-h-[70vh] w-full object-contain" />
+                : <a href={selected.url} target="_blank" rel="noreferrer" className="rounded bg-white px-4 py-2 font-bold text-dash-accent">Open external media</a>
+        )}
+      </div>
+      {selected.caption && <p className="mt-2 text-sm text-dash-muted">{selected.caption}</p>}
+    </section>
+  );
+}
+
+function accessibleLabel(exerciseName: string, media: PrescriptionMediaSnapshot) {
+  return media.accessibilityDescription || `${exerciseName}${media.caption ? ` — ${media.caption}` : ''}`;
+}
+
+function Unavailable({ onRetry }: { onRetry: () => void }) {
+  return <div className="p-4 text-center text-white"><p>Media temporarily unavailable</p><button type="button" onClick={onRetry} className="mt-2 rounded border border-white px-3 py-1 text-sm">Retry</button></div>;
+}
+
+function LegacyExerciseMedia({ exerciseName, images, video }: { exerciseName: string; images: string[]; video?: string }) {
+  const [imageIndex, setImageIndex] = useState(0);
+  const [showVideo, setShowVideo] = useState(images.length === 0);
+  if (!images.length && !video) return null;
+  return <section aria-label={`Exercise media for ${exerciseName}`}>
+    {images.length > 0 && video && <div className="mb-3 flex justify-center gap-2"><button type="button" onClick={() => setShowVideo(false)} className="rounded border bg-white px-3 py-1 text-xs font-bold">Demo</button><button type="button" onClick={() => setShowVideo(true)} className="rounded border bg-white px-3 py-1 text-xs font-bold">Video</button></div>}
+    <div className="relative flex min-h-[200px] items-center justify-center overflow-hidden rounded-lg bg-black">
+      {!showVideo && images.length ? <><img src={images[imageIndex]} alt={`${exerciseName} demo ${imageIndex + 1}`} className="h-full max-h-[70vh] w-full object-contain" />{images.length > 1 && <><button type="button" aria-label="Previous image" onClick={() => setImageIndex((imageIndex - 1 + images.length) % images.length)} className="absolute left-2 rounded-full bg-black/50 p-2 text-white">←</button><button type="button" aria-label="Next image" onClick={() => setImageIndex((imageIndex + 1) % images.length)} className="absolute right-2 rounded-full bg-black/50 p-2 text-white">→</button></>}</>
+        : video && isDirectVideo(video) ? <video controls playsInline className="max-h-[70vh] w-full"><source src={video} /></video>
+          : video ? <a href={video} target="_blank" rel="noreferrer" className="text-white underline">Watch External Video</a>
+            : null}
+    </div>
+  </section>;
+}

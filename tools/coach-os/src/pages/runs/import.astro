@@ -1,0 +1,90 @@
+---
+export const prerender = false;
+
+import { asc, ne } from 'drizzle-orm';
+import GarminRunImporter from '../../components/GarminRunImporter';
+import { db } from '../../db';
+import { clients } from '../../db/schema';
+import Layout from '../../layouts/Layout.astro';
+import { buildGarminBookmarkletHref, normalizeCoachOsOrigin } from '../../lib/garminBookmarklet';
+
+const clientOptions = await db
+  .select({ email: clients.email, name: clients.name })
+  .from(clients)
+  .where(ne(clients.status, 'archived'))
+  .orderBy(asc(clients.displayOrder), asc(clients.name));
+
+const bookmarkletOrigin = normalizeCoachOsOrigin(process.env.COACH_OS_PUBLIC_ORIGIN || Astro.url.origin);
+const bookmarkletHref = buildGarminBookmarkletHref(bookmarkletOrigin);
+---
+
+<Layout title="Garmin import">
+  <div class="run-import-page">
+    <header class="run-import-page-head">
+      <p class="today-eyebrow">Logged Runs</p>
+      <h1>Garmin Connect bookmarklet</h1>
+      <p class="run-import-lead">
+        Pull distance, duration, pace, heart rate, cadence, and title from an open Garmin Connect activity straight into Coach OS in one click.
+      </p>
+    </header>
+
+    <GarminRunImporter client:load clients={clientOptions} />
+
+    <section class="run-import-card run-import-install" aria-labelledby="bookmarklet-install-heading">
+      <h2 id="bookmarklet-install-heading" class="run-import-heading">Install the bookmarklet</h2>
+      <p class="run-import-copy">
+        Drag this button to your browser's bookmarks bar (or copy the URL and paste it as a new bookmark).
+      </p>
+
+      <div class="run-bookmarklet-row">
+        <a
+          class="run-bookmarklet-pill"
+          href={bookmarkletHref}
+          title="Drag to your bookmarks bar"
+          data-bookmarklet-link
+        >
+          Log Garmin Run
+        </a>
+        <button
+          type="button"
+          class="ledger-button"
+          data-copy-bookmarklet={bookmarkletHref}
+        >
+          Copy bookmarklet URL
+        </button>
+        <span class="run-copy-status" role="status" aria-live="polite" data-copy-status></span>
+      </div>
+
+      <ol class="run-import-steps">
+        <li>Drag <strong>Log Garmin Run</strong> onto your bookmarks bar.</li>
+        <li>Open any Garmin Connect activity link your client texts you (while signed in to Garmin Connect).</li>
+        <li>Click <strong>Log Garmin Run</strong> — Coach OS opens with the stats filled in. Paste any note they sent and hit <strong>Save run</strong>.</li>
+      </ol>
+
+      <p class="run-import-meta">
+        Target Coach OS: <code>{bookmarkletOrigin}</code> · Uses your existing browser session on Garmin Connect; no Garmin password or API token is stored.
+      </p>
+    </section>
+  </div>
+
+  <script>
+    const link = document.querySelector<HTMLAnchorElement>('[data-bookmarklet-link]');
+    link?.addEventListener('click', (event) => {
+      event.preventDefault();
+      const status = document.querySelector<HTMLElement>('[data-copy-status]');
+      if (status) status.textContent = 'Drag this button to your bookmarks bar instead of clicking it here.';
+    });
+
+    const copyButton = document.querySelector<HTMLButtonElement>('[data-copy-bookmarklet]');
+    copyButton?.addEventListener('click', async () => {
+      const value = copyButton.dataset.copyBookmarklet || '';
+      const status = document.querySelector<HTMLElement>('[data-copy-status]');
+      try {
+        await navigator.clipboard.writeText(value);
+        if (status) status.textContent = 'Copied to clipboard.';
+      } catch {
+        if (status) status.textContent = 'Could not copy automatically — right-click "Log Garmin Run" and copy its link address.';
+      }
+    });
+  </script>
+</Layout>

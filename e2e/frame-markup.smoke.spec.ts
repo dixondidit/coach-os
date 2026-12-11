@@ -1,0 +1,307 @@
+import { createHmac, randomUUID } from 'node:crypto';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { devices, type APIRequestContext, type Locator, type Page, type Request } from '@playwright/test';
+import { expect, test } from './support/react-browser-test';
+import { savePlanFixture } from './support/plan-fixture';
+import { serviceIdentity } from './support/service-identity';
+import { savedDraftLabels } from './support/markup-draft';
+
+// Issue #289: Coach marks up a client's video in Coach OS. He slows it down,
+// steps it frame by frame, grabs stills, draws on them, reloads mid-markup,
+// and sends the flattened stills as one reply through #287's image path. The
+// client's video is seeded through the client API and the fake Stream at
+// 4321; its archive copy (#288) is a 30 fps test pattern on disk, which the
+// real same-origin archive GET serves to the player.
+
+test.use({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+
+const coachOs = 'http://127.0.0.1:4322';
+const app = 'http://127.0.0.1:4323';
+const email = 'e2e-frame-markup@example.com';
+const occurrenceId = 'occurrence:markup-squat';
+const exercise = 'Markup Squat';
+const serviceHeaders = { 'CF-Access-Client-Id': serviceIdentity.id, 'CF-Access-Client-Secret': serviceIdentity.secret };
+const shots = 'test-results/frame-markup';
+const fixture = (name: string) => path.join('e2e', 'fixtures', name);
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAARElEQVR42u3PQQkAAAgEsGthPQPY/20Fv8JgBZaafi0CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAlcLYJGkl3Pxl+UAAAAASUVORK5CYII=', 'base64');
+
+/** A client form check, sent and processed the way the dashboard does it, without the client UI. */
+async function seedClientVideo(request: APIRequestContext, bytes: Buffer) {
+  const messageId = randomUUID();
+  const asClient = `impersonate=${encodeURIComponent(email)}`;
+  const headers = { Origin: app };
+  const start = await request.post(`${app}/api/communication/videos?${asClient}`, { headers, data: { messageId, body: 'Is my knee caving at the bottom?', workoutDate: '2026-09-09', occurrenceId, sizeBytes: bytes.byteLength, durationSeconds: 2 } });
+  expect(start.status(), await start.text()).toBe(200);
+  const { upload } = await start.json() as { upload: { url: string } };
+  const patch = await request.patch(upload.url, { headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream' }, data: bytes });
+  expect(patch.status()).toBe(204);
+  const uploaded = await request.post(`${app}/api/communication/videos/${messageId}/uploaded?${asClient}`, { headers, data: {} });
+  expect(uploaded.status(), await uploaded.text()).toBe(200);
+  const streamUid = decodeURIComponent(new URL(upload.url).pathname.split('/').at(-1)!);
+  expect((await request.post(`http://127.0.0.1:4321/test/stream-ready/${encodeURIComponent(streamUid)}`)).status()).toBe(200);
+  const webhookBody = JSON.stringify({ uid: streamUid, modified: new Date().toISOString(), readyToStream: true, status: { state: 'ready' }, meta: { kind: 'client_submission', messageId } });
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signature = createHmac('sha256', 'e2e-stream-webhook-secret').update(`${timestamp}.${webhookBody}`).digest('hex');
+  const webhook = await request.post('http://127.0.0.1:4321/api/media/stream/webhook', { data: webhookBody, headers: { 'Content-Type': 'application/json', 'Webhook-Signature': `time=${timestamp},sig1=${signature}` } });
+  expect(webhook.status(), await webhook.text()).toBe(200);
+  return messageId;
+}
+
+/** Stream's download host is unreachable here, so the on-demand archive POST answers "archived"; the copy is already on disk. */
+async function answerArchive(page: Page, messageId: string, bytes: Buffer) {
+  await page.route(url => new URL(url).pathname === `/api/client-communication/videos/${encodeURIComponent(messageId)}/archive`, route => route.request().method() === 'POST'
+    ? route.fulfill({ contentType: 'application/json', body: JSON.stringify({ status: 'archived', sizeBytes: bytes.byteLength }) })
+    : route.fallback());
+}
+
+const videoState = (dialog: Locator) => dialog.locator('video').evaluate(element => {
+  const video = element as HTMLVideoElement;
+  return { time: video.currentTime, rate: video.playbackRate, paused: video.paused, seeking: video.seeking, ready: video.readyState };
+});
+/** The still as drawn, read after two animation frames so the repaint React schedules after a change has run. */
+const canvasPicture = (dialog: Locator) => dialog.locator('canvas').evaluate(async element => {
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return (element as HTMLCanvasElement).toDataURL();
+});
+
+/** Drag across the still between two points given as fractions of its on-screen box. */
+async function drag(page: Page, canvas: Locator, from: [number, number], to: [number, number]) {
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width * from[0], box.y + box.height * from[1]);
+  await page.mouse.down();
+  for (let step = 1; step <= 6; step++) {
+    await page.mouse.move(box.x + box.width * (from[0] + (to[0] - from[0]) * step / 6), box.y + box.height * (from[1] + (to[1] - from[1]) * step / 6));
+  }
+  await page.mouse.up();
+}
+
+test('Coach grabs frames from a client video at 0.25×, draws on them, keeps the draft across a reload, and sends the flattened stills', async ({ page, browser, request }) => {
+  test.setTimeout(150_000);
+  const plan = { name: 'Markup Client', email, joined: '2026-01-01', trainingPlan: [{ date: '2026-09-09', title: 'Lower body', nodes: [{ kind: 'group', title: 'Strength', rounds: 3, children: [
+    { kind: 'prescription', occurrenceId, name: exercise, uniform: true, perRound: [{ reps: '8', load: '20 kg', rpe: '' }], notes: '' },
+  ] }] }] };
+  const saved = await savePlanFixture(request, 'http://127.0.0.1:4324/api/admin/save-plan', { headers: serviceHeaders, data: { email, data: JSON.stringify(plan) } });
+  expect(saved.status(), await saved.text()).toBe(200);
+  const source = await readFile(fixture('markup-source-2s-30fps.webm'));
+  const videoMessageId = await seedClientVideo(request, source);
+  const archiveDir = path.join('tools', 'coach-os', '.session-data', 'client-videos', email);
+  await mkdir(archiveDir, { recursive: true });
+  await writeFile(path.join(archiveDir, `${videoMessageId}.mp4`), source);
+
+  try {
+    await answerArchive(page, videoMessageId, source);
+    const imageUploads: Request[] = [];
+    page.on('request', item => { const url = new URL(item.url()); if (item.method() === 'POST' && url.origin === 'http://127.0.0.1:4321' && url.pathname.startsWith('/test/cloudflare/upload/')) imageUploads.push(item); });
+
+    await page.goto(`${coachOs}/builder/${encodeURIComponent(email)}?view=messages`);
+    await page.getByRole('button', { name: new RegExp(exercise) }).first().click();
+    const videoMessage = page.locator('.comm-messages li').filter({ hasText: 'Is my knee caving at the bottom?' });
+    await videoMessage.getByRole('button', { name: 'Mark up', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: "Mark up Markup Client's video" });
+    await expect(dialog).toBeVisible();
+    await expect.poll(async () => (await videoState(dialog)).ready, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+    // The player reads the same-origin archive copy, never Stream.
+    expect(new URL(await dialog.locator('video').getAttribute('src') ?? '', coachOs).pathname).toBe(`/api/client-communication/videos/${videoMessageId}/archive`);
+
+    // Slow it down and step frame by frame. The test pattern is 30 fps.
+    await dialog.getByRole('button', { name: '0.25×' }).click();
+    expect((await videoState(dialog)).rate).toBe(0.25);
+    await dialog.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect.poll(async () => (await videoState(dialog)).time).toBeGreaterThan(0.05);
+    await dialog.getByRole('button', { name: 'Pause', exact: true }).click();
+    await dialog.getByRole('slider', { name: 'Scrub' }).fill('0');
+    await expect.poll(async () => { const state = await videoState(dialog); return !state.seeking && state.time; }).toBe(0);
+    const time = dialog.getByLabel('Current time');
+    for (let press = 0; press < 3; press++) await page.keyboard.press('ArrowRight');
+    await expect(time).toHaveText('0:00.11 / 0:02.00');
+    await page.keyboard.press('ArrowLeft');
+    await expect(time).toHaveText('0:00.08 / 0:02.00');
+    expect((await videoState(dialog)).paused).toBe(true);
+    await page.screenshot({ path: `${shots}/player-stepped.png` });
+
+    // Grab the frame shown: the still is the video's own 320×240.
+    await dialog.getByRole('button', { name: 'Grab frame' }).click();
+    const canvas = dialog.locator('canvas');
+    await expect(canvas).toHaveAttribute('aria-label', 'Still at 0:00.08. Draw on it.');
+    expect(await canvas.evaluate(element => [(element as HTMLCanvasElement).width, (element as HTMLCanvasElement).height])).toEqual([320, 240]);
+    const bare = await canvasPicture(dialog);
+    // The still is the frame the player shows: drawn again from the paused video, it matches pixel for pixel.
+    expect(await dialog.evaluate((element) => {
+      const video = element.querySelector('video')!;
+      const copy = Object.assign(document.createElement('canvas'), { width: video.videoWidth, height: video.videoHeight });
+      copy.getContext('2d')!.drawImage(video, 0, 0);
+      return copy.toDataURL();
+    })).toBe(bare);
+
+    // Freehand, line, arrow, circle and text, in red, yellow and white.
+    await dialog.getByRole('button', { name: 'Freehand', exact: true }).click();
+    await drag(page, canvas, [0.1, 0.1], [0.3, 0.25]);
+    await dialog.getByRole('button', { name: 'Line', exact: true }).click();
+    await drag(page, canvas, [0.1, 0.4], [0.9, 0.4]);
+    await dialog.getByRole('button', { name: 'Yellow', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Arrow', exact: true }).click();
+    await drag(page, canvas, [0.2, 0.8], [0.5, 0.6]);
+    await dialog.getByRole('button', { name: 'Red', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Circle', exact: true }).click();
+    const beforeCircle = await canvasPicture(dialog);
+    await drag(page, canvas, [0.6, 0.55], [0.85, 0.85]);
+    await expect.poll(() => canvasPicture(dialog)).not.toBe(beforeCircle);
+    const withCircle = await canvasPicture(dialog);
+    // The canvas repaints after React commits, so each check waits for it.
+    await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect.poll(() => canvasPicture(dialog)).toBe(beforeCircle);
+    await dialog.getByRole('button', { name: 'Redo', exact: true }).click();
+    await expect.poll(() => canvasPicture(dialog)).toBe(withCircle);
+    // ⌘Z on the Mac, Ctrl+Z on CI's Linux.
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => canvasPicture(dialog)).toBe(beforeCircle);
+    await page.keyboard.press('Shift+ControlOrMeta+z');
+    await expect.poll(() => canvasPicture(dialog)).toBe(withCircle);
+    await dialog.getByRole('button', { name: 'White', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Text', exact: true }).click();
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.click(box.x + box.width * 0.55, box.y + box.height * 0.15);
+    await dialog.getByLabel('Label text').fill('Knee');
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByLabel('Label text')).toHaveCount(0);
+    await expect.poll(() => canvasPicture(dialog)).not.toBe(withCircle);
+    const marked = await canvasPicture(dialog);
+
+    // A finger draws too.
+    await dialog.getByRole('button', { name: 'Freehand', exact: true }).click();
+    const cdp = await page.context().newCDPSession(page);
+    const touch = async (type: 'touchStart' | 'touchMove' | 'touchEnd', x: number, y: number) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: box.x + box.width * x, y: box.y + box.height * y }] });
+    await touch('touchStart', 0.7, 0.1);
+    for (const x of [0.75, 0.8, 0.85, 0.9]) await touch('touchMove', x, 0.2);
+    await touch('touchEnd', 0, 0);
+    await expect.poll(() => canvasPicture(dialog)).not.toBe(marked);
+    const firstStill = await canvasPicture(dialog);
+    await page.screenshot({ path: `${shots}/still-marked.png` });
+
+    // Up to four stills: the fifth grab is refused.
+    for (const step of [1, 2, 3]) {
+      await dialog.getByRole('button', { name: 'Video', exact: true }).click();
+      for (let press = 0; press < step * 3; press++) await page.keyboard.press('ArrowRight');
+      await expect.poll(async () => (await videoState(dialog)).seeking).toBe(false);
+      await dialog.getByRole('button', { name: 'Grab frame' }).click();
+      await expect(dialog.locator('canvas')).toBeVisible();
+    }
+    const stills = dialog.getByRole('list', { name: 'Stills' });
+    await expect(stills.getByRole('button', { name: /^Still at/ })).toHaveCount(4);
+    await dialog.getByRole('button', { name: 'Video', exact: true }).click();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(async () => (await videoState(dialog)).seeking).toBe(false);
+    await dialog.getByRole('button', { name: 'Grab frame' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('A reply carries up to 4 stills. Remove one to grab another.');
+    // Keep two: the marked still and the next one.
+    const secondLabel = (await stills.getByRole('button', { name: /^Still at/ }).nth(1).getAttribute('aria-label'))!;
+    for (const index of [3, 2]) {
+      await stills.getByRole('button', { name: /^Still at/ }).nth(index).click();
+      await dialog.getByRole('button', { name: 'Remove this still' }).click();
+    }
+    await expect(stills.getByRole('button', { name: /^Still at/ })).toHaveCount(2);
+    await dialog.getByLabel('Reply (optional)').fill('Watch the knee at the bottom.');
+    await expect(dialog.getByRole('button', { name: 'Send 2 stills' })).toBeEnabled();
+
+    // A reload mid-markup keeps everything, even a label still being typed on the second still.
+    await stills.getByRole('button', { name: secondLabel }).click();
+    await expect(canvas).toHaveAttribute('aria-label', `${secondLabel}. Draw on it.`);
+    const secondBare = await canvasPicture(dialog);
+    await dialog.getByRole('button', { name: 'Text', exact: true }).click();
+    await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.5);
+    await dialog.getByLabel('Label text').fill('Hips');
+    // Reload only once the draft holds the label still being typed.
+    await expect.poll(async () => (await savedDraftLabels(page, videoMessageId)).flat()).toContain('Hips');
+    await page.reload();
+    await answerArchive(page, videoMessageId, source);
+    const waiting = page.getByRole('note').filter({ hasText: 'Unsent mark-up on Markup Squat: 2 stills.' });
+    await expect(waiting).toBeVisible();
+    await waiting.getByRole('button', { name: 'Resume mark-up' }).click();
+    await expect(dialog).toBeVisible();
+    await expect(stills.getByRole('button', { name: /^Still at/ })).toHaveCount(2);
+    await expect(dialog.getByLabel('Reply (optional)')).toHaveValue('Watch the knee at the bottom.');
+    await expect(canvas).toHaveAttribute('aria-label', 'Still at 0:00.08. Draw on it.');
+    await expect.poll(() => canvasPicture(dialog)).toBe(firstStill);
+    await page.screenshot({ path: `${shots}/resumed-after-reload.png` });
+    await stills.getByRole('button', { name: secondLabel }).click();
+    await expect.poll(() => canvasPicture(dialog)).not.toBe(secondBare);
+    await expect(dialog.getByLabel('Label text')).toHaveCount(0);
+
+    // Send: one reply, two JPEG stills at the video's size, each recording its source video and frame time.
+    const started = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/client-communication/images');
+    await dialog.getByRole('button', { name: 'Send 2 stills' }).click();
+    const startResponse = await started;
+    expect(startResponse.status(), await startResponse.text()).toBe(200);
+    const sent = startResponse.request().postDataJSON() as { body: string; conversationId: string; images: { contentType: string; width: number; height: number; sourceVideoMessageId: string; sourceTimeMs: number }[] };
+    expect(sent.body).toBe('Watch the knee at the bottom.');
+    expect(sent.images).toHaveLength(2);
+    for (const image of sent.images) expect(image).toMatchObject({ contentType: 'image/jpeg', width: 320, height: 240, sourceVideoMessageId: videoMessageId });
+    expect(sent.images[0].sourceTimeMs).toBe(83);
+    expect(sent.images[1].sourceTimeMs).toBeGreaterThan(83);
+    const stored = await startResponse.json() as { message: { id: string; images: { source: { video_message_id: string; time_ms: number } | null }[] } };
+    expect(stored.message.images.map(image => image.source)).toEqual(sent.images.map(image => ({ video_message_id: videoMessageId, time_ms: image.sourceTimeMs })));
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText('Reply sent.', { exact: true })).toBeVisible({ timeout: 20_000 });
+    expect(imageUploads).toHaveLength(2);
+
+    // The first upload is the marked still, flattened: where the marks changed the frame, the sent JPEG follows the marks.
+    const multipart = imageUploads[0].postDataBuffer()!;
+    const jpeg = multipart.subarray(multipart.indexOf(Buffer.from([0xff, 0xd8, 0xff])), multipart.lastIndexOf(Buffer.from([0xff, 0xd9])) + 2);
+    const flattened = await page.evaluate(async ({ jpeg, firstStill, bare }) => {
+      const pixels = async (url: string) => {
+        const bitmap = await createImageBitmap(await (await fetch(url)).blob());
+        const canvas = Object.assign(document.createElement('canvas'), { width: bitmap.width, height: bitmap.height });
+        const context = canvas.getContext('2d')!;
+        context.drawImage(bitmap, 0, 0);
+        return { size: [bitmap.width, bitmap.height], data: context.getImageData(0, 0, bitmap.width, bitmap.height).data };
+      };
+      const [sentStill, marked, plain] = await Promise.all([pixels(`data:image/jpeg;base64,${jpeg}`), pixels(firstStill), pixels(bare)]);
+      const gap = (a: Uint8ClampedArray, b: Uint8ClampedArray, index: number) => Math.abs(a[index] - b[index]) + Math.abs(a[index + 1] - b[index + 1]) + Math.abs(a[index + 2] - b[index + 2]);
+      let changed = 0, followsMarks = 0;
+      for (let index = 0; index < marked.data.length; index += 4) {
+        if (gap(marked.data, plain.data, index) < 200) continue;
+        changed++;
+        if (gap(sentStill.data, marked.data, index) < gap(sentStill.data, plain.data, index)) followsMarks++;
+      }
+      return { size: sentStill.size, changed, share: followsMarks / Math.max(1, changed) };
+    }, { jpeg: jpeg.toString('base64'), firstStill, bare });
+    expect(flattened.size).toEqual([320, 240]);
+    expect(flattened.changed).toBeGreaterThan(500);
+    expect(flattened.share).toBeGreaterThan(0.85);
+
+    // Sent clears the draft: after a reload nothing is waiting and the video offers a fresh markup.
+    await page.reload();
+    await page.getByRole('button', { name: new RegExp(exercise) }).first().click();
+    await expect(videoMessage.getByRole('button', { name: 'Mark up', exact: true })).toBeVisible();
+    await expect(page.getByRole('note').filter({ hasText: 'Unsent mark-up' })).toHaveCount(0);
+    await expect(page.locator('.comm-messages li').filter({ hasText: 'Watch the knee at the bottom.' }).locator('.comm-images-2')).toBeVisible();
+
+    // Discard clears it too.
+    await answerArchive(page, videoMessageId, source);
+    await videoMessage.getByRole('button', { name: 'Mark up', exact: true }).click();
+    await expect.poll(async () => (await videoState(dialog)).ready, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+    await dialog.getByRole('button', { name: 'Grab frame' }).click();
+    await expect(canvas).toBeVisible();
+    page.once('dialog', confirm => void confirm.accept());
+    await dialog.getByRole('button', { name: 'Discard mark-up' }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByLabel('Message Markup Client', { exact: true })).toBeVisible();
+    await expect(page.getByRole('note').filter({ hasText: 'Unsent mark-up' })).toHaveCount(0);
+
+    // The client receives the stills as images on the reply.
+    const clientContext = await browser.newContext({ ...devices['iPhone 12 Pro'] });
+    const client = await clientContext.newPage();
+    await client.route('https://imagedelivery.net/**', route => route.fulfill({ contentType: 'image/png', body: PNG }));
+    await client.route('**/cdn-cgi/image/**', route => route.fulfill({ contentType: 'image/png', body: PNG }));
+    await client.goto(`${app}/dashboard/messages?impersonate=${encodeURIComponent(email)}`);
+    await client.getByRole('button', { name: new RegExp(exercise) }).first().click();
+    const reply = client.locator('.comm-messages li').filter({ hasText: 'Watch the knee at the bottom.' });
+    await expect(reply.locator('.comm-images-2 img')).toHaveCount(2);
+    await client.screenshot({ path: `${shots}/client-thread.png`, fullPage: true });
+    await clientContext.close();
+  } finally {
+    await rm(archiveDir, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,112 @@
+---
+export const prerender = false;
+
+import { env } from 'cloudflare:workers';
+import DashboardLayout from '../../../layouts/DashboardLayout.astro';
+import { isCoachAdmin } from '../../../lib/tenantConfig';
+import { getWorkerTenantConfig } from '../../../lib/workerTenant';
+
+const { user } = Astro.locals;
+const db = env.DB;
+
+// 1. Strict Auth Check
+if (!isCoachAdmin(user, getWorkerTenantConfig())) {
+    return Astro.redirect('/dashboard');
+}
+
+// 2. Fetch Activity (Latest 100)
+let activity: any[] = [];
+try {
+    const result = await db.prepare(
+        `SELECT * FROM client_activity ORDER BY created_at DESC LIMIT 100`
+    ).all();
+    activity = result.results || [];
+} catch (e) {
+    console.error("Error fetching activity:", e);
+}
+
+// 3. Group by client (Last Visit)
+const groupedActivity = activity.reduce((acc: any, curr: any) => {
+    if (!acc[curr.client_email]) {
+        acc[curr.client_email] = {
+            email: curr.client_email,
+            lastVisit: curr.created_at,
+            count: 0
+        };
+    }
+    acc[curr.client_email].count++;
+    return acc;
+}, {});
+
+const clients = Object.values(groupedActivity).sort((a: any, b: any) => b.lastVisit - a.lastVisit);
+
+function formatDate(unixTimestamp: number) {
+    const date = new Date(unixTimestamp * 1000);
+    const now = new Date();
+    const diff = now.getTime() - date.getTime();
+    
+    // Within last 24h: show time
+    if (diff < 24 * 60 * 60 * 1000) {
+        return new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(
+            -Math.floor(diff / (60 * 60 * 1000)), 'hour'
+        );
+    }
+    
+    return date.toLocaleDateString();
+}
+---
+
+<DashboardLayout title="Client Activity">
+    <div class="max-w-4xl mx-auto py-8 px-4">
+        <header class="mb-8">
+            <h1 class="text-3xl font-bold text-gray-900">Client Engagement</h1>
+            <p class="text-gray-500">Monitor which clients are visiting their dashboard.</p>
+        </header>
+
+        <div class="space-y-8">
+            {/* Summary by Client */}
+            <section>
+                <h2 class="text-xs font-black uppercase tracking-widest text-gray-400 mb-4">Active Clients</h2>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {clients.length === 0 ? (
+                        <div class="col-span-full py-12 bg-white rounded-2xl border border-dashed border-gray-200 text-center text-gray-400">
+                            No activity recorded yet.
+                        </div>
+                    ) : (
+                        clients.map((client: any) => (
+                            <div class="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 flex justify-between items-center">
+                                <div>
+                                    <p class="font-bold text-gray-900 truncate max-w-[180px]">{client.email}</p>
+                                    <p class="text-[10px] text-gray-400 uppercase font-black">Last visit: {formatDate(client.lastVisit)}</p>
+                                </div>
+                                <div class="bg-blue-50 text-blue-600 px-3 py-1 rounded-full text-xs font-bold">
+                                    {client.count} visits
+                                </div>
+                            </div>
+                        ))
+                    )}
+                </div>
+            </section>
+
+            {/* Recent Feed */}
+            <section>
+                <h2 class="text-xs font-black uppercase tracking-widest text-gray-400 mb-4">Recent Visits</h2>
+                <div class="bg-white shadow-sm border border-gray-100 rounded-2xl overflow-hidden">
+                    <ul class="divide-y divide-gray-100">
+                        {activity.map((item: any) => (
+                            <li class="px-6 py-4 flex justify-between items-center hover:bg-gray-50 transition-colors">
+                                <div>
+                                    <p class="text-sm font-bold text-gray-900">{item.client_email}</p>
+                                    <p class="text-[10px] text-gray-400 font-black uppercase">{item.path}</p>
+                                </div>
+                                <span class="text-xs text-gray-500 font-medium">
+                                    {new Date(item.created_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            </section>
+        </div>
+    </div>
+</DashboardLayout>

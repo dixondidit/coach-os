@@ -1,0 +1,33 @@
+---
+import { asc, ne } from 'drizzle-orm';
+import ClientSpace from '../../components/ClientSpace';
+import { db } from '../../db';
+import { clients } from '../../db/schema';
+import Layout from '../../layouts/Layout.astro';
+import { isDateKey } from '../../lib/dateKeys';
+import { loadPublishedClientData, normalizeClientEmail } from '../../lib/clientWorkspaceLoader';
+
+const email = normalizeClientEmail(Astro.params.email, true);
+if (!email) return new Response('Invalid client address', { status: 400 });
+
+const clientOptions = await db.select({ email: clients.email, name: clients.name })
+  .from(clients).where(ne(clients.status, 'archived')).orderBy(asc(clients.displayOrder), asc(clients.name));
+let clientName: string = clientOptions.find(client => client.email === email)?.name || '';
+if (!clientName) {
+  let published = null;
+  try { published = await loadPublishedClientData(email); }
+  catch (error) { console.error('Could not resolve legacy client name:', error); }
+  clientName = typeof published?.name === 'string' && published.name ? published.name : email.split('@')[0]!;
+  clientOptions.unshift({ email, name: clientName });
+}
+const requestedView = Astro.url.searchParams.get('view');
+const initialMode = requestedView === 'progress' || requestedView === 'messages' || requestedView === 'sessions' || requestedView === 'dashboard' || requestedView === 'build' ? requestedView : 'overview';
+// `?view=sessions&session=<id>` opens that session; the workspace checks it belongs to this client.
+const initialSessionId = initialMode === 'sessions' ? Astro.url.searchParams.get('session')?.trim() || undefined : undefined;
+// `?date=YYYY-MM-DD` selects the Cockpit day, or the day Build opens on.
+const requestedDate = Astro.url.searchParams.get('date');
+const initialDate = isDateKey(requestedDate) ? requestedDate : undefined;
+---
+<Layout title={`Client: ${email}`}>
+  <ClientSpace client:load clientEmail={email} clientName={clientName} clientOptions={clientOptions} initialMode={initialMode} initialDate={initialDate} initialSessionId={initialSessionId} />
+</Layout>

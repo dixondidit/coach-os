@@ -1,0 +1,41 @@
+---
+export const prerender = false;
+
+import { env } from 'cloudflare:workers';
+import DashboardLayout from '../../layouts/DashboardLayout.astro';
+import UnauthorizedView from '../../components/dashboard/UnauthorizedView.astro';
+import ClientProgressView from '../../components/dashboard/ClientProgressView';
+import { resolveClientDashboardTarget } from '../../lib/clientDashboardData';
+import { loadClientProgress } from '../../lib/clientProgressData';
+import type { ClientProgressSummary } from '../../lib/clientProgressSummary';
+import { trackVisit } from '../../utils/tracking';
+import { getWorkerTenantConfig } from '../../lib/workerTenant';
+
+// The signed-in client's own Progress (issue #466): read only from their own rows.
+const { user } = Astro.locals;
+if (!user?.email) return Astro.redirect('/');
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+const tenant = getWorkerTenantConfig();
+const db = env.DB;
+if (db) Astro.locals.cfContext.waitUntil(trackVisit(db, user.email, Astro.url.pathname, tenant.coachEmail));
+
+let summary: ClientProgressSummary | null = null;
+let loadFailed = false;
+try {
+    const target = await resolveClientDashboardTarget(db, user.email);
+    if (target.exists && !target.archived) summary = await loadClientProgress(db, target.email, target.clientData?.trainingPlan ?? [], new Date(), tenant.defaultTimeZone);
+} catch (error) {
+    loadFailed = true;
+    Astro.response.status = 503;
+    console.error(`Progress lookup failed for ${user.email}:`, error);
+}
+---
+
+<DashboardLayout title="Progress">
+    {summary ? <ClientProgressView client:load summary={summary} /> : loadFailed ? (
+        <div class="mx-auto max-w-2xl px-4 py-12 text-center" role="alert">
+            <h2 class="mb-4 text-2xl font-bold text-dash-ink">Your progress couldn't load</h2>
+            <p class="text-dash-muted">Something went wrong on our side. Refresh the page in a moment to try again.</p>
+        </div>
+    ) : <UnauthorizedView />}
+</DashboardLayout>

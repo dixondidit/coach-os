@@ -1,0 +1,1468 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  RealtimeKitProvider,
+  useRealtimeKitClient,
+  useRealtimeKitMeeting,
+  useRealtimeKitSelector,
+  type RTKParticipant,
+} from '@cloudflare/realtimekit-react';
+import {
+  agendaLineMessage,
+  callPayload,
+  shownMediaMessage,
+  signalBoardMessage,
+  TELESTRATION_MAX_SHAPES,
+  telestrationMessage,
+  type CallMessage,
+  type LiveSessionStartResponse,
+  type LiveSessionSummary,
+  type LiveShape,
+  type LiveTool,
+  type ShownMedia,
+} from '../../../../src/lib/realtimeProtocol';
+import { MARKUP_COLOURS } from '../../../../src/lib/frameMarkup';
+import { playChime, primeChime } from '../../../../src/lib/liveChime';
+import {
+  DEFAULT_TIMER_MS,
+  formatCountdown,
+  parseDuration,
+  remainingMs,
+  signalHotkey,
+  signalTimer,
+  stepCount,
+  TIMER_END_SHOW_MS,
+  TIMER_PRESETS,
+  toggleTimer,
+  type LocalTimer,
+  type SignalHotkey,
+} from '../../../../src/lib/liveSignals';
+import {
+  addAgendaLine,
+  agendaShown,
+  dropAgendaLine,
+  lateSeedAgendaLine,
+  seedAgendaLine,
+  selectAgendaLine,
+  stepAgendaLine,
+  todaysNames,
+  type AgendaLine,
+  type AgendaSeed,
+} from '../../../../src/lib/liveAgendaLine';
+import TelestrationCanvas from '../../../../src/components/dashboard/TelestrationCanvas';
+import LiveAgendaRow from './LiveAgendaRow';
+import type { ShowOnCall } from './DayLedgerView';
+import LiveFrameTray, { type LibraryDay, type ShowFrame } from './LiveFrameTray';
+import LiveShowRow from './LiveShowRow';
+import type { DemoMedia } from '../lib/dayLedger';
+import { callImageProblem, drawSurface, signedDemoUrl, uploadCallImage } from '../lib/liveShow';
+import { addToTray, grabVideoFrame, trayIsLive, type LiveFrame } from '../lib/liveStills';
+import { indexedDbLiveAudioStore, type StoredLiveRecording } from '../lib/liveSessionAudioStore';
+import { recoverPendingLiveRecordings, uploadLiveSessionAudio } from '../lib/liveSessionAudioUpload';
+import {
+  createDualChannelRecorder,
+  LIVE_CONSENT_BROADCAST_CHANNEL,
+  localDateStamp,
+  type DualChannelRecorder,
+} from '../lib/liveSessionRecorder';
+
+/**
+ * Live video session pane (#580, #581), docked in the Cockpit rail. Idle it
+ * shows a Start button and the client's recording preference (the server reads
+ * it again when the session starts). When recording is On, joining also starts
+ * local dual-channel stereo WebM/Opus capture (Left = Coach, Right = Client)
+ * flushing 10-second chunks to IndexedDB for crash/reload durability. On call
+ * end (or reload recovery), the stitched `.webm` uploads directly to
+ * `POST /api/session-jobs`. Mid-call consent revocation immediately stops local
+ * capture and clears IndexedDB chunks. With the client in the call, the coach
+ * puts a rep count and a countdown on the client's screen (#600) by button or
+ * hotkey, shows any library demo or an ad hoc image in place of his video
+ * (#601), draws over the client's video (#582) or over a shown image,
+ * a grabbed frame included (#602), and steps a now-and-next agenda line on
+ * the client's board (#611) that starts from today's workout.
+ */
+
+const CONSENT_POLL_INTERVAL_MS = 10_000;
+
+/** The marks the coach can draw over the client's video (#582); text stays in frame markup, where there is time to type. */
+const LIVE_TOOLS: { tool: LiveTool; label: string }[] = [
+  { tool: 'arrow', label: 'Arrow' },
+  { tool: 'line', label: 'Line' },
+  { tool: 'ellipse', label: 'Circle' },
+  { tool: 'pen', label: 'Freehand' },
+];
+
+/** The Show row's notes for a show or Hide whose broadcast failed twice; a join resend that arrives clears them. */
+const SHOW_UNSENT = "That did not reach the client's screen";
+const HIDE_UNSENT = 'The hide did not reach the client';
+
+type Phase = 'idle' | 'starting' | 'live' | 'ending' | 'ended';
+/** `endedId`: the id of the last timer when it ran out and none has started since, else null; boards send it as `ended`, which the client tells apart from Stop. */
+type Board = { count: number; timer: LocalTimer; endedId: number | null };
+
+/** A key press meant for something else: typing in a field, or frame markup's dialog open over the pane. Arrow keys also stay with a focused player or slider. */
+function hotkeyBelongsElsewhere(target: EventTarget | null, key: string): boolean {
+  if (document.querySelector('dialog[open]')) return true;
+  if (!(target instanceof HTMLElement)) return false;
+  if (key.startsWith('Arrow') && target.closest('video, audio, [role="slider"]')) return true;
+  return target.isContentEditable || !!target.closest('input, textarea, select, [contenteditable]');
+}
+
+/** The real SDK allows five broadcasts a second; a retry waits past that window rather than spend itself inside it. */
+const AGENDA_RETRY_MS = 1100;
+const NO_SEED: AgendaSeed = {};
+const shownKey = (agenda: AgendaLine) => JSON.stringify(agendaShown(agenda));
+type RecordingPref = { enabled: boolean; revision: number };
+type ActiveRecorder = { recorder: DualChannelRecorder; revision: number };
+
+function clock(seconds: number): string {
+  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/** Posts to a Coach OS route and returns its JSON, or throws the route's own error text. */
+async function postJson<T>(url: string, body?: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const data = await response.json().catch(() => null) as ({ error?: string } & T) | null;
+  if (!response.ok) throw new Error(data?.error || `Request failed with ${response.status}`);
+  return data as T;
+}
+
+/** The client's video, with its audio on a separate element; a blocked autoplay asks for a tap. */
+function RemoteView({ participant, fit, hidden, unlock, onBlocked, onAudioTrack, onVideo }: {
+  participant: RTKParticipant;
+  fit: 'contain' | 'cover';
+  /** A shown image is on the stage (#602): the video is hidden, not removed, so the client is still heard and frames can still be grabbed. */
+  hidden: boolean;
+  unlock: number;
+  onBlocked: () => void;
+  onAudioTrack: (track: MediaStreamTrack | null) => void;
+  /** Hears the client's `<video>`, for drawing over it and grabbing frames from it. */
+  onVideo: (video: HTMLVideoElement | null) => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [videoEnabled, setVideoEnabled] = useState(participant.videoEnabled);
+  const [audioTrack, setAudioTrack] = useState<MediaStreamTrack | undefined>(participant.audioEnabled ? participant.audioTrack : undefined);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    participant.registerVideoElement(el);
+    onVideo(el);
+    return () => {
+      onVideo(null);
+      participant.deregisterVideoElement(el);
+    };
+  }, [participant, onVideo]);
+
+  useEffect(() => {
+    const onVideo = (payload: { videoEnabled: boolean }) => setVideoEnabled(payload.videoEnabled);
+    const onAudio = (payload: { audioEnabled: boolean; audioTrack: MediaStreamTrack }) => {
+      const next = payload.audioEnabled ? payload.audioTrack : undefined;
+      setAudioTrack(next);
+      onAudioTrack(next ?? null);
+    };
+    participant.on('videoUpdate', onVideo);
+    participant.on('audioUpdate', onAudio);
+    const initialTrack = participant.audioEnabled ? participant.audioTrack : undefined;
+    setVideoEnabled(participant.videoEnabled);
+    setAudioTrack(initialTrack);
+    onAudioTrack(initialTrack ?? null);
+    return () => {
+      participant.off('videoUpdate', onVideo);
+      participant.off('audioUpdate', onAudio);
+      onAudioTrack(null);
+    };
+  }, [participant, onAudioTrack]);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    if (!audioTrack) { el.srcObject = null; return; }
+    el.srcObject = new MediaStream([audioTrack]);
+    el.play().catch(onBlocked);
+    return () => { el.srcObject = null; };
+  }, [audioTrack, unlock, onBlocked]);
+
+  return (
+    <>
+      <video ref={videoRef} className="live-remote" data-fit={fit} data-hidden={hidden || undefined} autoPlay playsInline muted />
+      <audio ref={audioRef} autoPlay playsInline />
+      {!videoEnabled && !hidden && <p className="live-camera-off">{participant.name || 'Client'} has the camera off</p>}
+    </>
+  );
+}
+
+type StageProps = {
+  session: LiveSessionSummary;
+  /** False while the Cockpit is hidden under another mode: the call carries on, the hotkeys stand down. */
+  active: boolean;
+  expanded: boolean;
+  onExpand: (expanded: boolean) => void;
+  onEnd: () => void;
+  onDropped: () => void;
+  ending: boolean;
+  error: string | null;
+  recordingActive: boolean;
+  revoking: boolean;
+  canRetryRemoteRevoke: boolean;
+  onCoachAudioTrack: (track: MediaStreamTrack | null) => void;
+  onClientAudioTrack: (track: MediaStreamTrack | null) => void;
+  onRevokeRecording: () => void;
+  onRetryRemoteRevoke: () => void;
+  recordingNote: string | null;
+  /** Hears each frame grabbed from the client's video. */
+  onGrab: (frame: LiveFrame) => void;
+  /** Hears the Day Ledger's "Show on call" sender while joined, and null once the call is gone. */
+  onShowOnCallChange?: (show: ShowOnCall | null) => void;
+  /** Hears the frame tray's "Show on call" sender while joined with the client, and null otherwise. */
+  onShowFrameChange?: (show: ShowFrame | null) => void;
+  /** Each loaded day's published exercise names in plan order, by day; the agenda line starts from today's (#611). */
+  agendaSeed: AgendaSeed;
+};
+
+/** Everything inside a joined call. Rendered under the provider so the meeting hooks apply. */
+function Stage({
+  session,
+  active,
+  expanded,
+  onExpand,
+  onEnd,
+  onDropped,
+  ending,
+  error,
+  recordingActive,
+  revoking,
+  canRetryRemoteRevoke,
+  onCoachAudioTrack,
+  onClientAudioTrack,
+  onRevokeRecording,
+  onRetryRemoteRevoke,
+  recordingNote,
+  onGrab,
+  onShowOnCallChange,
+  onShowFrameChange,
+  agendaSeed,
+}: StageProps) {
+  const { meeting } = useRealtimeKitMeeting();
+  const selfRef = useRef<HTMLVideoElement>(null);
+  const clients = useRealtimeKitSelector((m) => m.participants.joined.toArray());
+  const [joined, setJoined] = useState(meeting.self.roomJoined);
+  const [audioOn, setAudioOn] = useState(meeting.self.audioEnabled);
+  const [videoOn, setVideoOn] = useState(meeting.self.videoEnabled);
+  const [fit, setFit] = useState<'contain' | 'cover'>('contain');
+  const [unlock, setUnlock] = useState(0);
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  // The rep count and timer on the client's screen; boardRef is the latest, for sends and retries.
+  const [board, setBoard] = useState<Board>({ count: 0, timer: null, endedId: null });
+  const boardRef = useRef(board);
+  const [boardUnsent, setBoardUnsent] = useState(false);
+  // A finished timer shows 0:00 here for TIMER_END_SHOW_MS, as it does on the client.
+  const [timerEnded, setTimerEnded] = useState(false);
+  const [, setShownSecond] = useState('');
+  const [customTime, setCustomTime] = useState('');
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [remoteVideo, setRemoteVideo] = useState<HTMLVideoElement | null>(null);
+  const [tool, setTool] = useState<LiveTool>('arrow');
+  const [colour, setColour] = useState<string>(MARKUP_COLOURS[0].value);
+  const [marks, setMarks] = useState<LiveShape[]>([]);
+  const marksRef = useRef<LiveShape[]>([]);
+  const [drawNote, setDrawNote] = useState<{ text: string; error?: boolean } | null>(null);
+  // The last set did not reach the client: Clear stays offered so the client's screen can still be cleared.
+  const [unsent, setUnsent] = useState(false);
+  const unsentRef = useRef(false);
+  // What the client's picture shows in place of the coach's video (#601); shownRef is the latest, for sends and retries.
+  const [shown, setShown] = useState<ShownMedia>(null);
+  const shownRef = useRef<ShownMedia>(null);
+  // Bumped by every show and Hide, so a demo that is still loading cannot replace a later choice.
+  const showSeq = useRef(0);
+  const sendSeq = useRef(0);
+  // The number of the send the client is known to have, from its own broadcast or from a join resend.
+  const arrivedSeq = useRef(0);
+  // Bumped each time the client joins: a broadcast that finishes after a rejoin says nothing about the client who is here now.
+  const joinSeq = useRef(0);
+  const [showBusy, setShowBusy] = useState<string | null>(null);
+  const [showNote, setShowNote] = useState<string | null>(null);
+  // A Hide is on its way, or did not arrive: the Hide button stays until one does.
+  const [hiding, setHiding] = useState(false);
+  // The latest show or Hide has reached the client; until it does, drawing is off, since the client may still see the old picture.
+  const [showSettled, setShowSettled] = useState(true);
+  // The stage shows the shown image, to draw on, in place of the client's video (#602). Only meaningful while an image is shown.
+  const [onImage, setOnImage] = useState(false);
+  const [stageImage, setStageImage] = useState<HTMLImageElement | null>(null);
+  const [stageImageFailed, setStageImageFailed] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const joinedAtRef = useRef(Date.now());
+  // The agenda line (#611): every call starts from today's workout, off, on the first line; nothing is kept across a reload.
+  // agendaRef is the latest, for sends, retries and the arrow keys; agendaDelivered is what the client's screen in this
+  // connection is known to have, so a failed send of that same state says nothing.
+  const [agenda, setAgenda] = useState(() => seedAgendaLine(todaysNames(agendaSeed, localDateStamp())));
+  const agendaRef = useRef(agenda);
+  const agendaDelivered = useRef<string | null>(null);
+  // Counts the client's connections, so a send that resolves after a rejoin is not taken as delivered to the new screen.
+  const agendaConnection = useRef(0);
+  // No line added or dropped: today's workout may still fill an empty list when it loads after the call joined.
+  const agendaPristine = useRef(true);
+  const [agendaUnsent, setAgendaUnsent] = useState(false);
+
+  useEffect(() => {
+    const onJoined = () => setJoined(true);
+    // `disconnected` is the SDK reconnecting; any other leave is final for this call.
+    const onLeft = ({ state }: { state: string }) => {
+      setJoined(false);
+      if (state === 'disconnected') return;
+      // A failed or rejected room skips the SDK's own cleanup: turn the camera and microphone off.
+      if (state === 'failed' || state === 'rejected') meeting.self.cleanUpTracks();
+      onDropped();
+    };
+    const onAudio = (payload: { audioEnabled: boolean; audioTrack?: MediaStreamTrack }) => {
+      setAudioOn(payload.audioEnabled);
+      onCoachAudioTrack(payload.audioEnabled ? (payload.audioTrack ?? meeting.self.audioTrack ?? null) : null);
+    };
+    const onVideo = (payload: { videoEnabled: boolean }) => setVideoOn(payload.videoEnabled);
+    meeting.self.on('roomJoined', onJoined);
+    meeting.self.on('roomLeft', onLeft);
+    meeting.self.on('audioUpdate', onAudio);
+    meeting.self.on('videoUpdate', onVideo);
+    onCoachAudioTrack(meeting.self.audioEnabled ? (meeting.self.audioTrack ?? null) : null);
+    return () => {
+      meeting.self.off('roomJoined', onJoined);
+      meeting.self.off('roomLeft', onLeft);
+      meeting.self.off('audioUpdate', onAudio);
+      meeting.self.off('videoUpdate', onVideo);
+      onCoachAudioTrack(null);
+    };
+  }, [meeting, onDropped, onCoachAudioTrack]);
+
+  useEffect(() => {
+    const el = selfRef.current;
+    if (!el) return;
+    meeting.self.registerVideoElement(el, !joined);
+    return () => meeting.self.deregisterVideoElement(el, !joined);
+  }, [meeting, joined]);
+
+  useEffect(() => {
+    if (!joined) return;
+    const startedAt = Date.now();
+    joinedAtRef.current = startedAt;
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [joined]);
+
+  // Escape collapses the stage.
+  useEffect(() => {
+    if (!expanded) return;
+    // Frame markup's dialog takes its own Escape.
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('dialog[open]')) onExpand(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [expanded, onExpand]);
+
+  const blocked = useCallback(() => setSoundBlocked(true), []);
+  const client = clients[0];
+  const status = !joined ? 'Connecting' : client ? `Live ${clock(elapsed)}` : 'Client not here yet';
+
+  useEffect(() => {
+    if (!client) onClientAudioTrack(null);
+  }, [client, onClientAudioTrack]);
+
+  // The SDK's rate limit (five a second) throws before any promise exists; as a rejection, every sender's failure handling sees it.
+  const broadcast = useCallback((message: CallMessage): Promise<unknown> => {
+    try {
+      return meeting.participants.broadcastMessage(message.type, callPayload(message));
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }, [meeting]);
+  const clientId = client?.id ?? null;
+
+  /** Every change sends the whole set, kept to what the client keeps, so both screens show the same marks. */
+  const sendMarks = useCallback((all: LiveShape[]) => {
+    const next = all.slice(-TELESTRATION_MAX_SHAPES);
+    marksRef.current = next;
+    setMarks(next);
+    unsentRef.current = false;
+    broadcast(telestrationMessage(next)).then(
+      () => { if (marksRef.current === next) { setUnsent(false); setDrawNote(null); } },
+      (err) => {
+        if (marksRef.current !== next) return;
+        unsentRef.current = true;
+        setUnsent(true);
+        setDrawNote({ text: err instanceof Error ? err.message : 'The drawing did not reach the client', error: true });
+      },
+    );
+  }, [broadcast]);
+
+  /**
+   * Clears the marks on both screens whenever what they are drawn on changes
+   * (#602), so a set always belongs to what the client is looking at. Sends
+   * only when there is something to clear.
+   */
+  const clearMarks = useCallback(() => {
+    if (marksRef.current.length || unsentRef.current) sendMarks([]);
+  }, [sendMarks]);
+
+  /**
+   * Puts `next` in the client's picture, or clears it with null. Resolves true
+   * once sent, or false when a later send replaced it first. A failed send is
+   * retried once if no later send has started, then rejects with a note under
+   * the Show row. While a Hide is unsent, `hiding` keeps the Hide button up.
+   * Every send clears the marks first; `drawOn` puts a shown image on the
+   * stage to draw on, and any other send returns the stage to the client.
+   */
+  const sendShown = useCallback((next: ShownMedia, drawOn = false): Promise<boolean> => {
+    const message = shownMediaMessage(next);
+    if (!message) {
+      setShowNote("The client's screen does not accept that link");
+      return Promise.reject(new Error('Unshowable link'));
+    }
+    clearMarks();
+    setOnImage(drawOn && next?.kind === 'image');
+    setStageImageFailed(false);
+    shownRef.current = next;
+    setShown(next);
+    setHiding(next === null);
+    setShowSettled(false);
+    // Each send has its own number: two Hides both send null, so the value cannot tell them apart.
+    const seq = ++sendSeq.current;
+    const join = joinSeq.current;
+    // Still the latest send, to the client who was here when it started; after a rejoin the join resend takes over.
+    const latest = () => sendSeq.current === seq && joinSeq.current === join;
+    const send = (retry: boolean): Promise<boolean> => broadcast(message).then(
+      () => {
+        if (!latest()) return false;
+        arrivedSeq.current = seq;
+        setShowNote(null);
+        setHiding(false);
+        setShowSettled(true);
+        return true;
+      },
+      (error) => {
+        if (!latest()) return false;
+        // A join resend got it there in the meantime.
+        if (arrivedSeq.current === seq) return true;
+        if (retry) return new Promise<void>((resolve) => window.setTimeout(resolve, 400)).then(() => (latest() ? send(false) : false));
+        setShowNote(next ? SHOW_UNSENT : HIDE_UNSENT);
+        throw error;
+      },
+    );
+    return send(true);
+  }, [broadcast, clearMarks]);
+
+  /**
+   * Runs one show: says what is on its way, notes why it could not be fetched,
+   * and resolves `cancelled` when another show or Hide came first. `drawOn`
+   * puts a shown image on the stage to draw on.
+   */
+  const runShow = useCallback(async (busy: string, fetchShown: () => Promise<Exclude<ShownMedia, null>>, drawOn = false): Promise<'shown' | 'cancelled'> => {
+    const seq = ++showSeq.current;
+    setShowBusy(busy);
+    setShowNote(null);
+    let next: Exclude<ShownMedia, null>;
+    try {
+      next = await fetchShown();
+    } catch (error) {
+      if (seq !== showSeq.current) return 'cancelled';
+      setShowBusy(null);
+      setShowNote(error instanceof Error ? error.message : 'That could not be shown');
+      throw error;
+    }
+    if (seq !== showSeq.current) return 'cancelled';
+    setShowBusy(null);
+    return (await sendShown(next, drawOn)) ? 'shown' : 'cancelled';
+  }, [sendShown]);
+
+  /** A library demo, signed by the Worker through Coach OS, with the Exercise's name. */
+  const showDemo = useCallback((name: string, demo: DemoMedia) =>
+    runShow('Loading the demo', async () => ({ kind: demo.kind, url: await signedDemoUrl(demo), name })), [runShow]);
+
+  /** An ad hoc image: uploaded as a private image for this session, shown with no name, never posted to Messages. A file the call cannot take is refused with the reason under the Show row. */
+  const showImage = useCallback(async (file: File, drawOn: boolean) => {
+    const problem = callImageProblem(file);
+    if (problem) {
+      setShowNote(problem);
+      throw new Error(problem);
+    }
+    return runShow('Uploading', async () => ({ kind: 'image', url: await uploadCallImage(session.id, file), name: '' }), drawOn);
+  }, [runShow, session.id]);
+  const showFile = (file: File) => void showImage(file, false).catch(() => {});
+
+  /** Draw on it, or Back to live: moves the stage between the shown image and the client, clearing the marks either way. */
+  const toggleDrawOnImage = () => {
+    clearMarks();
+    setStageImageFailed(false);
+    setOnImage(!onImage);
+  };
+
+  /** Clears the client's picture, and cancels a show still on its way. */
+  const hide = () => {
+    showSeq.current += 1;
+    setShowBusy(null);
+    void sendShown(null).catch(() => {});
+  };
+
+  // While joined with the client here, each Day Ledger row's demo goes through the same Show path, so the row echoes it.
+  useEffect(() => {
+    if (!onShowOnCallChange || !joined || !clientId) return;
+    onShowOnCallChange(async (exercise) => {
+      if (!exercise.demo) throw new Error('This exercise has no demo');
+      return showDemo(exercise.name, exercise.demo);
+    });
+    return () => onShowOnCallChange(null);
+  }, [onShowOnCallChange, joined, clientId, showDemo]);
+
+  // While joined with the client here, a grabbed frame goes on their screen as a call image, and onto this stage to draw on.
+  useEffect(() => {
+    if (!onShowFrameChange || !joined || !clientId) return;
+    onShowFrameChange((frame) => showImage(new File([frame.image], `frame-${frame.timeMs}.png`, { type: 'image/png' }), true));
+    return () => onShowFrameChange(null);
+  }, [onShowFrameChange, joined, clientId, showImage]);
+
+  // A client who joins or rejoins gets what is shown, nothing included: after this pane reloads, that clears a picture the client still shows.
+  // The whole mark set, empty included, follows only once that picture has arrived and nothing has been shown or hidden since,
+  // so marks meant for a still never land on the client's own camera, and a client that missed a Clear loses its stale marks.
+  // An arrived resend also settles a show or Hide whose own send failed, as the client now has it: the Hide button and the unsent note go.
+  // Until one arrives drawing is off, because a client who just rejoined is back on live video whatever was shown before.
+  // It goes twice, like the board, because a broadcast that lands before the client's screen is listening is lost.
+  useEffect(() => {
+    if (!clientId || !joined) return;
+    setShowSettled(false);
+    const join = ++joinSeq.current;
+    const send = async () => {
+      const seq = sendSeq.current;
+      const message = shownMediaMessage(shownRef.current);
+      if (!message) return;
+      try { await broadcast(message); } catch { return; }
+      if (sendSeq.current !== seq || joinSeq.current !== join) return;
+      arrivedSeq.current = seq;
+      setShowSettled(true);
+      setHiding(false);
+      setShowNote((note) => (note === SHOW_UNSENT || note === HIDE_UNSENT ? null : note));
+      void broadcast(telestrationMessage(marksRef.current)).catch(() => {});
+    };
+    void send();
+    const again = window.setTimeout(() => void send(), 2000);
+    return () => window.clearTimeout(again);
+  }, [clientId, joined, broadcast]);
+
+  const grab = async () => {
+    if (!remoteVideo) return;
+    try {
+      const frame = await grabVideoFrame(remoteVideo, Date.now() - joinedAtRef.current);
+      if (!frame) { setDrawNote({ text: 'No picture to grab yet', error: true }); return; }
+      onGrab(frame);
+      setDrawNote({ text: `Grabbed ${frame.width}×${frame.height}` });
+    } catch (err) {
+      setDrawNote({ text: err instanceof Error ? err.message : 'The frame could not be grabbed', error: true });
+    }
+  };
+
+  const toggle = async (kind: 'audio' | 'video') => {
+    setDeviceError(null);
+    try {
+      if (kind === 'audio') await (audioOn ? meeting.self.disableAudio() : meeting.self.enableAudio());
+      else await (videoOn ? meeting.self.disableVideo() : meeting.self.enableVideo());
+    } catch (err) {
+      setDeviceError(err instanceof Error ? err.message : `Could not change the ${kind === 'audio' ? 'microphone' : 'camera'}`);
+    }
+  };
+
+  /** Every change sends the whole board, with a timer as the time it has left. A failed send is retried once if nothing has changed since. */
+  const sendBoard = (next: Board) => {
+    boardRef.current = next;
+    setBoard(next);
+    const send = (retry: boolean) => {
+      broadcast(signalBoardMessage({ count: next.count, timer: signalTimer(next.timer, next.endedId, Date.now()) })).then(
+        () => { if (boardRef.current === next) setBoardUnsent(false); },
+        () => {
+          if (boardRef.current !== next) return;
+          if (retry) window.setTimeout(() => { if (boardRef.current === next) send(false); }, 400);
+          else setBoardUnsent(true);
+        },
+      );
+    };
+    send(true);
+  };
+
+  /**
+   * Every change sends what the client's agenda line shows, whole. A failed
+   * send is retried once, past the SDK's rate window, if nothing has changed
+   * since; neither the retry nor the note happens for a state the client
+   * already has, say from a join resend.
+   */
+  const sendAgenda = (next: AgendaLine) => {
+    agendaRef.current = next;
+    setAgenda(next);
+    const key = shownKey(next);
+    const arrived = () => agendaDelivered.current === key;
+    const send = (retry: boolean) => {
+      const connection = agendaConnection.current;
+      broadcast(agendaLineMessage(agendaShown(next))).then(
+        () => {
+          // A send that resolves after a rejoin says nothing about the new screen: no delivery, and the note stays.
+          if (agendaConnection.current !== connection) return;
+          agendaDelivered.current = key;
+          if (agendaRef.current === next) setAgendaUnsent(false);
+        },
+        () => {
+          if (agendaRef.current !== next) return;
+          if (arrived()) setAgendaUnsent(false);
+          else if (retry) window.setTimeout(() => { if (agendaRef.current === next && !arrived()) send(false); }, AGENDA_RETRY_MS);
+          else setAgendaUnsent(true);
+        },
+      );
+    };
+    send(true);
+  };
+  /** A line added or dropped: today's workout no longer fills the list. */
+  const editAgenda = (next: AgendaLine) => {
+    agendaPristine.current = false;
+    sendAgenda(next);
+  };
+
+  // Today's workout loaded after the call joined: it fills a list nobody has touched yet.
+  useEffect(() => {
+    if (!agendaPristine.current) return;
+    const next = lateSeedAgendaLine(agendaRef.current, todaysNames(agendaSeed, localDateStamp()));
+    if (next !== agendaRef.current) sendAgenda(next);
+  }, [agendaSeed]);
+
+  // Each timer's id is its start time, so it stays unique across a reload of this pane,
+  // and always above the last one's, so two starts in one millisecond still differ.
+  const startTimer = (ms: number) => {
+    primeChime();
+    setTimerEnded(false);
+    const { timer: last, endedId } = boardRef.current;
+    const id = Math.max(Date.now(), (last?.id ?? endedId ?? 0) + 1);
+    sendBoard({ ...boardRef.current, timer: { state: 'running', endsAt: Date.now() + ms, id }, endedId: null });
+  };
+  const customMs = parseDuration(customTime);
+
+  // A client who joins or rejoins gets the board and the agenda line as they stand, empty and off included: after this pane reloads,
+  // that clears a count the client still shows. It goes twice, because a broadcast that lands before the client's screen is listening is lost.
+  useEffect(() => {
+    if (!clientId || !joined) return;
+    // A new connection: what an earlier screen received says nothing about this one.
+    agendaDelivered.current = null;
+    const connection = ++agendaConnection.current;
+    const send = () => {
+      const { count, timer, endedId } = boardRef.current;
+      void broadcast(signalBoardMessage({ count, timer: signalTimer(timer, endedId, Date.now()) })).catch(() => {});
+      const line = agendaRef.current;
+      void broadcast(agendaLineMessage(agendaShown(line))).then(() => {
+        if (agendaConnection.current !== connection) return;
+        agendaDelivered.current = shownKey(line);
+        if (agendaRef.current === line) setAgendaUnsent(false);
+      }, () => {});
+    };
+    send();
+    const again = window.setTimeout(send, 2000);
+    return () => window.clearTimeout(again);
+  }, [clientId, joined, broadcast]);
+
+  // The timer runs on this clock too: at zero it chimes, shows 0:00, then leaves the board. The client ends on its own clock, so nothing is sent.
+  useEffect(() => {
+    const timer = board.timer;
+    if (timer?.state !== 'running') return;
+    const interval = window.setInterval(() => setShownSecond(formatCountdown(timer.endsAt - Date.now())), 250);
+    // On the dot, as on the client, so both chimes land together.
+    const end = window.setTimeout(() => {
+      playChime();
+      setTimerEnded(true);
+      const next = { ...boardRef.current, timer: null, endedId: timer.id };
+      boardRef.current = next;
+      setBoard(next);
+    }, Math.max(0, timer.endsAt - Date.now()));
+    return () => {
+      window.clearInterval(interval);
+      window.clearTimeout(end);
+    };
+  }, [board.timer]);
+
+  useEffect(() => {
+    if (!timerEnded) return;
+    const timeout = window.setTimeout(() => setTimerEnded(false), TIMER_END_SHOW_MS);
+    return () => window.clearTimeout(timeout);
+  }, [timerEnded]);
+
+  const onHotkey = (hotkey: SignalHotkey) => {
+    const current = boardRef.current;
+    if (hotkey.kind === 'count') sendBoard({ ...current, count: stepCount(current.count, hotkey.delta) });
+    else if (hotkey.kind === 'reset') sendBoard({ ...current, count: 0 });
+    else if (hotkey.kind === 'preset') startTimer(TIMER_PRESETS[hotkey.index].ms);
+    else if (hotkey.kind === 'grab') void grab();
+    else if (hotkey.kind === 'search') searchRef.current?.focus();
+    // Always sent, so a Hide that did not arrive can be sent again.
+    else if (hotkey.kind === 'hide') hide();
+    else if (hotkey.kind === 'agenda') sendAgenda({ ...agendaRef.current, on: !agendaRef.current.on });
+    else if (hotkey.kind === 'agendaStep') {
+      const next = stepAgendaLine(agendaRef.current, hotkey.delta);
+      if (next !== agendaRef.current) sendAgenda(next);
+    } else if (current.timer) sendBoard({ ...current, timer: toggleTimer(current.timer, Date.now()) });
+    else startTimer(customMs ?? DEFAULT_TIMER_MS);
+  };
+  const onHotkeyRef = useRef(onHotkey);
+  onHotkeyRef.current = onHotkey;
+  const showFileRef = useRef(showFile);
+  showFileRef.current = showFile;
+
+  // Hotkeys while the client is in the call and the Cockpit is the mode on screen (it stays mounted, hidden, under Build and Messages).
+  // Space blurs a focused button first, so its key-up cannot also click it.
+  useEffect(() => {
+    if (!active || !joined || !clientId) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (hotkeyBelongsElsewhere(event.target, event.key)) return;
+      const hotkey = signalHotkey(event.key, event.metaKey || event.ctrlKey || event.altKey);
+      // With no agenda lines the arrows are not used here, so they keep scrolling the page.
+      if (!hotkey || (hotkey.kind === 'agendaStep' && !agendaRef.current.items.length)) return;
+      event.preventDefault();
+      // Holding a key down must not run the count up, or restart and pause the timer over and over.
+      if (event.repeat) return;
+      if (event.key === ' ' && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+      onHotkeyRef.current(hotkey);
+    };
+    // A pasted image goes on the client's screen from anywhere, the Show search and the page itself included.
+    // Anything else pasted, such as text into a field, is left to the browser.
+    const onPaste = (event: ClipboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
+      const file = [...(event.clipboardData?.files ?? [])].find((item) => item.type.startsWith('image/'));
+      if (!file) return;
+      event.preventDefault();
+      showFileRef.current(file);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [active, joined, clientId]);
+
+  const timer = board.timer;
+  // What a drag on the stage draws on: the client's video, the shown image, or nothing while the client sees media he is not drawing on.
+  const surface = drawSurface(shown, onImage, showSettled);
+  const drawOff = surface === null;
+
+  return (
+    <div className="live-stage">
+      <div className="live-videos">
+        {client ? (
+          <RemoteView
+            participant={client}
+            fit={fit}
+            hidden={surface === 'image'}
+            unlock={unlock}
+            onBlocked={blocked}
+            onAudioTrack={onClientAudioTrack}
+            onVideo={setRemoteVideo}
+          />
+        ) : (
+          <p className="live-waiting">{status}</p>
+        )}
+        {client && surface === 'image' && shown && (stageImageFailed ? (
+          <p className="live-waiting">
+            <span>The image did not load here. <button type="button" className="ledger-button" data-small onClick={toggleDrawOnImage}>Back to live</button></span>
+          </p>
+        ) : (
+          // Always whole (contain), whatever Fill frame says, so every mark lands where it does on the client's screen.
+          <img key={shown.url} ref={setStageImage} className="live-stage-image" src={shown.url} alt="The image on the client's screen" onError={() => setStageImageFailed(true)} />
+        ))}
+        {client && (
+          <TelestrationCanvas
+            // A new surface is a new canvas, which drops a stroke still in progress on the old one.
+            key={surface === 'image' ? `image:${shown?.url}` : surface ?? 'off'}
+            media={surface === 'image' ? stageImage : remoteVideo}
+            fit={surface === 'image' ? 'contain' : fit}
+            shapes={marks}
+            label={surface === 'image' ? 'Draw on the shown image' : surface === 'video' ? "Draw on the client's video" : undefined}
+            draw={surface ? { tool, colour, onShape: (shape) => sendMarks([...marksRef.current, shape]) } : undefined}
+          />
+        )}
+        <video ref={selfRef} className="live-self" autoPlay playsInline muted />
+        <span className="live-status" role="status">
+          {status}
+          {recordingActive ? ' · recording stereo' : session.transcribeOnEnd ? ' · recording stopped' : ''}
+        </span>
+      </div>
+      {soundBlocked && (
+        <button type="button" className="ledger-button" data-small onClick={() => {
+          // Safari only lets play() start sound inside the click itself.
+          const plays = [...document.querySelectorAll<HTMLAudioElement>('.live-pane audio')].filter((audio) => audio.srcObject).map((audio) => audio.play());
+          Promise.all(plays).then(() => setSoundBlocked(false), () => setUnlock((n) => n + 1));
+        }}>Turn on sound</button>
+      )}
+      <div className="live-controls">
+        <button type="button" className="ledger-button" data-small aria-pressed={audioOn} onClick={() => toggle('audio')}>{audioOn ? 'Mic on' : 'Mic off'}</button>
+        <button type="button" className="ledger-button" data-small aria-pressed={videoOn} onClick={() => toggle('video')}>{videoOn ? 'Camera on' : 'Camera off'}</button>
+        <button type="button" className="ledger-button" data-small onClick={() => setFit(fit === 'contain' ? 'cover' : 'contain')}>{fit === 'contain' ? 'Fill frame' : 'Fit frame'}</button>
+        <button type="button" className="ledger-button" data-small onClick={() => onExpand(!expanded)}>{expanded ? 'Collapse' : 'Expand'}</button>
+        {recordingActive && (
+          <button type="button" className="ledger-button" data-small data-danger disabled={revoking} onClick={onRevokeRecording}>
+            {revoking ? 'Discarding…' : 'Stop & discard recording'}
+          </button>
+        )}
+        {!recordingActive && canRetryRemoteRevoke && (
+          <button type="button" className="ledger-button" data-small data-danger disabled={revoking} onClick={onRetryRemoteRevoke}>
+            {revoking ? 'Retrying…' : 'Retry Cloudflare revoke'}
+          </button>
+        )}
+        <button type="button" className="ledger-button" data-small data-danger disabled={ending} onClick={onEnd}>{ending ? 'Ending…' : 'End session'}</button>
+      </div>
+      {client && (
+        <section className="live-signal" aria-label="On the client's screen">
+          <h3>On the client's screen</h3>
+          <div className="live-signal-row">
+            <span className="live-signal-label">Reps</span>
+            <button type="button" className="ledger-button" data-small aria-label="One rep fewer" disabled={!board.count} onClick={() => sendBoard({ ...board, count: stepCount(board.count, -1) })}>−</button>
+            <span className="live-readout" aria-label="Count on the client's screen">{board.count}</span>
+            <button type="button" className="ledger-button" data-small aria-label="One more rep" onClick={() => sendBoard({ ...board, count: stepCount(board.count, 1) })}>+</button>
+            <button type="button" className="ledger-button" data-small disabled={!board.count} onClick={() => sendBoard({ ...board, count: 0 })}>Reset</button>
+          </div>
+          <p className="live-hint">Space +1 · Backspace −1 · 0 reset</p>
+          <form className="live-signal-row" onSubmit={(event) => { event.preventDefault(); if (customMs) startTimer(customMs); }}>
+            <span className="live-signal-label">Timer</span>
+            {TIMER_PRESETS.map((preset) => (
+              <button key={preset.label} type="button" className="ledger-button" data-small onClick={() => startTimer(preset.ms)}>{preset.label}</button>
+            ))}
+            <input value={customTime} onChange={(event) => setCustomTime(event.target.value)} placeholder="0:45" aria-label="Custom time" inputMode="numeric" />
+            <button type="submit" className="ledger-button" data-small disabled={!customMs}>Start</button>
+            {timer && (
+              <>
+                <button type="button" className="ledger-button" data-small onClick={() => sendBoard({ ...board, timer: toggleTimer(timer, Date.now()) })}>{timer.state === 'running' ? 'Pause' : 'Resume'}</button>
+                <button type="button" className="ledger-button" data-small onClick={() => sendBoard({ ...board, timer: null, endedId: null })}>Stop</button>
+              </>
+            )}
+            {(timer || timerEnded) && (
+              <span className="live-readout" aria-label="Timer on the client's screen" data-state={timer?.state ?? 'ended'}>
+                {formatCountdown(timer ? remainingMs(timer, Date.now()) : 0)}
+              </span>
+            )}
+          </form>
+          <p className="live-hint">1 2 3 start · T pause</p>
+          {boardUnsent && <p className="live-error" role="alert">The count did not reach the client</p>}
+          <LiveShowRow
+            shown={shown}
+            busy={showBusy}
+            hiding={hiding}
+            note={showNote}
+            searchRef={searchRef}
+            onImage={onImage}
+            onShowDemo={(exercise) => void showDemo(exercise.name, exercise.demo).catch(() => {})}
+            onShowFile={showFile}
+            onHide={hide}
+            onDrawToggle={toggleDrawOnImage}
+          />
+          <LiveAgendaRow
+            agenda={agenda}
+            unsent={agendaUnsent}
+            onToggle={() => sendAgenda({ ...agenda, on: !agenda.on })}
+            onStep={(delta) => sendAgenda(stepAgendaLine(agenda, delta))}
+            onSelect={(index) => sendAgenda(selectAgendaLine(agenda, index))}
+            onDrop={(index) => editAgenda(dropAgendaLine(agenda, index))}
+            onAdd={(text) => editAgenda(addAgendaLine(agenda, text))}
+          />
+        </section>
+      )}
+      {client && (
+        <div className="live-draw" role="toolbar" aria-label="Draw on the call" aria-disabled={drawOff || undefined}>
+          <button type="button" className="ledger-button" data-small data-primary disabled={!remoteVideo} onClick={() => void grab()}>Grab frame</button>
+          <span role="group" aria-label="Drawing tool">
+            {LIVE_TOOLS.map((item) => (
+              <button key={item.tool} type="button" className="ledger-button" data-small aria-pressed={tool === item.tool} disabled={drawOff} onClick={() => setTool(item.tool)}>{item.label}</button>
+            ))}
+          </span>
+          <span role="group" aria-label="Colour">
+            {MARKUP_COLOURS.map((item) => (
+              <button key={item.value} type="button" className="ledger-button live-colour" data-small aria-pressed={colour === item.value} disabled={drawOff} aria-label={item.name} title={item.name} onClick={() => setColour(item.value)}>
+                <span style={{ background: item.value }} />
+              </button>
+            ))}
+          </span>
+          <button type="button" className="ledger-button" data-small disabled={!marks.length} onClick={() => sendMarks(marksRef.current.slice(0, -1))}>Undo</button>
+          <button type="button" className="ledger-button" data-small disabled={!marks.length && !unsent} onClick={() => sendMarks([])}>Clear</button>
+          {drawOff && <span className="live-hint live-draw-off">{!showSettled ? "Drawing waits until the client's screen has changed." : shown?.kind === 'image' ? 'Drawing is off while the client sees the image. Press Draw on it to mark it.' : 'Drawing is off while the client sees the demo.'}</span>}
+          {drawNote && <span className={drawNote.error ? 'live-error' : 'live-note'} role={drawNote.error ? 'alert' : 'status'}>{drawNote.text}</span>}
+        </div>
+      )}
+      {recordingNote && <p className="live-note" role="status">{recordingNote}</p>}
+      {deviceError && <p className="live-error" role="alert">{deviceError}</p>}
+      {error && <p className="live-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+const withId = (ids: string[], id: string) => (ids.includes(id) ? ids : [...ids, id]);
+
+export default function LiveSessionPane({ email, clientName, active, onShowOnCallChange, libraryDay = null, agendaSeed = NO_SEED }: {
+  email: string;
+  clientName: string;
+  active: boolean;
+  /** Hears the Day Ledger's "Show on call" sender while a call is joined (#582). */
+  onShowOnCallChange?: (show: ShowOnCall | null) => void;
+  /** The Cockpit day on screen, whose library demos a grabbed frame can be compared with. */
+  libraryDay?: LibraryDay | null;
+  /** Each loaded day's published exercise names in plan order, by day; each call's agenda line starts from today's (#611), empty with no workout today. */
+  agendaSeed?: AgendaSeed;
+}) {
+  const [meeting, initMeeting] = useRealtimeKitClient();
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [session, setSession] = useState<LiveSessionSummary | null>(null);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const [expanded, setExpanded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [consentPref, setConsentPref] = useState<RecordingPref | null>(null);
+  const [recordingActive, setRecordingActive] = useState(false);
+  const [consentWatchRevision, setConsentWatchRevision] = useState<number | null>(null);
+  const [pendingRemoteRevokes, setPendingRemoteRevokes] = useState<Array<{ sessionId: string; revision: number }>>([]);
+  const [revoking, setRevoking] = useState(false);
+  const [recordingNote, setRecordingNote] = useState<string | null>(null);
+  const [failedRecoveries, setFailedRecoveries] = useState<Array<{ meta: StoredLiveRecording; message: string }>>([]);
+  const [recovering, setRecovering] = useState(false);
+  // Sessions whose end request failed: the client may still be invited, so offer to close them again.
+  const [unclosed, setUnclosed] = useState<string[]>([]);
+  const [closing, setClosing] = useState(false);
+  // Frames grabbed from the client's video (#582), with the session they belong to. They outlast the call until the Cockpit closes.
+  const [tray, setTray] = useState<{ sessionId: string; frames: LiveFrame[] } | null>(null);
+  const trayRef = useRef(tray);
+  trayRef.current = tray;
+  useEffect(() => () => trayRef.current?.frames.forEach((frame) => URL.revokeObjectURL(frame.thumb)), []);
+  const onGrab = useCallback((frame: LiveFrame) => {
+    const sessionId = sessionRef.current?.id;
+    if (!sessionId) return;
+    setTray((previous) => {
+      // A new session starts a new tray; the old one's unsent mark-up stays as a draft.
+      if (previous && previous.sessionId !== sessionId) previous.frames.forEach((item) => URL.revokeObjectURL(item.thumb));
+      return { sessionId, frames: addToTray(previous?.sessionId === sessionId ? previous.frames : [], frame) };
+    });
+  }, []);
+
+  // The frame tray's Show on call, while the call is joined with the client (#602).
+  const [showFrame, setShowFrame] = useState<ShowFrame | null>(null);
+  const onShowFrameChange = useCallback((show: ShowFrame | null) => setShowFrame(() => show), []);
+
+  const meetingRef = useRef(meeting);
+  meetingRef.current = meeting;
+  const liveRef = useRef(false);
+  liveRef.current = phase === 'live' || phase === 'ending';
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const recorderRef = useRef<ActiveRecorder | null>(null);
+  const finalizingIdsRef = useRef<Set<string>>(new Set());
+  const recoveryTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const activeEmailRef = useRef(email.trim().toLowerCase());
+  const callRunIdRef = useRef(0);
+  const coachTrackRef = useRef<MediaStreamTrack | null>(null);
+  const clientTrackRef = useRef<MediaStreamTrack | null>(null);
+
+  const normalizedEmail = email.trim().toLowerCase();
+  activeEmailRef.current = normalizedEmail;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (recoveryTimerRef.current) {
+        window.clearTimeout(recoveryTimerRef.current);
+        recoveryTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Re-read when the Cockpit is shown again: the setting may have changed in Sessions.
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    fetch(`/api/session-recording-settings?email=${encodeURIComponent(email)}`, { signal: controller.signal, headers: { Accept: 'application/json' } })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = await response.json() as { recording?: { enabled?: boolean; revision?: number } };
+        if (typeof data.recording?.enabled === 'boolean' && typeof data.recording?.revision === 'number') {
+          setConsentPref({ enabled: data.recording.enabled, revision: data.recording.revision });
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [email, active]);
+
+  // Recover any audio chunks persisted to IndexedDB before a refresh or crash.
+  const runRecovery = useCallback(async () => {
+    if (recoveryTimerRef.current) {
+      window.clearTimeout(recoveryTimerRef.current);
+      recoveryTimerRef.current = null;
+    }
+    setRecovering(true);
+    try {
+      const excluded = new Set<string>(finalizingIdsRef.current);
+      if (recorderRef.current) excluded.add(recorderRef.current.recorder.liveSessionId);
+      const result = await recoverPendingLiveRecordings({
+        email: normalizedEmail,
+        excludeSessionIds: excluded,
+      });
+      if (!mountedRef.current || activeEmailRef.current !== normalizedEmail) return;
+      setFailedRecoveries(result.failed);
+      if (result.uploaded.length > 0) {
+        setRecordingNote(`Recovered and archived ${result.uploaded.length} unsaved live recording${result.uploaded.length > 1 ? 's' : ''} — recap draft queued in Sessions.`);
+      } else if (result.skipped > 0) {
+        setRecordingNote('Discarded stale local audio for a previously resolved or deleted session.');
+      } else if (result.discarded > 0) {
+        setRecordingNote('Discarded unsaved local audio because recording consent is off.');
+      }
+      if (result.nextRetryInMs !== null && !liveRef.current && mountedRef.current && activeEmailRef.current === normalizedEmail) {
+        recoveryTimerRef.current = window.setTimeout(() => {
+          recoveryTimerRef.current = null;
+          if (!liveRef.current && mountedRef.current && activeEmailRef.current === normalizedEmail) void runRecovery();
+        }, result.nextRetryInMs);
+      }
+    } catch {
+      /* IndexedDB unavailable in private/test environments */
+    } finally {
+      if (mountedRef.current && activeEmailRef.current === normalizedEmail) setRecovering(false);
+    }
+  }, [normalizedEmail]);
+
+  useEffect(() => {
+    if (!active || phase === 'live' || phase === 'ending') {
+      if (recoveryTimerRef.current) {
+        window.clearTimeout(recoveryTimerRef.current);
+        recoveryTimerRef.current = null;
+      }
+      return;
+    }
+    void runRecovery();
+    return () => {
+      if (recoveryTimerRef.current) {
+        window.clearTimeout(recoveryTimerRef.current);
+        recoveryTimerRef.current = null;
+      }
+    };
+  }, [active, phase, runRecovery]);
+
+  // Immediately stops local capture and clears IndexedDB chunks when consent is revoked mid-call.
+  const discardActiveRecorder = useCallback(async (note: string) => {
+    callRunIdRef.current++;
+    const activeRec = recorderRef.current;
+    recorderRef.current = null;
+    setRecordingActive(false);
+    setConsentWatchRevision(null);
+    if (activeRec) {
+      finalizingIdsRef.current.add(activeRec.recorder.liveSessionId);
+      try {
+        await activeRec.recorder.discard().catch(() => {});
+      } finally {
+        finalizingIdsRef.current.delete(activeRec.recorder.liveSessionId);
+      }
+    }
+    setRecordingNote(note);
+  }, []);
+
+  // Watch for mid-call consent revocation from Sessions tab (BroadcastChannel) or periodic polling.
+  // Runs whenever the call started opted-in — even if local capture failed — so Cloudflare is still revoked.
+  useEffect(() => {
+    if (phase !== 'live' || consentWatchRevision === null) return;
+    const expectedRevision = consentWatchRevision;
+    let cancelled = false;
+    let revokedTriggered = false;
+
+    const onExternalRevocation = () => {
+      if (revokedTriggered) return;
+      revokedTriggered = true;
+      void discardActiveRecorder('Recording stopped and discarded because consent changed.');
+      if (session?.id) {
+        const targetSessionId = session.id;
+        void (async () => {
+          try {
+            const res = await fetch(`/api/live-sessions/${encodeURIComponent(targetSessionId)}/revoke`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email, expectedRevision }),
+            });
+            const body = await res.json().catch(() => null) as { error?: string; remoteRevoked?: boolean } | null;
+            if (body?.remoteRevoked === true) {
+              setPendingRemoteRevokes((prev) => prev.filter((item) => item.sessionId !== targetSessionId));
+              if (!res.ok && res.status !== 409) {
+                setError(`Local recording was discarded and Cloudflare transcription disabled, but saving consent failed: ${body?.error || `HTTP ${res.status}`}`);
+              }
+            } else {
+              setPendingRemoteRevokes((prev) => prev.some((item) => item.sessionId === targetSessionId) ? prev : [...prev, { sessionId: targetSessionId, revision: expectedRevision }]);
+              setError(body?.error || 'Local recording was discarded, but Cloudflare could not be updated mid-call; retry below or any transcript will be ignored.');
+            }
+          } catch {
+            setPendingRemoteRevokes((prev) => prev.some((item) => item.sessionId === targetSessionId) ? prev : [...prev, { sessionId: targetSessionId, revision: expectedRevision }]);
+            setError('Local recording was discarded, but Cloudflare could not be updated mid-call; retry below or any transcript will be ignored.');
+          }
+        })();
+      }
+    };
+
+    const checkConsent = async () => {
+      try {
+        const response = await fetch(`/api/session-recording-settings?email=${encodeURIComponent(email)}`, { headers: { Accept: 'application/json' } });
+        if (!response.ok || cancelled) return;
+        const data = await response.json() as { recording?: { enabled?: boolean; revision?: number } };
+        if (cancelled || typeof data.recording?.enabled !== 'boolean' || typeof data.recording?.revision !== 'number') return;
+        // Ignore stale older revisions from delayed in-flight responses.
+        if (data.recording.revision < expectedRevision) return;
+        setConsentPref({ enabled: data.recording.enabled, revision: data.recording.revision });
+        if (!data.recording.enabled || data.recording.revision > expectedRevision) {
+          onExternalRevocation();
+        }
+      } catch { /* retry on next tick */ }
+    };
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        channel = new BroadcastChannel(LIVE_CONSENT_BROADCAST_CHANNEL);
+        channel.onmessage = (event: MessageEvent<{ email?: string; enabled?: boolean; revision?: number }>) => {
+          const msg = event.data;
+          if (!msg || msg.email !== normalizedEmail) return;
+          if (typeof msg.enabled === 'boolean' && typeof msg.revision === 'number') {
+            // Ignore stale older revisions from delayed responses to an earlier call.
+            if (msg.revision < expectedRevision) return;
+            setConsentPref({ enabled: msg.enabled, revision: msg.revision });
+            if (!msg.enabled || msg.revision > expectedRevision) {
+              onExternalRevocation();
+            }
+          }
+        };
+      }
+    } catch { /* polling still covers revocation */ }
+
+    const timer = window.setInterval(() => { void checkConsent(); }, CONSENT_POLL_INTERVAL_MS);
+    const onVisible = () => { if (!document.hidden) void checkConsent(); };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      try { channel?.close(); } catch { /* ignore */ }
+    };
+  }, [phase, consentWatchRevision, email, normalizedEmail, discardActiveRecorder, session?.id]);
+
+  // Closing the tab leaves the room; IndexedDB chunks stay persisted so reload recovers them.
+  useEffect(() => {
+    const leave = () => { if (liveRef.current) void meetingRef.current?.leave().catch(() => {}); };
+    window.addEventListener('pagehide', leave);
+    return () => { window.removeEventListener('pagehide', leave); leave(); };
+  }, []);
+
+  const handleCoachTrack = useCallback((track: MediaStreamTrack | null) => {
+    coachTrackRef.current = track;
+    recorderRef.current?.recorder.setCoachTrack(track);
+  }, []);
+
+  const handleClientTrack = useCallback((track: MediaStreamTrack | null) => {
+    clientTrackRef.current = track;
+    recorderRef.current?.recorder.setClientTrack(track);
+  }, []);
+
+  const finalizeAndUploadRecording = useCallback(async () => {
+    callRunIdRef.current++;
+    const activeRec = recorderRef.current;
+    recorderRef.current = null;
+    setRecordingActive(false);
+    setConsentWatchRevision(null);
+    if (!activeRec) return;
+
+    const liveId = activeRec.recorder.liveSessionId;
+    finalizingIdsRef.current.add(liveId);
+    setRecordingNote('Archiving stereo audio…');
+    try {
+      const finalized = await activeRec.recorder.stopAndFinalize().catch(() => null);
+      if (!finalized) {
+        setRecordingNote(null);
+        return;
+      }
+      const outcome = await uploadLiveSessionAudio({ meta: finalized.meta, file: finalized.file });
+      if (outcome.status === 'uploaded') {
+        setRecordingNote('Audio archived — recap draft queued in Sessions.');
+        setFailedRecoveries((prev) => prev.filter((item) => item.meta.liveSessionId !== finalized.meta.liveSessionId));
+      } else if (outcome.status === 'skipped' || outcome.status === 'discarded-revoked') {
+        setRecordingNote(outcome.message);
+        setFailedRecoveries((prev) => prev.filter((item) => item.meta.liveSessionId !== finalized.meta.liveSessionId));
+      } else {
+        setRecordingNote(null);
+        setFailedRecoveries((prev) => [
+          ...prev.filter((item) => item.meta.liveSessionId !== finalized.meta.liveSessionId),
+          { meta: finalized.meta, message: outcome.message },
+        ]);
+      }
+    } finally {
+      finalizingIdsRef.current.delete(liveId);
+    }
+  }, []);
+
+  const submitRemoteRevoke = useCallback(async (targetSessionId: string, expectedRevision: number) => {
+    setRevoking(true);
+    setError(null);
+    let remoteConfirmed = false;
+    try {
+      const response = await fetch(`/api/live-sessions/${encodeURIComponent(targetSessionId)}/revoke`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, expectedRevision }),
+      });
+      const payload = await response.json().catch(() => null) as { error?: string; recording?: RecordingPref; remoteRevoked?: boolean } | null;
+      remoteConfirmed = payload?.remoteRevoked === true;
+      if (payload?.recording) {
+        setConsentPref((prev) => (!prev || payload.recording!.revision >= prev.revision ? payload.recording! : prev));
+        try {
+          if (typeof BroadcastChannel !== 'undefined') {
+            const ch = new BroadcastChannel(LIVE_CONSENT_BROADCAST_CHANNEL);
+            ch.postMessage({ email: normalizedEmail, enabled: payload.recording.enabled, revision: payload.recording.revision });
+            ch.close();
+          }
+        } catch { /* ignore */ }
+      }
+      if (!response.ok) {
+        if (remoteConfirmed) {
+          setPendingRemoteRevokes((prev) => prev.filter((item) => item.sessionId !== targetSessionId));
+        } else {
+          setPendingRemoteRevokes((prev) => prev.some((item) => item.sessionId === targetSessionId) ? prev : [...prev, { sessionId: targetSessionId, revision: expectedRevision }]);
+        }
+        throw new Error(payload?.error || `Revoking recording consent failed (${response.status})`);
+      }
+      if (!remoteConfirmed) {
+        setPendingRemoteRevokes((prev) => prev.some((item) => item.sessionId === targetSessionId) ? prev : [...prev, { sessionId: targetSessionId, revision: expectedRevision }]);
+        setError('Local recording was discarded and consent is now Off, but Cloudflare could not be updated mid-call; retry below or any transcript will be ignored.');
+      } else {
+        setPendingRemoteRevokes((prev) => prev.filter((item) => item.sessionId !== targetSessionId));
+        setRecordingNote('Recording stopped, discarded, and Cloudflare transcription disabled.');
+      }
+    } catch (err) {
+      if (!remoteConfirmed) {
+        setPendingRemoteRevokes((prev) => prev.some((item) => item.sessionId === targetSessionId) ? prev : [...prev, { sessionId: targetSessionId, revision: expectedRevision }]);
+      }
+      const label = remoteConfirmed ? 'Local recording was discarded and Cloudflare transcription disabled, but saving consent failed' : 'Local recording was discarded, but revoking failed';
+      setError(err instanceof Error ? `${label}: ${err.message}` : `${label}.`);
+    } finally {
+      setRevoking(false);
+    }
+  }, [email, normalizedEmail]);
+
+  const handleRevokeRecording = useCallback(async () => {
+    const activeRec = recorderRef.current;
+    const activeSessionId = session?.id;
+    if (!activeRec || !activeSessionId || revoking) return;
+    // Stop capture and wipe IndexedDB chunks immediately before waiting on the network.
+    await discardActiveRecorder('Recording stopped and discarded.');
+    await submitRemoteRevoke(activeSessionId, activeRec.revision);
+  }, [discardActiveRecorder, revoking, session?.id, submitRemoteRevoke]);
+
+  const handleRetryRemoteRevoke = useCallback(async () => {
+    const target = pendingRemoteRevokes[0];
+    if (!target || revoking) return;
+    await submitRemoteRevoke(target.sessionId, target.revision);
+  }, [pendingRemoteRevokes, revoking, submitRemoteRevoke]);
+
+  const start = async () => {
+    setError(null);
+    setRecordingNote(null);
+    setPhase('starting');
+    const runId = ++callRunIdRef.current;
+    let started: LiveSessionStartResponse | null = null;
+    let client: Awaited<ReturnType<typeof initMeeting>>;
+    try {
+      started = await postJson<LiveSessionStartResponse>('/api/live-sessions', { email });
+      setSession(started.session);
+      if (started.recording) {
+        setConsentPref({ enabled: started.recording.enabled, revision: started.recording.revision });
+      }
+      client = await initMeeting({ authToken: started.token, defaults: { audio: true, video: true } });
+      if (!client) throw new Error('The call could not be set up');
+      await client.join();
+
+      // Only start local dual-channel stereo capture when session_recording_preferences is On.
+      // Install recorderRef and recordingActive BEFORE awaiting start() so track updates,
+      // consent broadcasts, and End never race recorder initialization.
+      if (started.recording?.enabled) {
+        setConsentWatchRevision(started.recording.revision);
+        const recorder = createDualChannelRecorder({
+          liveSessionId: started.session.id,
+          clientEmail: normalizedEmail,
+          date: localDateStamp(),
+          title: 'Live session',
+          recordingRevision: started.recording.revision,
+          onError: (message) => setError(`Local audio capture warning: ${message}`),
+        });
+        recorderRef.current = { recorder, revision: started.recording.revision };
+        setRecordingActive(true);
+        setPhase('live');
+        try {
+          recorder.setCoachTrack(coachTrackRef.current ?? (client.self.audioEnabled ? client.self.audioTrack : null));
+          if (clientTrackRef.current) recorder.setClientTrack(clientTrackRef.current);
+          await recorder.start();
+          if (callRunIdRef.current !== runId || recorderRef.current?.recorder !== recorder) {
+            await recorder.discard().catch(() => {});
+            return;
+          }
+          // Re-apply any tracks that arrived while recorder.start() awaited IndexedDB.
+          recorder.setCoachTrack(coachTrackRef.current ?? (client.self.audioEnabled ? client.self.audioTrack : null));
+          recorder.setClientTrack(clientTrackRef.current);
+        } catch (captureErr) {
+          if (recorderRef.current?.recorder === recorder) {
+            recorderRef.current = null;
+            setRecordingActive(false);
+          }
+          await recorder.discard().catch(() => {});
+          setError(captureErr instanceof Error ? `Live call connected, but local audio archive could not start: ${captureErr.message}` : 'Live call connected, but local audio archive could not start.');
+        }
+      } else {
+        setConsentWatchRevision(null);
+        setPhase('live');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The live session could not start');
+      setPhase('idle');
+      // Turn the camera and microphone back off.
+      client?.self.cleanUpTracks();
+      if (recorderRef.current) {
+        await recorderRef.current.recorder.discard().catch(() => {});
+        recorderRef.current = null;
+        setRecordingActive(false);
+      }
+      // The client's banner is already up: close the session so they are not invited into an empty room.
+      if (started) {
+        const id = started.session.id;
+        void postJson(`/api/live-sessions/${encodeURIComponent(id)}/end`).catch(() => setUnclosed((ids) => withId(ids, id)));
+      }
+    }
+  };
+
+  const end = async () => {
+    if (!session) return;
+    // Set now, not on render: leave() fires roomLeft, and onDropped must see that this was on purpose.
+    phaseRef.current = 'ending';
+    setPhase('ending');
+    setError(null);
+    const finalizePromise = finalizeAndUploadRecording();
+    // The host preset may not allow kicking; leaving still ends the coach side.
+    try { await meeting?.participants.kickAll(); } catch { /* keep going */ }
+    try { await meeting?.leave(); } catch { /* keep going */ }
+    setExpanded(false);
+    await Promise.all([closeSession(session.id), finalizePromise]);
+    setPhase('ended');
+  };
+
+  const closeSession = async (id: string) => {
+    try {
+      await postJson(`/api/live-sessions/${encodeURIComponent(id)}/end`);
+      setUnclosed((ids) => ids.filter((other) => other !== id));
+    } catch (err) {
+      setUnclosed((ids) => withId(ids, id));
+      setError(`You left the call, but the session is not closed yet: ${err instanceof Error ? err.message : 'request failed'}`);
+    }
+  };
+
+  // The call dropped for good (network, or ended elsewhere): mark finalizing BEFORE switching to idle so recovery never races it.
+  const onDropped = useCallback(() => {
+    if (!liveRef.current || phaseRef.current === 'ending') return;
+    void finalizeAndUploadRecording();
+    setExpanded(false);
+    setError('The call dropped. Start again to reconnect, which ends this session.');
+    setPhase('idle');
+  }, [finalizeAndUploadRecording]);
+
+  const discardFailedRecovery = async (liveSessionId: string) => {
+    await indexedDbLiveAudioStore.deleteRecording(liveSessionId).catch(() => {});
+    setFailedRecoveries((prev) => prev.filter((item) => item.meta.liveSessionId !== liveSessionId));
+    setRecordingNote('Unsaved local audio discarded.');
+  };
+
+  // In a call, reflect active local capture; otherwise what the next Start will use.
+  const inCall = (phase === 'live' || phase === 'ending') && meeting;
+  const showConsent = inCall ? recordingActive : (consentPref?.enabled ?? null);
+  const classes = `cockpit-card live-pane${expanded && inCall ? ' live-expanded' : ''}`;
+
+  return (
+    <section className={classes} aria-label="Live session">
+      <div className="cockpit-section">
+        <h2>
+          Live session
+          <small>Recording: {showConsent === null ? '…' : showConsent ? 'On' : 'Off'}</small>
+        </h2>
+        {inCall ? (
+          <RealtimeKitProvider value={meeting}>
+            <Stage
+              session={session!}
+              active={active}
+              expanded={expanded}
+              onExpand={setExpanded}
+              onEnd={() => void end()}
+              onDropped={onDropped}
+              ending={phase === 'ending'}
+              error={error}
+              recordingActive={recordingActive}
+              revoking={revoking}
+              canRetryRemoteRevoke={pendingRemoteRevokes.length > 0}
+              onCoachAudioTrack={handleCoachTrack}
+              onClientAudioTrack={handleClientTrack}
+              onRevokeRecording={() => void handleRevokeRecording()}
+              onRetryRemoteRevoke={() => void handleRetryRemoteRevoke()}
+              recordingNote={recordingNote}
+              onGrab={onGrab}
+              onShowOnCallChange={onShowOnCallChange}
+              onShowFrameChange={onShowFrameChange}
+              agendaSeed={agendaSeed}
+            />
+          </RealtimeKitProvider>
+        ) : (
+          <>
+            {phase === 'ended' && unclosed.length === 0 && <p className="live-note" role="status">Session ended.</p>}
+            {recordingNote && <p className="live-note" role="status">{recordingNote}</p>}
+            {pendingRemoteRevokes.length > 0 && (
+              <div className="live-recovery" role="alert">
+                <p className="live-error">Cloudflare transcription revoke for {pendingRemoteRevokes.length === 1 ? 'a previous session' : `${pendingRemoteRevokes.length} previous sessions`} was not confirmed.</p>
+                <div className="live-controls">
+                  <button type="button" className="ledger-button" data-small data-danger disabled={revoking} onClick={() => void handleRetryRemoteRevoke()}>
+                    {revoking ? 'Retrying…' : 'Retry Cloudflare revoke'}
+                  </button>
+                </div>
+              </div>
+            )}
+            {failedRecoveries.map(({ meta, message }) => (
+              <div key={meta.liveSessionId} className="live-recovery" role="alert">
+                <p className="live-error">Unsaved live audio from {meta.date}: {message}</p>
+                <div className="live-controls">
+                  <button type="button" className="ledger-button" data-small disabled={recovering} onClick={() => void runRecovery()}>
+                    {recovering ? 'Retrying…' : 'Retry upload'}
+                  </button>
+                  <button type="button" className="ledger-button" data-small data-danger disabled={recovering} onClick={() => void discardFailedRecovery(meta.liveSessionId)}>
+                    Discard
+                  </button>
+                </div>
+              </div>
+            ))}
+            {unclosed.length > 0 && (
+              <button
+                type="button"
+                className="ledger-button"
+                data-danger
+                disabled={closing}
+                onClick={() => {
+                  setError(null);
+                  setClosing(true);
+                  void Promise.all(unclosed.map(closeSession)).finally(() => setClosing(false));
+                }}
+              >
+                {closing ? 'Closing…' : 'Close the session again'}
+              </button>
+            )}
+            <button type="button" className="ledger-button" data-primary disabled={phase === 'starting'} onClick={() => void start()}>
+              {phase === 'starting' ? 'Connecting…' : `Start live session with ${clientName.split(' ')[0] || 'client'}`}
+            </button>
+            <p className="cockpit-quiet">FaceTime and Google Meet still work as before.</p>
+            {error && <p className="live-error" role="alert">{error}</p>}
+          </>
+        )}
+        <LiveFrameTray email={normalizedEmail} clientName={clientName} sessionId={tray?.sessionId ?? null} frames={tray?.frames ?? []} libraryDay={libraryDay} onShowFrame={trayIsLive(tray?.sessionId ?? null, session?.id ?? null) ? showFrame : null} />
+      </div>
+    </section>
+  );
+}

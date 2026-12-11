@@ -1,0 +1,27 @@
+---
+export const prerender = false;
+
+import { env } from 'cloudflare:workers';
+import DashboardLayout from '../../../layouts/DashboardLayout.astro';
+import ClientInstallGuide from '../../../components/dashboard/ClientInstallGuide';
+import { trackVisit } from '../../../utils/tracking';
+import { getWorkerTenantConfig } from '../../../lib/workerTenant';
+
+const { user } = Astro.locals;
+const db = env.DB;
+
+if (!user || !user.email) {
+    return Astro.redirect('/');
+}
+
+const tenant = getWorkerTenantConfig();
+
+if (db && user.email) {
+    await trackVisit(db, user.email, Astro.url.pathname, tenant.coachEmail);
+}
+---
+
+<DashboardLayout title="Install the app" stickyNav={false}>
+    {/* The page is plain text, so it renders on the server; the browser only picks the reader's phone. */}
+    <ClientInstallGuide branding={tenant.branding} client:load />
+</DashboardLayout>
