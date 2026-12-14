@@ -61,7 +61,12 @@ if (unreadRecaps > 0) badges['/dashboard/sessions'] = unreadRecaps;
 const tabBadges = Object.keys(badges).length > 0 ? badges : undefined;
 ---
 
-<html lang="en" data-coach-branding={JSON.stringify(branding)} data-coach-guides={JSON.stringify(guides)}>
+<html
+	lang="en"
+	data-coach-branding={JSON.stringify(branding)}
+	data-coach-guides={JSON.stringify(guides)}
+	data-anatomy-rig-asset-base-url={tenant.anatomyRigAssetBaseUrl || undefined}
+>
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -155,7 +160,15 @@ const tabBadges = Object.keys(badges).length > 0 ? badges : undefined;
 					await forgetLastSyncedDashboard().catch((error) => console.warn('Could not clear the stored dashboard', error));
 					location.href = logout.href;
 				});
-				navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((error) => console.warn('Service worker registration failed', error));
+				navigator.serviceWorker.register('/sw.js', { scope: '/' }).then((registration) => {
+					const assetBaseUrl = document.documentElement?.dataset?.anatomyRigAssetBaseUrl;
+					if (!assetBaseUrl) return;
+					const configure = (worker: ServiceWorker | null | undefined) => {
+						worker?.postMessage({ type: 'configure-anatomy-assets', assetBaseUrl });
+					};
+					configure(navigator.serviceWorker.controller ?? registration.active ?? registration.waiting ?? registration.installing);
+					navigator.serviceWorker.ready.then((readyReg) => configure(readyReg.active)).catch(() => undefined);
+				}).catch((error) => console.warn('Service worker registration failed', error));
 			}
 
 			// Reports this browser's time zone once a day per device, so workout

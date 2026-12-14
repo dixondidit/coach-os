@@ -19,6 +19,7 @@ export default function MediaCoverageNotice({ sessions, exercises }: { sessions:
                 canonicalName: exercise.name,
                 aliases: exercise.aliases,
                 media: exercise.exerciseMedia || [],
+                anatomyDemo: exercise.anatomyDemo ?? null,
             })),
         [exercises],
     );

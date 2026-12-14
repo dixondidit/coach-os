@@ -1,3 +1,4 @@
+import type { AnatomyDemoSpec } from '../../../../src/lib/anatomyDemo';
 import type { ExerciseMediaSnapshot } from '../../../../src/lib/mediaModel';
 import { prescriptionMediaType, type PrescriptionMediaSnapshot } from '../../../../src/lib/prescriptionMedia';
 import { mapPrescriptions, type Prescription, type ProgramDay } from '../../../../src/lib/programGroups';
@@ -12,6 +13,7 @@ export interface ComposableExercise {
   canonicalName: string;
   aliases: readonly string[];
   media: readonly PrescriptionMediaSnapshot[];
+  anatomyDemo?: AnatomyDemoSpec | null;
 }
 
 /** How much of a plan will carry Media Asset identity once it is published. */
@@ -39,10 +41,14 @@ export interface PlanMediaCoverage {
 export function prescriptionMediaFromSnapshot(
   media: ExerciseMediaSnapshot,
   mediaAssetTypes: Readonly<Record<string, string>> = {},
+  mediaAssetSpokenInstruction: Readonly<Record<string, boolean>> = {},
 ): PrescriptionMediaSnapshot {
   const assetType = media.mediaAssetStableId ? mediaAssetTypes[media.mediaAssetStableId] : undefined;
   const mediaType = prescriptionMediaType(assetType || media.mediaType);
   const carriesUrl = mediaType === 'external' || /^https?:\/\//i.test(media.url);
+  const containsSpokenInstruction = Boolean(
+    media.mediaAssetStableId && mediaAssetSpokenInstruction[media.mediaAssetStableId] === true,
+  );
   return {
     exerciseMediaStableId: media.stableId,
     mediaAssetStableId: media.mediaAssetStableId,
@@ -53,18 +59,27 @@ export function prescriptionMediaFromSnapshot(
     caption: media.caption,
     accessibilityDescription: media.accessibilityDescription,
     thumbnail: media.thumbnail,
+    ...(containsSpokenInstruction ? { containsSpokenInstruction: true } : {}),
   };
 }
 
 export function composableExercises(
-  exercises: readonly { stableId: string; canonicalName: string; aliases: readonly string[]; media: readonly ExerciseMediaSnapshot[] }[],
+  exercises: readonly {
+    stableId: string;
+    canonicalName: string;
+    aliases: readonly string[];
+    media: readonly ExerciseMediaSnapshot[];
+    anatomyDemo?: AnatomyDemoSpec | null;
+  }[],
   mediaAssetTypes: Readonly<Record<string, string>> = {},
+  mediaAssetSpokenInstruction: Readonly<Record<string, boolean>> = {},
 ): ComposableExercise[] {
   return exercises.map((exercise) => ({
     stableId: exercise.stableId,
     canonicalName: exercise.canonicalName,
     aliases: exercise.aliases,
-    media: exercise.media.map((media) => prescriptionMediaFromSnapshot(media, mediaAssetTypes)),
+    media: exercise.media.map((media) => prescriptionMediaFromSnapshot(media, mediaAssetTypes, mediaAssetSpokenInstruction)),
+    ...(exercise.anatomyDemo ? { anatomyDemo: exercise.anatomyDemo } : {}),
   }));
 }
 
@@ -95,12 +110,17 @@ export function composePlanMedia(input: {
       tally(unresolved, prescriptionName(prescription) || 'Unnamed exercise');
       return prescription;
     }
-    if (exercise.media.length === 0) {
+    if (exercise.media.length === 0 && !exercise.anatomyDemo?.motionId) {
       tally(withoutMedia, exercise.canonicalName);
       return prescription;
     }
     withIdentity += 1;
-    return { ...prescription, exerciseMedia: exercise.media.map((media) => ({ ...media })) };
+    const { anatomyDemo: _prevAnatomy, ...base } = prescription;
+    return {
+      ...base,
+      ...(exercise.media.length > 0 ? { exerciseMedia: exercise.media.map((media) => ({ ...media })) } : {}),
+      ...(exercise.anatomyDemo ? { anatomyDemo: JSON.parse(JSON.stringify(exercise.anatomyDemo)) as AnatomyDemoSpec } : {}),
+    };
   }));
 
   return {

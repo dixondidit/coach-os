@@ -112,7 +112,7 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
                   onClick={() => pick(exercise)}
                 >
                   <span>{exercise.name}</span>
-                  <small>{exercise.demo.kind === 'video' ? 'Video' : 'Image'}</small>
+                  <small>{exercise.demo.kind === 'anatomy' ? '3D' : exercise.demo.kind === 'video' ? 'Video' : 'Image'}</small>
                 </li>
               ))}
               {results.length === 0 && <li role="option" aria-selected={false} aria-disabled="true">No exercise with a demo matches</li>}

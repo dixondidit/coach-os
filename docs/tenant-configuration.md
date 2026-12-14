@@ -26,3 +26,4 @@ All tenant-specific behavior is configured via Worker environment variables (`[v
 | `COACH_LEADS_ADMIN_PATH` | `""` | Optional admin navigation tab path for external leads |
 | `EXTRA_EMAIL_ERASURE_TABLES` | `""` | Strict `table:column` CSV for extra tables cleared by `/api/admin/clients/erasure` |
 | `EXTRA_RETENTION_TABLES` | `""` | Strict `table:column` CSV for extra tables pruned by `/api/admin/retention` |
+| `ANATOMY_RIG_ASSET_BASE_URL` | `""` | Base URL for external compiled `anatomy-rig` 3D motion assets (e.g. `https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.1.0`) |

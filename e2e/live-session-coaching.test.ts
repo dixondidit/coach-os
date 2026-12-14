@@ -52,7 +52,7 @@ test('shown media takes only https links on Cloudflare Images or Stream, of boun
   for (const loose of ['https:imagedelivery.net/a/b/public', 'https:/imagedelivery.net/a/b/public', 'https:\\\\imagedelivery.net/a/b/public']) {
     assert.equal(showableUrl('image', loose), 'https://imagedelivery.net/a/b/public', loose);
     const message = shownMediaMessage({ kind: 'image', url: loose, name: '' }, now)!;
-    assert.equal(message.payload.media!.url, 'https://imagedelivery.net/a/b/public');
+    assert.deepEqual(message.payload.media, { kind: 'image', url: 'https://imagedelivery.net/a/b/public', name: '' });
     assert.deepEqual(parseCallMessage({ type: 'shown-media', payload: { kind: 'image', url: loose, name: '', sentAt: 'now' } })?.payload, { media: { kind: 'image', url: 'https://imagedelivery.net/a/b/public', name: '' }, sentAt: 'now' });
   }
   assert.equal(showableUrl('image', 'https://imagedelivery.net./a/b'), null, 'trailing dot');

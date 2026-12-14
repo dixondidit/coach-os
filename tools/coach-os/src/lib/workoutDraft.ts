@@ -28,7 +28,7 @@ export function defaultTargetDate(now: Date, timeZone = coachTimeZone()): string
 
 export type ContextNode =
   | (Omit<Group, 'children' | 'markers' | 'notesHtml'> & { children: ContextNode[]; markers?: string[] })
-  | (Omit<Prescription, 'exerciseMedia' | 'demo' | 'occurrenceId' | 'draft' | 'markers'> & { markers?: string[] });
+  | (Omit<Prescription, 'exerciseMedia' | 'anatomyDemo' | 'demo' | 'occurrenceId' | 'draft' | 'markers'> & { markers?: string[] });
 export type ContextDay = { date: string; title: string; notes?: string; nodes: ContextNode[] };
 export type RecentDay = { date: string; title: string; exerciseNames: string[] };
 
@@ -44,7 +44,7 @@ function slimNode(node: ProgramNode): ContextNode {
     const labels = markerLabels(markers);
     return { ...rest, ...(labels ? { markers: labels } : {}), children: (children ?? []).map(slimNode) };
   }
-  const { exerciseMedia: _media, demo: _demo, occurrenceId: _occurrence, draft: _draft, markers, ...rest } = node as Prescription;
+  const { exerciseMedia: _media, anatomyDemo: _anatomy, demo: _demo, occurrenceId: _occurrence, draft: _draft, markers, ...rest } = node as Prescription;
   const labels = markerLabels(markers);
   return { ...rest, ...(labels ? { markers: labels } : {}) };
 }

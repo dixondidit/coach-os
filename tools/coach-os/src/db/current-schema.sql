@@ -126,6 +126,23 @@ CREATE TABLE IF NOT EXISTS exercise_guides (
 );
 CREATE INDEX IF NOT EXISTS idx_exercise_guides_slug ON exercise_guides(guide_slug);
 
+CREATE TABLE IF NOT EXISTS exercise_anatomy_demos (
+  exercise_id INTEGER PRIMARY KEY NOT NULL,
+  motion_id TEXT NOT NULL,
+  camera_preset TEXT,
+  default_phase TEXT,
+  playback_config_json TEXT DEFAULT '{}' NOT NULL,
+  poster_media_asset_id INTEGER,
+  created_at INTEGER DEFAULT (unixepoch()),
+  updated_at INTEGER DEFAULT (unixepoch()),
+  FOREIGN KEY (exercise_id) REFERENCES exercises(id) ON DELETE CASCADE,
+  FOREIGN KEY (poster_media_asset_id) REFERENCES media_assets(id),
+  CONSTRAINT chk_exercise_anatomy_demos_motion CHECK (length(trim(motion_id)) > 0),
+  CONSTRAINT chk_exercise_anatomy_demos_camera CHECK (camera_preset IS NULL OR camera_preset IN ('three_quarter', 'front', 'side_right', 'side_left', 'back', 'top'))
+);
+CREATE INDEX IF NOT EXISTS idx_exercise_anatomy_demos_motion ON exercise_anatomy_demos(motion_id);
+CREATE INDEX IF NOT EXISTS idx_exercise_anatomy_demos_poster_asset ON exercise_anatomy_demos(poster_media_asset_id) WHERE poster_media_asset_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS exercise_tags (
   exercise_id INTEGER NOT NULL,
   tag_id INTEGER NOT NULL,
@@ -318,6 +335,7 @@ CREATE TABLE IF NOT EXISTS library_draft_exercises (
   primary_demo_media_asset_stable_id TEXT,
   primary_demo_thumbnail_time_seconds REAL,
   media_json TEXT DEFAULT '[]' NOT NULL,
+  anatomy_demo_json TEXT,
   tag_stable_ids TEXT DEFAULT '[]' NOT NULL,
   modality_stable_ids TEXT DEFAULT '[]' NOT NULL,
   created_at INTEGER DEFAULT (unixepoch()) NOT NULL,

@@ -71,9 +71,25 @@ export async function loadDemoStill(email: string, topic: DemoStillTopic, option
     const { plan = [] } = await workout.json() as { plan?: ProgramDay[] };
     const prescription = findTopicPrescription(plan, topic);
     const request = prescription ? demoStillResource(prescription) : null;
-    if (!request) return refuse(404, 'This exercise has no library demo still.');
+    if (!request) {
+      return Response.json(
+        {
+          error: 'This exercise has no library demo still.',
+          ...(prescription?.anatomyDemo?.motionId ? { anatomyDemo: prescription.anatomyDemo } : {}),
+        },
+        { status: 404, headers },
+      );
+    }
     const signed = await worker(request.resource, request.query);
-    if (signed.status === 404) return refuse(404, 'This exercise has no library demo still.');
+    if (signed.status === 404) {
+      return Response.json(
+        {
+          error: 'This exercise has no library demo still.',
+          ...(prescription?.anatomyDemo?.motionId ? { anatomyDemo: prescription.anatomyDemo } : {}),
+        },
+        { status: 404, headers },
+      );
+    }
     if (!signed.ok) return refuse(502, 'The library still could not be signed. Try again in a moment.');
     const { delivery } = await signed.json() as { delivery?: { url?: string } };
     if (!delivery?.url || !isDemoStillHost(delivery.url, new URL(apiUrl).origin)) return refuse(502, 'The library still could not load.');
@@ -82,7 +98,15 @@ export async function loadDemoStill(email: string, topic: DemoStillTopic, option
     if (!image.ok || !type.startsWith('image/')) return refuse(502, 'The library still could not load.');
     const bytes = await image.arrayBuffer();
     if (bytes.byteLength > MAX_BYTES) return refuse(502, 'The library still is too large to compare.');
-    return new Response(bytes, { headers: { ...headers, 'Content-Type': type, 'Content-Length': String(bytes.byteLength) } });
+    const responseHeaders: Record<string, string> = {
+      ...headers,
+      'Content-Type': type,
+      'Content-Length': String(bytes.byteLength),
+    };
+    if (prescription?.anatomyDemo?.motionId) {
+      responseHeaders['X-Anatomy-Demo'] = encodeURIComponent(JSON.stringify(prescription.anatomyDemo));
+    }
+    return new Response(bytes, { headers: responseHeaders });
   } catch {
     return refuse(502, 'The library still could not load. Try again in a moment.');
   }

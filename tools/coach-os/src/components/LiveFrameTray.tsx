@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 import '../../../../src/components/dashboard/communication.css';
 import type { LibraryStill } from '../../../../src/components/dashboard/FrameMarkup';
+import type { AnatomyDemoSpec } from '../../../../src/lib/anatomyDemo';
 import { frameTimeLabel } from '../../../../src/lib/frameMarkup';
 import { deleteMarkupDraft, listMarkupDrafts } from '../../../../src/lib/markupDrafts';
 import { forgetStillUpload, insertStillUpload, loadStillUpload, newStillUpload, recordStillLanded } from '../../../../src/lib/stillUploads';
@@ -13,7 +14,7 @@ export const liveMarkupScope = (email: string) => `live-session:${email.trim().t
 export const liveMarkupKey = (sessionId: string) => `live:${sessionId}`;
 
 /** The selected Cockpit day's Exercises that have a library demo, to compare a frame with. */
-export type LibraryDay = { date: string; names: string[] };
+export type LibraryDay = { date: string; names: string[]; anatomyDemos?: Record<string, AnatomyDemoSpec> };
 
 /** Puts a grabbed frame on the client's call screen for the coach to draw on (#602); present only while joined with the client. */
 export type ShowFrame = (frame: LiveFrame) => Promise<'shown' | 'cancelled'>;
@@ -109,19 +110,31 @@ export default function LiveFrameTray({ email, clientName, sessionId, frames, li
   };
   useEffect(refreshWaiting, [scope, currentKey]);
 
-  const loadLibraryStills = libraryDay && libraryDay.names.length > 0 ? async (): Promise<LibraryStill[]> => libraryDay.names.map((name) => ({
-    id: name,
-    name,
-    load: async () => {
-      const url = new URL('/api/client-communication/demo-still', window.location.origin);
-      url.searchParams.set('email', email);
-      url.searchParams.set('workoutDate', libraryDay.date);
-      url.searchParams.set('exercise', name);
-      const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-      if (!response.ok) throw new Error(response.status === 404 ? `${name} has no library still.` : 'The library still could not load.');
-      return response.blob();
-    },
-  })) : undefined;
+  const loadLibraryStills = libraryDay && libraryDay.names.length > 0 ? async (): Promise<LibraryStill[]> => libraryDay.names.flatMap((name): LibraryStill[] => {
+    const anatomyDemo = libraryDay.anatomyDemos?.[name];
+    const stills: LibraryStill[] = [{
+      id: name,
+      name,
+      load: async () => {
+        const url = new URL('/api/client-communication/demo-still', window.location.origin);
+        url.searchParams.set('email', email);
+        url.searchParams.set('workoutDate', libraryDay.date);
+        url.searchParams.set('exercise', name);
+        const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+        if (!response.ok) throw new Error(response.status === 404 ? `${name} has no library still.` : 'The library still could not load.');
+        return response.blob();
+      },
+    }];
+    if (anatomyDemo?.motionId) {
+      stills.push({
+        id: `${name}:anatomy`,
+        name: `${name} (3D Pose)`,
+        anatomyDemo,
+        load: async () => { throw new Error('Capture a 3D snapshot to compare.'); },
+      });
+    }
+    return stills;
+  }) : undefined;
 
   const openMarkup = (next: Open) => {
     setOpen(next);

@@ -305,7 +305,11 @@ function PrintRow({ prescription, inner, period, sideLabel, bothSides, groupNote
                         {/* Eager: the sheet lives in a `display:none` container
                             until the print dialog opens, and a lazy image there
                             may never be fetched before the page is rasterised. */}
-                        {thumbnail && <img src={thumbnail} alt={prescription.name} className="h-9 w-9 shrink-0 rounded border border-gray-300 object-cover grayscale" />}
+                        {thumbnail ? (
+                            <img src={thumbnail} alt={prescription.name} className="h-9 w-9 shrink-0 rounded border border-gray-300 object-cover grayscale" />
+                        ) : prescription.anatomyDemo?.motionId ? (
+                            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded border border-gray-400 font-mono text-[9px] font-bold">3D</span>
+                        ) : null}
                     </td>
                 )}
                 <td className="border border-gray-300 px-1.5 py-1">

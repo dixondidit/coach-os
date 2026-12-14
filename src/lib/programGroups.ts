@@ -1,3 +1,4 @@
+import type { AnatomyDemoSpec } from './anatomyDemo';
 import type { PrescriptionMediaSnapshot } from './prescriptionMedia';
 import type { InstructionMarkerSnapshot } from './instructionMarkers';
 
@@ -45,6 +46,7 @@ export type Prescription = {
     notes: string;
     demo?: { gif?: string; video?: string; images?: string[] };
     exerciseMedia?: PrescriptionMediaSnapshot[];
+    anatomyDemo?: AnatomyDemoSpec;
     /** Immutable presentation snapshots copied from the governed vocabulary. */
     markers?: InstructionMarkerSnapshot[];
     /** Rail draft-exercise flag until solidified in the workshop (#67 §7). */

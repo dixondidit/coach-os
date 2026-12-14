@@ -148,5 +148,7 @@ jobs:
         run: node e2e/run.mjs --skip-node-checks e2e/media-catalogue.smoke.spec.ts
       - name: Run isolated Exercise Library smoke spec
         run: node e2e/run.mjs --skip-node-checks e2e/exercise-library.smoke.spec.ts
+      - name: Run isolated Anatomy Rig smoke spec
+        run: node e2e/run.mjs --skip-node-checks e2e/anatomy-rig.smoke.spec.ts
       - name: Run Session Publication browser suite
         run: npm run test:session-publication:browser

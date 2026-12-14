@@ -1,6 +1,7 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import { marked } from 'marked';
 import { isGroup, type ProgramDay, type ProgramNode } from './programGroups';
+import { loadCurrentAnatomyDemos, resolveCurrentAnatomyDemos } from './currentAnatomyDemo';
 import { loadCurrentExerciseMedia, resolveCurrentExerciseMedia } from './currentExerciseMedia';
 import { loadExerciseGuideLinks, resolveExerciseGuideLinks } from './exerciseGuideDelivery';
 import { loadCompletionMarksForPlan } from './workoutChecks';
@@ -88,9 +89,10 @@ export async function loadDashboardDays(
   // Marks are read for the whole date span; only the days shown need them.
   const dates = new Set(plan.map((day) => day.date));
   const authored = plan;
-  const [currentMedia, guideLinks, checks, loggedSets, runs] = await Promise.all([
+  const [currentMedia, currentAnatomy, guideLinks, checks, loggedSets, runs] = await Promise.all([
     // The saved Prescription snapshot is the readable offline/outage fallback.
     settle('Current exercise media', null, () => loadCurrentExerciseMedia(db, authored)),
+    settle('Current anatomy demo', null, () => loadCurrentAnatomyDemos(db, authored)),
     // Guide Links are a live read, never snapshotted (ADR 0041).
     settle('Exercise Guide Link', null, () => loadExerciseGuideLinks(db, authored)),
     // Completion Marks (issue #312): without them the workout still renders, just unticked.
@@ -100,6 +102,7 @@ export async function loadDashboardDays(
     loadRuns(),
   ]);
   if (currentMedia) plan = resolveCurrentExerciseMedia(plan, currentMedia);
+  if (currentAnatomy) plan = resolveCurrentAnatomyDemos(plan, currentAnatomy);
   if (guideLinks) plan = resolveExerciseGuideLinks(plan, guideLinks);
   return { plan, checks, loggedSets, runs, progressFailed };
 }

@@ -13,6 +13,7 @@
     "CF_STREAM_API_TOKEN": "e2e-stream-token",
     "CF_IMAGES_SIGNING_KEY": "e2e-signing-key",
     "MEDIA_STILL_TRANSFORM_ORIGIN": "http://127.0.0.1:4323",
+    "ANATOMY_RIG_ASSET_BASE_URL": "https://anatomy-assets.example/v0.1.0",
     "CF_MEDIA_API_BASE_URL": "http://127.0.0.1:4321/test/cloudflare",
     "COACH_EMAIL": "coach@example.com",
     "COACH_DISPLAY_NAME": "Coach",

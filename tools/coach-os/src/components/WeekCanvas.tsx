@@ -44,6 +44,7 @@ function RowLine({ row }: { row: WeekRow }) {
                 </span>
                 {row.draft && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" title="draft exercise" />}
                 {row.ramp && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-violet-400" title="ramps by round" />}
+                {row.hasAnatomy && <span className="shrink-0 rounded bg-coach-accent-soft px-1 text-[8px] font-extrabold uppercase text-coach-accent" title="3D anatomy">3D</span>}
                 {!row.hasDemo && <AlertTriangle size={9} className="shrink-0 text-amber-400" aria-label="no demo" />}
                 <span className="shrink-0 font-mono text-[10px] tabular-nums text-coach-faint">×{row.rounds}</span>
             </div>

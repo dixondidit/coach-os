@@ -12,18 +12,26 @@ type Props = {
 export default function ExerciseLibraryThumbnail({ exercise, onPreview, className = '' }: Props) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const displayName = exercise.name.trim() || ('committedName' in exercise ? exercise.committedName.trim() : '') || 'New Exercise';
+  const anatomyDemo = exercise.anatomyDemo ?? null;
   const selectedMedia = 'media' in exercise
     ? exercise.media.find((item) => item.isPrimary) || exercise.media[0]
     : exercise.primaryDemo;
   const thumbnailSelection = selectedMedia?.thumbnail;
-  const staticUrl = thumbnailSelection ? null : staticThumbnailUrl(exercise.default_demo_url);
-  const thumbnailAssetStableId = thumbnailSelection?.mediaAssetStableId || null;
-  const assetStableId = thumbnailAssetStableId || selectedMedia?.mediaAssetStableId || null;
-  const timeSeconds = thumbnailSelection?.timeSeconds
-    ?? (!thumbnailAssetStableId && selectedMedia?.mediaType === 'video' ? ('primaryDemoThumbnailTimeSeconds' in exercise ? exercise.primaryDemoThumbnailTimeSeconds ?? 0 : 0) : null);
+  const regularStaticUrl = thumbnailSelection ? null : staticThumbnailUrl(exercise.default_demo_url);
+  const regularThumbnailAssetId = thumbnailSelection?.mediaAssetStableId || selectedMedia?.mediaAssetStableId || null;
+  const anatomyPosterAssetId = anatomyDemo?.poster?.mediaAssetStableId || null;
+  const anatomyLeads = Boolean(anatomyDemo?.motionId) && !exercise.primaryDemoSpokenInstruction;
+  const preferAnatomyPoster = Boolean(anatomyPosterAssetId) && (anatomyLeads || (!regularThumbnailAssetId && !regularStaticUrl));
+  const staticUrl = preferAnatomyPoster ? null : regularStaticUrl;
+  const thumbnailAssetStableId = preferAnatomyPoster ? anatomyPosterAssetId : thumbnailSelection?.mediaAssetStableId || null;
+  const assetStableId = preferAnatomyPoster ? anatomyPosterAssetId : regularThumbnailAssetId;
+  const timeSeconds = preferAnatomyPoster
+    ? null
+    : thumbnailSelection?.timeSeconds
+      ?? (!thumbnailAssetStableId && selectedMedia?.mediaType === 'video' ? ('primaryDemoThumbnailTimeSeconds' in exercise ? exercise.primaryDemoThumbnailTimeSeconds ?? 0 : 0) : null);
   const shouldRequestSigned = Boolean(assetStableId);
   const cacheKey = shouldRequestSigned ? thumbnailDeliveryKey(assetStableId!, timeSeconds) : null;
-  const deliveryKey = cacheKey ?? staticUrl ?? `${exercise.stableId}:none`;
+  const deliveryKey = cacheKey ?? staticUrl ?? `${exercise.stableId}:${anatomyDemo?.motionId || 'none'}`;
   const [nearViewport, setNearViewport] = React.useState(false);
   const [signedThumbnail, setSignedThumbnail] = React.useState<{ key: string; url: string } | null>(null);
   const [failedKey, setFailedKey] = React.useState<string | null>(null);
@@ -65,7 +73,8 @@ export default function ExerciseLibraryThumbnail({ exercise, onPreview, classNam
 
   const thumbnailUrl = signedThumbnail?.key === cacheKey ? signedThumbnail.url : staticUrl;
   const failed = failedKey === deliveryKey;
-  const hasPreview = ('media' in exercise ? exercise.media.length > 0 : Boolean(exercise.primaryDemo)) || Boolean(exercise.default_demo_url);
+  const hasRegularPreview = ('media' in exercise ? exercise.media.length > 0 : Boolean(exercise.primaryDemo)) || Boolean(exercise.default_demo_url);
+  const hasPreview = hasRegularPreview || Boolean(anatomyDemo?.motionId);
 
   return (
     <div ref={rootRef} className={`library-thumbnail ${className}`.trim()}>
@@ -80,7 +89,28 @@ export default function ExerciseLibraryThumbnail({ exercise, onPreview, classNam
             <img ref={imageRef} src={thumbnailUrl} alt="" loading="lazy" onError={() => { if (assetStableId && shouldRequestSigned) thumbnailDelivery.invalidate(assetStableId, timeSeconds); setFailedKey(deliveryKey); }} className="library-thumbnail__image" />
           ) : (
             <span className="library-thumbnail__placeholder">
-              {failed ? 'Thumbnail unavailable' : shouldRequestSigned ? (nearViewport ? 'Loading preview…' : 'Preview') : 'Static preview unavailable'}
+              {anatomyDemo?.motionId && (anatomyLeads || !hasRegularPreview)
+                ? `3D Anatomy · ${anatomyDemo.motionId}`
+                : failed ? 'Thumbnail unavailable' : shouldRequestSigned ? (nearViewport ? 'Loading preview…' : 'Preview') : 'Static preview unavailable'}
+            </span>
+          )}
+          {anatomyDemo?.motionId && (
+            <span
+              className="library-thumbnail__anatomy-badge"
+              style={{
+                position: 'absolute',
+                top: '8px',
+                left: '8px',
+                borderRadius: '5px',
+                padding: '2px 6px',
+                background: '#0f172a',
+                color: '#f8fafc',
+                fontSize: '10px',
+                fontWeight: 700,
+                letterSpacing: '0.04em',
+              }}
+            >
+              3D
             </span>
           )}
           <span className="library-thumbnail__preview-label">Preview</span>

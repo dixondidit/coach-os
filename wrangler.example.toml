@@ -44,6 +44,7 @@ VAPID_SUBJECT = "mailto:coach@example.com"
 COACH_OS_PUBLIC_ORIGIN = "https://coachos.example"
 COACH_DEFAULT_TIME_ZONE = "UTC"
 MEDIA_METADATA_PREFIX = "coachOs"
+ANATOMY_RIG_ASSET_BASE_URL = "https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.1.0"
 
 [[d1_databases]]
 binding = "DB"

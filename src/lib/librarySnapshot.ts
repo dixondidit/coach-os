@@ -1,4 +1,9 @@
 import type { D1Database } from '@cloudflare/workers-types';
+import {
+  parseAnatomyPlaybackConfigJson,
+  type AnatomyDemoSpec,
+} from './anatomyDemo';
+import { isCameraPreset } from 'anatomy-rig-viewer/registry';
 import type { GovernedTerm } from './libraryVocabularyModel';
 import type { ExerciseMediaSnapshot, MediaType } from './mediaModel';
 import { parseRecognizedCloudflareDeliveryUrl, providerIdentity } from './mediaMigration';
@@ -19,6 +24,12 @@ export interface LibrarySnapshot {
    * item is validated strictly: its fields are what a coach composes.
    */
   mediaAssetTypes: Record<string, MediaType>;
+  /**
+   * Whether each linked Stream Media Asset is flagged `contains_spoken_instruction`.
+   * Sits beside `mediaAssetTypes` outside the version hash so toggling caption/spoken
+   * metadata does not churn every Library Baseline version.
+   */
+  mediaAssetSpokenInstruction?: Record<string, boolean>;
 }
 
 /**
@@ -54,6 +65,8 @@ export interface LibrarySnapshotExercise {
   modalities: LibraryTerm[];
   /** Guide Links: slugs of the Guides this Exercise carries, in display order (ADR 0041). */
   guides: string[];
+  /** Dedicated 3D anatomy demo sidecar mapping (#632), or null when unmapped. */
+  anatomyDemo?: AnatomyDemoSpec | null;
   aliases: string[];
   historicalPrescriptionCount: number;
   directAssignmentCount: number;
@@ -96,6 +109,7 @@ interface MediaRow {
   url: string;
   mediaType: string;
   mediaAssetMediaType: MediaType | null;
+  containsSpokenInstruction: number | null;
   isPrimary: number;
   displayOrder: number;
   caption: string | null;
@@ -112,6 +126,16 @@ interface AliasRow {
 interface GuideRow {
   sourceId: number;
   guideSlug: string;
+}
+
+interface AnatomyDemoRow {
+  sourceId: number;
+  motionId: string;
+  cameraPreset: string | null;
+  defaultPhase: string | null;
+  playbackConfigJson: string;
+  posterMediaAssetStableId: string | null;
+  posterMediaType: MediaType | null;
 }
 
 interface CountRow { sourceId: number; count: number }
@@ -136,7 +160,7 @@ const ADOPTABLE_MEDIA_ASSET = `CASE WHEN media_assets.adoption_review_status != 
        THEN 1 ELSE 0 END`;
 
 export async function readLibrarySnapshot(db: D1Database): Promise<LibrarySnapshot> {
-  const [exerciseResult, tagResult, modalityResult, allTagsResult, allModalitiesResult, mediaResult, aliasResult, resolutionResult, assignmentResult, planResult, mediaAssetResult, guideResult] = await Promise.all([
+  const [exerciseResult, tagResult, modalityResult, allTagsResult, allModalitiesResult, mediaResult, aliasResult, resolutionResult, assignmentResult, planResult, mediaAssetResult, guideResult, anatomyResult] = await Promise.all([
     db.prepare(`
       SELECT
         exercises.id AS sourceId,
@@ -186,6 +210,7 @@ export async function readLibrarySnapshot(db: D1Database): Promise<LibrarySnapsh
         END AS url,
         exercise_media.media_type AS mediaType,
         media_assets.media_type AS mediaAssetMediaType,
+        media_assets.contains_spoken_instruction AS containsSpokenInstruction,
         exercise_media.is_primary AS isPrimary,
         exercise_media.display_order AS displayOrder,
         exercise_media_details.caption,
@@ -245,6 +270,23 @@ export async function readLibrarySnapshot(db: D1Database): Promise<LibrarySnapsh
       FROM exercise_guides
       ORDER BY exercise_id, display_order, guide_slug
     `).all<GuideRow>(),
+    db.prepare(`
+      SELECT
+        exercise_anatomy_demos.exercise_id AS sourceId,
+        exercise_anatomy_demos.motion_id AS motionId,
+        exercise_anatomy_demos.camera_preset AS cameraPreset,
+        exercise_anatomy_demos.default_phase AS defaultPhase,
+        exercise_anatomy_demos.playback_config_json AS playbackConfigJson,
+        media_assets.stable_id AS posterMediaAssetStableId,
+        media_assets.media_type AS posterMediaType
+      FROM exercise_anatomy_demos
+      LEFT JOIN media_assets ON media_assets.id = exercise_anatomy_demos.poster_media_asset_id
+    `).all<AnatomyDemoRow>().catch((error) => {
+      if (/no such table:\s*exercise_anatomy_demos\b/i.test(error instanceof Error ? error.message : String(error))) {
+        return { results: [] as AnatomyDemoRow[] };
+      }
+      throw error;
+    }),
   ]);
 
   const tagsByExercise = groupByExercise(tagResult.results);
@@ -263,10 +305,27 @@ export async function readLibrarySnapshot(db: D1Database): Promise<LibrarySnapsh
       ? { mediaAssetStableId: item.thumbnailMediaAssetStableId, timeSeconds: item.thumbnailTimeSeconds }
       : null,
   }))]));
-  const mediaAssetTypes = Object.fromEntries(mediaResult.results
+  const mediaAssetTypes: Record<string, MediaType> = Object.fromEntries(mediaResult.results
     .filter((item): item is MediaRow & { mediaAssetStableId: string; mediaAssetMediaType: MediaType } =>
       item.mediaAssetStableId !== null && item.mediaAssetMediaType !== null)
     .map((item) => [item.mediaAssetStableId, item.mediaAssetMediaType]));
+  const mediaAssetSpokenInstruction = Object.fromEntries(mediaResult.results
+    .filter((item): item is MediaRow & { mediaAssetStableId: string } =>
+      item.mediaAssetStableId !== null && item.containsSpokenInstruction === 1)
+    .map((item) => [item.mediaAssetStableId, true]));
+  const anatomyByExercise = new Map<number, AnatomyDemoSpec>();
+  for (const row of anatomyResult.results || []) {
+    if (row.posterMediaAssetStableId && row.posterMediaType) {
+      mediaAssetTypes[row.posterMediaAssetStableId] = row.posterMediaType;
+    }
+    anatomyByExercise.set(row.sourceId, {
+      motionId: row.motionId,
+      cameraPreset: row.cameraPreset && isCameraPreset(row.cameraPreset) ? row.cameraPreset : null,
+      defaultPhase: row.defaultPhase || null,
+      playbackConfig: parseAnatomyPlaybackConfigJson(row.playbackConfigJson),
+      poster: row.posterMediaAssetStableId ? { mediaAssetStableId: row.posterMediaAssetStableId } : null,
+    });
+  }
   const aliasesByExercise = groupByExercise(aliasResult.results);
   const guidesByExercise = groupByExercise(guideResult.results);
   const assignmentCounts = new Map(assignmentResult.results.map((row) => [row.sourceId, row.count]));
@@ -302,6 +361,7 @@ export async function readLibrarySnapshot(db: D1Database): Promise<LibrarySnapsh
       tags: tagsByExercise.get(exercise.sourceId) || [],
       modalities: modalitiesByExercise.get(exercise.sourceId) || [],
       guides: (guidesByExercise.get(exercise.sourceId) || []).map((guide) => guide.guideSlug),
+      anatomyDemo: anatomyByExercise.get(exercise.sourceId) || null,
       aliases: (aliasesByExercise.get(exercise.sourceId) || []).map((alias) => alias.alias),
       historicalPrescriptionCount: prescriptionReferences.filter((prescription) => prescription.exerciseStableId === exercise.stableId).length + [...new Set([exercise.canonicalName, ...(aliasesByExercise.get(exercise.sourceId) || []).map((alias) => alias.alias)].map(normalizeName))].reduce((total, name) => total + (legacyPrescriptionsByName.get(name)?.count || 0), 0),
       directAssignmentCount: assignmentCounts.get(exercise.sourceId) || 0,
@@ -335,9 +395,13 @@ export async function readLibrarySnapshot(db: D1Database): Promise<LibrarySnapsh
     // already pointed at moves that name into the set, and does churn it. That
     // is rare and one-way, where adoption is routine and touches every asset.
     version: await snapshotVersion({
-      // An Exercise with no Guide Links hashes exactly as it did before Guide
-      // Links existed, so deploying them does not stale every staged change.
-      exercises: exercises.map(({ guides, ...exercise }) => guides.length ? { ...exercise, guides } : exercise),
+      // Exercises with no Guide Links or Anatomy Demo hash identically to before,
+      // so deploying them does not stale every existing staged change.
+      exercises: exercises.map(({ guides, anatomyDemo, ...exercise }) => ({
+        ...exercise,
+        ...(guides.length ? { guides } : {}),
+        ...(anatomyDemo ? { anatomyDemo } : {}),
+      })),
       vocabulary,
       resolutions,
       unresolvedPrescriptions: unresolvedPrescriptions.map(({ rawMediaAssetCount, blockedMediaAssetCount, ...decided }) => decided),
@@ -349,6 +413,7 @@ export async function readLibrarySnapshot(db: D1Database): Promise<LibrarySnapsh
     // Deliberately outside the version hash: an asset's own type is catalogue
     // state, and linking one must not churn every Library Baseline version.
     mediaAssetTypes,
+    mediaAssetSpokenInstruction,
   };
 }
 
@@ -492,8 +557,8 @@ function groupByExercise<T extends { sourceId: number }>(rows: T[]): Map<number,
  * `mediaAssetTypes` is catalogue state that changes when an asset is linked or
  * adopted, and must not churn every Library Baseline version.
  */
-async function snapshotVersion(value: Omit<LibrarySnapshot, 'version' | 'mediaAssetTypes' | 'unresolvedPrescriptions' | 'exercises'> & {
-  exercises: Array<Omit<LibrarySnapshotExercise, 'guides'> & { guides?: string[] }>;
+async function snapshotVersion(value: Omit<LibrarySnapshot, 'version' | 'mediaAssetTypes' | 'mediaAssetSpokenInstruction' | 'unresolvedPrescriptions' | 'exercises'> & {
+  exercises: Array<Omit<LibrarySnapshotExercise, 'guides' | 'anatomyDemo'> & { guides?: string[]; anatomyDemo?: AnatomyDemoSpec | null }>;
   unresolvedPrescriptions: Array<Omit<UnresolvedPrescription, 'rawMediaAssetCount' | 'blockedMediaAssetCount'>>;
 }): Promise<string> {
   const input = new TextEncoder().encode(JSON.stringify(value));

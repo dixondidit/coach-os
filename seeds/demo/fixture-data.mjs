@@ -65,20 +65,40 @@ export function buildDemoFixtures() {
   ];
 
   const exercises = [
-    { id: 1, name: 'Goblet Squat', modalityId: 3, tagIds: [1, 6], mediaAssetId: 1, externalUrl: null, guideSlug: 'squat' },
-    { id: 2, name: 'Romanian Deadlift', modalityId: 1, tagIds: [1, 4], mediaAssetId: 2, externalUrl: null, guideSlug: 'hip-hinge' },
-    { id: 3, name: 'Rear-Foot Elevated Split Squat', modalityId: 2, tagIds: [1], mediaAssetId: 3, externalUrl: null, guideSlug: null },
-    { id: 4, name: 'Half-Kneeling Landmine Press', modalityId: 1, tagIds: [2], mediaAssetId: null, externalUrl: null, guideSlug: null },
-    { id: 5, name: 'Single-Arm Dumbbell Row', modalityId: 2, tagIds: [3], mediaAssetId: 4, externalUrl: null, guideSlug: null },
-    { id: 6, name: 'Dead Bug', modalityId: 4, tagIds: [5], mediaAssetId: null, externalUrl: null, guideSlug: null },
-    { id: 7, name: 'Copenhagen Plank', modalityId: 4, tagIds: [1, 5], mediaAssetId: null, externalUrl: null, guideSlug: null },
-    { id: 8, name: 'Kettlebell Swing', modalityId: 3, tagIds: [4], mediaAssetId: null, externalUrl: null, guideSlug: 'hip-hinge' },
-    { id: 9, name: 'Tall-Kneeling Pallof Press', modalityId: 4, tagIds: [5], mediaAssetId: null, externalUrl: null, guideSlug: null },
-    { id: 10, name: '90/90 Hip Switch', modalityId: 4, tagIds: [6], mediaAssetId: null, externalUrl: null, guideSlug: 'cars' },
-    { id: 11, name: 'Front Squat', modalityId: 1, tagIds: [1], mediaAssetId: null, externalUrl: null, guideSlug: 'squat' },
-    { id: 12, name: 'Incline Dumbbell Bench Press', modalityId: 2, tagIds: [2], mediaAssetId: null, externalUrl: null, guideSlug: null },
-    { id: 13, name: 'Chest-Supported Row', modalityId: 2, tagIds: [3], mediaAssetId: null, externalUrl: null, guideSlug: null },
-    { id: 14, name: 'Suitcase Carry', modalityId: 3, tagIds: [5], mediaAssetId: null, externalUrl: null, guideSlug: null },
+    {
+      id: 1, name: 'Goblet Squat', modalityId: 3, tagIds: [1, 6], mediaAssetId: 1, externalUrl: null, guideSlug: 'squat',
+      anatomyDemo: { motionId: 'kettlebell-goblet-squat', cameraPreset: 'three_quarter', defaultPhase: null, playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true }, poster: { mediaAssetStableId: 'media-asset:demo-goblet-squat' } },
+      posterMediaAssetId: 1,
+    },
+    {
+      id: 2, name: 'Romanian Deadlift', modalityId: 1, tagIds: [1, 4], mediaAssetId: 2, externalUrl: null, guideSlug: 'hip-hinge',
+      anatomyDemo: { motionId: 'barbell-romanian-deadlift', cameraPreset: 'side_right', defaultPhase: 'Bottom', playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true }, poster: null },
+      posterMediaAssetId: null,
+    },
+    {
+      id: 3, name: 'Rear-Foot Elevated Split Squat', modalityId: 2, tagIds: [1], mediaAssetId: 3, externalUrl: null, guideSlug: null,
+      anatomyDemo: { motionId: 'bulgarian-split-squat', cameraPreset: 'three_quarter', defaultPhase: null, playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true }, poster: null },
+      posterMediaAssetId: null,
+    },
+    { id: 4, name: 'Half-Kneeling Landmine Press', modalityId: 1, tagIds: [2], mediaAssetId: null, externalUrl: null, guideSlug: null, anatomyDemo: null, posterMediaAssetId: null },
+    { id: 5, name: 'Single-Arm Dumbbell Row', modalityId: 2, tagIds: [3], mediaAssetId: 4, externalUrl: null, guideSlug: null, anatomyDemo: null, posterMediaAssetId: null },
+    { id: 6, name: 'Dead Bug', modalityId: 4, tagIds: [5], mediaAssetId: null, externalUrl: null, guideSlug: null, anatomyDemo: null, posterMediaAssetId: null },
+    { id: 7, name: 'Copenhagen Plank', modalityId: 4, tagIds: [1, 5], mediaAssetId: null, externalUrl: null, guideSlug: null, anatomyDemo: null, posterMediaAssetId: null },
+    {
+      id: 8, name: 'Kettlebell Swing', modalityId: 3, tagIds: [4], mediaAssetId: null, externalUrl: null, guideSlug: 'hip-hinge',
+      anatomyDemo: { motionId: 'kettlebell-swing', cameraPreset: 'side_right', defaultPhase: null, playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true }, poster: null },
+      posterMediaAssetId: null,
+    },
+    { id: 9, name: 'Tall-Kneeling Pallof Press', modalityId: 4, tagIds: [5], mediaAssetId: null, externalUrl: null, guideSlug: null, anatomyDemo: null, posterMediaAssetId: null },
+    {
+      id: 10, name: '90/90 Hip Switch', modalityId: 4, tagIds: [6], mediaAssetId: null, externalUrl: null, guideSlug: 'cars',
+      anatomyDemo: { motionId: '90-90-hip-pails-rails', cameraPreset: 'three_quarter', defaultPhase: null, playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true }, poster: null },
+      posterMediaAssetId: null,
+    },
+    { id: 11, name: 'Front Squat', modalityId: 1, tagIds: [1], mediaAssetId: null, externalUrl: null, guideSlug: 'squat', anatomyDemo: null, posterMediaAssetId: null },
+    { id: 12, name: 'Incline Dumbbell Bench Press', modalityId: 2, tagIds: [2], mediaAssetId: null, externalUrl: null, guideSlug: null, anatomyDemo: null, posterMediaAssetId: null },
+    { id: 13, name: 'Chest-Supported Row', modalityId: 2, tagIds: [3], mediaAssetId: null, externalUrl: null, guideSlug: null, anatomyDemo: null, posterMediaAssetId: null },
+    { id: 14, name: 'Suitcase Carry', modalityId: 3, tagIds: [5], mediaAssetId: null, externalUrl: null, guideSlug: null, anatomyDemo: null, posterMediaAssetId: null },
   ];
 
   const mediaAssets = [
@@ -95,6 +115,7 @@ export function buildDemoFixtures() {
       durationSeconds: null,
       mediaRole: 'reference',
       recordedWith: 'coach',
+      containsSpokenInstruction: false,
       agentNotes: 'Clear alignment cue at bottom depth.',
     },
     {
@@ -110,6 +131,7 @@ export function buildDemoFixtures() {
       durationSeconds: 18,
       mediaRole: 'demonstration',
       recordedWith: 'coach',
+      containsSpokenInstruction: false,
       agentNotes: 'Side angle showing neutral spine and soft knee unlock.',
     },
     {
@@ -125,7 +147,8 @@ export function buildDemoFixtures() {
       durationSeconds: 22,
       mediaRole: 'demonstration',
       recordedWith: 'coach',
-      agentNotes: 'Needs refreshed lighting on next studio session.',
+      containsSpokenInstruction: true,
+      agentNotes: 'Includes coach voice walkthrough for setup cues.',
     },
     {
       id: 4,
@@ -140,6 +163,7 @@ export function buildDemoFixtures() {
       durationSeconds: null,
       mediaRole: 'reference',
       recordedWith: 'coach',
+      containsSpokenInstruction: false,
       agentNotes: null,
     },
   ];
@@ -282,6 +306,13 @@ export function buildDemoFixtures() {
                 uniform: true,
                 perRound: [{ reps: '15', load: '53 lb', rpe: '7' }],
                 notes: 'Crisp hip snap.',
+                anatomyDemo: {
+                  motionId: 'kettlebell-swing',
+                  cameraPreset: 'side_right',
+                  defaultPhase: null,
+                  playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true },
+                  poster: null,
+                },
               },
               {
                 kind: 'prescription',

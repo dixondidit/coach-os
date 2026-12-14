@@ -30,9 +30,53 @@ const PRECACHE = [OFFLINE_URL, '/icons/icon-192.png'];
 // DashboardLayout's logout handler deletes every cache named `dashboard-*`.
 const DASHBOARD_CACHE = `dashboard-${VERSION}`;
 const STAMP_CACHE = `dashboard-stamps-${VERSION}`;
+const ANATOMY_CACHE = 'anatomy-assets-v1';
+const ANATOMY_CONFIG_KEY = '/__anatomy-rig-config__';
 const DASHBOARD_URL = '/dashboard';
 const IDENTITY_HEADER = 'x-signed-in-as';
 const STORED_AT_HEADER = 'x-stored-at';
+let anatomyAssetBaseUrl = null;
+
+function normalizeAnatomyAssetBaseUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const isHttps = parsed.protocol === 'https:';
+    const isLoopback = parsed.protocol === 'http:'
+      && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]');
+    return isHttps || isLoopback ? parsed.href.replace(/\/+$/, '') : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveAnatomyAssetBaseUrl() {
+  if (anatomyAssetBaseUrl) return anatomyAssetBaseUrl;
+  try {
+    const stored = await caches.match(ANATOMY_CONFIG_KEY, { cacheName: ANATOMY_CACHE });
+    if (stored) {
+      anatomyAssetBaseUrl = normalizeAnatomyAssetBaseUrl(await stored.text());
+    }
+  } catch {}
+  return anatomyAssetBaseUrl;
+}
+
+self.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || data.type !== 'configure-anatomy-assets') return;
+  const normalized = normalizeAnatomyAssetBaseUrl(data.assetBaseUrl);
+  anatomyAssetBaseUrl = normalized;
+  event.waitUntil?.((async () => {
+    const cache = await caches.open(ANATOMY_CACHE);
+    if (normalized) {
+      await cache.put(ANATOMY_CONFIG_KEY, new Response(normalized, { headers: { 'content-type': 'text/plain' } }));
+    } else {
+      await cache.delete(ANATOMY_CONFIG_KEY);
+    }
+  })());
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -49,7 +93,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
       // Includes an older version's stored dashboard, so it can't outlive the bump.
-      .then((keys) => Promise.all(keys.filter((key) => ![CACHE, DASHBOARD_CACHE, STAMP_CACHE].includes(key)).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => ![CACHE, DASHBOARD_CACHE, STAMP_CACHE, ANATOMY_CACHE].includes(key)).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   );
 });
@@ -57,11 +101,55 @@ self.addEventListener('activate', (event) => {
 // Offline fallback: pages go to the network. When that fails, /dashboard gets
 // its last synced copy and every other page (or a dashboard never synced) gets
 // the cached /offline page. Cached files are served only offline.
+function isAnatomyCandidatePath(pathname) {
+  return pathname.endsWith('.glb')
+    || pathname.endsWith('/muscle-mask.png')
+    || pathname.endsWith('/motions/manifest.json');
+}
+
+function isNetworkFirstAnatomyAsset(url, baseUrl) {
+  return url.pathname.endsWith('/manifest.json') || baseUrl.endsWith('/latest');
+}
+
+async function anatomyAsset(request, url) {
+  const baseUrl = await resolveAnatomyAssetBaseUrl();
+  if (!baseUrl || !url.href.startsWith(`${baseUrl}/`)) {
+    return fetch(request);
+  }
+  const cache = await caches.open(ANATOMY_CACHE);
+  if (isNetworkFirstAnatomyAsset(url, baseUrl)) {
+    try {
+      const response = await fetch(request);
+      if (response.ok && response.type !== 'opaque') {
+        await cache.put(request, response.clone());
+      }
+      return response;
+    } catch (error) {
+      const cached = await cache.match(request, { ignoreVary: true });
+      if (cached) return cached;
+      throw error;
+    }
+  }
+  const cached = await cache.match(request, { ignoreVary: true });
+  if (cached) return cached;
+  const response = await fetch(request);
+  if (response.ok && response.type !== 'opaque') {
+    await cache.put(request, response.clone());
+  }
+  return response;
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
+  if (url.origin !== self.location.origin) {
+    if ((anatomyAssetBaseUrl && url.href.startsWith(`${anatomyAssetBaseUrl}/`))
+      || (!anatomyAssetBaseUrl && isAnatomyCandidatePath(url.pathname))) {
+      event.respondWith(anatomyAsset(request, url));
+    }
+    return;
+  }
 
   if (request.mode === 'navigate') {
     event.respondWith(page(event, url));

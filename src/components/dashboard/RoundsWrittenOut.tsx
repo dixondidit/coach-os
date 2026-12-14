@@ -167,10 +167,12 @@ function Line({ line, current }: { line: WrittenLine; current: boolean }) {
                 </div>
                 {showStill && (
                     <RowStill
-                        key={media.still ? stillIdentity(media.still) : 'none'}
+                        key={media.still ? stillIdentity(media.still) : media.hasAnatomy ? 'anatomy' : 'none'}
                         still={media.still}
                         name={prescription.name}
                         playable={media.playable}
+                        hasAnatomy={media.hasAnatomy}
+                        anatomyLeads={media.anatomyLeads}
                         isExpanded={open}
                         onToggle={() => setOpen((value) => !value)}
                         apiUrl={apiUrl}

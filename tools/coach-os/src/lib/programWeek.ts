@@ -33,7 +33,7 @@ import type { InstructionMarkerSnapshot } from '../../../../src/lib/instructionM
  */
 export type WeekRow =
     | { kind: 'bracket'; depth: number; rounds: number; nested: boolean; markers?: InstructionMarkerSnapshot[] }
-    | { kind: 'exercise'; depth: number; rounds: number; name: string; draft: boolean; ramp: boolean; hasDemo: boolean; groupMarkers?: InstructionMarkerSnapshot[]; markers?: InstructionMarkerSnapshot[] };
+    | { kind: 'exercise'; depth: number; rounds: number; name: string; draft: boolean; ramp: boolean; hasDemo: boolean; hasAnatomy?: boolean; groupMarkers?: InstructionMarkerSnapshot[]; markers?: InstructionMarkerSnapshot[] };
 
 export type WeekBlock = { title: string; rows: WeekRow[]; markers?: InstructionMarkerSnapshot[] };
 
@@ -48,7 +48,7 @@ export type DaySummary = {
 };
 
 const hasDemo = (p: Prescription): boolean =>
-    Boolean(p.exerciseMedia?.length || p.demo?.video || p.demo?.images?.length);
+    Boolean(p.exerciseMedia?.length || p.demo?.video || p.demo?.images?.length || p.anatomyDemo?.motionId);
 
 function rowsFor(
     node: ProgramNode,
@@ -60,6 +60,7 @@ function rowsFor(
         return [{
             kind: 'exercise', depth, rounds: inheritedRounds, name: node.name,
             draft: Boolean(node.draft), ramp: !node.uniform, hasDemo: hasDemo(node),
+            ...(node.anatomyDemo?.motionId ? { hasAnatomy: true } : {}),
             ...(collapsedGroupMarkers.length ? { groupMarkers: collapsedGroupMarkers } : {}),
             ...(node.markers?.length ? { markers: node.markers } : {}),
         }];

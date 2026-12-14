@@ -6,12 +6,14 @@ import { z } from 'zod';
 import { db } from '../../db';
 import { libraryDraftExercises, libraryPublicationRecovery } from '../../db/schema';
 import { readJsonBody } from '../../lib/apiRequest';
+import { anatomyDemoSchema, serializeAnatomyDemo } from '../../../../../src/lib/anatomyDemo';
 import { exerciseMediaCompositionSchema } from '../../../../../src/lib/exerciseMediaComposition';
 
 const updateSchema = z.discriminatedUnion('field', [
   z.object({ stableId: z.string().startsWith('draft-'), field: z.literal('canonicalName'), value: z.string() }).strict(),
   z.object({ stableId: z.string().startsWith('draft-'), field: z.literal('primaryDemo'), value: z.string().url().nullable(), mediaAssetStableId: z.string().min(1).nullable().optional(), thumbnailTimeSeconds: z.number().nonnegative().nullable().optional() }).strict(),
   z.object({ stableId: z.string().startsWith('draft-'), field: z.literal('exerciseMedia'), value: exerciseMediaCompositionSchema }).strict(),
+  z.object({ stableId: z.string().startsWith('draft-'), field: z.literal('anatomyDemo'), value: anatomyDemoSchema.nullable() }).strict(),
   z.object({ stableId: z.string().startsWith('draft-'), field: z.literal('tags'), value: z.array(z.string().min(1)) }).strict(),
   z.object({ stableId: z.string().startsWith('draft-'), field: z.literal('modalities'), value: z.array(z.string().min(1)) }).strict(),
 ]);
@@ -19,8 +21,8 @@ const deleteSchema = z.object({ stableId: z.string().startsWith('draft-') }).str
 
 export const POST: APIRoute = async () => {
   const stableId = `draft-${crypto.randomUUID()}`;
-  await db.insert(libraryDraftExercises).values({ stableId, canonicalName: '', primaryDemoUrl: null, primaryDemoMediaAssetStableId: null, primaryDemoThumbnailTimeSeconds: null });
-  return Response.json({ stableId, canonicalName: '', primaryDemoUrl: null, primaryDemoMediaAssetStableId: null, primaryDemoThumbnailTimeSeconds: null }, { status: 201 });
+  await db.insert(libraryDraftExercises).values({ stableId, canonicalName: '', primaryDemoUrl: null, primaryDemoMediaAssetStableId: null, primaryDemoThumbnailTimeSeconds: null, anatomyDemoJson: null });
+  return Response.json({ stableId, canonicalName: '', primaryDemoUrl: null, primaryDemoMediaAssetStableId: null, primaryDemoThumbnailTimeSeconds: null, anatomyDemo: null }, { status: 201 });
 };
 
 export const PUT: APIRoute = async ({ request }) => {
@@ -39,6 +41,7 @@ export const PUT: APIRoute = async ({ request }) => {
           primaryDemoThumbnailTimeSeconds: parsed.data.value[0]?.thumbnail?.timeSeconds ?? null,
           updatedAt,
         }
+      : parsed.data.field === 'anatomyDemo' ? { anatomyDemoJson: serializeAnatomyDemo(parsed.data.value), updatedAt }
       : parsed.data.field === 'tags' ? { tagStableIds: JSON.stringify(parsed.data.value), updatedAt }
       : { modalityStableIds: JSON.stringify(parsed.data.value), updatedAt };
     const result = await db.update(libraryDraftExercises).set(update).where(eq(libraryDraftExercises.stableId, parsed.data.stableId));

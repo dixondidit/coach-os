@@ -42,7 +42,7 @@ function draftMatchesPublication(weekPlan: string, trainingPlan: ProgramDay[]): 
 async function composeSessionMedia(sessions: ProgramDay[]) {
     try {
         const snapshot = await fetchLibrarySnapshot();
-        const exercises = composableExercises(snapshot.exercises, snapshot.mediaAssetTypes);
+        const exercises = composableExercises(snapshot.exercises, snapshot.mediaAssetTypes, snapshot.mediaAssetSpokenInstruction);
         return { ...composePlanMedia({ sessions, exercises }), coverageError: null as string | null };
     } catch (error) {
         const coverageError = error instanceof Error ? error.message : 'Exercise Library snapshot is unavailable';

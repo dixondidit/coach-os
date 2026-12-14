@@ -73,6 +73,7 @@ interface Env {
 	CLIENT_SESSION_FILENAME_PATTERN?: string;
 	COACH_DASHBOARD_GUIDES?: string;
 	INTAKE_TURNSTILE_OPTIONAL?: string;
+	ANATOMY_RIG_ASSET_BASE_URL?: string;
 }
 
 declare namespace App {

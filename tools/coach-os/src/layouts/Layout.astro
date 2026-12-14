@@ -2,6 +2,7 @@
 import '../styles/global.css';
 import {
 	clientSessionFilenamePattern,
+	coachAnatomyRigAssetBaseUrl,
 	coachBranding,
 	coachGuides,
 	coachTimeZone,
@@ -16,6 +17,7 @@ const branding = coachBranding();
 const guides = coachGuides();
 const defaultTimeZone = coachTimeZone();
 const sessionPattern = clientSessionFilenamePattern();
+const anatomyRigAssetBaseUrl = coachAnatomyRigAssetBaseUrl();
 const pathname = Astro.url.pathname;
 const primaryLinks = [
 	{ href: '/library', label: 'Library' },
@@ -39,6 +41,7 @@ const secondaryCurrent = secondaryLinks.some((link) => isCurrent(link.href));
 	data-coach-guides={JSON.stringify(guides)}
 	data-coach-timezone={defaultTimeZone}
 	data-coach-session-pattern={sessionPattern ?? undefined}
+	data-anatomy-rig-asset-base-url={anatomyRigAssetBaseUrl || undefined}
 >
 	<head>
 		<meta charset="UTF-8" />

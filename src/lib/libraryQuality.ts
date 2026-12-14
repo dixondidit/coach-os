@@ -19,7 +19,7 @@ export const libraryIssueDefinitions = {
 
 export type LibraryIssueId = keyof typeof libraryIssueDefinitions;
 export type LibraryBrowseIssue = LibraryIssueId | 'unresolved-prescription';
-export type QualityExercise = Pick<LibrarySnapshotExercise, 'stableId' | 'canonicalName' | 'isActive' | 'primaryDemo' | 'tags' | 'modalities' | 'aliases' | 'historicalPrescriptionCount' | 'directAssignmentCount' | 'malformedLegacyFields'>;
+export type QualityExercise = Pick<LibrarySnapshotExercise, 'stableId' | 'canonicalName' | 'isActive' | 'primaryDemo' | 'anatomyDemo' | 'tags' | 'modalities' | 'aliases' | 'historicalPrescriptionCount' | 'directAssignmentCount' | 'malformedLegacyFields'>;
 export type DuplicateCandidate = { exercise: QualityExercise; score: number; evidence: string[]; evidenceFingerprint: string };
 export type LibraryQuality = Readonly<{ issues: LibraryIssueId[]; ready: boolean }>;
 export type LibraryQualityEvaluation = ReadonlyMap<string, LibraryQuality>;
@@ -119,7 +119,7 @@ function evaluateLibraryQualityWithCache(exercises: QualityExercise[], resolutio
 
 export function deriveLibraryIssues(exercise: QualityExercise, exercises: QualityExercise[], resolutions: LibraryResolution[] = []): LibraryIssueId[] {
   const issues: LibraryIssueId[] = [];
-  if (!exercise.primaryDemo?.url) issues.push('missing-primary-demo');
+  if (!exercise.primaryDemo?.url && !exercise.anatomyDemo?.motionId) issues.push('missing-primary-demo');
   if (exercise.primaryDemo?.url && exercise.primaryDemo.mediaType === 'external') issues.push('external-primary-demo');
   if (assignableTerms(exercise.tags).length === 0) issues.push('missing-tag');
   if (assignableTerms(exercise.modalities).length === 0) issues.push('missing-modality');
@@ -159,8 +159,9 @@ function qualityFeatures(exercise: QualityExercise, cache: QualityCache): Qualit
   const stem = nameStem(exercise.canonicalName);
   const classification = classificationSignatureFromTerms(assignableTags, assignableModalities);
   const primaryDemoUrl = exercise.primaryDemo?.url || null;
+  const anatomyMotionId = exercise.anatomyDemo?.motionId || null;
   const baseIssues: LibraryIssueId[] = [];
-  if (!primaryDemoUrl) baseIssues.push('missing-primary-demo');
+  if (!primaryDemoUrl && !anatomyMotionId) baseIssues.push('missing-primary-demo');
   if (primaryDemoUrl && exercise.primaryDemo?.mediaType === 'external') baseIssues.push('external-primary-demo');
   if (assignableTags.length === 0) baseIssues.push('missing-tag');
   if (assignableModalities.length === 0) baseIssues.push('missing-modality');
@@ -174,6 +175,7 @@ function qualityFeatures(exercise: QualityExercise, cache: QualityCache): Qualit
     stem,
     primaryDemoUrl,
     primaryDemoMediaType: exercise.primaryDemo?.mediaType || null,
+    anatomyMotionId,
     assignableTags: assignableTags.length > 0,
     assignableModalities: assignableModalities.length > 0,
     classification,

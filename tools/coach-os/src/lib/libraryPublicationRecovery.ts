@@ -77,6 +77,7 @@ export function sameOperation(left: LibraryChangeOperation, right: LibraryChange
 
 export function productionOperation(operation: LibraryChangeOperation) {
   if (operation.field === 'exerciseMedia') return { ...operation, baselineValue: JSON.parse(operation.baselineValue), proposedValue: JSON.parse(operation.proposedValue) };
+  if (operation.field === 'anatomyDemo') return { ...operation, baselineValue: operation.baselineValue ? JSON.parse(operation.baselineValue) : null, proposedValue: operation.proposedValue ? JSON.parse(operation.proposedValue) : null };
   if (operation.field === 'newExercise' || operation.field === 'resolution' || operation.field === 'exerciseMerge' || operation.field === 'prescriptionResolution') return { ...operation, proposedValue: JSON.parse(operation.proposedValue) };
   return operation.field === 'lifecycle' ? {
     ...operation,

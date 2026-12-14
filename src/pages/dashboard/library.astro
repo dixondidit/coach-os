@@ -9,6 +9,7 @@ import { trackVisit } from '../../utils/tracking';
 import { getWorkerTenantConfig } from '../../lib/workerTenant';
 import type { ProgramDay } from '../../lib/programGroups';
 import { clientLibraryExercises, type ClientLibraryExercise, type ClientLibraryRow } from '../../lib/clientExerciseLibrary';
+import { loadAllActiveAnatomyDemos } from '../../lib/currentAnatomyDemo';
 import { currentExerciseMediaByStableId, type CurrentExerciseMediaRow } from '../../lib/currentExerciseMedia';
 
 const { user } = Astro.locals;
@@ -73,6 +74,7 @@ try {
               media_assets.management_status AS mediaManagementStatus,
               media_assets.access_policy AS mediaAccessPolicy,
               media_assets.lifecycle_status AS mediaLifecycleStatus,
+              media_assets.contains_spoken_instruction AS containsSpokenInstruction,
               thumbnail_assets.management_status AS thumbnailManagementStatus,
               thumbnail_assets.access_policy AS thumbnailAccessPolicy,
               thumbnail_assets.lifecycle_status AS thumbnailLifecycleStatus
@@ -85,9 +87,11 @@ try {
         `).all();
         const mediaRows = (normalizedMedia.results || []) as Array<CurrentExerciseMediaRow & { exerciseId: number }>;
         const currentMedia = currentExerciseMediaByStableId(mediaRows);
+        const currentAnatomy = await loadAllActiveAnatomyDemos(db);
         const rows: ClientLibraryRow[] = ((normalized.results || []) as Array<ClientLibraryRow & { aliases: string }>).map((row) => ({
             ...row,
             exerciseMedia: currentMedia.get(row.stableId),
+            anatomyDemo: currentAnatomy.get(row.stableId) ?? null,
             normalizedAliases: JSON.parse(row.aliases) as string[],
         }));
         exercises = clientLibraryExercises(trainingPlan, assignedIds, rows);

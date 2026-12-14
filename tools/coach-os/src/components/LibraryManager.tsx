@@ -5,6 +5,7 @@ import { applyVocabularyDecisionToAssignments, applyVocabularyDecisionToTerms, t
 import { createLibraryQualityAnalyzer, deriveLibraryIssues, isLibraryReady, libraryIssueDefinitions, rankDuplicateCandidates, type LibraryBrowseIssue, type QualityExercise } from '../../../../src/lib/libraryQuality';
 import type { LibraryResolution, UnresolvedPrescription } from '../../../../src/lib/librarySnapshot';
 import { legacyExerciseMediaSnapshot, type ExerciseMediaSnapshot } from '../../../../src/lib/mediaModel';
+import { normalizeAnatomyDemo, serializeAnatomyDemo, type AnatomyDemoSpec } from '../../../../src/lib/anatomyDemo';
 import type { PrescriptionResolutionChange } from './UnresolvedPrescriptionManager';
 import { publicationDependencyClosure, publicationOperationKey } from '../lib/publicationBatch';
 import ExerciseLibraryTile from './ExerciseLibraryTile';
@@ -20,7 +21,7 @@ type CoachMediaPreviewComponent = ComponentType<React.ComponentProps<typeof impo
 
 type StagedChange = {
     stableId: string;
-    field: 'canonicalName' | 'primaryDemo' | 'exerciseMedia' | 'tags' | 'modalities' | 'guides' | 'vocabulary' | 'lifecycle' | 'newExercise' | 'resolution' | 'exerciseMerge' | 'prescriptionResolution';
+    field: 'canonicalName' | 'primaryDemo' | 'exerciseMedia' | 'anatomyDemo' | 'tags' | 'modalities' | 'guides' | 'vocabulary' | 'lifecycle' | 'newExercise' | 'resolution' | 'exerciseMerge' | 'prescriptionResolution';
     baselineValue: string | null;
     proposedValue: string | null;
     baselineVersion: string;
@@ -83,11 +84,12 @@ type Props = {
     initialRefilming?: boolean;
     unresolvedPrescriptions?: UnresolvedPrescription[];
     resolutions?: LibraryResolution[];
+    mediaAssetSpokenInstruction?: Record<string, boolean>;
 };
 
 const PAGE_SIZE = 48;
 
-export default function LibraryManager({ initialExercises, vocabulary: initialVocabulary, initialStagedChanges, baselineVersion, stagedChangeCount, initialModality, initialGuide = 'all', initialTag, initialSearch = '', initialSort = 'name-asc', initialPage = 1, initialUnused = false, initialUsage, initialView = 'all', initialIssue = 'all', initialLifecycle = 'active', initialRefilming = false, unresolvedPrescriptions = [], resolutions = [], publicationMessage }: Props) {
+export default function LibraryManager({ initialExercises, vocabulary: initialVocabulary, initialStagedChanges, baselineVersion, stagedChangeCount, initialModality, initialGuide = 'all', initialTag, initialSearch = '', initialSort = 'name-asc', initialPage = 1, initialUnused = false, initialUsage, initialView = 'all', initialIssue = 'all', initialLifecycle = 'active', initialRefilming = false, unresolvedPrescriptions = [], resolutions = [], mediaAssetSpokenInstruction = {}, publicationMessage }: Props) {
     const [allExercises, setAllExercises] = useState<BrowseExercise[]>(initialExercises);
     const [detailsById, setDetailsById] = useState<Record<string, Exercise>>({});
     const [detailStates, setDetailStates] = useState<Record<string, 'loading' | 'failed'>>({});
@@ -234,7 +236,7 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
     }, [loadUnresolvedPrescriptionModule, shouldShowUnresolvedPrescriptions]);
 
     React.useEffect(() => {
-        if (previewExercise && (previewExercise.media.length > 0 || previewExercise.default_demo_url)) void loadPreviewModule();
+        if (previewExercise && (previewExercise.media.length > 0 || previewExercise.default_demo_url || previewExercise.anatomyDemo?.motionId)) void loadPreviewModule();
     }, [loadPreviewModule, previewExercise]);
 
     const patchLoadedExercise = React.useCallback((stableId: string, patch: Partial<Exercise>) => {
@@ -662,9 +664,43 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
                 primaryDemoThumbnailTimeSeconds: primary?.thumbnail?.timeSeconds ?? null,
                 committedThumbnailTimeSeconds: primary?.thumbnail?.timeSeconds ?? null,
                 primaryDemoTitle: primary?.caption || null,
+                primaryDemoSpokenInstruction: primary?.mediaAssetStableId
+                    ? Boolean(mediaAssetSpokenInstruction[primary.mediaAssetStableId])
+                    : false,
             });
             if (!exercise.isDraft) setStagedChanges((previous) => {
                 const next = [...previous.filter((change) => !(change.stableId === exercise.stableId && change.field === 'exerciseMedia')), ...(operation.proposedValue === operation.baselineValue ? [] : [operation])];
+                setChangeCount(next.length);
+                return next;
+            });
+            finishCardSave(exercise.stableId, 'saved');
+        } catch (cause) {
+            failCardSave(exercise.stableId);
+            throw cause;
+        }
+    };
+
+    const stageAnatomyDemo = async (exercise: Exercise, anatomyDemo: AnatomyDemoSpec | null) => {
+        if (!exercise.isDraft && !baselineVersion) throw new Error('Pull a Library Baseline before staging 3D anatomy');
+        beginCardSave(exercise.stableId);
+        const normalized = normalizeAnatomyDemo(anatomyDemo);
+        const baselineValue = serializeAnatomyDemo(exercise.baselineAnatomyDemo);
+        const proposedValue = serializeAnatomyDemo(normalized);
+        const operation: StagedChange = {
+            stableId: exercise.stableId,
+            field: 'anatomyDemo',
+            baselineValue,
+            proposedValue,
+            baselineVersion: baselineVersion || '',
+        };
+        try {
+            const response = exercise.isDraft
+                ? await fetch('/api/library-drafts', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stableId: exercise.stableId, field: 'anatomyDemo', value: normalized }) })
+                : await fetch('/api/library-changes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ operations: [operation] }) });
+            if (!response.ok) throw new Error('3D Anatomy Demo could not be staged');
+            patchLoadedExercise(exercise.stableId, { anatomyDemo: normalized });
+            if (!exercise.isDraft) setStagedChanges((previous) => {
+                const next = [...previous.filter((change) => !(change.stableId === exercise.stableId && change.field === 'anatomyDemo')), ...(operation.proposedValue === operation.baselineValue ? [] : [operation])];
                 setChangeCount(next.length);
                 return next;
             });
@@ -747,6 +783,7 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
             committedThumbnailTimeSeconds: draft.primaryDemoThumbnailTimeSeconds ?? null,
             baselineThumbnailTimeSeconds: null,
             primaryDemo: null,
+            anatomyDemo: null,
             isActive: true,
             baselineIsActive: true,
             historicalPrescriptionCount: 0,
@@ -817,7 +854,7 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
 
     const stageDraftAddition = async (exercise: Exercise, revealReview = true) => {
         if (!baselineVersion || !exercise.isDraft || !isLibraryReady(toQualityExercise(exercise), allExercisesRef.current.filter((candidate) => candidate.stableId !== exercise.stableId).map(toQualityExercise), resolutions)) return;
-        const change: StagedChange = { stableId: exercise.stableId, field: 'newExercise', baselineValue: null, proposedValue: JSON.stringify({ canonicalName: exercise.name, primaryDemo: exercise.default_demo_url, primaryDemoMediaAssetStableId: exercise.primaryDemoMediaAssetStableId, primaryDemoThumbnailTimeSeconds: exercise.primaryDemoThumbnailTimeSeconds, ...(exercise.media.length ? { media: exercise.media } : {}), tagStableIds: exercise.tagTerms.map((term) => term.stableId), modalityStableIds: exercise.modalityTerms.map((term) => term.stableId) }), baselineVersion };
+        const change: StagedChange = { stableId: exercise.stableId, field: 'newExercise', baselineValue: null, proposedValue: JSON.stringify({ canonicalName: exercise.name, primaryDemo: exercise.default_demo_url, primaryDemoMediaAssetStableId: exercise.primaryDemoMediaAssetStableId, primaryDemoThumbnailTimeSeconds: exercise.primaryDemoThumbnailTimeSeconds, ...(exercise.media.length ? { media: exercise.media } : {}), ...(exercise.anatomyDemo ? { anatomyDemo: exercise.anatomyDemo } : {}), tagStableIds: exercise.tagTerms.map((term) => term.stableId), modalityStableIds: exercise.modalityTerms.map((term) => term.stableId) }), baselineVersion };
         beginCardSave(exercise.stableId);
         try {
           const response = await fetch('/api/library-changes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ operations: [change] }) });
@@ -1418,6 +1455,7 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
                     const saveState = saveActivity.failed ? 'failed' : saveActivity.pending > 0 ? 'saving' : saveActivity.outcome;
                     const stagedName = stagedChanges.some((change) => change.stableId === ex.stableId && change.field === 'canonicalName');
                     const stagedDemo = stagedChanges.some((change) => change.stableId === ex.stableId && (change.field === 'primaryDemo' || change.field === 'exerciseMedia'));
+                    const stagedAnatomyDemo = stagedChanges.some((change) => change.stableId === ex.stableId && change.field === 'anatomyDemo');
                     const stagedTags = stagedChanges.some((change) => change.stableId === ex.stableId && change.field === 'tags');
                     const stagedModalities = stagedChanges.some((change) => change.stableId === ex.stableId && change.field === 'modalities');
                     const stagedGuides = stagedChanges.some((change) => change.stableId === ex.stableId && change.field === 'guides');
@@ -1436,6 +1474,7 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
                             saveState={saveState}
                             stagedName={stagedName}
                             stagedDemo={stagedDemo}
+                            stagedAnatomyDemo={stagedAnatomyDemo}
                             stagedTags={stagedTags}
                             stagedModalities={stagedModalities}
                             stagedGuides={stagedGuides}
@@ -1445,6 +1484,8 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
                             onDiscardField={(field) => handleDiscard(ex, field)}
                             onDiscardMedia={() => { const change = stagedChanges.find((item) => item.stableId === ex.stableId && item.field === 'exerciseMedia'); if (change) void discardStagedChange(change); }}
                             onStageMedia={(composition) => stageExerciseMedia(ex, composition)}
+                            onDiscardAnatomyDemo={() => { const change = stagedChanges.find((item) => item.stableId === ex.stableId && item.field === 'anatomyDemo'); if (change) void discardStagedChange(change); }}
+                            onStageAnatomyDemo={(nextAnatomy) => stageAnatomyDemo(ex, nextAnatomy)}
                             onDiscardDraft={() => handleDiscardDraft(ex)}
                             onStageDraft={() => void stageDraftForReview(ex)}
                             onPublish={() => void handlePublishExercise(ex.stableId)}
@@ -1513,7 +1554,7 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
                 </div>;
             })()}
 
-            {previewExercise && (previewExercise.media.length > 0 || previewExercise.default_demo_url) && (
+            {previewExercise && (previewExercise.media.length > 0 || previewExercise.default_demo_url || previewExercise.anatomyDemo?.motionId) && (
                 <div ref={previewDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Preview ${previewExercise.name}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6 outline-none">
                     <div className="w-full max-w-4xl rounded-2xl bg-slate-950 p-4 shadow-2xl">
                         <div className="mb-3 flex items-center justify-between text-white">
@@ -1523,7 +1564,7 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
                         <div className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded-xl bg-black">
                             {!CoachMediaPreviewComponent && !previewModuleError && <p role="status" className="p-5 text-sm font-semibold text-white">Loading media preview…</p>}
                             {previewModuleError && <div role="alert" className="p-5 text-center text-white"><p>{previewModuleError}</p>{toolRecoveryMessage && <p role="status" className="mt-3 text-sm">{toolRecoveryMessage}</p>}<button type="button" disabled={reloadingTools} onClick={() => void reloadLibraryForToolRecovery()} className="mt-3 rounded border border-white px-3 py-1 text-sm font-semibold disabled:opacity-50">Reload Library</button></div>}
-                            {CoachMediaPreviewComponent && <CoachMediaPreviewComponent exerciseName={previewExercise.name} media={previewExercise.media} fallbackUrl={previewExercise.default_demo_url} />}
+                            {CoachMediaPreviewComponent && <CoachMediaPreviewComponent exerciseName={previewExercise.name} media={previewExercise.media} anatomyDemo={previewExercise.anatomyDemo} mediaAssetSpokenInstruction={mediaAssetSpokenInstruction} fallbackUrl={previewExercise.default_demo_url} />}
                         </div>
                     </div>
                 </div>
@@ -1575,6 +1616,7 @@ function toQualityExercise(exercise: Exercise | BrowseExercise): QualityExercise
         canonicalName: exercise.name,
         isActive: exercise.isActive,
         primaryDemo,
+        anatomyDemo: exercise.anatomyDemo ?? null,
         tags: exercise.tagTerms,
         modalities: exercise.modalityTerms,
         aliases: exercise.aliases,
@@ -1591,7 +1633,7 @@ function normalizeCanonicalName(value: string) {
 function groupReviewChanges(changes: StagedChange[]) {
     const labels: Array<{ label: string; matches: (change: StagedChange) => boolean }> = [
         { label: 'Additions', matches: (change) => change.field === 'newExercise' },
-        { label: 'Edits', matches: (change) => ['canonicalName', 'primaryDemo', 'exerciseMedia', 'tags', 'modalities', 'guides'].includes(change.field) },
+        { label: 'Edits', matches: (change) => ['canonicalName', 'primaryDemo', 'exerciseMedia', 'anatomyDemo', 'tags', 'modalities', 'guides'].includes(change.field) },
         { label: 'Archives & Restores', matches: (change) => change.field === 'lifecycle' },
         { label: 'Vocabulary', matches: (change) => change.field === 'vocabulary' },
         { label: 'Merges', matches: (change) => change.field === 'exerciseMerge' },
@@ -1609,6 +1651,10 @@ function reviewValue(change: StagedChange, exercises: BrowseExercise[]) {
         try { return (JSON.parse(change.proposedValue) as { canonicalName: string }).canonicalName; } catch { return change.proposedValue; }
     }
     if (change.field === 'guides') return describeGuideLinks(change.proposedValue);
+    if (change.field === 'anatomyDemo') {
+        if (!change.proposedValue) return 'Removed 3D Anatomy';
+        try { return (JSON.parse(change.proposedValue) as { motionId?: string }).motionId || '3D Anatomy'; } catch { return change.proposedValue; }
+    }
     if (change.field === 'primaryDemo' && change.proposedMediaAssetStableId) return exercises.find((exercise) => exercise.stableId === change.stableId)?.default_demo_url || change.proposedMediaAssetStableId;
     if (change.field !== 'exerciseMerge' || !change.proposedValue) return change.proposedValue || 'No Primary Demo';
     try {
@@ -1635,5 +1681,5 @@ function reviewTitle(change: StagedChange) {
     }
     if (change.field === 'resolution') return 'Not duplicates';
     if (change.field === 'prescriptionResolution') return 'Prescription Resolution';
-    return { canonicalName: 'Canonical Name', primaryDemo: 'Primary Demo', exerciseMedia: 'Exercise Media', tags: 'Tags', modalities: 'Modalities', guides: 'Guides', vocabulary: 'Vocabulary', lifecycle: 'Lifecycle', newExercise: 'Add Exercise', exerciseMerge: 'Merge Exercises' }[change.field];
+    return { canonicalName: 'Canonical Name', primaryDemo: 'Primary Demo', exerciseMedia: 'Exercise Media', anatomyDemo: '3D Anatomy Demo', tags: 'Tags', modalities: 'Modalities', guides: 'Guides', vocabulary: 'Vocabulary', lifecycle: 'Lifecycle', newExercise: 'Add Exercise', exerciseMerge: 'Merge Exercises' }[change.field];
 }

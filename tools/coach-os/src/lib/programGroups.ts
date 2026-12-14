@@ -485,7 +485,7 @@ function rowPrescription(day: ProgramDay, rowPath: number[]): Prescription | und
 }
 
 /** The Prescription fields that come from the Exercise it prescribes. */
-export type PrescriptionExercise = Pick<Prescription, 'exerciseStableId' | 'name' | 'demo' | 'exerciseMedia'>;
+export type PrescriptionExercise = Pick<Prescription, 'exerciseStableId' | 'name' | 'demo' | 'exerciseMedia' | 'anatomyDemo'>;
 
 /** The Library fields a Prescription is built from. */
 type PrescriptionSource = {
@@ -493,6 +493,7 @@ type PrescriptionSource = {
     name: string;
     default_demo_url: string | null;
     exerciseMedia?: PrescriptionMediaSnapshot[];
+    anatomyDemo?: Prescription['anatomyDemo'] | null;
 };
 
 const isImageUrl = (url: string) =>
@@ -511,6 +512,7 @@ export function prescriptionExerciseFrom(exercise: PrescriptionSource): Prescrip
         name: exercise.name,
         ...(fallback ? { demo: isImageUrl(fallback) ? { images: [fallback] } : { video: fallback } } : {}),
         ...(media ? { exerciseMedia: JSON.parse(JSON.stringify(media)) as PrescriptionMediaSnapshot[] } : {}),
+        ...(exercise.anatomyDemo ? { anatomyDemo: JSON.parse(JSON.stringify(exercise.anatomyDemo)) as NonNullable<Prescription['anatomyDemo']> } : {}),
     };
 }
 
@@ -536,7 +538,7 @@ export function swapExerciseAt(
     if (!current) return day;
     if (replacement.exerciseStableId && replacement.exerciseStableId === current.exerciseStableId) return day;
     return updateRowPrescription(day, rowPath, (prescription) => {
-        const { exerciseStableId: _stableId, demo: _demo, exerciseMedia: _media, draft: _draft, ...slot } = prescription;
+        const { exerciseStableId: _stableId, demo: _demo, exerciseMedia: _media, anatomyDemo: _anatomyDemo, draft: _draft, ...slot } = prescription;
         return {
             ...slot,
             occurrenceId: occurrenceIdFactory(),
@@ -544,6 +546,7 @@ export function swapExerciseAt(
             name: replacement.name,
             ...(replacement.demo ? { demo: replacement.demo } : {}),
             ...(replacement.exerciseMedia?.length ? { exerciseMedia: replacement.exerciseMedia } : {}),
+            ...(replacement.anatomyDemo ? { anatomyDemo: replacement.anatomyDemo } : {}),
         };
     });
 }

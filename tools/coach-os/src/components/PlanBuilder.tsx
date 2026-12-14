@@ -555,6 +555,7 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
                 <MediaFixDrawer
                     exerciseName={mediaFixExercise.name}
                     media={mediaFixExercise.exerciseMedia}
+                    anatomyDemo={mediaFixExercise.anatomyDemo}
                     fallbackUrl={mediaFixExercise.default_demo_url}
                     workshopHref="/library"
                     onClose={() => setMediaFixExercise(null)}

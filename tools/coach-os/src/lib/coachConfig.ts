@@ -48,3 +48,8 @@ export function coachDisplayName(overrideEnv?: Record<string, unknown>): string 
 export function clientSessionFilenamePattern(overrideEnv?: Record<string, unknown>): string | null {
   return coachTenantConfig(overrideEnv).clientSessionFilenamePattern;
 }
+
+/** Resolve the configured base URL for external compiled anatomy-rig 3D assets. */
+export function coachAnatomyRigAssetBaseUrl(overrideEnv?: Record<string, unknown>): string {
+  return coachTenantConfig(overrideEnv).anatomyRigAssetBaseUrl;
+}

@@ -1,4 +1,5 @@
 import { X, ExternalLink, Star, Film } from 'lucide-react';
+import { ANATOMY_CAMERA_LABELS, type AnatomyDemoSpec } from '../../../../src/lib/anatomyDemo';
 import type { PrescriptionMediaSnapshot } from '../../../../src/lib/prescriptionMedia';
 import CoachDialog from './CoachDialog';
 import CoachMediaPreview, { hasCoachMediaPreview } from './CoachMediaPreview';
@@ -18,17 +19,18 @@ import AttentionSignal from './AttentionSignal';
 type Props = {
     exerciseName: string;
     media?: PrescriptionMediaSnapshot[];
+    anatomyDemo?: AnatomyDemoSpec | null;
     fallbackUrl?: string | null;
     /** Workshop entry (the account-wide Asset Studio) where media is mutated. */
     workshopHref: string;
     onClose: () => void;
 };
 
-export default function MediaFixDrawer({ exerciseName, media, fallbackUrl, workshopHref, onClose }: Props) {
+export default function MediaFixDrawer({ exerciseName, media, anatomyDemo, fallbackUrl, workshopHref, onClose }: Props) {
     const items = (media ?? []).slice().sort((a, b) => a.displayOrder - b.displayOrder);
     const primary = items.find((m) => m.isPrimary);
     const supplemental = items.filter((m) => !m.isPrimary);
-    const hasDemo = hasCoachMediaPreview(media, fallbackUrl);
+    const hasDemo = hasCoachMediaPreview(media, fallbackUrl, anatomyDemo);
 
     return (
         <CoachDialog
@@ -57,7 +59,7 @@ export default function MediaFixDrawer({ exerciseName, media, fallbackUrl, works
                     {hasDemo ? (
                         <div className="overflow-hidden rounded-lg border border-coach-border bg-black">
                             <div className="flex aspect-video w-full items-center justify-center">
-                                <CoachMediaPreview exerciseName={exerciseName} media={media} fallbackUrl={fallbackUrl} />
+                                <CoachMediaPreview exerciseName={exerciseName} media={media} anatomyDemo={anatomyDemo} fallbackUrl={fallbackUrl} />
                             </div>
                         </div>
                     ) : (
@@ -68,6 +70,23 @@ export default function MediaFixDrawer({ exerciseName, media, fallbackUrl, works
                     )}
                     {primary?.caption && <p className="mt-2 text-xs text-coach-muted">{primary.caption}</p>}
                 </section>
+
+                {/* 3D Anatomy — verify */}
+                {anatomyDemo?.motionId && (
+                    <section>
+                        <div className="mb-2 text-[10px] font-black uppercase tracking-widest text-coach-muted">
+                            3D Anatomy
+                        </div>
+                        <div className="rounded-md border border-coach-border bg-coach-surface px-3 py-2 text-xs text-coach-ink">
+                            <p className="font-mono font-semibold">{anatomyDemo.motionId}</p>
+                            <p className="mt-0.5 text-coach-muted">
+                                {anatomyDemo.cameraPreset ? `${ANATOMY_CAMERA_LABELS[anatomyDemo.cameraPreset]} view` : 'Default framing'}
+                                {anatomyDemo.defaultPhase ? ` · ${anatomyDemo.defaultPhase}` : ''}
+                                {anatomyDemo.poster?.mediaAssetStableId ? ' · Poster attached' : ''}
+                            </p>
+                        </div>
+                    </section>
+                )}
 
                 {/* Supplemental — verify */}
                 <section>

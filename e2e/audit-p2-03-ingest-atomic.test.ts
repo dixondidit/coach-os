@@ -55,6 +55,7 @@ export function productionTables(): Record<string, any[]> {
     exercise_tags: [{ exercise_id: 7, tag_id: 1, display_order: 0 }],
     exercise_modalities: [{ exercise_id: 7, modality_id: 1, display_order: 0 }],
     exercise_guides: [{ exercise_id: 7, guide_slug: 'squat', display_order: 0, created_at: 1 }],
+    exercise_anatomy_demos: [{ exercise_id: 7, motion_id: 'kettlebell-goblet-squat', camera_preset: 'three_quarter', default_phase: null, playback_config_json: '{}', poster_media_asset_id: null, created_at: 1, updated_at: 1 }],
     media_assets: [
       { id: 1, stable_id: 'asset-1', provider: 'cloudflare-stream', provider_asset_id: 'p1', media_type: 'video', management_status: 'managed', access_policy: 'signed', lifecycle_status: 'ready', title: 'A', description: null, source_note: null, original_filename: null, content_type: null, width: null, height: null, duration_seconds: null, size_bytes: null, provider_created_at: null, provider_modified_at: null, provider_status: null, contains_spoken_instruction: 0, provider_metadata_json: '{}', content_fingerprint: null, catalogue_version: 1, adoption_review_status: 'none', ever_published_at: null, created_at: 1, updated_at: 1, media_role: null, recorded_with: null, agent_notes: null, agent_notes_origin: null, superseded_by_media_asset_id: 2 },
       { id: 2, stable_id: 'asset-2', provider: 'cloudflare-stream', provider_asset_id: 'p2', media_type: 'video', management_status: 'managed', access_policy: 'signed', lifecycle_status: 'ready', title: 'B', description: null, source_note: null, original_filename: null, content_type: null, width: null, height: null, duration_seconds: null, size_bytes: null, provider_created_at: null, provider_modified_at: null, provider_status: null, contains_spoken_instruction: 0, provider_metadata_json: '{}', content_fingerprint: null, catalogue_version: 1, adoption_review_status: 'none', ever_published_at: null, created_at: 1, updated_at: 1, media_role: null, recorded_with: null, agent_notes: null, agent_notes_origin: null, superseded_by_media_asset_id: null },
@@ -140,7 +141,7 @@ export function snapshot(dbPath: string) {
       workState: count('exercise_work_state'), recovery: count('library_publication_recovery'),
       draftExercises: count('library_draft_exercises'), templates: count('templates'),
       foreignKeyViolations: sqlite.pragma('foreign_key_check').length,
-      counts: Object.fromEntries(['exercise_identities', 'exercise_aliases', 'tags', 'modalities', 'exercise_tags', 'exercise_modalities', 'exercise_guides', 'media_assets', 'exercise_media', 'exercise_media_details', 'client_exercises'].map(t => [t, count(t)])),
+      counts: Object.fromEntries(['exercise_identities', 'exercise_aliases', 'tags', 'modalities', 'exercise_tags', 'exercise_modalities', 'exercise_guides', 'exercise_anatomy_demos', 'media_assets', 'exercise_media', 'exercise_media_details', 'client_exercises'].map(t => [t, count(t)])),
     };
   } finally { sqlite.close(); }
 }
@@ -242,7 +243,7 @@ test('a successful refresh replaces the mirror, keeps foreign keys valid, and pr
   assert.equal(after.history, 1);
   assert.equal(after.notes, 1);
   assert.equal(after.feedback, 1);
-  assert.deepEqual(after.counts, { exercise_identities: 2, exercise_aliases: 1, tags: 1, modalities: 1, exercise_tags: 1, exercise_modalities: 1, exercise_guides: 1, media_assets: 2, exercise_media: 1, exercise_media_details: 1, client_exercises: 1 });
+  assert.deepEqual(after.counts, { exercise_identities: 2, exercise_aliases: 1, tags: 1, modalities: 1, exercise_tags: 1, exercise_modalities: 1, exercise_guides: 1, exercise_anatomy_demos: 1, media_assets: 2, exercise_media: 1, exercise_media_details: 1, client_exercises: 1 });
   assert.equal(after.foreignKeyViolations, 0);
   assertLocalStateIntact(fixture.dbPath);
   const sqlite = new Database(fixture.dbPath, { readonly: true });

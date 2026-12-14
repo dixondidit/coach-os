@@ -6,6 +6,7 @@ import { MediaWorkflowError } from './mediaImageWorkflow';
 export type MediaReferenceClass =
   | 'published-exercise-media'
   | 'published-thumbnail'
+  | 'published-anatomy-poster'
   | 'historical-prescription'
   | 'staged-exercise-media'
   | 'draft-exercise-media'
@@ -145,7 +146,7 @@ export async function inspectMediaAssetDeletion(options: {
   now?: number;
 }): Promise<MediaDeletionInspection> {
   const asset = await requireLifecycleAsset(options.db, options.stableId);
-  const [exercise, thumbnail, migration, rawExerciseMedia, plans, provider] = await Promise.all([
+  const [exercise, thumbnail, anatomyPoster, migration, rawExerciseMedia, plans, provider] = await Promise.all([
     referenceCount(options.db, `
       SELECT COUNT(*) AS count FROM exercise_media_details
       WHERE media_asset_id = ?
@@ -154,6 +155,15 @@ export async function inspectMediaAssetDeletion(options: {
       SELECT COUNT(*) AS count FROM exercise_media_details
       WHERE thumbnail_media_asset_id = ?
     `, asset.id, 'published-thumbnail'),
+    referenceCount(options.db, `
+      SELECT COUNT(*) AS count FROM exercise_anatomy_demos
+      WHERE poster_media_asset_id = ?
+    `, asset.id, 'published-anatomy-poster').catch((error) => {
+      if (/no such table:\s*exercise_anatomy_demos\b/i.test(error instanceof Error ? error.message : String(error))) {
+        return { class: 'published-anatomy-poster' as const, count: 0, labels: [] };
+      }
+      throw error;
+    }),
     referenceCount(options.db, `
       SELECT COUNT(*) AS count FROM media_migration_evidence
       WHERE media_asset_id = ?
@@ -188,6 +198,7 @@ export async function inspectMediaAssetDeletion(options: {
   const references = [
     exercise,
     thumbnail,
+    anatomyPoster,
     { class: 'historical-prescription' as const, count: historicalCount, labels: historicalLabels },
     migration,
     { class: 'exercise-media-url' as const, count: exerciseMediaRows.length, labels: Array.from(new Set(exerciseMediaRows.map((row) => row.name))) },
@@ -317,6 +328,10 @@ export async function permanentlyDeleteManagedMediaAsset(options: {
       AND NOT EXISTS (
         SELECT 1 FROM exercise_media_details
         WHERE media_asset_id = asset.id OR thumbnail_media_asset_id = asset.id
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM exercise_anatomy_demos
+        WHERE poster_media_asset_id = asset.id
       )
       AND NOT EXISTS (SELECT 1 FROM media_migration_evidence WHERE media_asset_id = asset.id)
       AND NOT EXISTS (SELECT 1 FROM client_plans WHERE NOT json_valid(data))

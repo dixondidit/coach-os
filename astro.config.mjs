@@ -31,7 +31,28 @@ export default defineConfig({
   ),
   integrations: [react()],
   vite: {
-    plugins: [productionEnvironmentGuard(), tailwindcss()],
+    plugins: [
+      {
+        name: 'anatomy-rig-ssr-exclude',
+        enforce: 'pre',
+        resolveId(source, _importer, options) {
+          const envName = this?.environment?.name;
+          const isServer = Boolean(options?.ssr) || (Boolean(envName) && envName !== 'client');
+          if (isServer && /(?:^|\/)AnatomyRigCanvas(?:\.tsx)?$/.test(source)) {
+            return '\0virtual:anatomy-rig-canvas-ssr';
+          }
+          return null;
+        },
+        load(id) {
+          if (id === '\0virtual:anatomy-rig-canvas-ssr') {
+            return 'export default function AnatomyRigCanvas() { return null; }';
+          }
+          return null;
+        },
+      },
+      productionEnvironmentGuard(),
+      tailwindcss(),
+    ],
   },
   env: {
     schema: {

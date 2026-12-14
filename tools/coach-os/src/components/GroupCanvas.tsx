@@ -86,7 +86,7 @@ type EditCtx = {
 const keyOf = (path: number[]) => path.join('.');
 
 function hasDemo(p: Prescription): boolean {
-    return Boolean(p.exerciseMedia?.length || p.demo?.video || p.demo?.images?.length);
+    return Boolean(p.exerciseMedia?.length || p.demo?.video || p.demo?.images?.length || p.anatomyDemo?.motionId);
 }
 
 /** The legacy/external demo URL a prescription carries, if any. */
@@ -336,6 +336,11 @@ function Row({ p, rounds, rest, sideOrder, groupPath, groupMarkers, path, paired
                         )}
                         {p.draft && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-700">draft</span>}
                         {!p.uniform && <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-violet-700">ramp</span>}
+                        {p.anatomyDemo?.motionId && (
+                            <span className="rounded bg-coach-accent-soft px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-coach-accent" title={`3D Anatomy: ${p.anatomyDemo.motionId}`}>
+                                3D
+                            </span>
+                        )}
                         {/* The media-state mark doubles as the inline-demo toggle (#67 §2) */}
                         {hasDemo(p)
                             ? (
@@ -420,7 +425,7 @@ function Row({ p, rounds, rest, sideOrder, groupPath, groupMarkers, path, paired
             {showDemo && hasDemo(p) && (
                 <div className="mt-2 overflow-hidden rounded-lg border border-coach-border bg-black">
                     <div className="flex aspect-video w-full items-center justify-center">
-                        <CoachMediaPreview exerciseName={p.name} media={p.exerciseMedia} fallbackUrl={demoFallbackUrl(p)} />
+                        <CoachMediaPreview exerciseName={p.name} media={p.exerciseMedia} anatomyDemo={p.anatomyDemo} fallbackUrl={demoFallbackUrl(p)} />
                     </div>
                 </div>
             )}

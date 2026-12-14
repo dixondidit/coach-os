@@ -103,6 +103,7 @@ function Exercise({ exercise, removed = false, onShowOnCall }: { exercise: Pick<
       <span className="ledger-name">
         {exercise.name}
         {removed && <span className="ledger-tag">removed</span>}
+        {exercise.anatomyDemo?.motionId && <span className="ledger-tag">3D</span>}
         {exercise.markers?.map((marker) => <span key={marker} className="ledger-marker">{marker}</span>)}
         {onShowOnCall && !removed && exercise.kind === 'exercise' && exercise.demo && <ShowOnCallButton exercise={exercise as LedgerExercise} onShow={onShowOnCall} />}
       </span>

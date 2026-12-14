@@ -41,6 +41,7 @@ function buildDemoD1SeedSql(fixtures, sessionPubPayload) {
   const lines = [];
   const { nowSec, today, yesterday, twoDaysAgo, clients, modalities, tags, exercises, mediaAssets, plans } = fixtures;
 
+  lines.push('DELETE FROM exercise_anatomy_demos;');
   lines.push('DELETE FROM exercise_guides;');
   lines.push('DELETE FROM exercise_tags;');
   lines.push('DELETE FROM exercise_modalities;');
@@ -89,7 +90,7 @@ function buildDemoD1SeedSql(fixtures, sessionPubPayload) {
     const metadata = buildDemoMediaMetadata(asset);
     const agentNotesOrigin = asset.agentNotes ? 'reviewed' : null;
     lines.push(
-      `INSERT INTO media_assets (id, stable_id, provider, provider_asset_id, media_type, management_status, access_policy, lifecycle_status, title, description, original_filename, content_type, width, height, duration_seconds, provider_status, provider_metadata_json, adoption_review_status, ever_published_at, provider_reconciled_at, reconciliation_status, reconciliation_differences_json, media_errors_json, media_role, recorded_with, agent_notes, agent_notes_origin, created_at, updated_at) VALUES (${asset.id}, ${sqlLit(asset.stableId)}, ${sqlLit(asset.provider)}, ${sqlLit(asset.providerAssetId)}, ${sqlLit(asset.mediaType)}, 'managed', 'private', 'active', ${sqlLit(asset.title)}, ${sqlLit(asset.description)}, ${sqlLit(`${asset.providerAssetId}.${asset.mediaType === 'image' ? 'png' : 'mp4'}`)}, ${sqlLit(asset.mediaType === 'image' ? 'image/png' : 'video/mp4')}, ${asset.width}, ${asset.height}, ${sqlLit(asset.durationSeconds)}, 'ready', ${sqlLit(JSON.stringify(metadata))}, 'adopted', ${nowSec}, ${nowSec}, 'current', '[]', '[]', ${sqlLit(asset.mediaRole)}, ${sqlLit(asset.recordedWith)}, ${sqlLit(asset.agentNotes)}, ${sqlLit(agentNotesOrigin)}, ${nowSec}, ${nowSec});`,
+      `INSERT INTO media_assets (id, stable_id, provider, provider_asset_id, media_type, management_status, access_policy, lifecycle_status, title, description, original_filename, content_type, width, height, duration_seconds, provider_status, provider_metadata_json, adoption_review_status, ever_published_at, provider_reconciled_at, reconciliation_status, reconciliation_differences_json, media_errors_json, media_role, recorded_with, contains_spoken_instruction, agent_notes, agent_notes_origin, created_at, updated_at) VALUES (${asset.id}, ${sqlLit(asset.stableId)}, ${sqlLit(asset.provider)}, ${sqlLit(asset.providerAssetId)}, ${sqlLit(asset.mediaType)}, 'managed', 'private', 'active', ${sqlLit(asset.title)}, ${sqlLit(asset.description)}, ${sqlLit(`${asset.providerAssetId}.${asset.mediaType === 'image' ? 'png' : 'mp4'}`)}, ${sqlLit(asset.mediaType === 'image' ? 'image/png' : 'video/mp4')}, ${asset.width}, ${asset.height}, ${sqlLit(asset.durationSeconds)}, 'ready', ${sqlLit(JSON.stringify(metadata))}, 'adopted', ${nowSec}, ${nowSec}, 'current', '[]', '[]', ${sqlLit(asset.mediaRole)}, ${sqlLit(asset.recordedWith)}, ${asset.containsSpokenInstruction ? 1 : 0}, ${sqlLit(asset.agentNotes)}, ${sqlLit(agentNotesOrigin)}, ${nowSec}, ${nowSec});`,
     );
   }
 
@@ -110,6 +111,11 @@ function buildDemoD1SeedSql(fixtures, sessionPubPayload) {
       const urn = `urn:${asset.stableId}`;
       lines.push(`INSERT INTO exercise_media (exercise_id, url, media_type, is_primary, display_order, created_at) VALUES (${ex.id}, ${sqlLit(urn)}, ${sqlLit(asset.mediaType)}, 1, 0, ${nowSec});`);
       lines.push(`UPDATE exercise_media_details SET media_asset_id = ${asset.id}, caption = ${sqlLit(asset.description)}, updated_at = ${nowSec} WHERE exercise_media_id = (SELECT id FROM exercise_media WHERE exercise_id = ${ex.id} AND url = ${sqlLit(urn)});`);
+    }
+    if (ex.anatomyDemo?.motionId) {
+      lines.push(
+        `INSERT INTO exercise_anatomy_demos (exercise_id, motion_id, camera_preset, default_phase, playback_config_json, poster_media_asset_id, created_at, updated_at) VALUES (${ex.id}, ${sqlLit(ex.anatomyDemo.motionId)}, ${sqlLit(ex.anatomyDemo.cameraPreset)}, ${sqlLit(ex.anatomyDemo.defaultPhase)}, ${sqlLit(JSON.stringify(ex.anatomyDemo.playbackConfig ?? {}))}, ${sqlLit(ex.posterMediaAssetId)}, ${nowSec}, ${nowSec});`,
+      );
     }
   }
 
@@ -169,12 +175,12 @@ function seedCoachOsSqlite(fixtures, { coachDbPath, sessionDataDir, followUpsDir
       const metadata = buildDemoMediaMetadata(asset);
       const agentNotesOrigin = asset.agentNotes ? 'reviewed' : null;
       db.prepare(
-        `INSERT INTO media_assets (id, stable_id, provider, provider_asset_id, media_type, management_status, access_policy, lifecycle_status, title, description, original_filename, content_type, width, height, duration_seconds, provider_status, provider_metadata_json, adoption_review_status, ever_published_at, media_role, recorded_with, agent_notes, agent_notes_origin, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'managed', 'private', 'active', ?, ?, ?, ?, ?, ?, ?, 'ready', ?, 'adopted', ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO media_assets (id, stable_id, provider, provider_asset_id, media_type, management_status, access_policy, lifecycle_status, title, description, original_filename, content_type, width, height, duration_seconds, provider_status, provider_metadata_json, adoption_review_status, ever_published_at, media_role, recorded_with, contains_spoken_instruction, agent_notes, agent_notes_origin, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'managed', 'private', 'active', ?, ?, ?, ?, ?, ?, ?, 'ready', ?, 'adopted', ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         asset.id, asset.stableId, asset.provider, asset.providerAssetId, asset.mediaType,
         asset.title, asset.description, `${asset.providerAssetId}.dat`, asset.mediaType === 'image' ? 'image/png' : 'video/mp4',
         asset.width, asset.height, asset.durationSeconds, JSON.stringify(metadata), nowSec,
-        asset.mediaRole, asset.recordedWith, asset.agentNotes, agentNotesOrigin, nowSec, nowSec,
+        asset.mediaRole, asset.recordedWith, asset.containsSpokenInstruction ? 1 : 0, asset.agentNotes, agentNotesOrigin, nowSec, nowSec,
       );
     }
 
@@ -242,6 +248,10 @@ function seedCoachOsSqlite(fixtures, { coachDbPath, sessionDataDir, followUpsDir
           thumbnail: null,
         }];
       }
+      if (ex.anatomyDemo?.motionId) {
+        db.prepare('INSERT INTO exercise_anatomy_demos (exercise_id, motion_id, camera_preset, default_phase, playback_config_json, poster_media_asset_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(ex.id, ex.anatomyDemo.motionId, ex.anatomyDemo.cameraPreset, ex.anatomyDemo.defaultPhase, JSON.stringify(ex.anatomyDemo.playbackConfig ?? {}), ex.posterMediaAssetId, nowSec, nowSec);
+      }
       baselineExercises.push({
         sourceId: ex.id,
         stableId: `exercise:${ex.id}`,
@@ -252,6 +262,7 @@ function seedCoachOsSqlite(fixtures, { coachDbPath, sessionDataDir, followUpsDir
         guides: ex.guideSlug ? [ex.guideSlug] : [],
         primaryDemo,
         media: mediaList,
+        ...(ex.anatomyDemo ? { anatomyDemo: ex.anatomyDemo } : {}),
         isActive: true,
         historicalPrescriptionCount: 0,
         directAssignmentCount: 0,
@@ -260,8 +271,20 @@ function seedCoachOsSqlite(fixtures, { coachDbPath, sessionDataDir, followUpsDir
     }
 
     const baselineVersion = 'demo-baseline-v1';
+    const mediaAssetTypes = Object.fromEntries(mediaAssets.map((a) => [a.stableId, a.mediaType]));
+    const mediaAssetSpokenInstruction = Object.fromEntries(
+      mediaAssets.filter((a) => a.containsSpokenInstruction).map((a) => [a.stableId, true]),
+    );
     db.prepare('INSERT INTO library_baselines (version, snapshot_json, pulled_at) VALUES (?, ?, ?)')
-      .run(baselineVersion, JSON.stringify({ version: baselineVersion, exercises: baselineExercises, vocabulary: vocabularyTerms, resolutions: [], unresolvedPrescriptions: [] }), nowSec);
+      .run(baselineVersion, JSON.stringify({
+        version: baselineVersion,
+        exercises: baselineExercises,
+        vocabulary: vocabularyTerms,
+        mediaAssetTypes,
+        mediaAssetSpokenInstruction,
+        resolutions: [],
+        unresolvedPrescriptions: [],
+      }), nowSec);
 
     // One staged Library Change Set field and one exercise flagged needs-refilming.
     db.prepare('INSERT INTO library_change_fields (stable_id, field, baseline_value, proposed_value, baseline_version, updated_at) VALUES (?, ?, ?, ?, ?, ?)')

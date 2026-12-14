@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { anatomyDemoSchema } from './anatomyDemo';
 import { prescriptionMediaSnapshotSchema } from './prescriptionMedia';
 import { instructionMarkerSnapshotsSchema } from './instructionMarkers';
 import { listNames, prescriptionLeaves, rampRoundMismatches, sidedPasses, type ProgramDay, type ProgramNode } from './programGroups';
@@ -42,6 +43,7 @@ const prescriptionSchema = z.object({
         images: z.array(z.string()).optional(),
     }).optional(),
     exerciseMedia: z.array(prescriptionMediaSnapshotSchema).optional(),
+    anatomyDemo: anatomyDemoSchema.optional(),
     markers: instructionMarkerSnapshotsSchema.optional(),
 });
 

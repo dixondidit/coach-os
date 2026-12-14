@@ -17,6 +17,7 @@ export type CurrentExerciseMediaRow = {
   mediaManagementStatus: string | null;
   mediaAccessPolicy: string | null;
   mediaLifecycleStatus: string | null;
+  containsSpokenInstruction?: number | boolean | null;
   thumbnailManagementStatus: string | null;
   thumbnailAccessPolicy: string | null;
   thumbnailLifecycleStatus: string | null;
@@ -52,6 +53,7 @@ export async function loadCurrentExerciseMedia(db: D1Database, days: readonly Pr
       media_assets.management_status AS mediaManagementStatus,
       media_assets.access_policy AS mediaAccessPolicy,
       media_assets.lifecycle_status AS mediaLifecycleStatus,
+      media_assets.contains_spoken_instruction AS containsSpokenInstruction,
       thumbnail_assets.management_status AS thumbnailManagementStatus,
       thumbnail_assets.access_policy AS thumbnailAccessPolicy,
       thumbnail_assets.lifecycle_status AS thumbnailLifecycleStatus
@@ -106,6 +108,9 @@ export function currentExerciseMediaByStableId(rows: readonly CurrentExerciseMed
       thumbnail: row.thumbnailMediaAssetStableId || row.thumbnailTimeSeconds !== null
         ? { mediaAssetStableId: row.thumbnailMediaAssetStableId, timeSeconds: row.thumbnailTimeSeconds }
         : null,
+      ...(row.containsSpokenInstruction === 1 || row.containsSpokenInstruction === true
+        ? { containsSpokenInstruction: true }
+        : {}),
     };
     const parsed = prescriptionMediaSnapshotSchema.safeParse(candidate);
     if (!parsed.success) {

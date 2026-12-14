@@ -1,3 +1,4 @@
+import { serializeAnatomyDemo } from '../../../../src/lib/anatomyDemo';
 import type { LibraryBaselineSnapshot } from './libraryBaseline';
 import type { LibraryChangeOperation } from './libraryChange';
 import { deserializeVocabularyDecision } from '../../../../src/lib/libraryVocabularyModel';
@@ -60,6 +61,7 @@ export function productionValueForChange(snapshot: LibraryBaselineSnapshot, chan
   if (change.field === 'tags') return JSON.stringify(exercise.tags.map((term) => term.stableId));
   if (change.field === 'modalities') return JSON.stringify(exercise.modalities.map((term) => term.stableId));
   if (change.field === 'guides') return JSON.stringify(exercise.guides);
+  if (change.field === 'anatomyDemo') return serializeAnatomyDemo(exercise.anatomyDemo ?? null);
   if (change.field === 'lifecycle') return String(exercise.isActive);
   return undefined;
 }

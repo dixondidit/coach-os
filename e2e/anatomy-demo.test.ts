@@ -1,0 +1,592 @@
+import assert from 'node:assert/strict';
+import './support/css-modules';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { D1Database } from '@cloudflare/workers-types';
+import PrintSheet from '../src/components/dashboard/PrintSheet';
+import {
+  anatomyDemoSchema,
+  normalizeAnatomyDemo,
+  parseAnatomyDemoJson,
+  resolveAnatomyPhaseTime,
+  resolveExerciseVisualTabs,
+  serializeAnatomyDemo,
+  type AnatomyDemoSpec,
+} from '../src/lib/anatomyDemo';
+import {
+  acquireAnatomyContext,
+  activeAnatomyContextIds,
+  resetAnatomyWebglPool,
+  setMaxActiveAnatomyContexts,
+  touchAnatomyContext,
+} from '../src/lib/anatomyWebglPool';
+import {
+  clientCurrentAnatomyPosterVisibilitySql,
+  ClientMediaNotFound,
+  ClientMediaUnavailable,
+  signClientVisibleImage,
+} from '../src/lib/clientMediaDelivery';
+import { loadCurrentAnatomyDemos, resolveCurrentAnatomyDemos } from '../src/lib/currentAnatomyDemo';
+import { DashboardRuntimeProvider } from '../src/lib/dashboardRuntime';
+import { publishLibraryChanges } from '../src/lib/libraryPublication';
+import { createLibraryQualityAnalyzer, deriveLibraryIssues, isLibraryReady, type QualityExercise } from '../src/lib/libraryQuality';
+import { readLibrarySnapshot } from '../src/lib/librarySnapshot';
+import { inspectMediaAssetDeletion, permanentlyDeleteManagedMediaAsset, type MediaLifecycleProviderAdapter } from '../src/lib/mediaLifecycle';
+import { callPayload, parseCallMessage, SHOWN_MEDIA_TYPE, shownMediaMessage } from '../src/lib/realtimeProtocol';
+import { composePlanMedia } from '../tools/coach-os/src/lib/planMediaPublication';
+import { demoMedia } from '../tools/coach-os/src/lib/dayLedger';
+import type { ProgramDay } from '../src/lib/programGroups';
+import { migrationFiles } from './support/d1-migrations.mjs';
+
+function createMemoryD1() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  const schemaPath = fileURLToPath(new URL('../db/schema.sql', import.meta.url));
+  const migrationsDir = fileURLToPath(new URL('../db/migrations', import.meta.url));
+  sqlite.exec(readFileSync(schemaPath, 'utf8'));
+  for (const file of migrationFiles(migrationsDir)) {
+    sqlite.exec(readFileSync(join(migrationsDir, file), 'utf8'));
+  }
+
+  type Binding = string | number | null;
+  const statement = (sql: string, params: Binding[] = []) => ({
+    bind: (...values: Binding[]) => statement(sql, values),
+    first: async <T = Record<string, unknown>>() => (sqlite.prepare(sql).get(...params) as T | undefined) ?? null,
+    all: async <T = Record<string, unknown>>() => ({ results: sqlite.prepare(sql).all(...params) as T[] }),
+    run: async () => {
+      const { changes } = sqlite.prepare(sql).run(...params);
+      return { success: true, meta: { changes: Number(changes) } };
+    },
+  });
+
+  const db = {
+    prepare: (sql: string) => statement(sql),
+    batch: async (statements: Array<{ run: () => Promise<unknown> }>) => {
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const item of statements) results.push(await item.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (cause) {
+        sqlite.exec('ROLLBACK');
+        throw cause;
+      }
+    },
+  } as unknown as D1Database;
+
+  return { sqlite, db };
+}
+
+function seedManagedImage(sqlite: DatabaseSync, id: number, stableId: string) {
+  const metadata = JSON.stringify({
+    deliveryUrl: `https://imagedelivery.net/demo-account/asset-${id}/public`,
+    requireSignedURLs: true,
+    managed: true,
+    coachOsStableId: stableId,
+  });
+  sqlite.prepare(`
+    INSERT INTO media_assets (
+      id, stable_id, provider, provider_asset_id, media_type,
+      management_status, access_policy, lifecycle_status, title,
+      provider_status, provider_metadata_json, adoption_review_status, created_at, updated_at
+    ) VALUES (?, ?, 'cloudflare-images', ?, 'image', 'managed', 'private', 'active', ?, 'ready', ?, 'adopted', 1700000000, 1700000000)
+  `).run(id, stableId, `cf-img-${id}`, `Poster ${id}`, metadata);
+}
+
+test('anatomyDemo domain normalization, phase resolution, and smart coexistence precedence', () => {
+  assert.equal(normalizeAnatomyDemo(null), null);
+  assert.equal(normalizeAnatomyDemo({ motionId: '  ' }), null);
+
+  const parsed = parseAnatomyDemoJson(serializeAnatomyDemo({
+    motionId: 'barbell-romanian-deadlift',
+    cameraPreset: 'side_right',
+    defaultPhase: 'Bottom',
+    playbackConfig: { speed: 0.75, autoPlay: false, autoMuscleHighlight: false },
+    poster: { mediaAssetStableId: 'media-asset:rdl-poster' },
+  }));
+  assert.ok(parsed);
+  assert.equal(parsed.motionId, 'barbell-romanian-deadlift');
+  assert.equal(parsed.cameraPreset, 'side_right');
+  assert.equal(parsed.defaultPhase, 'Bottom');
+  assert.equal(parsed.playbackConfig.speed, 0.75);
+  assert.equal(parsed.playbackConfig.autoPlay, false);
+  assert.equal(parsed.poster?.mediaAssetStableId, 'media-asset:rdl-poster');
+
+  assert.equal(anatomyDemoSchema.safeParse({ motionId: 'INVALID SLUG!' }).success, false);
+
+  assert.equal(
+    resolveAnatomyPhaseTime(
+      {
+        duration_s: 2,
+        phases: [
+          { t: 0, label: 'Start', cue: '', active_muscles: { primary: [], secondary: [] } },
+          { t: 1.4, label: 'Bottom', cue: '', active_muscles: { primary: [], secondary: [] } },
+        ],
+      },
+      'bottom',
+    ),
+    1.4,
+  );
+  assert.equal(
+    resolveAnatomyPhaseTime(
+      {
+        duration_s: 2,
+        phases: [{ t: 0.5, label: 'Lockout', cue: '', active_muscles: { primary: [], secondary: [] } }],
+      },
+      'Missing',
+    ),
+    null,
+  );
+
+  const sampleMedia = [
+    { exerciseMediaStableId: 'em:1', mediaAssetStableId: 'media-asset:vid-1', mediaType: 'video', isPrimary: true, displayOrder: 0 },
+    { exerciseMediaStableId: 'em:2', mediaAssetStableId: 'media-asset:img-2', mediaType: 'image', isPrimary: false, displayOrder: 1 },
+  ];
+
+  // 3D-only
+  const threeDOnly = resolveExerciseVisualTabs({ anatomyDemo: parsed });
+  assert.equal(threeDOnly.anatomyLeads, true);
+  assert.deepEqual(threeDOnly.tabs.map((tab) => tab.label), ['3D Anatomy']);
+
+  // 3D + silent video -> 3D leads
+  const silentCoexistence = resolveExerciseVisualTabs({ anatomyDemo: parsed, media: sampleMedia });
+  assert.equal(silentCoexistence.anatomyLeads, true);
+  assert.equal(silentCoexistence.spokenPrimaryLeads, false);
+  assert.deepEqual(silentCoexistence.tabs.map((tab) => tab.label), ['3D Anatomy', 'Coach Demo', 'View 2']);
+
+  // 3D + spoken coach talk-through video (lookup map or inline flag) -> coach video leads, 3D is tab 2
+  const spokenCoexistence = resolveExerciseVisualTabs({
+    anatomyDemo: parsed,
+    media: sampleMedia,
+    mediaAssetSpokenInstruction: { 'media-asset:vid-1': true },
+  });
+  assert.equal(spokenCoexistence.anatomyLeads, false);
+  assert.equal(spokenCoexistence.spokenPrimaryLeads, true);
+  assert.deepEqual(spokenCoexistence.tabs.map((tab) => tab.label), ['Primary', '3D Anatomy', 'View 2']);
+});
+
+test('anatomyWebglPool enforces configurable 1-2 LRU context cap and refresh semantics', () => {
+  resetAnatomyWebglPool();
+  setMaxActiveAnatomyContexts(2);
+  const evicted: string[] = [];
+
+  try {
+    const releaseA = acquireAnatomyContext('ctx-a', () => evicted.push('ctx-a'));
+    const releaseB = acquireAnatomyContext('ctx-b', () => evicted.push('ctx-b'));
+    assert.deepEqual(activeAnatomyContextIds(), ['ctx-a', 'ctx-b']);
+    assert.equal(evicted.length, 0);
+
+    // Refreshing ctx-a promotes it to most-recently-used so ctx-b evicts first.
+    touchAnatomyContext('ctx-a');
+    assert.deepEqual(activeAnatomyContextIds(), ['ctx-b', 'ctx-a']);
+
+    const releaseC = acquireAnatomyContext('ctx-c', () => evicted.push('ctx-c'));
+    assert.deepEqual(evicted, ['ctx-b']);
+    assert.deepEqual(activeAnatomyContextIds(), ['ctx-a', 'ctx-c']);
+
+    // Lowering cap dynamically to 1 (mobile / narrow viewport) evicts oldest remaining (ctx-a).
+    setMaxActiveAnatomyContexts(1);
+    assert.deepEqual(evicted, ['ctx-b', 'ctx-a']);
+    assert.deepEqual(activeAnatomyContextIds(), ['ctx-c']);
+
+    releaseA();
+    releaseB();
+    releaseC();
+    assert.deepEqual(activeAnatomyContextIds(), []);
+  } finally {
+    resetAnatomyWebglPool();
+    setMaxActiveAnatomyContexts(null);
+  }
+});
+
+test('libraryQuality treats 3D-only exercises as having a primary demo and invalidates cache on anatomy changes', () => {
+  const analyzer = createLibraryQualityAnalyzer();
+  const baseExercise: QualityExercise = {
+    stableId: 'exercise:kb-swing',
+    canonicalName: 'Kettlebell Swing',
+    isActive: true,
+    primaryDemo: null,
+    anatomyDemo: null,
+    tags: [{ stableId: 'tag:1', type: 'tag', name: 'Hinge', governanceStatus: 'canonical' }],
+    modalities: [{ stableId: 'mod:1', type: 'modality', name: 'Kettlebell', governanceStatus: 'canonical' }],
+    aliases: [],
+    historicalPrescriptionCount: 0,
+    directAssignmentCount: 0,
+    malformedLegacyFields: [],
+  };
+
+  const withoutDemo = deriveLibraryIssues(baseExercise, [baseExercise]);
+  assert.ok(withoutDemo.includes('missing-primary-demo'));
+  assert.equal(isLibraryReady(baseExercise, [baseExercise]), false);
+
+  const withAnatomy: QualityExercise = {
+    ...baseExercise,
+    anatomyDemo: {
+      motionId: 'kettlebell-swing',
+      cameraPreset: 'side_right',
+      defaultPhase: null,
+      playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true },
+      poster: null,
+    },
+  };
+
+  assert.equal(deriveLibraryIssues(withAnatomy, [withAnatomy]).includes('missing-primary-demo'), false);
+  assert.equal(isLibraryReady(withAnatomy, [withAnatomy]), true);
+
+  const firstEval = analyzer.evaluate([baseExercise], []);
+  assert.equal(firstEval.get(baseExercise.stableId)?.ready, false);
+  const secondEval = analyzer.evaluate([withAnatomy], []);
+  assert.equal(secondEval.get(withAnatomy.stableId)?.ready, true);
+});
+
+test('D1 snapshot hash stability, publication pipeline, poster deletion fence, and client visibility', async () => {
+  const { sqlite, db } = createMemoryD1();
+  sqlite.exec(`
+    INSERT INTO modalities (id, stable_id, name, normalized_name, governance_status, created_at)
+    VALUES (1, 'modality:kb', 'Kettlebell', 'kettlebell', 'canonical', 1700000000);
+    INSERT INTO tags (id, stable_id, name, normalized_name, governance_status, created_at)
+    VALUES (1, 'tag:lower', 'Lower', 'lower', 'canonical', 1700000000);
+    INSERT INTO exercises (id, name, tags, modality, default_demo_url, is_active, updated_at)
+    VALUES (1, 'Goblet Squat', '[]', NULL, NULL, 1, 1700000000);
+    INSERT INTO exercise_identities (exercise_id, stable_id, created_at)
+    VALUES (1, 'exercise:1', 1700000000);
+    INSERT INTO exercise_tags (exercise_id, tag_id, display_order) VALUES (1, 1, 0);
+    INSERT INTO exercise_modalities (exercise_id, modality_id, display_order) VALUES (1, 1, 0);
+  `);
+  seedManagedImage(sqlite, 10, 'media-asset:goblet-poster');
+  sqlite.exec(`
+    INSERT INTO clients (email, name, status, display_order, created_at, updated_at, time_zone)
+    VALUES ('alex@example.com', 'Alex', 'active', 1, 1700000000, 1700000000, 'UTC'),
+           ('other@example.com', 'Other', 'active', 2, 1700000000, 1700000000, 'UTC');
+  `);
+
+  const beforeSnap = await readLibrarySnapshot(db);
+  assert.equal(beforeSnap.exercises[0].anatomyDemo, null);
+
+  // Publish an anatomyDemo update onto existing exercise:1 with poster asset.
+  const spec: AnatomyDemoSpec = {
+    motionId: 'kettlebell-goblet-squat',
+    cameraPreset: 'three_quarter',
+    defaultPhase: 'Bottom',
+    playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true },
+    poster: { mediaAssetStableId: 'media-asset:goblet-poster' },
+  };
+  await publishLibraryChanges(db, 'coach@example.com', [
+    {
+      stableId: 'exercise:1',
+      field: 'anatomyDemo',
+      baselineValue: null,
+      proposedValue: spec,
+      baselineVersion: beforeSnap.version,
+    },
+  ]);
+
+  const afterAnatomySnap = await readLibrarySnapshot(db);
+  assert.notEqual(afterAnatomySnap.version, beforeSnap.version);
+  assert.deepEqual(afterAnatomySnap.exercises[0].anatomyDemo, spec);
+
+  // Poster asset was stamped ever_published_at and blocked from deletion by fence.
+  const posterRow = sqlite.prepare('SELECT ever_published_at FROM media_assets WHERE stable_id = ?').get('media-asset:goblet-poster') as { ever_published_at: number | null };
+  assert.ok(posterRow.ever_published_at !== null);
+
+  const adapter: MediaLifecycleProviderAdapter = {
+    inspectAsset: async () => ({ exists: true, private: true, ready: true, scheduledDeletionAt: null }),
+    deleteAsset: async () => {},
+  };
+  const inspection = await inspectMediaAssetDeletion({
+    db,
+    stableId: 'media-asset:goblet-poster',
+    providerAdapter: () => adapter,
+  });
+  assert.equal(inspection.eligibility.eligible, false);
+  assert.ok(inspection.references.some((ref) => ref.class === 'published-anatomy-poster' && ref.count > 0));
+
+  await assert.rejects(
+    permanentlyDeleteManagedMediaAsset({
+      db,
+      stableId: 'media-asset:goblet-poster',
+      commandKey: 'del-poster-blocked',
+      actorIdentity: 'coach@example.com',
+      confirmedStableId: 'media-asset:goblet-poster',
+      acknowledgedExternalConsumers: true,
+      providerAdapter: () => adapter,
+    }),
+  );
+
+  // Publish a 3D-only newExercise without any exercise_media.
+  await publishLibraryChanges(db, 'coach@example.com', [
+    {
+      stableId: 'draft-swing-1',
+      field: 'newExercise',
+      baselineValue: null,
+      proposedValue: {
+        canonicalName: 'Kettlebell Swing 3D',
+        primaryDemo: null,
+        anatomyDemo: {
+          motionId: 'kettlebell-swing',
+          cameraPreset: 'side_right',
+          defaultPhase: null,
+          playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true },
+          poster: null,
+        },
+        tagStableIds: ['tag:lower'],
+        modalityStableIds: ['modality:kb'],
+      },
+      baselineVersion: afterAnatomySnap.version,
+    },
+  ]);
+  const withNewSnap = await readLibrarySnapshot(db);
+  const created = withNewSnap.exercises.find((e) => e.canonicalName === 'Kettlebell Swing 3D');
+  assert.ok(created);
+  assert.equal(created.anatomyDemo?.motionId, 'kettlebell-swing');
+
+  // Client visibility of poster: via client_plans prescription and via client_exercises, denied otherwise.
+  const planWithEx1: { trainingPlan: ProgramDay[] } = {
+    trainingPlan: [{
+      date: '2026-10-15',
+      title: 'Day 1',
+      nodes: [{
+        kind: 'prescription',
+        occurrenceId: 'occ-1',
+        exerciseStableId: 'exercise:1',
+        name: 'Goblet Squat',
+        perRound: [{ reps: '10', load: '', rpe: '' }],
+        uniform: true,
+        notes: '',
+      }],
+    }],
+  };
+  sqlite.prepare('INSERT INTO client_plans (email, data, updated_at) VALUES (?, ?, 1700000000)')
+    .run('alex@example.com', JSON.stringify(planWithEx1));
+
+  const visibleRow = await db.prepare(clientCurrentAnatomyPosterVisibilitySql)
+    .bind('alex@example.com', 'media-asset:goblet-poster').first();
+  assert.ok(visibleRow);
+
+  await assert.rejects(
+    signClientVisibleImage({
+      db,
+      clientEmail: 'other@example.com',
+      mediaAssetStableId: 'media-asset:goblet-poster',
+      signingKey: 'test-key',
+      enabled: true,
+    }),
+    ClientMediaNotFound,
+  );
+  await assert.rejects(
+    signClientVisibleImage({
+      db,
+      clientEmail: 'alex@example.com',
+      mediaAssetStableId: 'media-asset:goblet-poster',
+      enabled: false,
+    }),
+    ClientMediaUnavailable,
+  );
+
+  // Removing alex's plan removes access, then assigning exercise via client_exercises grants access again.
+  sqlite.prepare('DELETE FROM client_plans WHERE email = ?').run('alex@example.com');
+  await assert.rejects(
+    signClientVisibleImage({
+      db,
+      clientEmail: 'alex@example.com',
+      mediaAssetStableId: 'media-asset:goblet-poster',
+      enabled: false,
+    }),
+    ClientMediaNotFound,
+  );
+  sqlite.prepare('INSERT INTO client_exercises (client_email, exercise_id, assigned_at) VALUES (?, 1, 1700000000)').run('alex@example.com');
+  await assert.rejects(
+    signClientVisibleImage({
+      db,
+      clientEmail: 'alex@example.com',
+      mediaAssetStableId: 'media-asset:goblet-poster',
+      enabled: false,
+    }),
+    ClientMediaUnavailable,
+  );
+
+  // Hybrid live override + plan snapshot fallback
+  const staleSnapshot: AnatomyDemoSpec = {
+    motionId: 'bodyweight-squat',
+    cameraPreset: 'front',
+    defaultPhase: null,
+    playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true },
+    poster: null,
+  };
+  const fallbackDay: ProgramDay = {
+    date: '2026-10-16',
+    title: 'Hybrid Day',
+    nodes: [
+      {
+        kind: 'prescription',
+        occurrenceId: 'occ-live',
+        exerciseStableId: 'exercise:1',
+        name: 'Goblet Squat',
+        perRound: [{ reps: '8', load: '', rpe: '' }],
+        uniform: true,
+        notes: '',
+        anatomyDemo: staleSnapshot,
+      },
+      {
+        kind: 'prescription',
+        occurrenceId: 'occ-snapshot-only',
+        exerciseStableId: 'exercise:missing-live',
+        name: 'Archived Move',
+        perRound: [{ reps: '8', load: '', rpe: '' }],
+        uniform: true,
+        notes: '',
+        anatomyDemo: staleSnapshot,
+      },
+    ],
+  };
+  const currentMap = await loadCurrentAnatomyDemos(db, [fallbackDay]);
+  const [resolvedDay] = resolveCurrentAnatomyDemos([fallbackDay], currentMap);
+  const liveNode = resolvedDay.nodes[0];
+  const snapNode = resolvedDay.nodes[1];
+  assert.equal(liveNode.kind === 'prescription' ? liveNode.anatomyDemo?.motionId : null, 'kettlebell-goblet-squat');
+  assert.equal(snapNode.kind === 'prescription' ? snapNode.anatomyDemo?.motionId : null, 'bodyweight-squat');
+});
+
+test('planMediaPublication coverage, dayLedger demoMedia coexistence, and realtimeProtocol kind anatomy', () => {
+  const anatomySpec: AnatomyDemoSpec = {
+    motionId: 'kettlebell-swing',
+    cameraPreset: 'side_right',
+    defaultPhase: 'Top',
+    playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true },
+    poster: null,
+  };
+
+  // 3D-only exercise covers media identity in plan composition.
+  const composed = composePlanMedia({
+    sessions: [{
+      date: '2026-10-17',
+      title: 'Swing Day',
+      nodes: [{
+        kind: 'prescription',
+        occurrenceId: 'occ-swing',
+        name: 'Kettlebell Swing',
+        perRound: [{ reps: '15', load: '', rpe: '' }],
+        uniform: true,
+        notes: '',
+      }],
+    }],
+    exercises: [{
+      stableId: 'exercise:swing',
+      canonicalName: 'Kettlebell Swing',
+      aliases: [],
+      media: [],
+      anatomyDemo: anatomySpec,
+    }],
+  });
+  assert.equal(composed.coverage.withoutIdentity, 0);
+  const rx = composed.sessions[0].nodes[0];
+  assert.equal(rx.kind === 'prescription' ? rx.anatomyDemo?.motionId : null, 'kettlebell-swing');
+
+  // Day Ledger Show-on-call smart coexistence.
+  assert.deepEqual(demoMedia({ anatomyDemo: anatomySpec, exerciseMedia: [] }), {
+    kind: 'anatomy',
+    motionId: 'kettlebell-swing',
+    cameraPreset: 'side_right',
+    defaultPhase: 'Top',
+  });
+  assert.deepEqual(
+    demoMedia({
+      anatomyDemo: anatomySpec,
+      exerciseMedia: [{
+        exerciseMediaStableId: 'em:spoken',
+        mediaAssetStableId: 'media-asset:spoken-vid',
+        mediaType: 'video',
+        isPrimary: true,
+        displayOrder: 0,
+        caption: null,
+        accessibilityDescription: null,
+        thumbnail: null,
+        containsSpokenInstruction: true,
+      }],
+    }),
+    { id: 'media-asset:spoken-vid', kind: 'video' },
+  );
+
+  // Realtime protocol round-trip for kind: 'anatomy'.
+  const message = shownMediaMessage(
+    { kind: 'anatomy', motionId: 'kettlebell-goblet-squat', cameraPreset: 'three_quarter', defaultPhase: 'Bottom', name: 'Goblet Squat' },
+    new Date('2026-10-17T12:00:00.000Z'),
+  );
+  assert.ok(message);
+  const decoded = parseCallMessage({ type: SHOWN_MEDIA_TYPE, payload: callPayload(message) });
+  assert.deepEqual(decoded, message);
+
+  assert.equal(
+    shownMediaMessage({ kind: 'anatomy', motionId: 'bad slug!', name: 'Bad' }),
+    null,
+  );
+});
+
+test('SSR ExerciseRow (collapsed) and PrintSheet render zero WebGL canvas elements', async () => {
+  const { default: ExerciseRow } = await import('../src/components/dashboard/ExerciseRow');
+  const anatomySpec: AnatomyDemoSpec = {
+    motionId: 'kettlebell-goblet-squat',
+    cameraPreset: 'three_quarter',
+    defaultPhase: null,
+    playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true },
+    poster: null,
+  };
+
+  const rowHtml = renderToStaticMarkup(
+    createElement(
+      DashboardRuntimeProvider,
+      {
+        value: {},
+        children: createElement(ExerciseRow, {
+          prescription: {
+            kind: 'prescription',
+            occurrenceId: 'occ-ssr',
+            exerciseStableId: 'exercise:1',
+            name: 'Goblet Squat',
+            perRound: [{ reps: '10', load: '24 kg', rpe: '' }],
+            uniform: true,
+            notes: '',
+            anatomyDemo: anatomySpec,
+          },
+        }),
+      },
+    ),
+  );
+  assert.equal(rowHtml.includes('<canvas'), false);
+  assert.ok(rowHtml.includes('3D'));
+
+  const printHtml = renderToStaticMarkup(
+    createElement(PrintSheet, {
+      clientName: 'Alex',
+      images: true,
+      stills: {},
+      session: {
+        date: '2026-10-17',
+        title: 'Day A',
+        nodes: [{
+          kind: 'group',
+          title: 'Main',
+          rounds: 2,
+          children: [{
+            kind: 'prescription',
+            occurrenceId: 'occ-print',
+            exerciseStableId: 'exercise:1',
+            name: 'Goblet Squat',
+            perRound: [{ reps: '10', load: '', rpe: '' }],
+            uniform: true,
+            notes: '',
+            anatomyDemo: anatomySpec,
+          }],
+        }],
+      },
+    }),
+  );
+  assert.equal(printHtml.includes('<canvas'), false);
+  assert.ok(printHtml.includes('3D'));
+});

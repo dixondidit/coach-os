@@ -230,6 +230,31 @@ const migrations: Migration[] = [
         WHERE external_id IS NOT NULL;
     `),
   },
+  {
+    // 3D Anatomy Demos (#632): sidecar mapping + draft column.
+    version: '0017-exercise-anatomy-demos',
+    apply: (target) => {
+      target.exec(`
+        CREATE TABLE IF NOT EXISTS exercise_anatomy_demos (
+          exercise_id INTEGER PRIMARY KEY NOT NULL,
+          motion_id TEXT NOT NULL,
+          camera_preset TEXT,
+          default_phase TEXT,
+          playback_config_json TEXT DEFAULT '{}' NOT NULL,
+          poster_media_asset_id INTEGER,
+          created_at INTEGER DEFAULT (unixepoch()),
+          updated_at INTEGER DEFAULT (unixepoch()),
+          FOREIGN KEY (exercise_id) REFERENCES exercises(id) ON DELETE CASCADE,
+          FOREIGN KEY (poster_media_asset_id) REFERENCES media_assets(id),
+          CONSTRAINT chk_exercise_anatomy_demos_motion CHECK (length(trim(motion_id)) > 0),
+          CONSTRAINT chk_exercise_anatomy_demos_camera CHECK (camera_preset IS NULL OR camera_preset IN ('three_quarter', 'front', 'side_right', 'side_left', 'back', 'top'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_exercise_anatomy_demos_motion ON exercise_anatomy_demos(motion_id);
+        CREATE INDEX IF NOT EXISTS idx_exercise_anatomy_demos_poster_asset ON exercise_anatomy_demos(poster_media_asset_id) WHERE poster_media_asset_id IS NOT NULL;
+      `);
+      ensureColumn(target, 'library_draft_exercises', 'anatomy_demo_json', `ALTER TABLE library_draft_exercises ADD COLUMN anatomy_demo_json TEXT`);
+    },
+  },
 ];
 
 try {

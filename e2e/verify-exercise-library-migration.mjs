@@ -40,12 +40,12 @@ function queryJson(sql) {
 
 try {
   const files = migrationFiles(path.join(rootDir, 'db/migrations'));
-  assert.deepEqual(files, ['0001_initial.sql']);
+  assert.deepEqual(files, ['0001_initial.sql', '0002_exercise_anatomy_demos.sql']);
 
   const applyInitial = execWrangler(['d1', 'migrations', 'apply', 'coach-os-db', '--local', '--persist-to', persistDir]);
   assert.equal(applyInitial.status, 0, applyInitial.stderr || applyInitial.stdout);
 
-  // Re-applying schema.sql on top of 0001_initial.sql must be completely idempotent.
+  // Re-applying schema.sql on top of migrations must be completely idempotent.
   const applySchema = execWrangler(['d1', 'execute', 'coach-os-db', '--local', '--persist-to', persistDir, '--file', 'db/schema.sql', '--yes']);
   assert.equal(applySchema.status, 0, applySchema.stderr || applySchema.stdout);
 
@@ -53,9 +53,10 @@ try {
   assert.ok(dbPath.endsWith('.sqlite'));
 
   const tables = queryJson("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations' ORDER BY name");
-  assert.equal(tables.length, 46, `expected 46 Core + Intake tables, got ${tables.length}: ${tables.map((r) => r.name).join(', ')}`);
+  assert.equal(tables.length, 47, `expected 47 Core + Intake tables, got ${tables.length}: ${tables.map((r) => r.name).join(', ')}`);
   assert.equal(tables.some((r) => r.name === 'contacts' || r.name === 'postcard_visits'), false);
   assert.ok(tables.some((r) => r.name === 'intake_links'));
+  assert.ok(tables.some((r) => r.name === 'exercise_anatomy_demos'));
 
   const markers = queryJson('SELECT stable_id FROM instruction_marker_definitions ORDER BY display_order');
   assert.equal(markers.length, 5);
@@ -86,7 +87,22 @@ try {
   ]);
   assert.notEqual(freezeCheck.status, 0, 'freeze trigger must block legacy column mutations');
 
-  console.log('✅ Open-source D1 squashed migration verified (46 tables, 4 views, 5 instruction markers, triggers active).');
+  // Verify anatomy demo deletion-fence trigger blocks linking a fenced media asset.
+  const fencedInsert = execWrangler([
+    'd1', 'execute', 'coach-os-db', '--local', '--persist-to', persistDir,
+    '--command', `
+      INSERT INTO media_assets (id, stable_id, provider, provider_asset_id, media_type, management_status, title)
+      VALUES (901, 'media-asset:fenced-poster', 'cloudflare-images', 'cf-901', 'image', 'managed', 'Poster');
+      INSERT INTO media_action_records (id, command_key, media_asset_stable_id, action_type, actor_identity, status)
+      VALUES ('act-901', 'cmd-901', 'media-asset:fenced-poster', 'delete-media-asset', 'coach@example.com', 'requested');
+      INSERT INTO exercise_anatomy_demos (exercise_id, motion_id, poster_media_asset_id)
+      VALUES (101, 'bodyweight-squat', 901);
+    `,
+    '--yes',
+  ]);
+  assert.notEqual(fencedInsert.status, 0, 'anatomy demo fence trigger must block fenced poster assets');
+
+  console.log('✅ Open-source D1 squashed + anatomy migration verified (47 tables, 4 views, 5 instruction markers, triggers active).');
 } finally {
   rmSync(workDir, { recursive: true, force: true });
 }

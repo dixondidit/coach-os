@@ -1,3 +1,4 @@
+import type { AnatomyDemoSpec } from '../../../../../src/lib/anatomyDemo';
 import type { PrescriptionMediaSnapshot } from '../../../../../src/lib/prescriptionMedia';
 import type { RailGovernedTerm } from '../../lib/railExerciseFilters';
 import { localDateKey } from '../../lib/dateKeys';
@@ -13,6 +14,7 @@ export type Exercise = {
     default_demo_url: string | null;
     isActive?: boolean;
     exerciseMedia?: PrescriptionMediaSnapshot[];
+    anatomyDemo?: AnatomyDemoSpec | null;
     /** Staged in the workshop, not yet published — a draft exercise (#67 §7). */
     isDraft?: boolean;
 };

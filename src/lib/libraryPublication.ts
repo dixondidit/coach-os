@@ -1,4 +1,5 @@
 import type { D1Database } from '@cloudflare/workers-types';
+import { serializeAnatomyDemo, serializeAnatomyPlaybackConfig, type AnatomyDemoSpec } from './anatomyDemo';
 import { readLibrarySnapshot, type LibrarySnapshot } from './librarySnapshot';
 import { applyVocabularyDecisionToTerms, deserializeVocabularyDecision, type VocabularyDecision } from './libraryVocabularyModel';
 import { duplicateEvidenceFingerprint, isLibraryReady } from './libraryQuality';
@@ -50,6 +51,14 @@ export type LibraryPublicationOperation =
       baselineVersion: string;
     }
   | {
+      /** Dedicated 3D anatomy demo mapping (#632). */
+      stableId: string;
+      field: 'anatomyDemo';
+      baselineValue: AnatomyDemoSpec | null;
+      proposedValue: AnatomyDemoSpec | null;
+      baselineVersion: string;
+    }
+  | {
       stableId: string;
       field: 'vocabulary';
       baselineValue: string | null;
@@ -67,7 +76,7 @@ export type LibraryPublicationOperation =
       stableId: string;
       field: 'newExercise';
       baselineValue: null;
-      proposedValue: { canonicalName: string; primaryDemo: string | null; primaryDemoMediaAssetStableId?: string | null; primaryDemoThumbnailTimeSeconds?: number | null; media?: ExerciseMediaComposition; tagStableIds: string[]; modalityStableIds: string[] };
+      proposedValue: { canonicalName: string; primaryDemo: string | null; primaryDemoMediaAssetStableId?: string | null; primaryDemoThumbnailTimeSeconds?: number | null; media?: ExerciseMediaComposition; anatomyDemo?: AnatomyDemoSpec | null; tagStableIds: string[]; modalityStableIds: string[] };
       baselineVersion: string;
     }
   | {
@@ -154,9 +163,15 @@ export async function publishLibraryChanges(
               ? exercise!.isActive
               : operation.field === 'guides'
                 ? JSON.stringify(exercise!.guides)
+                : operation.field === 'anatomyDemo'
+                  ? (exercise!.anatomyDemo ?? null)
               : JSON.stringify((operation.field === 'tags' ? exercise!.tags : exercise!.modalities).map((term) => term.stableId));
     if (operation.field === 'exerciseMedia') {
       if (JSON.stringify(currentValue) !== JSON.stringify(operation.baselineValue)) throw new PublicationConflict('The production Exercise Media changed since this composition was staged');
+    } else if (operation.field === 'anatomyDemo') {
+      if (serializeAnatomyDemo(currentValue as AnatomyDemoSpec | null) !== serializeAnatomyDemo(operation.baselineValue)) {
+        throw new PublicationConflict('The production 3D Anatomy Demo changed since this field was staged');
+      }
     } else if (currentValue !== operation.baselineValue) throw new PublicationConflict('The production value changed since this field was staged');
     if (operation.field === 'primaryDemo'
       && operation.baselineMediaAssetStableId !== undefined
@@ -183,6 +198,9 @@ export async function publishLibraryChanges(
     if (operation.field === 'resolution') validateResolution(snapshot, operation);
     if (operation.field === 'exerciseMerge') validateExerciseMerge(snapshot, operation);
     if (operation.field === 'guides' && !isGuideLinkSlugList(JSON.parse(operation.proposedValue))) throw new PublicationConflict('Guide Links must name distinct Guides that can be linked to an Exercise');
+    if (operation.field === 'anatomyDemo' && operation.proposedValue?.poster?.mediaAssetStableId) {
+      await validateThumbnailMediaAsset(db, operation.proposedValue.poster.mediaAssetStableId, 'Anatomy Demo poster requires an Association-Ready managed image');
+    }
     if (operation.field === 'prescriptionResolution') await validatePrescriptionResolution(db, prospectiveSnapshot, operation);
 
     if (operation.field === 'canonicalName') {
@@ -213,10 +231,13 @@ export async function publishLibraryChanges(
     SELECT ?, CASE WHEN ${commitGuards.map((guard) => guard.sql).join(' AND ')} THEN ? ELSE NULL END, ?, ?, ?, ?
   `).bind(publicationId, ...commitGuards.flatMap((guard) => guard.bindings), actorIdentity, snapshot.version, JSON.stringify(operations), JSON.stringify(beforeValues), JSON.stringify(afterValues)));
 
-  const publishedMediaAssetStableIds = new Set(prospectiveExercises.flatMap((exercise) => exercise.media.flatMap((media) => [
-    media.mediaAssetStableId,
-    media.thumbnail?.mediaAssetStableId,
-  ])).filter((stableId): stableId is string => Boolean(stableId)));
+  const publishedMediaAssetStableIds = new Set(prospectiveExercises.flatMap((exercise) => [
+    ...exercise.media.flatMap((media) => [
+      media.mediaAssetStableId,
+      media.thumbnail?.mediaAssetStableId,
+    ]),
+    exercise.anatomyDemo?.poster?.mediaAssetStableId,
+  ]).filter((stableId): stableId is string => Boolean(stableId)));
   for (const stableId of publishedMediaAssetStableIds) {
     statements.push(db.prepare('UPDATE media_assets SET ever_published_at = COALESCE(ever_published_at, unixepoch()) WHERE stable_id = ?').bind(stableId));
   }
@@ -262,6 +283,7 @@ function prospectiveBatchExercises(snapshot: LibrarySnapshot, operations: Librar
     if (operation.field === 'primaryDemo') return withLegacyPrimaryDemo(prospective, operation.proposedValue, operation.proposedMediaAssetStableId, operation.proposedThumbnailTimeSeconds, operation.baselineValue);
     if (operation.field === 'lifecycle') return { ...prospective, isActive: operation.proposedValue };
     if (operation.field === 'guides') return { ...prospective, guides: JSON.parse(operation.proposedValue) as string[] };
+    if (operation.field === 'anatomyDemo') return { ...prospective, anatomyDemo: operation.proposedValue };
     if (operation.field === 'tags' || operation.field === 'modalities') {
       const type = operation.field === 'tags' ? 'tag' : 'modality';
       const terms = (JSON.parse(operation.proposedValue) as string[]).map((stableId) => snapshot.vocabulary.find((term) => term.stableId === stableId && term.type === type)).filter((term): term is LibrarySnapshot['vocabulary'][number] => Boolean(term));
@@ -385,6 +407,8 @@ function publicationStatements(
         ? assignmentStatements(db, exerciseId!, operation.field, JSON.parse(operation.proposedValue), snapshot)
         : operation.field === 'guides'
           ? guideLinkStatements(db, exerciseId!, JSON.parse(operation.proposedValue) as string[])
+        : operation.field === 'anatomyDemo'
+          ? anatomyDemoStatements(db, exerciseId!, operation.proposedValue)
         : operation.field === 'lifecycle'
           ? [db.prepare('UPDATE exercises SET is_active = ?, updated_at = unixepoch() WHERE id = ?').bind(operation.proposedValue ? 1 : 0, exerciseId!)]
           : operation.field === 'newExercise'
@@ -501,6 +525,15 @@ function exerciseMergeStatements(db: D1Database, snapshot: LibrarySnapshot, oper
     db.prepare(`INSERT OR IGNORE INTO exercise_modalities (exercise_id, modality_id, display_order) SELECT ?, modality_id, display_order FROM exercise_modalities WHERE exercise_id = ?`).bind(survivor.sourceId, losing.sourceId),
     // Guide Links combine like Modalities; the survivor's own Guides stay first.
     db.prepare(`INSERT OR IGNORE INTO exercise_guides (exercise_id, guide_slug, display_order) SELECT ?, guide_slug, display_order + 1000000 FROM exercise_guides WHERE exercise_id = ?`).bind(survivor.sourceId, losing.sourceId),
+    // Keep the survivor's own 3D anatomy demo if set; otherwise inherit the losing exercise's.
+    db.prepare(`
+      INSERT OR IGNORE INTO exercise_anatomy_demos (
+        exercise_id, motion_id, camera_preset, default_phase, playback_config_json, poster_media_asset_id, created_at, updated_at
+      )
+      SELECT ?, motion_id, camera_preset, default_phase, playback_config_json, poster_media_asset_id, created_at, unixepoch()
+      FROM exercise_anatomy_demos
+      WHERE exercise_id = ?
+    `).bind(survivor.sourceId, losing.sourceId),
     db.prepare(`UPDATE exercise_media SET is_primary = 0 WHERE exercise_id IN (?, ?)`).bind(survivor.sourceId, losing.sourceId),
     db.prepare(`
       UPDATE exercise_media AS losing_media
@@ -553,6 +586,52 @@ function guideLinkStatements(db: D1Database, exerciseId: number, slugs: string[]
   ];
 }
 
+function anatomyDemoStatements(db: D1Database, exerciseId: number, anatomyDemo: AnatomyDemoSpec | null) {
+  if (!anatomyDemo) {
+    return [
+      db.prepare('DELETE FROM exercise_anatomy_demos WHERE exercise_id = ?').bind(exerciseId),
+      db.prepare('UPDATE exercises SET updated_at = unixepoch() WHERE id = ?').bind(exerciseId),
+    ];
+  }
+  const posterStableId = anatomyDemo.poster?.mediaAssetStableId ?? null;
+  const posterSql = posterStableId
+    ? `COALESCE((
+        SELECT id FROM media_assets
+        WHERE stable_id = ?
+          AND provider = 'cloudflare-images'
+          AND media_type IN ('image', 'animation')
+          AND management_status = 'managed'
+          AND lifecycle_status = 'active'
+          AND provider_status = 'ready'
+          AND access_policy = 'private'
+          AND json_extract(provider_metadata_json, '$.requireSignedURLs') = 1
+      ), -1)`
+    : 'NULL';
+  return [
+    db.prepare(`
+      INSERT INTO exercise_anatomy_demos (
+        exercise_id, motion_id, camera_preset, default_phase, playback_config_json, poster_media_asset_id, created_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ${posterSql}, unixepoch(), unixepoch())
+      ON CONFLICT(exercise_id) DO UPDATE SET
+        motion_id = excluded.motion_id,
+        camera_preset = excluded.camera_preset,
+        default_phase = excluded.default_phase,
+        playback_config_json = excluded.playback_config_json,
+        poster_media_asset_id = excluded.poster_media_asset_id,
+        updated_at = unixepoch()
+    `).bind(
+      exerciseId,
+      anatomyDemo.motionId,
+      anatomyDemo.cameraPreset ?? null,
+      anatomyDemo.defaultPhase ?? null,
+      serializeAnatomyPlaybackConfig(anatomyDemo.playbackConfig),
+      ...(posterStableId ? [posterStableId] : []),
+    ),
+    db.prepare('UPDATE exercises SET updated_at = unixepoch() WHERE id = ?').bind(exerciseId),
+  ];
+}
+
 type NewExerciseOperation = Extract<LibraryPublicationOperation, { field: 'newExercise' }>;
 
 async function validateNewExercise(db: D1Database, snapshot: LibrarySnapshot, operation: NewExerciseOperation) {
@@ -580,12 +659,16 @@ async function validateNewExercise(db: D1Database, snapshot: LibrarySnapshot, op
       ? null
       : { mediaAssetStableId: null, timeSeconds: operation.proposedValue.primaryDemoThumbnailTimeSeconds };
   }
-  const prospective: LibrarySnapshot['exercises'][number] = { sourceId: -1, stableId: operation.stableId, canonicalName: operation.proposedValue.canonicalName, isActive: true, primaryDemo, media: operation.proposedValue.media || (primaryDemo ? [primaryDemo] : []), tags, modalities, guides: [], aliases: [], historicalPrescriptionCount: 0, directAssignmentCount: 0, malformedLegacyFields: [] };
+  if (operation.proposedValue.anatomyDemo?.poster?.mediaAssetStableId) {
+    await validateThumbnailMediaAsset(db, operation.proposedValue.anatomyDemo.poster.mediaAssetStableId, 'Anatomy Demo poster requires an Association-Ready managed image');
+  }
+  const prospective: LibrarySnapshot['exercises'][number] = { sourceId: -1, stableId: operation.stableId, canonicalName: operation.proposedValue.canonicalName, isActive: true, primaryDemo, media: operation.proposedValue.media || (primaryDemo ? [primaryDemo] : []), tags, modalities, guides: [], anatomyDemo: operation.proposedValue.anatomyDemo ?? null, aliases: [], historicalPrescriptionCount: 0, directAssignmentCount: 0, malformedLegacyFields: [] };
   if (!isLibraryReady(prospective, [...snapshot.exercises, prospective], snapshot.resolutions)) throw new PublicationConflict('New Exercise must be Library-Ready');
 }
 
 function newExerciseStatements(db: D1Database, operation: NewExerciseOperation) {
   const proposed = operation.proposedValue;
+  const anatomyPosterStableId = proposed.anatomyDemo?.poster?.mediaAssetStableId ?? null;
   return [
     db.prepare(`INSERT INTO exercises (name, tags, modality, default_demo_url, is_active, updated_at) VALUES (?, '[]', NULL, NULL, 1, unixepoch())`).bind(proposed.canonicalName),
     db.prepare(`INSERT INTO exercise_identities (exercise_id, stable_id) SELECT id, ? FROM exercises WHERE lower(name) = lower(?)`).bind(operation.stableId, proposed.canonicalName),
@@ -609,6 +692,32 @@ function newExerciseStatements(db: D1Database, operation: NewExerciseOperation) 
         exerciseMediaIdBindings: [proposed.canonicalName],
         thumbnailTimeSeconds: proposed.primaryDemoThumbnailTimeSeconds,
       }),
+    ] : []),
+    ...(proposed.anatomyDemo ? [
+      db.prepare(`
+        INSERT INTO exercise_anatomy_demos (
+          exercise_id, motion_id, camera_preset, default_phase, playback_config_json, poster_media_asset_id, created_at, updated_at
+        )
+        SELECT id, ?, ?, ?, ?, ${anatomyPosterStableId ? `COALESCE((
+          SELECT id FROM media_assets
+          WHERE stable_id = ?
+            AND provider = 'cloudflare-images'
+            AND media_type IN ('image', 'animation')
+            AND management_status = 'managed'
+            AND lifecycle_status = 'active'
+            AND provider_status = 'ready'
+            AND access_policy = 'private'
+            AND json_extract(provider_metadata_json, '$.requireSignedURLs') = 1
+        ), -1)` : 'NULL'}, unixepoch(), unixepoch()
+        FROM exercises WHERE lower(name) = lower(?)
+      `).bind(
+        proposed.anatomyDemo.motionId,
+        proposed.anatomyDemo.cameraPreset ?? null,
+        proposed.anatomyDemo.defaultPhase ?? null,
+        serializeAnatomyPlaybackConfig(proposed.anatomyDemo.playbackConfig),
+        ...(anatomyPosterStableId ? [anatomyPosterStableId] : []),
+        proposed.canonicalName,
+      ),
     ] : []),
     ...proposed.tagStableIds.map((stableId, index) => db.prepare(`INSERT INTO exercise_tags (exercise_id, tag_id, display_order) SELECT exercises.id, tags.id, ? FROM exercises JOIN tags ON tags.stable_id = ? WHERE lower(exercises.name) = lower(?)`).bind(index, stableId, proposed.canonicalName)),
     ...proposed.modalityStableIds.map((stableId, index) => db.prepare(`INSERT INTO exercise_modalities (exercise_id, modality_id, display_order) SELECT exercises.id, modalities.id, ? FROM exercises JOIN modalities ON modalities.stable_id = ? WHERE lower(exercises.name) = lower(?)`).bind(index, stableId, proposed.canonicalName)),
@@ -772,7 +881,11 @@ async function validateExerciseMediaComposition(db: D1Database, exerciseId: numb
   }
 }
 
-async function validateThumbnailMediaAsset(db: D1Database, stableId: string) {
+async function validateThumbnailMediaAsset(
+  db: D1Database,
+  stableId: string,
+  errorMessage = 'Thumbnail Selection requires an Association-Ready managed image',
+) {
   const asset = await db.prepare(`
     SELECT provider, media_type AS mediaType, management_status AS managementStatus,
            access_policy AS accessPolicy, lifecycle_status AS lifecycleStatus,
@@ -799,7 +912,7 @@ async function validateThumbnailMediaAsset(db: D1Database, stableId: string) {
     || asset.accessPolicy !== 'private'
     || metadata.requireSignedURLs !== true
     || typeof metadata.deliveryUrl !== 'string') {
-    throw new PublicationConflict('Thumbnail Selection requires an Association-Ready managed image');
+    throw new PublicationConflict(errorMessage);
   }
 }
 
