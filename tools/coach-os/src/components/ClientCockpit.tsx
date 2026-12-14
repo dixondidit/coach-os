@@ -3,7 +3,7 @@ import type { ClientRun } from '../../../../src/lib/clientRuns';
 import type { AgendaSeed } from '../../../../src/lib/liveAgendaLine';
 import type { ClientFileContext } from '../lib/clientFileContext';
 import { addDaysToKey, weekStartOf } from '../lib/dateKeys';
-import { demoNames, exerciseNames } from '../lib/dayLedger';
+import { dayAnatomyDemos, demoNames, exerciseNames } from '../lib/dayLedger';
 import type { DayLedgerPayload } from '../lib/dayLedgerLoader';
 import { describeAsOf, formatMonthDay, formatShortDate } from '../lib/todayDashboard';
 import DayLedgerView, { DayDot, dayLabel, LedgerStatus, useDayLedger, type ShowOnCall } from './DayLedgerView';
@@ -150,7 +150,7 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
   const cell = payload?.week.find((day) => day.date === selected);
   const week = cell ? payload!.week : [];
   const day = (cell && selected && payload?.days[selected]) || null;
-  const libraryDay = useMemo(() => (day && selected ? { date: selected, names: demoNames(day.nodes) } : null), [day, selected]);
+  const libraryDay = useMemo(() => (day && selected ? { date: selected, names: demoNames(day.nodes), anatomyDemos: dayAnatomyDemos(day.nodes) } : null), [day, selected]);
   const dayRuns = (cell && selected && payload?.runs?.[selected]) || [];
   // Each loaded day's published exercises, by day; a live call's agenda line starts from today's (#611). Kept once read, so
   // browsing other weeks before a call keeps them, and the pane picks the day the call starts on.

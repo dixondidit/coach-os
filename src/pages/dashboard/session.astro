@@ -3,7 +3,7 @@ export const prerender = false;
 
 import '../../styles/dashboard.css';
 import LiveSessionCall from '../../components/dashboard/LiveSessionCall';
-import { getWorkerBranding } from '../../lib/workerTenant';
+import { getWorkerTenantConfig } from '../../lib/workerTenant';
 
 // The live call: full screen, no dashboard header or tabs. The call component
 // loads only in the browser so the video SDK stays out of the Worker bundle.
@@ -11,10 +11,15 @@ const { user } = Astro.locals;
 if (!user?.email) {
     return Astro.redirect('/');
 }
-const branding = getWorkerBranding();
+const tenant = getWorkerTenantConfig();
+const { branding } = tenant;
 ---
 
-<html lang="en" data-coach-branding={JSON.stringify(branding)}>
+<html
+	lang="en"
+	data-coach-branding={JSON.stringify(branding)}
+	data-anatomy-rig-asset-base-url={tenant.anatomyRigAssetBaseUrl || undefined}
+>
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />

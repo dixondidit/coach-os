@@ -7,6 +7,7 @@ import { libraryBaselines, libraryChangeFields, libraryDraftExercises } from '..
 import { desc } from 'drizzle-orm';
 import { applyStagedLibraryChanges, applyStagedVocabulary, baselineExercises, parseLibraryBaselineSnapshot } from '../lib/libraryBaseline';
 import { libraryIssueDefinitions, type LibraryBrowseIssue } from '../../../../src/lib/libraryQuality';
+import { parseAnatomyDemoJson } from '../../../../src/lib/anatomyDemo';
 import { parseStoredLibraryChange } from '../lib/libraryChange';
 import { toLibraryBrowseExercise } from '../lib/libraryBrowse';
 import { parseGuideFilter } from '../lib/libraryGuideLinks';
@@ -15,7 +16,8 @@ const [latestBaseline] = await db.select().from(libraryBaselines).orderBy(desc(l
 const snapshot = latestBaseline ? parseLibraryBaselineSnapshot(JSON.parse(latestBaseline.snapshotJson)) : undefined;
 const stagedChanges = await db.select().from(libraryChangeFields);
 const workingVocabulary = snapshot ? applyStagedVocabulary(snapshot.vocabulary, stagedChanges) : [];
-const allExercises = snapshot ? applyStagedLibraryChanges(baselineExercises(snapshot), stagedChanges, workingVocabulary) : [];
+const mediaAssetSpokenInstruction = snapshot?.mediaAssetSpokenInstruction || {};
+const allExercises = snapshot ? applyStagedLibraryChanges(baselineExercises(snapshot), stagedChanges, workingVocabulary, mediaAssetSpokenInstruction) : [];
 const drafts = await db.select().from(libraryDraftExercises);
 const resolveDraftTerms = (json: string) => (JSON.parse(json) as string[]).map((id) => workingVocabulary.find((term) => term.stableId === id)).filter((term): term is typeof workingVocabulary[number] => Boolean(term));
 const draftExercises = drafts.map((draft, index) => ({
@@ -32,6 +34,9 @@ const draftExercises = drafts.map((draft, index) => ({
     baselineModalityIds: [],
     guides: [],
     baselineGuides: [],
+    anatomyDemo: parseAnatomyDemoJson(draft.anatomyDemoJson),
+    baselineAnatomyDemo: null,
+    primaryDemoSpokenInstruction: Boolean(draft.primaryDemoMediaAssetStableId && mediaAssetSpokenInstruction[draft.primaryDemoMediaAssetStableId]),
     default_demo_url: draft.primaryDemoUrl,
     committedDemoUrl: draft.primaryDemoUrl,
     baselineDemoUrl: null,
@@ -80,5 +85,5 @@ const publicationMessage = Astro.url.searchParams.get('published') === '1' ? 'Pu
         <summary>Library sync</summary>
         <LibraryBaselineControl client:load baselineVersion={snapshot?.version} />
     </details>
-    <LibraryManager client:load initialExercises={[...draftExercises, ...allExercises].map(toLibraryBrowseExercise)} vocabulary={workingVocabulary} unresolvedPrescriptions={snapshot?.unresolvedPrescriptions || []} resolutions={snapshot?.resolutions || []} initialStagedChanges={initialStagedChanges} baselineVersion={snapshot?.version} stagedChangeCount={stagedChanges.length} initialModality={initialModality} initialGuide={initialGuide} initialTag={initialTag} initialSearch={initialSearch} initialSort={initialSort} initialPage={initialPage} initialUnused={initialUnused} initialUsage={initialUsage} initialView={initialView} initialIssue={initialIssue} initialLifecycle={initialLifecycle} initialRefilming={initialRefilming} publicationMessage={publicationMessage} />
+    <LibraryManager client:load initialExercises={[...draftExercises, ...allExercises].map(toLibraryBrowseExercise)} vocabulary={workingVocabulary} mediaAssetSpokenInstruction={mediaAssetSpokenInstruction} unresolvedPrescriptions={snapshot?.unresolvedPrescriptions || []} resolutions={snapshot?.resolutions || []} initialStagedChanges={initialStagedChanges} baselineVersion={snapshot?.version} stagedChangeCount={stagedChanges.length} initialModality={initialModality} initialGuide={initialGuide} initialTag={initialTag} initialSearch={initialSearch} initialSort={initialSort} initialPage={initialPage} initialUnused={initialUnused} initialUsage={initialUsage} initialView={initialView} initialIssue={initialIssue} initialLifecycle={initialLifecycle} initialRefilming={initialRefilming} publicationMessage={publicationMessage} />
 </Layout>

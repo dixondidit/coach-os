@@ -1,6 +1,12 @@
 import { useDashboardRuntime } from '../../lib/dashboardRuntime';
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
+  resolveExerciseVisualTabs,
+  type AnatomyDemoSpec,
+  type ExerciseVisualTab,
+} from '../../lib/anatomyDemo';
+import AnatomyRigPlayer from '../anatomy/AnatomyRigPlayer';
+import {
   isRenderableImageUrl,
   legacyPrescriptionDemo,
   orderedPrescriptionMedia,
@@ -135,10 +141,12 @@ export default function ExerciseRow({ prescription, framed = false, rowToggle = 
         {hasExpandableContent
           ? (
             <RowStill
-              key={still ? stillIdentity(still) : 'none'}
+              key={still ? stillIdentity(still) : media.hasAnatomy ? 'anatomy' : 'none'}
               still={still}
               name={prescription.name}
               playable={media.playable}
+              hasAnatomy={media.hasAnatomy}
+              anatomyLeads={media.anatomyLeads}
               isExpanded={isExpanded}
               onToggle={() => setIsExpanded((value) => !value)}
               apiUrl={apiUrl}
@@ -278,14 +286,24 @@ export function rowMedia(prescription: GuideLinkedPrescription) {
   const orderedMedia = orderedPrescriptionMedia(prescription);
   const legacy = legacyPrescriptionDemo(prescription);
   const guides = prescription.guides ?? [];
-  const hasMedia = orderedMedia.length > 0 || legacy.images.length > 0 || Boolean(legacy.video);
-  const primary = orderedMedia[Math.max(0, orderedMedia.findIndex((item) => item.isPrimary))];
+  const anatomyDemo = prescription.anatomyDemo ?? null;
+  const visual = resolveExerciseVisualTabs({
+    anatomyDemo,
+    media: orderedMedia,
+  });
+  const hasAnatomy = Boolean(anatomyDemo?.motionId);
+  const hasMedia = hasAnatomy || orderedMedia.length > 0 || legacy.images.length > 0 || Boolean(legacy.video);
+  const playable = visual.tabs[0]?.kind === 'media' && visual.tabs[0].media.mediaType === 'video';
   return {
     orderedMedia,
     legacy,
     guides,
+    anatomyDemo,
+    visualTabs: visual.tabs,
+    anatomyLeads: visual.anatomyLeads,
+    hasAnatomy,
     still: prescriptionStill(prescription),
-    playable: primary?.mediaType === 'video',
+    playable,
     hasExpandableContent: hasMedia || Boolean(prescription.notes) || guides.length > 0,
   };
 }
@@ -293,7 +311,7 @@ export function rowMedia(prescription: GuideLinkedPrescription) {
 /** A row's open panel: coach notes, Guides, and media. */
 export function RowDetails({ prescription, media }: { prescription: GuideLinkedPrescription; media: ReturnType<typeof rowMedia> }) {
   const { apiUrl, dashboardUrl } = useDashboardRuntime();
-  const { orderedMedia, legacy, guides } = media;
+  const { orderedMedia, legacy, guides, anatomyDemo, visualTabs, hasAnatomy } = media;
   return (
     <div className="space-y-4 border-t border-dash-line-soft bg-dash-ground p-4">
       {prescription.notes && <div className="rounded-lg border border-dash-line bg-white p-3"><h4 className="mb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-dash-muted">Coach notes</h4><div className="whitespace-pre-wrap text-sm leading-relaxed text-dash-ink">{prescription.notes}</div></div>}
@@ -309,9 +327,11 @@ export function RowDetails({ prescription, media }: { prescription: GuideLinkedP
           ))}
         </ul>
       )}
-      {orderedMedia.length > 0
-        ? <OrderedExerciseMedia exerciseName={prescription.name} media={orderedMedia} apiUrl={apiUrl} />
-        : <LegacyExerciseMedia exerciseName={prescription.name} images={legacy.images} video={legacy.video} />}
+      {hasAnatomy && anatomyDemo
+        ? <AnatomyCoexistenceMedia exerciseName={prescription.name} anatomyDemo={anatomyDemo} tabs={visualTabs} legacy={legacy} apiUrl={apiUrl} />
+        : orderedMedia.length > 0
+          ? <OrderedExerciseMedia exerciseName={prescription.name} media={orderedMedia} apiUrl={apiUrl} />
+          : <LegacyExerciseMedia exerciseName={prescription.name} images={legacy.images} video={legacy.video} />}
     </div>
   );
 }
@@ -406,10 +426,12 @@ export function stillIdentity(still: PrescriptionStill) {
  * signs what is looked at rather than all of it; the link it gets is shared
  * with the open panel and the print sheet.
  */
-export function RowStill({ still, name, playable, isExpanded, onToggle, apiUrl, stretchRow = false }: {
+export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLeads = false, isExpanded, onToggle, apiUrl, stretchRow = false }: {
   still: PrescriptionStill | null;
   name: string;
   playable: boolean;
+  hasAnatomy?: boolean;
+  anatomyLeads?: boolean;
   isExpanded: boolean;
   onToggle: () => void;
   apiUrl: (input: string | URL) => string;
@@ -444,7 +466,9 @@ export function RowStill({ still, name, playable, isExpanded, onToggle, apiUrl, 
           <span className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${isExpanded ? 'bg-dash-ink text-white' : 'text-dash-faint group-hover:bg-dash-ground group-hover:text-dash-ink'}`}>
             {isExpanded
               ? <ChevronDown size={18} className="rotate-180" aria-hidden="true" />
-              : playable ? <Play size={16} fill="currentColor" aria-hidden="true" /> : <ChevronDown size={18} aria-hidden="true" />}
+              : hasAnatomy
+                ? <span className="rounded bg-dash-ink px-1.5 py-0.5 font-mono text-[10px] font-extrabold tracking-wide text-white">3D</span>
+                : playable ? <Play size={16} fill="currentColor" aria-hidden="true" /> : <ChevronDown size={18} aria-hidden="true" />}
           </span>
         </button>
       </span>
@@ -456,10 +480,15 @@ export function RowStill({ still, name, playable, isExpanded, onToggle, apiUrl, 
     <button ref={ref} type="button" onClick={onToggle} aria-label={label} aria-expanded={isExpanded} className={`${stretchRow ? 'static' : 'relative overflow-hidden'} h-16 w-[52px] shrink-0 rounded-lg bg-dash-ground transition-colors hover:bg-dash-line-soft ${stretchClass}`}>
       <span className="relative block h-full w-full overflow-hidden rounded-lg">
         {src && <img src={src} alt="" onError={() => setFailed(true)} className={`absolute inset-0 h-full w-full object-cover ${failed ? 'opacity-0' : ''}`} />}
+        {hasAnatomy && !isExpanded && (
+          <span aria-hidden="true" className="absolute left-1 top-1 rounded bg-dash-ink/85 px-1 py-0.5 font-mono text-[8px] font-black leading-none text-white">
+            3D
+          </span>
+        )}
         <span aria-hidden="true" className={`absolute inset-0 ${isExpanded ? 'bg-dash-ink/20' : ''}`}>
           {isExpanded
             ? <CornerBadge><ChevronDown size={11} className="rotate-180" /></CornerBadge>
-            : playable
+            : playable && !anatomyLeads
               ? showing
                 ? <CornerBadge><Play size={9} fill="currentColor" /></CornerBadge>
                 : <span className="flex h-full w-full items-center justify-center text-dash-faint"><Play size={11} fill="currentColor" /></span>
@@ -497,7 +526,110 @@ function useNearViewport(ref: RefObject<Element | null>) {
   return near;
 }
 
-function OrderedExerciseMedia({ exerciseName, media, apiUrl }: { exerciseName: string; media: PrescriptionMediaSnapshot[]; apiUrl: (input: string | URL) => string }) {
+function AnatomyCoexistenceMedia({
+  exerciseName,
+  anatomyDemo,
+  tabs,
+  legacy,
+  apiUrl,
+}: {
+  exerciseName: string;
+  anatomyDemo: AnatomyDemoSpec;
+  tabs: ExerciseVisualTab<PrescriptionMediaSnapshot>[];
+  legacy: { images: string[]; video?: string };
+  apiUrl: (input: string | URL) => string;
+}) {
+  const hasLegacy = legacy.images.length > 0 || Boolean(legacy.video);
+  const hasMediaTabs = tabs.some((tab) => tab.kind === 'media');
+  const [selectedKey, setSelectedKey] = useState<string>(tabs[0]?.key ?? 'anatomy');
+  const [posterUrl, setPosterUrl] = useState<string | null>(null);
+  const tabSignature = tabs.map((tab) => tab.key).join('|');
+  const posterAssetId = anatomyDemo.poster?.mediaAssetStableId ?? null;
+
+  useEffect(() => {
+    setSelectedKey(tabs[0]?.key ?? 'anatomy');
+  }, [exerciseName, tabSignature]);
+
+  useEffect(() => {
+    if (!posterAssetId) {
+      setPosterUrl(null);
+      return;
+    }
+    let active = true;
+    void signClientMedia({ kind: 'delivery', mediaAssetStableId: posterAssetId, variant: 'still' }, { apiUrl })
+      .then((delivery) => {
+        if (active) setPosterUrl(delivery.url || null);
+      })
+      .catch(() => {
+        if (active) setPosterUrl(null);
+      });
+    return () => { active = false; };
+  }, [apiUrl, posterAssetId]);
+
+  const activeTab = selectedKey === 'legacy'
+    ? null
+    : tabs.find((tab) => tab.key === selectedKey) ?? tabs[0];
+
+  const showTabBar = tabs.length > 1 || (!hasMediaTabs && hasLegacy);
+
+  return (
+    <section aria-label={`Exercise visual demos for ${exerciseName}`}>
+      {showTabBar && (
+        <div role="tablist" aria-label={`Demo views for ${exerciseName}`} className="mb-3 flex gap-2 overflow-x-auto">
+          {tabs.map((tab) => {
+            const active = activeTab?.key === tab.key;
+            const caption = tab.kind === 'media' && tab.media.caption ? ` · ${tab.media.caption}` : '';
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSelectedKey(tab.key)}
+                className={`shrink-0 rounded px-3 py-2 text-xs font-bold ${
+                  active ? 'bg-dash-accent text-white' : 'border border-dash-line bg-white text-dash-ink'
+                }`}
+              >
+                {tab.label}{caption}
+              </button>
+            );
+          })}
+          {!hasMediaTabs && hasLegacy && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={selectedKey === 'legacy'}
+              onClick={() => setSelectedKey('legacy')}
+              className={`shrink-0 rounded px-3 py-2 text-xs font-bold ${
+                selectedKey === 'legacy' ? 'bg-dash-accent text-white' : 'border border-dash-line bg-white text-dash-ink'
+              }`}
+            >
+              Demo
+            </button>
+          )}
+        </div>
+      )}
+      {selectedKey === 'legacy' && hasLegacy ? (
+        <LegacyExerciseMedia exerciseName={exerciseName} images={legacy.images} video={legacy.video} />
+      ) : activeTab?.kind === 'media' ? (
+        <OrderedExerciseMedia
+          exerciseName={exerciseName}
+          media={[activeTab.media]}
+          apiUrl={apiUrl}
+          hideTabBar
+        />
+      ) : (
+        <AnatomyRigPlayer
+          anatomyDemo={anatomyDemo}
+          posterUrl={posterUrl}
+          title={exerciseName}
+        />
+      )}
+    </section>
+  );
+}
+
+function OrderedExerciseMedia({ exerciseName, media, apiUrl, hideTabBar = false }: { exerciseName: string; media: PrescriptionMediaSnapshot[]; apiUrl: (input: string | URL) => string; hideTabBar?: boolean }) {
   const initialIndex = Math.max(0, media.findIndex((item) => item.isPrimary));
   const [selectedIndex, setSelectedIndex] = useState(initialIndex);
   const [deliveries, setDeliveries] = useState<Record<string, SignedDelivery>>({});
@@ -568,7 +700,7 @@ function OrderedExerciseMedia({ exerciseName, media, apiUrl }: { exerciseName: s
 
   return (
     <section aria-label={`Exercise media for ${exerciseName}`}>
-      {media.length > 1 && (
+      {!hideTabBar && media.length > 1 && (
         <div className="mb-3 flex gap-2 overflow-x-auto" aria-label="Ordered media">
           {media.map((item, index) => {
             const label = accessibleLabel(exerciseName, item);

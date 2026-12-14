@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { anatomyDemoSchema } from '../../../../src/lib/anatomyDemo';
 import { isStableIdArrayJson, isVocabularyDecisionJson } from '../../../../src/lib/libraryVocabulary';
 import { exerciseMediaCompositionSchema } from '../../../../src/lib/exerciseMediaComposition';
 import { isGuideLinkSlugListJson, isGuideSlugArrayJson } from '../../../../src/lib/guideLinks';
@@ -12,7 +13,7 @@ const prescriptionResolutionDecisionSchema = z.discriminatedUnion('action', [
 ]);
 const jsonMatching = (schema: z.ZodType) => (value: string) => { try { return schema.safeParse(JSON.parse(value)).success; } catch { return false; } };
 
-export const libraryChangeFieldSchema = z.enum(['canonicalName', 'primaryDemo', 'exerciseMedia', 'tags', 'modalities', 'guides', 'vocabulary', 'lifecycle', 'newExercise', 'resolution', 'exerciseMerge', 'prescriptionResolution']);
+export const libraryChangeFieldSchema = z.enum(['canonicalName', 'primaryDemo', 'exerciseMedia', 'tags', 'modalities', 'guides', 'anatomyDemo', 'vocabulary', 'lifecycle', 'newExercise', 'resolution', 'exerciseMerge', 'prescriptionResolution']);
 
 const operationIdentitySchema = z.object({
   stableId: z.string().trim().min(1),
@@ -24,7 +25,20 @@ function buildLibraryChangeOperationSchema(guidesProposedValidator: (value: stri
     operationIdentitySchema.extend({
       field: z.literal('newExercise'),
       baselineValue: z.null(),
-      proposedValue: z.string().refine(jsonMatching(z.object({ canonicalName: z.string().min(1), primaryDemo: z.string().url(), primaryDemoMediaAssetStableId: z.string().min(1).nullable().optional(), primaryDemoThumbnailTimeSeconds: z.number().nonnegative().nullable().optional(), media: exerciseMediaCompositionSchema.optional(), tagStableIds: z.array(z.string().min(1)).min(1), modalityStableIds: z.array(z.string().min(1)).min(1) }).strict())),
+      proposedValue: z.string().refine(jsonMatching(z.object({
+        canonicalName: z.string().min(1),
+        primaryDemo: z.string().url().nullable(),
+        primaryDemoMediaAssetStableId: z.string().min(1).nullable().optional(),
+        primaryDemoThumbnailTimeSeconds: z.number().nonnegative().nullable().optional(),
+        media: exerciseMediaCompositionSchema.optional(),
+        anatomyDemo: anatomyDemoSchema.nullable().optional(),
+        tagStableIds: z.array(z.string().min(1)).min(1),
+        modalityStableIds: z.array(z.string().min(1)).min(1),
+      }).strict().superRefine((value, context) => {
+        if (!value.primaryDemo && !value.anatomyDemo?.motionId) {
+          context.addIssue({ code: 'custom', message: 'New Exercise requires a Primary Demo or 3D Anatomy Demo' });
+        }
+      }))),
     }),
     operationIdentitySchema.extend({
       field: z.literal('exerciseMedia'),
@@ -59,6 +73,11 @@ function buildLibraryChangeOperationSchema(guidesProposedValidator: (value: stri
       field: z.literal('guides'),
       baselineValue: z.string().refine(isGuideSlugArrayJson),
       proposedValue: z.string().refine(guidesProposedValidator),
+    }),
+    operationIdentitySchema.extend({
+      field: z.literal('anatomyDemo'),
+      baselineValue: z.string().refine(jsonMatching(anatomyDemoSchema)).nullable(),
+      proposedValue: z.string().refine(jsonMatching(anatomyDemoSchema)).nullable(),
     }),
     operationIdentitySchema.extend({
       field: z.literal('vocabulary'),

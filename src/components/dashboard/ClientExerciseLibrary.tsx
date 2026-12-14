@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import ExerciseRow from './ExerciseRow';
+import type { AnatomyDemoSpec } from '../../lib/anatomyDemo';
 import type { PrescriptionMediaSnapshot } from '../../lib/prescriptionMedia';
 
 type Exercise = {
@@ -11,6 +12,7 @@ type Exercise = {
     default_demo_url: string | null;
     isHistoricalSnapshot?: boolean;
     exerciseMedia?: PrescriptionMediaSnapshot[];
+    anatomyDemo?: AnatomyDemoSpec | null;
 };
 
 type Props = {
@@ -126,11 +128,13 @@ export default function ClientExerciseLibrary({ exercises, assignedIds }: Props)
                             // its name and its media and says nothing else.
                             prescription={{
                                 kind: 'prescription',
+                                exerciseStableId: ex.stableId,
                                 name: ex.name,
                                 perRound: [{ reps: '', load: '', rpe: '' }],
                                 uniform: true,
                                 notes: '',
                                 exerciseMedia: ex.exerciseMedia,
+                                ...(ex.anatomyDemo ? { anatomyDemo: ex.anatomyDemo } : {}),
                                 demo: ex.default_demo_url ? {
                                     video: !isImage(ex.default_demo_url) ? ex.default_demo_url : undefined,
                                     images: isImage(ex.default_demo_url) ? [ex.default_demo_url] : []

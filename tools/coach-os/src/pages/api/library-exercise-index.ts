@@ -30,7 +30,10 @@ export const GET: APIRoute = async () => {
     media: exercise.media
       .filter((item): item is typeof item & { mediaAssetStableId: string } => Boolean(item.mediaAssetStableId))
       .map((item) => ({ mediaAssetStableId: item.mediaAssetStableId, isPrimary: item.isPrimary })),
-    demo: demoMedia({ exerciseMedia: exercise.media.map((item) => prescriptionMediaFromSnapshot(item, snapshot.mediaAssetTypes)) }),
+    demo: demoMedia({
+      exerciseMedia: exercise.media.map((item) => prescriptionMediaFromSnapshot(item, snapshot.mediaAssetTypes, snapshot.mediaAssetSpokenInstruction)),
+      ...(exercise.anatomyDemo ? { anatomyDemo: exercise.anatomyDemo } : {}),
+    }),
   }));
   return indexResponse({ version: snapshot.version, exercises });
 };

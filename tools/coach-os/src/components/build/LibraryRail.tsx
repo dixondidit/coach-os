@@ -35,7 +35,7 @@ export function useRailFilters(exercises: Exercise[], clientHistory: HistoryReco
         }, {
             historyExerciseIds: new Set(clientHistory.map((record) => record.exercise_id).filter((id): id is number => id !== null)),
             assignedExerciseIds: assignedExercises,
-            hasMedia: (exercise) => hasCoachMediaPreview(exercise.exerciseMedia, exercise.default_demo_url),
+            hasMedia: (exercise) => hasCoachMediaPreview(exercise.exerciseMedia, exercise.default_demo_url, exercise.anatomyDemo),
         });
     }, [searchTerm, showHistoryOnly, showMissingMediaOnly, showAssignedOnly, selectedTags, selectedModalities, assignedExercises, exercises, clientHistory]);
 
@@ -318,7 +318,8 @@ export default function LibraryRail({ clientEmail, exercises, clientHistory, ini
             <div className="flex-1 overflow-y-auto p-4 space-y-2">
                 {rail.filtered.map(ex => {
                     const isPreviewing = activePreviewId === ex.id;
-                    const hasMedia = hasCoachMediaPreview(ex.exerciseMedia, ex.default_demo_url);
+                    const hasMedia = hasCoachMediaPreview(ex.exerciseMedia, ex.default_demo_url, ex.anatomyDemo);
+                    const hasAnatomy = Boolean(ex.anatomyDemo?.motionId);
                     const isAssigned = library.assigned.has(ex.id);
                     return (
                         <RailDraggable
@@ -336,6 +337,9 @@ export default function LibraryRail({ clientEmail, exercises, clientHistory, ini
                                     {/* Staged in the workshop — pulls onto the canvas flagged (#67 §7) */}
                                     {ex.isDraft && (
                                         <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-700" title="Draft exercise — not yet published">draft</span>
+                                    )}
+                                    {hasAnatomy && (
+                                        <span className="shrink-0 rounded bg-coach-accent-soft px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-coach-accent" title={`3D Anatomy: ${ex.anatomyDemo?.motionId}`}>3D</span>
                                     )}
                                     {/* Media-state on the card: verify readiness at a glance (#64) */}
                                     {!hasMedia && (
@@ -397,7 +401,7 @@ export default function LibraryRail({ clientEmail, exercises, clientHistory, ini
                             {isPreviewing && hasMedia && (
                                 <div className="mt-3 rounded-lg overflow-hidden bg-black border border-coach-accent/30 shadow-md animate-in fade-in zoom-in-95 duration-200">
                                     <div className="flex aspect-video w-full items-center justify-center">
-                                        <CoachMediaPreview exerciseName={ex.name} media={ex.exerciseMedia} fallbackUrl={ex.default_demo_url} />
+                                        <CoachMediaPreview exerciseName={ex.name} media={ex.exerciseMedia} anatomyDemo={ex.anatomyDemo} fallbackUrl={ex.default_demo_url} />
                                     </div>
                                 </div>
                             )}

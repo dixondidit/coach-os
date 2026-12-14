@@ -1,3 +1,4 @@
+import { anatomyDemoSchema, parseAnatomyDemoJson, type AnatomyDemoSpec } from '../../../../src/lib/anatomyDemo';
 import type { LibrarySnapshot } from '../../../../src/lib/librarySnapshot';
 import { legacyExerciseMediaSnapshot } from '../../../../src/lib/mediaModel';
 import { applyVocabularyDecisionToAssignments, applyVocabularyDecisionToTerms, deserializeVocabularyDecision } from '../../../../src/lib/libraryVocabularyModel';
@@ -24,6 +25,7 @@ export function parseLibraryBaselineSnapshot(value: unknown): LibraryBaselineSna
     // A deployment older than the Media Asset type map simply has none; every
     // media then composes from its projection, which is today's behaviour.
     mediaAssetTypes: snapshot.mediaAssetTypes || {},
+    mediaAssetSpokenInstruction: snapshot.mediaAssetSpokenInstruction || {},
     // A deployment older than the media consequence surfaces no name for it, so
     // every name it does surface is simply undecided and blocks nothing known.
     unresolvedPrescriptions: snapshot.unresolvedPrescriptions.map((prescription) => ({
@@ -34,8 +36,9 @@ export function parseLibraryBaselineSnapshot(value: unknown): LibraryBaselineSna
     })),
     exercises: snapshot.exercises.map((exercise) => ({
       ...exercise,
-      // A deployment older than Guide Links has none to report.
+      // A deployment older than Guide Links or Anatomy Demos has none to report.
       guides: Array.isArray(exercise.guides) ? exercise.guides : [],
+      anatomyDemo: exercise.anatomyDemo ?? null,
       media: Array.isArray(exercise.media)
         ? exercise.media
         : exercise.primaryDemo
@@ -46,41 +49,50 @@ export function parseLibraryBaselineSnapshot(value: unknown): LibraryBaselineSna
 }
 
 export function baselineExercises(snapshot: LibraryBaselineSnapshot) {
-  return snapshot.exercises.map((exercise) => ({
-    id: exercise.sourceId,
-    stableId: exercise.stableId,
-    name: exercise.canonicalName,
-    committedName: exercise.canonicalName,
-    baselineName: exercise.canonicalName,
-    tags: JSON.stringify(exercise.tags.map((tag) => tag.name)),
-    tagTerms: exercise.tags,
-    baselineTagIds: exercise.tags.map((term) => term.stableId),
-    modality: exercise.modalities[0]?.name || null,
-    modalityTerms: exercise.modalities,
-    baselineModalityIds: exercise.modalities.map((term) => term.stableId),
-    guides: exercise.guides,
-    baselineGuides: exercise.guides,
-    default_demo_url: exercise.primaryDemo?.url || null,
-    committedDemoUrl: exercise.primaryDemo?.url || null,
-    baselineDemoUrl: exercise.primaryDemo?.url || null,
-    primaryDemoMediaAssetStableId: exercise.primaryDemo?.mediaAssetStableId || null,
-    committedMediaAssetStableId: exercise.primaryDemo?.mediaAssetStableId || null,
-    baselineMediaAssetStableId: exercise.primaryDemo?.mediaAssetStableId || null,
-    primaryDemoThumbnailTimeSeconds: exercise.primaryDemo?.thumbnail?.timeSeconds ?? null,
-    committedThumbnailTimeSeconds: exercise.primaryDemo?.thumbnail?.timeSeconds ?? null,
-    baselineThumbnailTimeSeconds: exercise.primaryDemo?.thumbnail?.timeSeconds ?? null,
-    primaryDemoTitle: null as string | null,
-    media: exercise.media,
-    baselineMedia: exercise.media,
-    isActive: exercise.isActive,
-    baselineIsActive: exercise.isActive,
-    historicalPrescriptionCount: exercise.historicalPrescriptionCount,
-    directAssignmentCount: exercise.directAssignmentCount,
-    aliasCount: exercise.aliases.length,
-    aliases: exercise.aliases,
-    malformedLegacyFields: exercise.malformedLegacyFields,
-    baselineMalformedLegacyFields: exercise.malformedLegacyFields,
-  }));
+  return snapshot.exercises.map((exercise) => {
+    const primaryMedia = exercise.media.find((item) => item.isPrimary) || exercise.media[0] || null;
+    const primaryDemoSpokenInstruction = Boolean(
+      primaryMedia?.mediaAssetStableId && snapshot.mediaAssetSpokenInstruction?.[primaryMedia.mediaAssetStableId],
+    );
+    return {
+      id: exercise.sourceId,
+      stableId: exercise.stableId,
+      name: exercise.canonicalName,
+      committedName: exercise.canonicalName,
+      baselineName: exercise.canonicalName,
+      tags: JSON.stringify(exercise.tags.map((tag) => tag.name)),
+      tagTerms: exercise.tags,
+      baselineTagIds: exercise.tags.map((term) => term.stableId),
+      modality: exercise.modalities[0]?.name || null,
+      modalityTerms: exercise.modalities,
+      baselineModalityIds: exercise.modalities.map((term) => term.stableId),
+      guides: exercise.guides,
+      baselineGuides: exercise.guides,
+      anatomyDemo: exercise.anatomyDemo ?? null,
+      baselineAnatomyDemo: exercise.anatomyDemo ?? null,
+      primaryDemoSpokenInstruction,
+      default_demo_url: exercise.primaryDemo?.url || null,
+      committedDemoUrl: exercise.primaryDemo?.url || null,
+      baselineDemoUrl: exercise.primaryDemo?.url || null,
+      primaryDemoMediaAssetStableId: exercise.primaryDemo?.mediaAssetStableId || null,
+      committedMediaAssetStableId: exercise.primaryDemo?.mediaAssetStableId || null,
+      baselineMediaAssetStableId: exercise.primaryDemo?.mediaAssetStableId || null,
+      primaryDemoThumbnailTimeSeconds: exercise.primaryDemo?.thumbnail?.timeSeconds ?? null,
+      committedThumbnailTimeSeconds: exercise.primaryDemo?.thumbnail?.timeSeconds ?? null,
+      baselineThumbnailTimeSeconds: exercise.primaryDemo?.thumbnail?.timeSeconds ?? null,
+      primaryDemoTitle: null as string | null,
+      media: exercise.media,
+      baselineMedia: exercise.media,
+      isActive: exercise.isActive,
+      baselineIsActive: exercise.isActive,
+      historicalPrescriptionCount: exercise.historicalPrescriptionCount,
+      directAssignmentCount: exercise.directAssignmentCount,
+      aliasCount: exercise.aliases.length,
+      aliases: exercise.aliases,
+      malformedLegacyFields: exercise.malformedLegacyFields,
+      baselineMalformedLegacyFields: exercise.malformedLegacyFields,
+    };
+  });
 }
 
 export function applyStagedVocabulary(vocabulary: LibrarySnapshot['vocabulary'], changes: Array<{ field: string; proposedValue: string | null }>) {
@@ -89,10 +101,11 @@ export function applyStagedVocabulary(vocabulary: LibrarySnapshot['vocabulary'],
   }, vocabulary);
 }
 
-export function applyStagedLibraryChanges<T extends { stableId: string; name: string; default_demo_url: string | null; primaryDemoMediaAssetStableId: string | null; primaryDemoThumbnailTimeSeconds: number | null; media: LibrarySnapshot['exercises'][number]['media']; baselineMedia: LibrarySnapshot['exercises'][number]['media']; tagTerms: LibrarySnapshot['vocabulary']; modalityTerms: LibrarySnapshot['vocabulary']; guides: string[]; malformedLegacyFields: Array<'tags' | 'modalities'>; isActive: boolean }>(
+export function applyStagedLibraryChanges<T extends { stableId: string; name: string; default_demo_url: string | null; primaryDemoMediaAssetStableId: string | null; primaryDemoThumbnailTimeSeconds: number | null; media: LibrarySnapshot['exercises'][number]['media']; baselineMedia: LibrarySnapshot['exercises'][number]['media']; tagTerms: LibrarySnapshot['vocabulary']; modalityTerms: LibrarySnapshot['vocabulary']; guides: string[]; anatomyDemo?: AnatomyDemoSpec | null; primaryDemoSpokenInstruction?: boolean; malformedLegacyFields: Array<'tags' | 'modalities'>; isActive: boolean }>(
   exercises: T[],
   changes: Array<{ stableId: string; field: string; proposedValue: string | null; proposedMediaAssetStableId?: string | null; proposedThumbnailTimeSeconds?: number | null }>,
   vocabulary: LibrarySnapshot['vocabulary'],
+  mediaAssetSpokenInstruction: Readonly<Record<string, boolean>> = {},
 ) {
   const byExercise = new Map(changes.map((change) => [`${change.stableId}:${change.field}`, change.proposedValue]));
 
@@ -115,12 +128,17 @@ export function applyStagedLibraryChanges<T extends { stableId: string; name: st
       : exercise.isActive;
     const demoChange = changes.find((change) => change.stableId === exercise.stableId && change.field === 'primaryDemo');
     const compositionChange = changes.find((change) => change.stableId === exercise.stableId && change.field === 'exerciseMedia');
+    const anatomyChange = changes.find((change) => change.stableId === exercise.stableId && change.field === 'anatomyDemo');
     const media = compositionChange?.proposedValue ? JSON.parse(compositionChange.proposedValue) as typeof exercise.media : exercise.media;
     const primary = compositionChange ? media.find((item) => item.isPrimary) || null : null;
     const primaryDemoMediaAssetStableId = compositionChange ? primary?.mediaAssetStableId || null : demoChange ? demoChange.proposedMediaAssetStableId || null : exercise.primaryDemoMediaAssetStableId;
     const primaryDemoThumbnailTimeSeconds = compositionChange ? primary?.thumbnail?.timeSeconds ?? null : demoChange ? demoChange.proposedThumbnailTimeSeconds ?? null : exercise.primaryDemoThumbnailTimeSeconds;
     const resolvedDemoUrl = compositionChange ? primary?.url || null : demoUrl;
-    return { ...exercise, name, committedName: name, default_demo_url: resolvedDemoUrl, committedDemoUrl: resolvedDemoUrl, primaryDemoMediaAssetStableId, committedMediaAssetStableId: primaryDemoMediaAssetStableId, primaryDemoThumbnailTimeSeconds, committedThumbnailTimeSeconds: primaryDemoThumbnailTimeSeconds, media, tagTerms, modalityTerms, tags: JSON.stringify(tagTerms.map((term) => term.name)), modality: modalityTerms[0]?.name || null, guides, malformedLegacyFields, isActive };
+    const anatomyDemo = anatomyChange ? parseAnatomyDemoJson(anatomyChange.proposedValue) : (exercise.anatomyDemo ?? null);
+    const primaryDemoSpokenInstruction = primaryDemoMediaAssetStableId
+      ? Boolean(mediaAssetSpokenInstruction[primaryDemoMediaAssetStableId] ?? (compositionChange ? false : exercise.primaryDemoSpokenInstruction))
+      : false;
+    return { ...exercise, name, committedName: name, default_demo_url: resolvedDemoUrl, committedDemoUrl: resolvedDemoUrl, primaryDemoMediaAssetStableId, committedMediaAssetStableId: primaryDemoMediaAssetStableId, primaryDemoThumbnailTimeSeconds, committedThumbnailTimeSeconds: primaryDemoThumbnailTimeSeconds, media, anatomyDemo, primaryDemoSpokenInstruction, tagTerms, modalityTerms, tags: JSON.stringify(tagTerms.map((term) => term.name)), modality: modalityTerms[0]?.name || null, guides, malformedLegacyFields, isActive };
   });
 }
 
@@ -156,6 +174,7 @@ function isExercise(value: unknown): boolean {
     || !Array.isArray(value.aliases)
     || !value.aliases.every((alias) => typeof alias === 'string')
     || (value.guides !== undefined && (!Array.isArray(value.guides) || !value.guides.every((slug) => typeof slug === 'string')))
+    || (value.anatomyDemo !== undefined && value.anatomyDemo !== null && !anatomyDemoSchema.safeParse(value.anatomyDemo).success)
     || (value.media !== undefined && (!Array.isArray(value.media) || !value.media.every(isExerciseMedia)))) {
     return false;
   }

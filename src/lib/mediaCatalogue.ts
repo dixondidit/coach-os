@@ -234,11 +234,13 @@ export async function readMediaCatalogue(input: {
              media_assets.reconciliation_status AS reconciliationStatus,
              media_assets.reconciliation_differences_json AS reconciliationDifferencesJson,
              media_assets.media_errors_json AS mediaErrorsJson,
-             GROUP_CONCAT(DISTINCT exercises.name) AS attachedExerciseNames
+             GROUP_CONCAT(DISTINCT COALESCE(exercises.name, anatomy_exercises.name)) AS attachedExerciseNames
       FROM media_assets
       LEFT JOIN exercise_media_details ON exercise_media_details.media_asset_id = media_assets.id
       LEFT JOIN exercise_media ON exercise_media.id = exercise_media_details.exercise_media_id
       LEFT JOIN exercises ON exercises.id = exercise_media.exercise_id
+      LEFT JOIN exercise_anatomy_demos ON exercise_anatomy_demos.poster_media_asset_id = media_assets.id
+      LEFT JOIN exercises AS anatomy_exercises ON anatomy_exercises.id = exercise_anatomy_demos.exercise_id
       GROUP BY media_assets.id
     `).all<MediaAssetRow>(),
     input.db.prepare(`

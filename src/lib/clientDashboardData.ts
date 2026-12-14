@@ -1,14 +1,16 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import { marked } from 'marked';
+import type { AnatomyDemoSpec } from './anatomyDemo';
 import { normalizePrescriptionName } from './prescriptionResolution';
 import type { PrescriptionMediaSnapshot } from './prescriptionMedia';
 import { prescriptionLeaves, type Prescription, type ProgramDay } from './programGroups';
+import { loadAllActiveAnatomyDemos, loadCurrentAnatomyDemos, resolveCurrentAnatomyDemos } from './currentAnatomyDemo';
 import { currentExerciseMediaByStableId, loadCurrentExerciseMedia, resolveCurrentExerciseMedia, type CurrentExerciseMediaRow } from './currentExerciseMedia';
 import { loadExerciseGuideLinks, resolveExerciseGuideLinks } from './exerciseGuideDelivery';
 
 type DashboardLibraryExercise = {
   id: number; stableId: string; name: string; tags: string | null; modality: string | null;
-  default_demo_url: string | null; exerciseMedia?: PrescriptionMediaSnapshot[]; isHistoricalSnapshot?: boolean;
+  default_demo_url: string | null; exerciseMedia?: PrescriptionMediaSnapshot[]; anatomyDemo?: AnatomyDemoSpec | null; isHistoricalSnapshot?: boolean;
 };
 
 export type ClientDashboardProfile = { name?: string; email?: string; coachNotes?: string; trainingPlan?: ProgramDay[] };
@@ -59,6 +61,8 @@ export async function loadClientWorkout(db: D1Database, target: ClientDashboardT
   let resolvedPlan = plan;
   try { resolvedPlan = resolveCurrentExerciseMedia(plan, await loadCurrentExerciseMedia(db, plan)); }
   catch (error) { console.error('Current exercise media lookup failed:', error); }
+  try { resolvedPlan = resolveCurrentAnatomyDemos(resolvedPlan, await loadCurrentAnatomyDemos(db, resolvedPlan)); }
+  catch (error) { console.error('Current anatomy demo lookup failed:', error); }
   // Guide Links are a live read, never snapshotted (ADR 0041): without them the workout still renders.
   try { resolvedPlan = resolveExerciseGuideLinks(resolvedPlan, await loadExerciseGuideLinks(db, resolvedPlan)); }
   catch (error) { console.error('Exercise Guide Link lookup failed:', error); }
@@ -96,7 +100,9 @@ export async function loadClientLibrary(db: D1Database, email: string) {
       thumbnail_assets.stable_id AS thumbnailMediaAssetStableId,
       exercise_media_details.thumbnail_time_seconds AS thumbnailTimeSeconds,
       media_assets.management_status AS mediaManagementStatus, media_assets.access_policy AS mediaAccessPolicy,
-      media_assets.lifecycle_status AS mediaLifecycleStatus, thumbnail_assets.management_status AS thumbnailManagementStatus,
+      media_assets.lifecycle_status AS mediaLifecycleStatus,
+      media_assets.contains_spoken_instruction AS containsSpokenInstruction,
+      thumbnail_assets.management_status AS thumbnailManagementStatus,
       thumbnail_assets.access_policy AS thumbnailAccessPolicy, thumbnail_assets.lifecycle_status AS thumbnailLifecycleStatus
     FROM exercise_media JOIN exercise_identities ON exercise_identities.exercise_id = exercise_media.exercise_id
     LEFT JOIN exercise_media_details ON exercise_media_details.exercise_media_id = exercise_media.id
@@ -105,8 +111,9 @@ export async function loadClientLibrary(db: D1Database, email: string) {
     ORDER BY exercise_media.exercise_id, exercise_media.display_order, exercise_media.id
   `).all<CurrentExerciseMediaRow & {exerciseId: number}>();
   const currentMedia = currentExerciseMediaByStableId(normalizedMedia.results || []);
+  const currentAnatomy = await loadAllActiveAnatomyDemos(db);
   const rows = (normalized.results || []).map(row => ({
-    ...row, exerciseMedia: currentMedia.get(row.stableId), normalizedName: normalizePrescriptionName(row.name),
+    ...row, exerciseMedia: currentMedia.get(row.stableId), anatomyDemo: currentAnatomy.get(row.stableId) ?? null, normalizedName: normalizePrescriptionName(row.name),
     normalizedAliases: JSON.parse(row.aliases) as string[],
   }));
   const historicalStableIds = new Set(prescriptions.map(item => item.exerciseStableId).filter(Boolean));
@@ -118,7 +125,9 @@ export async function loadClientLibrary(db: D1Database, email: string) {
     return row.isActive === 1 && (assignedIds.includes(row.id) || historical);
   }).map(({ isActive: _active, aliases: _aliases, normalizedName: _name, normalizedAliases: _aliasesNorm, ...row }) => {
     const snapshot = prescriptions.find(item => item.exerciseStableId === row.stableId && item.exerciseMedia?.length)?.exerciseMedia;
-    return { ...row, exerciseMedia: row.exerciseMedia?.length ? row.exerciseMedia : snapshot };
+    const snapshotAnatomy = prescriptions.find(item => item.exerciseStableId === row.stableId && item.anatomyDemo)?.anatomyDemo ?? null;
+    const anatomyDemo = row.anatomyDemo ?? snapshotAnatomy;
+    return { ...row, exerciseMedia: row.exerciseMedia?.length ? row.exerciseMedia : snapshot, ...(anatomyDemo ? { anatomyDemo } : {}) };
   });
   for (const [index, prescription] of prescriptions.entries()) {
     const normalizedName = normalizePrescriptionName(prescription.name);
@@ -126,7 +135,7 @@ export async function loadClientLibrary(db: D1Database, email: string) {
       : rows.find(row => row.normalizedName === normalizedName || row.normalizedAliases.includes(normalizedName));
     if (resolved?.isActive === 1 || (!prescription.exerciseStableId && resolvedHistoricalNames.has(normalizedName))) continue;
     const demo = prescription.demo?.images?.[0] || prescription.demo?.gif || prescription.demo?.video || null;
-    exercises.push({ id: -(index + 1), stableId: prescription.exerciseStableId || `historical:${index}`, name: prescription.name, tags: '[]', modality: null, default_demo_url: demo, exerciseMedia: prescription.exerciseMedia, isHistoricalSnapshot: true });
+    exercises.push({ id: -(index + 1), stableId: prescription.exerciseStableId || `historical:${index}`, name: prescription.name, tags: '[]', modality: null, default_demo_url: demo, exerciseMedia: prescription.exerciseMedia, ...(prescription.anatomyDemo ? { anatomyDemo: prescription.anatomyDemo } : {}), isHistoricalSnapshot: true });
   }
   return { exercises, assignedIds };
 }

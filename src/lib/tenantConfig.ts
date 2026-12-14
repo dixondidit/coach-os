@@ -1,3 +1,4 @@
+import { normalizeAnatomyRigAssetBaseUrl } from './anatomyDemo';
 import { DEFAULT_CLIENT_TIME_ZONE, isTimeZone } from './clientTime';
 import { brandingFromEnv, type CoachBranding } from './coachBranding';
 
@@ -36,6 +37,8 @@ export interface TenantConfig {
   extraEmailErasureTables: ReadonlyArray<readonly [table: string, where: string]>;
   /** Optional extra `table:column` retention rules configured via EXTRA_RETENTION_TABLES. */
   extraRetentionTables: ReadonlyArray<readonly [table: string, where: string]>;
+  /** Configured public CDN/R2 base URL for compiled anatomy-rig 3D assets (empty when unset). */
+  anatomyRigAssetBaseUrl: string;
 }
 
 const TABLE_COLUMN_SPEC = /^[a-z_][a-z0-9_]*:[a-z_][a-z0-9_]*$/i;
@@ -107,6 +110,7 @@ export function resolveTenantConfig(env?: Record<string, unknown>): TenantConfig
     'EXTRA_RETENTION_TABLES',
     (column) => `${column} IS NOT NULL AND ${column} < ?1`,
   );
+  const anatomyRigAssetBaseUrl = normalizeAnatomyRigAssetBaseUrl(readString(source, 'ANATOMY_RIG_ASSET_BASE_URL'));
 
   return {
     branding,
@@ -124,6 +128,7 @@ export function resolveTenantConfig(env?: Record<string, unknown>): TenantConfig
     leadsAdminPath,
     extraEmailErasureTables,
     extraRetentionTables,
+    anatomyRigAssetBaseUrl,
   };
 }
 

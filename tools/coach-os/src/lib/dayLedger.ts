@@ -14,6 +14,7 @@
  */
 import { dayCompletion, daySlots, markKey, type DayCompletion, type MarkSide, type SavedMark, type Slot } from '../../../../src/lib/completionMarks';
 import { compareToPlan, EMPTY_VALUES, formatLoggedSet, formatPlannedSet, isEmptyValues, isTimeText, slotDetail, type Direction, type LoggedSetRecord } from '../../../../src/lib/loggedSets';
+import { resolveExerciseVisualTabs, type AnatomyCameraPreset, type AnatomyDemoSpec } from '../../../../src/lib/anatomyDemo';
 import type { ClientRun } from '../../../../src/lib/clientRuns';
 import { orderedPrescriptionMedia } from '../../../../src/lib/prescriptionMedia';
 import { groupShape, hoistedBlock, isGroup, isGroupOfOne, sidedPassWords, type Group, type Prescription, type ProgramDay, type ProgramNode, type RoundDetail } from '../../../../src/lib/programGroups';
@@ -55,17 +56,33 @@ export type LedgerExercise = {
     direction: Direction;
     /** The demo "Show on call" puts on the client's screen (#582, #601): the primary managed media, or null. */
     demo: DemoMedia | null;
+    /** Optional 3D anatomy demo carried on the prescription (#632). */
+    anatomyDemo?: AnatomyDemoSpec | null;
 };
 
 /** The names of a day's Exercises with a library demo, once each, for comparing a grabbed frame with (#582). */
 export function demoNames(nodes: readonly LedgerNode[]): string[] {
     const names = new Set<string>();
     const walk = (node: LedgerNode) => {
-        if (node.kind === 'exercise') { if (node.demo) names.add(node.name); }
+        if (node.kind === 'exercise') { if (node.demo || node.anatomyDemo) names.add(node.name); }
         else node.children.forEach(walk);
     };
     nodes.forEach(walk);
     return [...names];
+}
+
+/** Map Exercise names on a day to their 3D anatomy specs (first match wins) for compare/capture (#632). */
+export function dayAnatomyDemos(nodes: readonly LedgerNode[]): Record<string, AnatomyDemoSpec> {
+    const map: Record<string, AnatomyDemoSpec> = {};
+    const walk = (node: LedgerNode) => {
+        if (node.kind === 'exercise') {
+            if (node.anatomyDemo?.motionId && !map[node.name]) map[node.name] = node.anatomyDemo;
+        } else {
+            node.children.forEach(walk);
+        }
+    };
+    nodes.forEach(walk);
+    return map;
 }
 
 /**
@@ -83,15 +100,36 @@ export function exerciseNames(nodes: readonly LedgerNode[]): string[] {
     return names;
 }
 
-/** A Media Asset an Exercise demonstrates with, which Coach OS can have signed to show on a live call (#601). */
-export type DemoMedia = { id: string; kind: 'video' | 'image' };
+/** A Media Asset or 3D anatomy rig an Exercise demonstrates with, which Coach OS can show on a live call (#601, #632). */
+export type DemoMedia =
+    | { id: string; kind: 'video' | 'image' }
+    | { kind: 'anatomy'; motionId: string; cameraPreset?: AnatomyCameraPreset | null; defaultPhase?: string | null };
 
-/** A Prescription's primary managed demo. External links have no signed copy. */
-export function demoMedia(prescription: Pick<Prescription, 'exerciseMedia'>): DemoMedia | null {
+/**
+ * A Prescription's leading showable demo using smart coexistence precedence:
+ * 3D anatomy leads unless primary media has spoken instruction (#632).
+ * External links have no signed copy and fall back to 3D anatomy when present.
+ */
+export function demoMedia(prescription: Pick<Prescription, 'exerciseMedia' | 'anatomyDemo'>): DemoMedia | null {
     const media = orderedPrescriptionMedia(prescription);
-    const primary = media[Math.max(0, media.findIndex((item) => item.isPrimary))];
-    if (!primary?.mediaAssetStableId || primary.mediaType === 'external') return null;
-    return { id: primary.mediaAssetStableId, kind: primary.mediaType === 'video' ? 'video' : 'image' };
+    const { tabs } = resolveExerciseVisualTabs({
+        anatomyDemo: prescription.anatomyDemo ?? null,
+        media,
+    });
+    for (const tab of tabs) {
+        if (tab.kind === 'anatomy') {
+            return {
+                kind: 'anatomy',
+                motionId: tab.anatomyDemo.motionId,
+                ...(tab.anatomyDemo.cameraPreset ? { cameraPreset: tab.anatomyDemo.cameraPreset } : {}),
+                ...(tab.anatomyDemo.defaultPhase ? { defaultPhase: tab.anatomyDemo.defaultPhase } : {}),
+            };
+        }
+        if (tab.media.mediaAssetStableId && tab.media.mediaType !== 'external') {
+            return { id: tab.media.mediaAssetStableId, kind: tab.media.mediaType === 'video' ? 'video' : 'image' };
+        }
+    }
+    return null;
 }
 
 export type LedgerGroup = {
@@ -246,6 +284,7 @@ export function buildLedgerDay(day: ProgramDay, checks: WorkoutCheckRow[], logge
             recorded: sets.length > 0 && recordedCount === sets.length ? 'all' : recordedCount > 0 ? 'some' : 'none',
             direction: compareToPlan(own.map((slot, index) => ({ planned: details[index], done: entered.get(markKey(slot)) ?? EMPTY_VALUES }))),
             demo: demoMedia(prescription),
+            ...(prescription.anatomyDemo ? { anatomyDemo: prescription.anatomyDemo } : {}),
         };
     };
 

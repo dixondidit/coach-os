@@ -3,6 +3,7 @@ import '../../../../../src/styles/dashboard.css';
 import ClientDashboardScreen from '../../components/ClientDashboardScreen';
 import {
   clientSessionFilenamePattern,
+  coachAnatomyRigAssetBaseUrl,
   coachBranding,
   coachGuides,
   coachTimeZone,
@@ -12,6 +13,7 @@ const branding = coachBranding();
 const guides = coachGuides();
 const defaultTimeZone = coachTimeZone();
 const sessionPattern = clientSessionFilenamePattern();
+const anatomyRigAssetBaseUrl = coachAnatomyRigAssetBaseUrl();
 
 const [address, tab = 'workout', ...rest] = (Astro.params.path || '').split('/');
 let email = '';
@@ -33,9 +35,10 @@ Astro.response.headers.set('Content-Security-Policy', "frame-ancestors 'self'");
   data-coach-guides={JSON.stringify(guides)}
   data-coach-timezone={defaultTimeZone}
   data-coach-session-pattern={sessionPattern ?? undefined}
+  data-anatomy-rig-asset-base-url={anatomyRigAssetBaseUrl || undefined}
 >
   <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width" /><title>Client dashboard preview</title></head>
   <body class="dashboard-shell min-h-screen bg-dash-ground text-dash-ink">
-    <ClientDashboardScreen client:load clientEmail={email} tab={tab} guide={guide} sessionId={Astro.url.searchParams.get('session') || ''} branding={branding} guides={guides} />
+    <ClientDashboardScreen client:load clientEmail={email} tab={tab} guide={guide} sessionId={Astro.url.searchParams.get('session') || ''} branding={branding} guides={guides} anatomyRigAssetBaseUrl={anatomyRigAssetBaseUrl} />
   </body>
 </html>

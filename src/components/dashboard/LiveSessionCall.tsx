@@ -236,7 +236,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
       if (message?.type === SHOWN_MEDIA_TYPE) {
         const media = message.payload.media;
         // Marks belong to what they were drawn on (#602): new media, or none, drops them. The same media sent again keeps them.
-        if (media?.kind !== shownRef.current?.kind || media?.url !== shownRef.current?.url) setMarks([]);
+        if (shownMediaIdentity(media) !== shownMediaIdentity(shownRef.current)) setMarks([]);
         shownRef.current = media;
         setShown(media);
       } else if (message?.type === TELESTRATION_TYPE) setMarks(message.payload.shapes);
@@ -599,4 +599,12 @@ export default function LiveSessionCall() {
       <Leave />
     </div>
   );
+}
+
+function shownMediaIdentity(media: ShownMedia): string {
+  if (!media) return 'none';
+  if (media.kind === 'anatomy') {
+    return `anatomy:${media.motionId}:${media.cameraPreset ?? ''}:${media.defaultPhase ?? ''}`;
+  }
+  return `${media.kind}:${media.url}`;
 }

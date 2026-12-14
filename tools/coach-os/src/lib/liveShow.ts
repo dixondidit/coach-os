@@ -51,7 +51,7 @@ export async function loadShowableExercises(): Promise<ShowableExercise[]> {
  * Stream player for a video, the image itself for an image. A demo that is
  * only staged in Coach OS is not in production, so the Worker cannot sign it.
  */
-export async function signedDemoUrl(demo: DemoMedia): Promise<string> {
+export async function signedDemoUrl(demo: Extract<DemoMedia, { kind: 'video' | 'image' }>): Promise<string> {
   const id = encodeURIComponent(demo.id);
   try {
     if (demo.kind === 'video') {

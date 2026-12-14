@@ -321,10 +321,36 @@ function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientNa
     url.pathname = `${url.pathname.replace(/\/$/, '')}/demo-still`;
     for (const [key, value] of [['workoutDate', thread.workout_date], ['occurrenceId', thread.occurrence_id], ['exercise', thread.exercise_name]] as const) if (value) url.searchParams.set(key, value);
     const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-    if (response.status === 404) return [];
+    const name = thread.exercise_name || thread.title;
+    const rawHeader = response.headers.get('X-Anatomy-Demo');
+    let headerAnatomy = undefined;
+    if (rawHeader) {
+      try { headerAnatomy = JSON.parse(decodeURIComponent(rawHeader)); } catch { /* ignore invalid header */ }
+    }
+    if (response.status === 404) {
+      const payload = await response.json().catch(() => ({})) as { anatomyDemo?: LibraryStill['anatomyDemo'] };
+      if (payload.anatomyDemo?.motionId) {
+        return [{
+          id: 'demo:anatomy',
+          name: `${name} (3D Pose)`,
+          anatomyDemo: payload.anatomyDemo,
+          load: async () => { throw new Error('Capture a 3D snapshot to compare.'); },
+        }];
+      }
+      return [];
+    }
     if (!response.ok) throw new Error(((await response.json().catch(() => ({}))) as { error?: string }).error || 'The library still could not load.');
     const image = await response.blob();
-    return [{ id: 'demo', name: thread.exercise_name || thread.title, thumb: URL.createObjectURL(image), load: async () => image }];
+    const stills: LibraryStill[] = [{ id: 'demo', name, thumb: URL.createObjectURL(image), load: async () => image }];
+    if (headerAnatomy?.motionId) {
+      stills.push({
+        id: 'demo:anatomy',
+        name: `${name} (3D Pose)`,
+        anatomyDemo: headerAnatomy,
+        load: async () => image,
+      });
+    }
+    return stills;
   }
   async function loadImages(messageId: string) {
     const data = await attachmentRequest(attachmentUrl('images', messageId, '/delivery'), undefined, 'Images could not load.');

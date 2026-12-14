@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { anatomyRigAssetBaseUrlFromDocument, normalizeAnatomyRigAssetBaseUrl } from './anatomyDemo';
 import { brandingFromDocument, normalizeCoachBranding, type CoachBranding } from './coachBranding';
 import { resolveDashboardGuides, type ClientDashboardGuide } from './dashboardGuides';
 
@@ -8,6 +9,7 @@ export type DashboardRuntime = {
   readOnly?: boolean;
   branding?: CoachBranding;
   guides?: readonly ClientDashboardGuide[];
+  anatomyRigAssetBaseUrl?: string;
 };
 
 const DashboardRuntimeContext = createContext<DashboardRuntime>({});
@@ -20,14 +22,16 @@ export function DashboardRuntimeProvider({ value, children }: { value: Dashboard
 export function DashboardIslandProvider({
   branding,
   guides,
+  anatomyRigAssetBaseUrl,
   children,
 }: {
   branding?: CoachBranding;
   guides?: readonly ClientDashboardGuide[];
+  anatomyRigAssetBaseUrl?: string;
   children: ReactNode;
 }) {
   const parent = useDashboardRuntime();
-  if (!branding && !guides) return <>{children}</>;
+  if (!branding && !guides && !anatomyRigAssetBaseUrl) return <>{children}</>;
   return (
     <DashboardRuntimeProvider
       value={{
@@ -36,6 +40,7 @@ export function DashboardIslandProvider({
         readOnly: parent.readOnly,
         branding: branding ?? parent.branding,
         guides: guides ?? parent.guides,
+        anatomyRigAssetBaseUrl: anatomyRigAssetBaseUrl ?? parent.anatomyRigAssetBaseUrl,
       }}
     >
       {children}
@@ -57,6 +62,11 @@ export function useDashboardRuntime() {
     () => resolveDashboardGuides(runtime.guides),
     [serializedGuides, docGuidesRaw],
   );
+  const docAnatomyBase = typeof document !== 'undefined' ? (document.documentElement?.dataset?.anatomyRigAssetBaseUrl ?? '') : '';
+  const anatomyRigAssetBaseUrl = useMemo(
+    () => normalizeAnatomyRigAssetBaseUrl(runtime.anatomyRigAssetBaseUrl ?? anatomyRigAssetBaseUrlFromDocument()),
+    [runtime.anatomyRigAssetBaseUrl, docAnatomyBase],
+  );
   const origin = typeof window === 'undefined' ? 'http://dashboard-runtime.test' : window.location.origin;
   const apiUrl = (input: string | URL) => runtime.apiBase
     ? rewriteDashboardUrl(input, '/api', runtime.apiBase, origin)
@@ -77,7 +87,7 @@ export function useDashboardRuntime() {
     if (guarded && isAccessRedirect(response)) throw new SignedOutError();
     return response;
   };
-  return { ...runtime, branding, guides, readOnly: runtime.readOnly ?? false, apiUrl, dashboardUrl, apiFetch };
+  return { ...runtime, branding, guides, anatomyRigAssetBaseUrl, readOnly: runtime.readOnly ?? false, apiUrl, dashboardUrl, apiFetch };
 }
 
 /** The Access session ended; the only fix is to load a page and sign in again. */

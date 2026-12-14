@@ -5,10 +5,12 @@
  * timeout, and falls back to the mirror, which the payload says so the screen
  * can label it "as of" the last successful sync. Read-only.
  */
-import { and, eq, gte, lte, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { db } from '../db';
-import { localDrafts, loggedSets, workoutChecks } from '../db/schema';
-import type { ProgramDay } from '../../../../src/lib/programGroups';
+import { exerciseAnatomyDemos, exerciseIdentities, exerciseMedia, exerciseMediaDetails, exercises, localDrafts, loggedSets, mediaAssets, workoutChecks } from '../db/schema';
+import { currentAnatomyDemoByStableId, resolveCurrentAnatomyDemos, type CurrentAnatomyDemoRow } from '../../../../src/lib/currentAnatomyDemo';
+import { currentExerciseMediaByStableId, resolveCurrentExerciseMedia, type CurrentExerciseMediaRow } from '../../../../src/lib/currentExerciseMedia';
+import { prescriptionLeaves, type ProgramDay } from '../../../../src/lib/programGroups';
 import type { ClientRun } from '../../../../src/lib/clientRuns';
 import type { LoggedSetRow, WorkoutCheckRow } from './clientCompletion';
 import { readLoggedSets, readPublishedDays, readWorkoutChecks } from './clientCompletionLoader';
@@ -166,6 +168,77 @@ function lookup<Row>(what: string, read: () => Row[]): { rows: Row[]; availabili
     }
 }
 
+function resolveMirrorMedia(days: ProgramDay[]): ProgramDay[] {
+    const stableIds = [...new Set(days.flatMap((day) => prescriptionLeaves(day)
+        .map(({ prescription }) => prescription.exerciseStableId)
+        .filter((stableId): stableId is string => Boolean(stableId))))];
+    if (stableIds.length === 0) return days;
+
+    try {
+        const mediaRows: CurrentExerciseMediaRow[] = [];
+        const anatomyRows: CurrentAnatomyDemoRow[] = [];
+        for (let offset = 0; offset < stableIds.length; offset += 90) {
+            const batch = stableIds.slice(offset, offset + 90);
+            const selectedMedia = db.select({
+                exerciseStableId: exerciseIdentities.stableId,
+                exerciseMediaStableId: sql<string>`COALESCE(${exerciseMediaDetails.stableId}, '')`,
+                mediaAssetStableId: mediaAssets.stableId,
+                url: exerciseMedia.url,
+                mediaType: exerciseMedia.mediaType,
+                isPrimary: sql<number>`CASE WHEN ${exerciseMedia.isPrimary} THEN 1 ELSE 0 END`,
+                displayOrder: exerciseMedia.displayOrder,
+                caption: exerciseMediaDetails.caption,
+                accessibilityDescription: exerciseMediaDetails.accessibilityDescription,
+                thumbnailMediaAssetStableId: sql<string | null>`(SELECT ta.stable_id FROM media_assets AS ta WHERE ta.id = ${exerciseMediaDetails.thumbnailMediaAssetId})`,
+                thumbnailTimeSeconds: exerciseMediaDetails.thumbnailTimeSeconds,
+                mediaManagementStatus: mediaAssets.managementStatus,
+                mediaAccessPolicy: mediaAssets.accessPolicy,
+                mediaLifecycleStatus: mediaAssets.lifecycleStatus,
+                containsSpokenInstruction: sql<number>`CASE WHEN ${mediaAssets.containsSpokenInstruction} THEN 1 ELSE 0 END`,
+                thumbnailManagementStatus: sql<string | null>`(SELECT ta.management_status FROM media_assets AS ta WHERE ta.id = ${exerciseMediaDetails.thumbnailMediaAssetId})`,
+                thumbnailAccessPolicy: sql<string | null>`(SELECT ta.access_policy FROM media_assets AS ta WHERE ta.id = ${exerciseMediaDetails.thumbnailMediaAssetId})`,
+                thumbnailLifecycleStatus: sql<string | null>`(SELECT ta.lifecycle_status FROM media_assets AS ta WHERE ta.id = ${exerciseMediaDetails.thumbnailMediaAssetId})`,
+            })
+                .from(exercises)
+                .innerJoin(exerciseIdentities, eq(exerciseIdentities.exerciseId, exercises.id))
+                .innerJoin(exerciseMedia, eq(exerciseMedia.exerciseId, exercises.id))
+                .leftJoin(exerciseMediaDetails, eq(exerciseMediaDetails.exerciseMediaId, exerciseMedia.id))
+                .leftJoin(mediaAssets, eq(mediaAssets.id, exerciseMediaDetails.mediaAssetId))
+                .where(and(eq(exercises.isActive, true), inArray(exerciseIdentities.stableId, batch)))
+                .orderBy(exerciseIdentities.stableId, exerciseMedia.displayOrder, exerciseMedia.id)
+                .all();
+            mediaRows.push(...selectedMedia);
+
+            const selectedAnatomy = db.select({
+                exerciseStableId: exerciseIdentities.stableId,
+                motionId: exerciseAnatomyDemos.motionId,
+                cameraPreset: exerciseAnatomyDemos.cameraPreset,
+                defaultPhase: exerciseAnatomyDemos.defaultPhase,
+                playbackConfigJson: exerciseAnatomyDemos.playbackConfigJson,
+                posterMediaAssetStableId: mediaAssets.stableId,
+                posterManagementStatus: mediaAssets.managementStatus,
+                posterAccessPolicy: mediaAssets.accessPolicy,
+                posterLifecycleStatus: mediaAssets.lifecycleStatus,
+            })
+                .from(exercises)
+                .innerJoin(exerciseIdentities, eq(exerciseIdentities.exerciseId, exercises.id))
+                .innerJoin(exerciseAnatomyDemos, eq(exerciseAnatomyDemos.exerciseId, exercises.id))
+                .leftJoin(mediaAssets, eq(mediaAssets.id, exerciseAnatomyDemos.posterMediaAssetId))
+                .where(and(eq(exercises.isActive, true), inArray(exerciseIdentities.stableId, batch)))
+                .all();
+            anatomyRows.push(...selectedAnatomy);
+        }
+
+        const currentMedia = currentExerciseMediaByStableId(mediaRows);
+        const currentAnatomy = currentAnatomyDemoByStableId(anatomyRows);
+        let resolved = currentMedia.size > 0 ? resolveCurrentExerciseMedia(days, currentMedia) : days;
+        if (currentAnatomy.size > 0) resolved = resolveCurrentAnatomyDemos(resolved, currentAnatomy);
+        return resolved;
+    } catch {
+        return days;
+    }
+}
+
 function mirrorEvidence(email: string, date: string): Evidence {
     const from = weekStartOf(date);
     const to = addDays(from, 6);
@@ -173,7 +246,7 @@ function mirrorEvidence(email: string, date: string): Evidence {
     const logged = lookup('logged sets', () => readLoggedSets(email, from, to));
     const runs = lookup('logged runs', () => readClientRuns(email, from, to));
     return {
-        days: readPublishedDays(email),
+        days: resolveMirrorMedia(readPublishedDays(email)),
         checks: checks.rows,
         logged: logged.rows,
         runs: runs.rows,

@@ -1,4 +1,10 @@
 import React from 'react';
+import {
+  ANATOMY_CAMERA_LABELS,
+  resolveExerciseVisualTabs,
+  type AnatomyDemoSpec,
+} from '../../../../src/lib/anatomyDemo';
+import AnatomyRigPlayer from '../../../../src/components/anatomy/AnatomyRigPlayer';
 
 type PreviewMedia = {
   mediaAssetStableId: string | null;
@@ -6,7 +12,9 @@ type PreviewMedia = {
   url?: string | null;
   isPrimary: boolean;
   displayOrder: number;
+  caption?: string | null;
   accessibilityDescription?: string | null;
+  containsSpokenInstruction?: boolean;
   thumbnail?: { mediaAssetStableId: string | null; timeSeconds: number | null } | null;
 };
 
@@ -27,20 +35,40 @@ const EXPIRY_SKEW_SECONDS = 60;
 const previewCache = new Map<string, PreviewDelivery>();
 const pendingPreviews = new Map<string, Promise<PreviewDelivery>>();
 
-export function hasCoachMediaPreview(media: PreviewMedia[] | undefined, fallbackUrl: string | null | undefined) {
-  return Boolean(media?.length || fallbackUrl);
+export function hasCoachMediaPreview(
+  media: PreviewMedia[] | undefined,
+  fallbackUrl: string | null | undefined,
+  anatomyDemo?: AnatomyDemoSpec | null,
+) {
+  return Boolean(media?.length || fallbackUrl || anatomyDemo?.motionId);
 }
 
 export default function CoachMediaPreview({
   exerciseName,
   media,
   fallbackUrl,
+  anatomyDemo,
+  mediaAssetSpokenInstruction,
 }: {
   exerciseName: string;
   media?: PreviewMedia[];
   fallbackUrl?: string | null;
+  anatomyDemo?: AnatomyDemoSpec | null;
+  mediaAssetSpokenInstruction?: Readonly<Record<string, boolean>>;
 }) {
-  const selected = primaryMedia(media);
+  const visual = React.useMemo(
+    () => resolveExerciseVisualTabs({ anatomyDemo, media, mediaAssetSpokenInstruction }),
+    [anatomyDemo, media, mediaAssetSpokenInstruction],
+  );
+  const tabKeySignature = visual.tabs.map((tab) => tab.key).join('|');
+  const [selectedTabKey, setSelectedTabKey] = React.useState<string | null>(visual.tabs[0]?.key ?? null);
+
+  React.useEffect(() => {
+    setSelectedTabKey(visual.tabs[0]?.key ?? null);
+  }, [exerciseName, tabKeySignature]);
+
+  const activeTab = visual.tabs.find((tab) => tab.key === selectedTabKey) ?? visual.tabs[0] ?? null;
+  const selected = activeTab?.kind === 'media' ? activeTab.media : null;
   const managed: ManagedPreviewRequest | null = selected?.mediaAssetStableId
     ? selected.mediaType === 'video'
       ? { kind: 'video', stableId: selected.mediaAssetStableId, posterTimeSeconds: selected.thumbnail?.timeSeconds ?? null }
@@ -78,24 +106,70 @@ export default function CoachMediaPreview({
     return () => window.clearTimeout(timer);
   }, [cacheKey, state]);
 
-  if (managed) {
-    if (state.status === 'loading') return <p role="status" className="p-5 text-sm font-semibold text-white">Authorizing media…</p>;
-    if (state.status === 'unavailable') {
-      return <div className="p-5 text-center text-white"><p>Media temporarily unavailable</p><button type="button" onClick={() => { previewCache.delete(cacheKey!); setAttempt((value) => value + 1); }} className="mt-3 rounded border border-white px-3 py-1 text-sm font-semibold">Retry</button></div>;
-    }
-    if (state.delivery.kind === 'video') {
-      return <iframe src={state.delivery.iframeUrl} title={`${exerciseName} video demo`} className="h-full w-full" style={{ border: 0 }} allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture" allowFullScreen />;
-    }
-    return <img src={state.delivery.url} alt={selected?.accessibilityDescription || `${exerciseName} full demo`} className="h-full w-full object-contain" />;
-  }
+  const content = activeTab?.kind === 'anatomy' ? (
+    <div className="flex h-full w-full flex-col justify-center overflow-y-auto bg-slate-50 p-2 text-slate-900">
+      <AnatomyRigPlayer
+        anatomyDemo={activeTab.anatomyDemo}
+        title={exerciseName}
+        compact
+      />
+      <p className="mt-1.5 text-center text-[11px] font-medium text-slate-500">
+        {activeTab.anatomyDemo.motionId}
+        {activeTab.anatomyDemo.cameraPreset ? ` · ${ANATOMY_CAMERA_LABELS[activeTab.anatomyDemo.cameraPreset]}` : ''}
+      </p>
+    </div>
+  ) : managed ? (
+    state.status === 'loading' ? (
+      <p role="status" className="p-5 text-sm font-semibold text-white">Authorizing media…</p>
+    ) : state.status === 'unavailable' ? (
+      <div className="p-5 text-center text-white">
+        <p>Media temporarily unavailable</p>
+        <button type="button" onClick={() => { previewCache.delete(cacheKey!); setAttempt((value) => value + 1); }} className="mt-3 rounded border border-white px-3 py-1 text-sm font-semibold">Retry</button>
+      </div>
+    ) : state.delivery.kind === 'video' ? (
+      <iframe src={state.delivery.iframeUrl} title={`${exerciseName} video demo`} className="h-full w-full" style={{ border: 0 }} allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture" allowFullScreen />
+    ) : (
+      <img src={state.delivery.url} alt={selected?.accessibilityDescription || `${exerciseName} full demo`} className="h-full w-full object-contain" />
+    )
+  ) : (
+    <ExternalOrLegacyPreview exerciseName={exerciseName} url={selected?.url || fallbackUrl || null} />
+  );
 
-  return <ExternalOrLegacyPreview exerciseName={exerciseName} url={selected?.url || fallbackUrl || null} />;
-}
+  if (visual.tabs.length <= 1) return content;
 
-function primaryMedia(media: PreviewMedia[] | undefined) {
-  if (!media?.length) return null;
-  return media.find((item) => item.isPrimary)
-    || media.slice().sort((left, right) => left.displayOrder - right.displayOrder)[0];
+  return (
+    <div className="flex h-full w-full flex-col">
+      <div
+        role="tablist"
+        aria-label={`Demo views for ${exerciseName}`}
+        className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/15 bg-slate-900 px-3 py-2"
+      >
+        {visual.tabs.map((tab) => {
+          const active = tab.key === activeTab?.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSelectedTabKey(tab.key)}
+              className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-bold transition-colors ${
+                active
+                  ? 'bg-white text-slate-900'
+                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              {tab.label}
+              {tab.kind === 'media' && tab.media.caption ? ` · ${tab.media.caption}` : ''}
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+        {content}
+      </div>
+    </div>
+  );
 }
 
 async function loadSignedPreview(

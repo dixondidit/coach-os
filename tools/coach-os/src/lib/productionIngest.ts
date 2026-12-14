@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../db';
-import { exercises, exerciseAliases, exerciseIdentities, exerciseMedia, exerciseMediaDetails, mediaActionRecords, mediaAssets, mediaCaptionTracks, mediaMigrationEvidence, mediaUploadReservations, exerciseTags, exerciseModalities, exerciseGuides, tags, modalities, history, clientExercises, clientNotes, clientResources, clientActivity, feedback, intakeSubmissions, clients, publishedClientPlans, workoutChecks, loggedSets, clientRuns } from '../db/schema';
+import { exercises, exerciseAliases, exerciseAnatomyDemos, exerciseIdentities, exerciseMedia, exerciseMediaDetails, mediaActionRecords, mediaAssets, mediaCaptionTracks, mediaMigrationEvidence, mediaUploadReservations, exerciseTags, exerciseModalities, exerciseGuides, tags, modalities, history, clientExercises, clientNotes, clientResources, clientActivity, feedback, intakeSubmissions, clients, publishedClientPlans, workoutChecks, loggedSets, clientRuns } from '../db/schema';
 import { resolvePrescriptionExerciseId } from './prescriptionIdentity';
 import { materializePrescribedHistory } from './prescribedHistory';
 import { productionD1 } from './productionD1';
@@ -115,6 +115,7 @@ export function fetchProductionSnapshot(remote: RemoteRows) {
         exerciseTags: remote('SELECT exercise_id, tag_id, display_order FROM exercise_tags'),
         exerciseModalities: remote('SELECT exercise_id, modality_id, display_order FROM exercise_modalities'),
         exerciseGuides: remote('SELECT exercise_id, guide_slug, display_order, created_at FROM exercise_guides'),
+        exerciseAnatomyDemos: fetchExerciseAnatomyDemos(remote),
         mediaAssets: remote('SELECT id, stable_id, provider, provider_asset_id, media_type, management_status, access_policy, lifecycle_status, title, description, source_note, original_filename, content_type, width, height, duration_seconds, size_bytes, provider_created_at, provider_modified_at, provider_status, contains_spoken_instruction, provider_metadata_json, content_fingerprint, catalogue_version, adoption_review_status, ever_published_at, created_at, updated_at, media_role, recorded_with, agent_notes, agent_notes_origin, superseded_by_media_asset_id FROM media_assets'),
         captionTracks: remote('SELECT media_asset_id, language, label, origin, status, updated_at FROM media_caption_tracks'),
         uploadReservations: remote('SELECT id, intended_media_asset_stable_id, provider, provider_asset_id, status, command_key, original_filename, expected_content_type, expected_size_bytes, expected_duration_seconds, title, description, source_note, remote_source_url, content_fingerprint, permission_confirmed, upload_url_expires_at, abandon_after, provider_metadata_json, error_json, created_at, updated_at FROM media_upload_reservations'),
@@ -247,6 +248,24 @@ export function fetchLoggedSets(remote: RemoteRows): any[] {
 }
 
 /**
+ * 3D Anatomy Demos (#632). Production gains `exercise_anatomy_demos` through
+ * D1 migration 0002 (or companion migration); until it exists there are no
+ * anatomy rows to mirror, so "no such table: exercise_anatomy_demos" reads as
+ * zero rows instead of failing the sync.
+ */
+export function fetchExerciseAnatomyDemos(remote: RemoteRows): any[] {
+    try {
+        return remote('SELECT exercise_id, motion_id, camera_preset, default_phase, playback_config_json, poster_media_asset_id, created_at, updated_at FROM exercise_anatomy_demos');
+    } catch (error) {
+        if (/no such table:\s*exercise_anatomy_demos\b/i.test(error instanceof Error ? error.message : String(error))) {
+            console.log('   Production has no exercise_anatomy_demos table yet; mirroring none.');
+            return [];
+        }
+        throw error;
+    }
+}
+
+/**
  * Logged Runs (#570, ADR 0054). Production gains `client_runs` through D1
  * migration 0040; until it exists there is nothing to mirror, so
  * "no such table: client_runs" reads as zero rows.
@@ -300,6 +319,7 @@ async function writeLocalMirror({ prodClients, prodExercises, library, prodAssig
     await db.delete(mediaMigrationEvidence);
     await db.delete(exerciseMediaDetails);
     await db.delete(exerciseMedia);
+    await db.delete(exerciseAnatomyDemos);
     await db.delete(mediaAssets);
     await db.delete(exerciseTags);
     await db.delete(exerciseModalities);
@@ -362,6 +382,7 @@ async function writeLocalMirror({ prodClients, prodExercises, library, prodAssig
     for (const row of library.actionRecords) await db.insert(mediaActionRecords).values({ id: row.id, commandKey: row.command_key, mediaAssetStableId: row.media_asset_stable_id, actionType: row.action_type, actorIdentity: row.actor_identity, status: row.status, beforeJson: row.before_json, afterJson: row.after_json, errorJson: row.error_json, createdAt: row.created_at, completedAt: row.completed_at });
     for (const row of library.exerciseMedia) await db.insert(exerciseMedia).values({ id: row.id, exerciseId: row.exercise_id, url: row.url, mediaType: row.media_type, isPrimary: row.is_primary === 1, displayOrder: row.display_order, createdAt: row.created_at });
     for (const row of library.mediaDetails) await db.insert(exerciseMediaDetails).values({ exerciseMediaId: row.exercise_media_id, stableId: row.stable_id, mediaAssetId: row.media_asset_id, caption: row.caption, accessibilityDescription: row.accessibility_description, thumbnailMediaAssetId: row.thumbnail_media_asset_id, thumbnailTimeSeconds: row.thumbnail_time_seconds, createdAt: row.created_at, updatedAt: row.updated_at }).onConflictDoUpdate({ target: exerciseMediaDetails.exerciseMediaId, set: { stableId: row.stable_id, mediaAssetId: row.media_asset_id, caption: row.caption, accessibilityDescription: row.accessibility_description, thumbnailMediaAssetId: row.thumbnail_media_asset_id, thumbnailTimeSeconds: row.thumbnail_time_seconds, updatedAt: row.updated_at } });
+    for (const row of library.exerciseAnatomyDemos) await db.insert(exerciseAnatomyDemos).values({ exerciseId: row.exercise_id, motionId: row.motion_id, cameraPreset: row.camera_preset ?? null, defaultPhase: row.default_phase ?? null, playbackConfigJson: row.playback_config_json ?? '{}', posterMediaAssetId: row.poster_media_asset_id ?? null, createdAt: row.created_at ?? null, updatedAt: row.updated_at ?? null });
     for (const row of library.migrationEvidence) await db.insert(mediaMigrationEvidence).values({ id: row.id, exerciseId: row.exercise_id, mediaAssetId: row.media_asset_id, originalUrl: row.original_url, provider: row.provider, providerAssetId: row.provider_asset_id, migratedAt: row.migrated_at });
 
     for (const assign of prodAssignments) {

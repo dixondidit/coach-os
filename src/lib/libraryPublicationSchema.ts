@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { anatomyDemoSchema } from './anatomyDemo';
 import { exerciseMediaCompositionSchema } from './exerciseMediaComposition';
 import { isStableIdArrayJson, isVocabularyDecisionJson } from './libraryVocabulary';
 import { isGuideLinkSlugListJson, isGuideSlugArrayJson } from './guideLinks';
@@ -56,6 +57,13 @@ export const libraryPublicationOperationSchema = z.discriminatedUnion('field', [
   }).strict(),
   z.object({
     stableId: z.string().trim().min(1),
+    field: z.literal('anatomyDemo'),
+    baselineValue: anatomyDemoSchema.nullable(),
+    proposedValue: anatomyDemoSchema.nullable(),
+    baselineVersion: z.string().trim().min(1),
+  }).strict(),
+  z.object({
+    stableId: z.string().trim().min(1),
     field: z.literal('vocabulary'),
     baselineValue: z.string().nullable(),
     proposedValue: z.string().refine(isVocabularyDecisionJson),
@@ -78,6 +86,7 @@ export const libraryPublicationOperationSchema = z.discriminatedUnion('field', [
       primaryDemoMediaAssetStableId: z.string().trim().min(1).nullable().optional(),
       primaryDemoThumbnailTimeSeconds: z.number().nonnegative().nullable().optional(),
       media: exerciseMediaCompositionSchema.optional(),
+      anatomyDemo: anatomyDemoSchema.nullable().optional(),
       tagStableIds: z.array(z.string().trim().min(1)),
       modalityStableIds: z.array(z.string().trim().min(1)),
     }).strict(),

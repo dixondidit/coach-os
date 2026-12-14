@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { primaryMediaHasSpokenInstruction, type AnatomyDemoSpec } from './anatomyDemo';
 import { exerciseMediaTypeSchema, hasValidExerciseMediaIdentity, mediaAssetStableIdSchema, thumbnailSelectionSchema } from './exerciseMediaComposition';
 
 export const prescriptionMediaSnapshotSchema = z.object({
@@ -11,6 +12,7 @@ export const prescriptionMediaSnapshotSchema = z.object({
   caption: z.string().nullable(),
   accessibilityDescription: z.string().nullable(),
   thumbnail: thumbnailSelectionSchema.nullable(),
+  containsSpokenInstruction: z.boolean().optional(),
 }).strict().superRefine((media, context) => {
   if (media.mediaType === 'external' && !media.url) {
     context.addIssue({ code: 'custom', message: 'External Media snapshots require a URL' });
@@ -34,6 +36,7 @@ export function prescriptionMediaType(value: unknown): PrescriptionMediaSnapshot
 type MediaBearingPrescription = {
   demo?: { gif?: string; video?: string; images?: string[] };
   exerciseMedia?: PrescriptionMediaSnapshot[];
+  anatomyDemo?: AnatomyDemoSpec | null;
 };
 
 /**
@@ -75,6 +78,25 @@ export type PrescriptionStill =
 export function prescriptionStill(prescription: MediaBearingPrescription): PrescriptionStill | null {
   const media = orderedPrescriptionMedia(prescription);
   const primary = media[Math.max(0, media.findIndex((item) => item.isPrimary))];
+  const anatomyPosterId = prescription.anatomyDemo?.poster?.mediaAssetStableId ?? null;
+  const spokenPrimaryLeads = primaryMediaHasSpokenInstruction(media);
+
+  if (prescription.anatomyDemo && !spokenPrimaryLeads && anatomyPosterId) {
+    return { source: 'signed', endpoint: 'delivery', mediaAssetStableId: anatomyPosterId };
+  }
+
+  const mediaStill = primaryMediaStill(prescription, primary);
+  if (mediaStill) return mediaStill;
+  if (anatomyPosterId) {
+    return { source: 'signed', endpoint: 'delivery', mediaAssetStableId: anatomyPosterId };
+  }
+  return null;
+}
+
+function primaryMediaStill(
+  prescription: MediaBearingPrescription,
+  primary: PrescriptionMediaSnapshot | undefined,
+): PrescriptionStill | null {
   if (!primary) {
     const legacy = legacyPrescriptionDemo(prescription).images[0];
     // A legacy `demo.video` is a bare link with no frame behind it.

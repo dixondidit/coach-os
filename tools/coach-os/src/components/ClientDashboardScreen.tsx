@@ -8,6 +8,7 @@ import CommunicationPanel from '../../../../src/components/dashboard/Communicati
 import SessionRecaps from '../../../../src/components/dashboard/SessionRecaps';
 import ClientInstallGuide from '../../../../src/components/dashboard/ClientInstallGuide';
 import { brandingFromDocument, type CoachBranding } from '../../../../src/lib/coachBranding';
+import { anatomyRigAssetBaseUrlFromDocument } from '../../../../src/lib/anatomyDemo';
 import { getClientDashboardGuides, type ClientDashboardGuide } from '../../../../src/lib/dashboardGuides';
 import { DashboardRuntimeProvider } from '../../../../src/lib/dashboardRuntime';
 import { clientDashboardTabs } from '../../../../src/lib/dashboardTabs';
@@ -24,6 +25,7 @@ export default function ClientDashboardScreen({
   sessionId,
   branding,
   guides,
+  anatomyRigAssetBaseUrl,
   guideRenderers,
 }: {
   clientEmail: string;
@@ -32,10 +34,12 @@ export default function ClientDashboardScreen({
   sessionId: string;
   branding?: CoachBranding;
   guides?: readonly ClientDashboardGuide[];
+  anatomyRigAssetBaseUrl?: string;
   guideRenderers?: Record<string, ComponentType>;
 }) {
   const activeBranding = branding ?? brandingFromDocument();
   const activeGuides = guides ?? getClientDashboardGuides();
+  const activeAnatomyBaseUrl = anatomyRigAssetBaseUrl ?? anatomyRigAssetBaseUrlFromDocument();
   const [data, setData] = useState<Snapshot | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -65,7 +69,7 @@ export default function ClientDashboardScreen({
   const CustomGuideRenderer = guide ? guideRenderers?.[guide] : undefined;
   const activeGuide = guide ? activeGuides.find((item) => item.slug === guide) ?? null : null;
 
-  return <DashboardRuntimeProvider value={{ apiBase, dashboardBase: base, readOnly: true, branding: activeBranding, guides: activeGuides }}>
+  return <DashboardRuntimeProvider value={{ apiBase, dashboardBase: base, readOnly: true, branding: activeBranding, guides: activeGuides, anatomyRigAssetBaseUrl: activeAnatomyBaseUrl }}>
     <DashboardHeader homeHref={base} label="Client dashboard header" identity={clientEmail} logout={{ disabled: true, title: 'Sign-out is disabled in this preview' }} branding={activeBranding} />
     <DashboardTabs tabs={clientDashboardTabs} currentPath={tab === 'workout' ? '/dashboard' : `/dashboard/${tab}`} basePath={base} label="Client dashboard" />
     <main className="dashboard-shell mx-auto min-h-[calc(100vh-112px)] w-full max-w-3xl pb-20 text-dash-ink sm:pb-8">

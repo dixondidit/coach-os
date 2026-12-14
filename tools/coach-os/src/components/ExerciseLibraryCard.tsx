@@ -2,6 +2,7 @@ import React from 'react';
 import { Archive, RotateCcw, Trash2 } from 'lucide-react';
 import type { GovernedTerm } from '../../../../src/lib/libraryVocabularyModel';
 import type { ExerciseMediaSnapshot } from '../../../../src/lib/mediaModel';
+import { ANATOMY_CAMERA_LABELS, type AnatomyDemoSpec } from '../../../../src/lib/anatomyDemo';
 import ExerciseLibraryThumbnail from './ExerciseLibraryThumbnail';
 import { guideLinkOptions, guideTitle } from '../lib/libraryGuideLinks';
 export type { GovernedTerm } from '../../../../src/lib/libraryVocabularyModel';
@@ -34,8 +35,11 @@ export type LibraryCardExercise = {
   committedThumbnailTimeSeconds: number | null;
   baselineThumbnailTimeSeconds: number | null;
   primaryDemoTitle: string | null;
+  primaryDemoSpokenInstruction?: boolean;
   media: ExerciseMediaSnapshot[];
   baselineMedia: ExerciseMediaSnapshot[];
+  anatomyDemo?: AnatomyDemoSpec | null;
+  baselineAnatomyDemo?: AnatomyDemoSpec | null;
   isActive: boolean;
   baselineIsActive: boolean;
   historicalPrescriptionCount: number;
@@ -52,6 +56,7 @@ type Props = {
   saveState: 'idle' | 'saving' | 'saved' | 'discarded' | 'failed';
   stagedName: boolean;
   stagedDemo: boolean;
+  stagedAnatomyDemo: boolean;
   stagedTags: boolean;
   stagedModalities: boolean;
   stagedGuides: boolean;
@@ -61,6 +66,8 @@ type Props = {
   onDiscardField: (field: EditableExerciseField) => void;
   onDiscardMedia: () => void;
   onStageMedia: (composition: ExerciseMediaSnapshot[]) => Promise<void>;
+  onDiscardAnatomyDemo: () => void;
+  onStageAnatomyDemo: (anatomyDemo: AnatomyDemoSpec | null) => Promise<void>;
   onDiscardDraft: () => void;
   onStageDraft: () => void;
   onPublish: () => void;
@@ -93,14 +100,21 @@ type Props = {
 };
 
 type ExerciseMediaDrawerComponent = React.ComponentType<React.ComponentProps<typeof import('./ExerciseMediaDrawer').default>>;
+type AnatomyDemoDrawerComponent = React.ComponentType<React.ComponentProps<typeof import('./AnatomyDemoDrawer').default>>;
 
-export default function ExerciseLibraryCard({ exercise, saveState, stagedName, stagedDemo, stagedTags, stagedModalities, stagedGuides, onPreview, onFieldBlur, onFieldKeyDown, onDiscardField, onDiscardMedia, onStageMedia, onDiscardDraft, onStageDraft, onPublish, publishDisabled, publishing, hasChanges, publishError, vocabulary, onAddTerm, onRemoveTerm, onCreateTerm, onDiscardClassification, onToggleGuide, onDiscardGuides, issues, libraryReady, selected, onSelectedChange, onToggleLifecycle, onReviewDuplicates, needsRefilming, onNeedsRefilmingChange, workStateDisabled, workStateError, onRetryWorkState, onReloadTools, onCancelToolRecovery, toolRecoveryMessage, reloadingTools }: Props) {
+export default function ExerciseLibraryCard({ exercise, saveState, stagedName, stagedDemo, stagedAnatomyDemo, stagedTags, stagedModalities, stagedGuides, onPreview, onFieldBlur, onFieldKeyDown, onDiscardField, onDiscardMedia, onStageMedia, onDiscardAnatomyDemo, onStageAnatomyDemo, onDiscardDraft, onStageDraft, onPublish, publishDisabled, publishing, hasChanges, publishError, vocabulary, onAddTerm, onRemoveTerm, onCreateTerm, onDiscardClassification, onToggleGuide, onDiscardGuides, issues, libraryReady, selected, onSelectedChange, onToggleLifecycle, onReviewDuplicates, needsRefilming, onNeedsRefilmingChange, workStateDisabled, workStateError, onRetryWorkState, onReloadTools, onCancelToolRecovery, toolRecoveryMessage, reloadingTools }: Props) {
   const [mediaDrawerOpen, setMediaDrawerOpen] = React.useState(false);
   const [MediaDrawerComponent, setMediaDrawerComponent] = React.useState<ExerciseMediaDrawerComponent | null>(null);
   const [mediaDrawerError, setMediaDrawerError] = React.useState<string | null>(null);
   const mediaTriggerRef = React.useRef<HTMLButtonElement>(null);
   const mediaDrawerImportRef = React.useRef<Promise<void> | null>(null);
   const mediaDrawerFallbackCloseRef = React.useRef<HTMLButtonElement>(null);
+  const [anatomyDrawerOpen, setAnatomyDrawerOpen] = React.useState(false);
+  const [AnatomyDrawerComponent, setAnatomyDrawerComponent] = React.useState<AnatomyDemoDrawerComponent | null>(null);
+  const [anatomyDrawerError, setAnatomyDrawerError] = React.useState<string | null>(null);
+  const anatomyTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const anatomyDrawerImportRef = React.useRef<Promise<void> | null>(null);
+  const anatomyDrawerFallbackCloseRef = React.useRef<HTMLButtonElement>(null);
   const mountedRef = React.useRef(true);
   const cardName = exercise.isDraft ? `${exercise.committedName || 'New Exercise'} draft` : `Exercise card ${exercise.committedName}`;
 
@@ -113,6 +127,10 @@ export default function ExerciseLibraryCard({ exercise, saveState, stagedName, s
     if (mediaDrawerOpen && !MediaDrawerComponent) requestAnimationFrame(() => mediaDrawerFallbackCloseRef.current?.focus());
   }, [MediaDrawerComponent, mediaDrawerOpen]);
 
+  React.useEffect(() => {
+    if (anatomyDrawerOpen && !AnatomyDrawerComponent) requestAnimationFrame(() => anatomyDrawerFallbackCloseRef.current?.focus());
+  }, [AnatomyDrawerComponent, anatomyDrawerOpen]);
+
   const loadMediaDrawer = React.useCallback(() => {
     if (MediaDrawerComponent || mediaDrawerImportRef.current) return mediaDrawerImportRef.current;
     setMediaDrawerError(null);
@@ -124,6 +142,17 @@ export default function ExerciseLibraryCard({ exercise, saveState, stagedName, s
     return request;
   }, [MediaDrawerComponent]);
 
+  const loadAnatomyDrawer = React.useCallback(() => {
+    if (AnatomyDrawerComponent || anatomyDrawerImportRef.current) return anatomyDrawerImportRef.current;
+    setAnatomyDrawerError(null);
+    const request = import('./AnatomyDemoDrawer')
+      .then((module) => { if (mountedRef.current) setAnatomyDrawerComponent(() => module.default); })
+      .catch(() => { if (mountedRef.current) setAnatomyDrawerError('Could not load 3D anatomy editor. Try again.'); })
+      .finally(() => { anatomyDrawerImportRef.current = null; });
+    anatomyDrawerImportRef.current = request;
+    return request;
+  }, [AnatomyDrawerComponent]);
+
   const closeMediaDrawer = () => {
     onCancelToolRecovery();
     setMediaDrawerOpen(false);
@@ -133,6 +162,17 @@ export default function ExerciseLibraryCard({ exercise, saveState, stagedName, s
   const openMediaDrawer = () => {
     setMediaDrawerOpen(true);
     void loadMediaDrawer();
+  };
+
+  const closeAnatomyDrawer = () => {
+    onCancelToolRecovery();
+    setAnatomyDrawerOpen(false);
+    requestAnimationFrame(() => anatomyTriggerRef.current?.focus({ preventScroll: true }));
+  };
+
+  const openAnatomyDrawer = () => {
+    setAnatomyDrawerOpen(true);
+    void loadAnatomyDrawer();
   };
 
   return (
@@ -157,6 +197,26 @@ export default function ExerciseLibraryCard({ exercise, saveState, stagedName, s
           <button ref={mediaTriggerRef} type="button" onClick={openMediaDrawer} className="mt-2 rounded border bg-white px-3 py-2 text-xs font-bold">{exercise.media.length ? 'Manage media' : 'Add media'}</button>
         </div>
         {stagedDemo && <button type="button" onClick={onDiscardMedia} className="text-xs font-semibold text-red-700 hover:underline">Discard staged Exercise Media change</button>}
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-500">3D Anatomy Demo</p>
+            {exercise.anatomyDemo?.motionId && (
+              <span className="rounded bg-coach-accent-soft px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-coach-accent">3D</span>
+            )}
+          </div>
+          <p className="mt-1 truncate text-sm text-slate-700">{exercise.anatomyDemo?.motionId || 'No 3D motion assigned'}</p>
+          {exercise.anatomyDemo?.motionId && (
+            <p className="mt-1 text-xs text-slate-500">
+              {exercise.anatomyDemo.cameraPreset ? `${ANATOMY_CAMERA_LABELS[exercise.anatomyDemo.cameraPreset]} view` : 'Default framing'}
+              {exercise.anatomyDemo.defaultPhase ? ` · ${exercise.anatomyDemo.defaultPhase}` : ''}
+              {exercise.anatomyDemo.poster?.mediaAssetStableId ? ' · Poster attached' : ''}
+            </p>
+          )}
+          <button ref={anatomyTriggerRef} type="button" onClick={openAnatomyDrawer} className="mt-2 rounded border bg-white px-3 py-2 text-xs font-bold">
+            {exercise.anatomyDemo?.motionId ? 'Configure 3D anatomy' : 'Add 3D anatomy'}
+          </button>
+        </div>
+        {stagedAnatomyDemo && <button type="button" onClick={onDiscardAnatomyDemo} className="text-xs font-semibold text-red-700 hover:underline">Discard staged 3D Anatomy Demo change</button>}
         <TermSelector selectorId={exercise.stableId} type="tag" terms={exercise.tagTerms} vocabulary={vocabulary} onAdd={onAddTerm} onRemove={onRemoveTerm} onCreate={onCreateTerm} />
         {stagedTags && <button type="button" onClick={() => onDiscardClassification('tag')} className="text-xs font-semibold text-red-700 hover:underline">Discard staged Tags change</button>}
         <TermSelector selectorId={exercise.stableId} type="modality" terms={exercise.modalityTerms} vocabulary={vocabulary} onAdd={onAddTerm} onRemove={onRemoveTerm} onCreate={onCreateTerm} />
@@ -181,6 +241,7 @@ export default function ExerciseLibraryCard({ exercise, saveState, stagedName, s
         {!exercise.isDraft && !hasChanges && <p className="text-xs text-gray-500">Make a change to publish this exercise.</p>}
       </fieldset>
       {mediaDrawerOpen && (MediaDrawerComponent ? <MediaDrawerComponent exerciseStableId={exercise.stableId} exerciseName={exercise.name} composition={exercise.media} onClose={closeMediaDrawer} onStage={onStageMedia} /> : <div tabIndex={-1} role="dialog" aria-modal="true" aria-label="Exercise media" onKeyDown={(event) => trapFallbackDialogFocus(event, closeMediaDrawer)} className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl">{toolRecoveryMessage && <p role="status" className="mb-3 text-sm font-semibold">{toolRecoveryMessage}</p>}{mediaDrawerError ? <div role="alert"><p>{mediaDrawerError}</p><div className="mt-4 flex gap-3"><button ref={mediaDrawerFallbackCloseRef} type="button" aria-label="Close Exercise Media drawer" className="rounded border border-coach-border px-3 py-2 font-bold" onClick={closeMediaDrawer}>Cancel</button><button type="button" disabled={reloadingTools} className="rounded bg-coach-accent px-3 py-2 font-bold text-white transition-colors hover:bg-coach-accent-hover disabled:opacity-50" onClick={onReloadTools}>Reload Library</button></div></div> : <div><p role="status">Loading exercise media…</p><button ref={mediaDrawerFallbackCloseRef} type="button" aria-label="Close Exercise Media drawer" className="mt-4 rounded border border-coach-border px-3 py-2 font-bold" onClick={closeMediaDrawer}>Cancel</button></div>}</div></div>)}
+      {anatomyDrawerOpen && (AnatomyDrawerComponent ? <AnatomyDrawerComponent exerciseStableId={exercise.stableId} exerciseName={exercise.name} anatomyDemo={exercise.anatomyDemo ?? null} onClose={closeAnatomyDrawer} onStage={onStageAnatomyDemo} /> : <div tabIndex={-1} role="dialog" aria-modal="true" aria-label="3D Anatomy Demo" onKeyDown={(event) => trapFallbackDialogFocus(event, closeAnatomyDrawer)} className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"><div className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl">{toolRecoveryMessage && <p role="status" className="mb-3 text-sm font-semibold">{toolRecoveryMessage}</p>}{anatomyDrawerError ? <div role="alert"><p>{anatomyDrawerError}</p><div className="mt-4 flex gap-3"><button ref={anatomyDrawerFallbackCloseRef} type="button" aria-label="Close 3D Anatomy Demo drawer" className="rounded border border-coach-border px-3 py-2 font-bold" onClick={closeAnatomyDrawer}>Cancel</button><button type="button" disabled={reloadingTools} className="rounded bg-coach-accent px-3 py-2 font-bold text-white transition-colors hover:bg-coach-accent-hover disabled:opacity-50" onClick={onReloadTools}>Reload Library</button></div></div> : <div><p role="status">Loading 3D anatomy editor…</p><button ref={anatomyDrawerFallbackCloseRef} type="button" aria-label="Close 3D Anatomy Demo drawer" className="mt-4 rounded border border-coach-border px-3 py-2 font-bold" onClick={closeAnatomyDrawer}>Cancel</button></div>}</div></div>)}
     </article>
   );
 }

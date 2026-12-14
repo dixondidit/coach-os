@@ -17,6 +17,7 @@
  *   shapes travel as one compact JSON string.
  */
 
+import { isCameraPreset, isMotionSlug, type CameraPreset } from 'anatomy-rig-viewer/registry';
 import { MARKUP_COLOURS, type Point, type Shape } from './frameMarkup';
 import { AGENDA_LINE_MAX_LENGTH, cleanAgendaText, type AgendaShown } from './liveAgendaLine';
 
@@ -86,9 +87,13 @@ export type LiveSessionImageDelivery = { url: string; expiresAt: number };
  */
 export const SHOWN_MEDIA_TYPE = 'shown-media';
 export const SHOWN_MEDIA_NAME_MAX_LENGTH = 120;
+export const SHOWN_ANATOMY_PHASE_MAX_LENGTH = 120;
 /** A signed Stream player link runs to one or two thousand characters. */
 export const SHOWN_MEDIA_URL_MAX_LENGTH = 4096;
-export type ShownMedia = { kind: 'image' | 'video'; url: string; name: string } | null;
+export type ShownMedia =
+  | { kind: 'image' | 'video'; url: string; name: string }
+  | { kind: 'anatomy'; motionId: string; cameraPreset?: CameraPreset | null; defaultPhase?: string | null; name: string }
+  | null;
 
 /**
  * Live telestration: the coach's marks over the client's video, in the
@@ -160,7 +165,19 @@ export function callPayload(message: CallMessage): Record<string, string | numbe
     }
     case SHOWN_MEDIA_TYPE: {
       const { media, sentAt } = message.payload;
-      return { kind: media?.kind ?? 'off', url: media?.url ?? '', name: media?.name ?? '', sentAt };
+      if (!media) return { kind: 'off', url: '', name: '', sentAt };
+      if (media.kind === 'anatomy') {
+        return {
+          kind: 'anatomy',
+          url: '',
+          motionId: media.motionId,
+          cameraPreset: media.cameraPreset ?? '',
+          defaultPhase: media.defaultPhase ?? '',
+          name: media.name,
+          sentAt,
+        };
+      }
+      return { kind: media.kind, url: media.url, name: media.name, sentAt };
     }
     case AGENDA_LINE_TYPE: {
       const { on, now, next, sentAt } = message.payload;
@@ -199,9 +216,20 @@ export function showableUrl(kind: 'image' | 'video', url: string): string | null
 export function shownMediaMessage(media: ShownMedia, now: Date = new Date()): CallMessageOf<typeof SHOWN_MEDIA_TYPE> | null {
   let shown: ShownMedia = null;
   if (media) {
-    const url = showableUrl(media.kind, media.url);
-    if (!url) return null;
-    shown = { kind: media.kind, url, name: media.name.trim().replace(/\s+/g, ' ').slice(0, SHOWN_MEDIA_NAME_MAX_LENGTH) };
+    const name = media.name.trim().replace(/\s+/g, ' ').slice(0, SHOWN_MEDIA_NAME_MAX_LENGTH);
+    if (media.kind === 'anatomy') {
+      const motionId = media.motionId.trim();
+      if (!isMotionSlug(motionId)) return null;
+      const cameraPreset = media.cameraPreset && isCameraPreset(media.cameraPreset) ? media.cameraPreset : null;
+      const defaultPhase = typeof media.defaultPhase === 'string' && media.defaultPhase.trim()
+        ? media.defaultPhase.trim().slice(0, SHOWN_ANATOMY_PHASE_MAX_LENGTH)
+        : null;
+      shown = { kind: 'anatomy', motionId, cameraPreset, defaultPhase, name };
+    } else {
+      const url = showableUrl(media.kind, media.url);
+      if (!url) return null;
+      shown = { kind: media.kind, url, name };
+    }
   }
   return { type: SHOWN_MEDIA_TYPE, payload: { media: shown, sentAt: now.toISOString() } };
 }
@@ -304,8 +332,28 @@ export function parseCallMessage(event: unknown): CallMessage | null {
   }
   if (type === SHOWN_MEDIA_TYPE) {
     const { kind, url, name } = fields;
-    if (typeof url !== 'string' || typeof name !== 'string' || name.length > SHOWN_MEDIA_NAME_MAX_LENGTH) return null;
-    if (kind === 'off') return { type: SHOWN_MEDIA_TYPE, payload: { media: null, sentAt } };
+    if (typeof name !== 'string' || name.length > SHOWN_MEDIA_NAME_MAX_LENGTH) return null;
+    if (kind === 'off') {
+      if (typeof url !== 'string') return null;
+      return { type: SHOWN_MEDIA_TYPE, payload: { media: null, sentAt } };
+    }
+    if (kind === 'anatomy') {
+      const { motionId, cameraPreset, defaultPhase } = fields;
+      if (typeof motionId !== 'string' || !isMotionSlug(motionId)) return null;
+      const resolvedCamera = typeof cameraPreset === 'string' && isCameraPreset(cameraPreset) ? cameraPreset : null;
+      if (cameraPreset !== undefined && cameraPreset !== '' && cameraPreset !== null && !resolvedCamera) return null;
+      const resolvedPhase = typeof defaultPhase === 'string' && defaultPhase.trim()
+        ? defaultPhase.trim().slice(0, SHOWN_ANATOMY_PHASE_MAX_LENGTH)
+        : null;
+      return {
+        type: SHOWN_MEDIA_TYPE,
+        payload: {
+          media: { kind: 'anatomy', motionId, cameraPreset: resolvedCamera, defaultPhase: resolvedPhase, name },
+          sentAt,
+        },
+      };
+    }
+    if (typeof url !== 'string') return null;
     const href = (kind === 'image' || kind === 'video') && showableUrl(kind, url);
     if (!href) return null;
     return { type: SHOWN_MEDIA_TYPE, payload: { media: { kind, url: href, name }, sentAt } };

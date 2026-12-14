@@ -2,6 +2,7 @@ export const prerender = false;
 
 import type { APIRoute } from 'astro';
 import { desc, eq } from 'drizzle-orm';
+import { parseAnatomyDemoJson } from '../../../../../src/lib/anatomyDemo';
 import { db } from '../../db';
 import { libraryBaselines, libraryChangeFields, libraryDraftExercises } from '../../db/schema';
 import { applyStagedLibraryChanges, applyStagedVocabulary, baselineExercises, parseLibraryBaselineSnapshot } from '../../lib/libraryBaseline';
@@ -20,7 +21,7 @@ export const GET: APIRoute = async ({ url }) => {
     // The cached snapshot remains one JSON blob, but an editor request should
     // not rebuild every media composition merely to open one exercise.
     const exercise = sourceExercise
-      ? applyStagedLibraryChanges(baselineExercises({ ...snapshot, exercises: [sourceExercise] }), stagedChanges, vocabulary)[0]
+      ? applyStagedLibraryChanges(baselineExercises({ ...snapshot, exercises: [sourceExercise] }), stagedChanges, vocabulary, snapshot.mediaAssetSpokenInstruction || {})[0]
       : undefined;
     if (exercise) return detailResponse({ baselineVersion: snapshot.version, exercise });
   }
@@ -47,6 +48,11 @@ export const GET: APIRoute = async ({ url }) => {
     baselineModalityIds: [],
     guides: [],
     baselineGuides: [],
+    anatomyDemo: parseAnatomyDemoJson(draft.anatomyDemoJson),
+    baselineAnatomyDemo: null,
+    primaryDemoSpokenInstruction: Boolean(
+      draft.primaryDemoMediaAssetStableId && snapshot?.mediaAssetSpokenInstruction?.[draft.primaryDemoMediaAssetStableId],
+    ),
     default_demo_url: draft.primaryDemoUrl,
     committedDemoUrl: draft.primaryDemoUrl,
     baselineDemoUrl: null,

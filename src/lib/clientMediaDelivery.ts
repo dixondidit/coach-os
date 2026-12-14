@@ -236,6 +236,25 @@ export const clientCurrentExerciseMediaVisibilitySql = `
     LIMIT 1
   `;
 
+export const clientCurrentAnatomyPosterVisibilitySql = `
+    SELECT 1 AS visible
+    FROM client_plans
+    JOIN json_tree(client_plans.data, '$.trainingPlan') AS stable_id_node
+    JOIN exercise_identities ON exercise_identities.stable_id = stable_id_node.value
+    JOIN exercises ON exercises.id = exercise_identities.exercise_id
+    JOIN exercise_anatomy_demos ON exercise_anatomy_demos.exercise_id = exercises.id
+    JOIN media_assets ON media_assets.id = exercise_anatomy_demos.poster_media_asset_id
+    WHERE client_plans.email = ?
+      AND stable_id_node.key = 'exerciseStableId'
+      AND json_extract(client_plans.data, stable_id_node.path || '.kind') = 'prescription'
+      AND exercises.is_active = 1
+      AND media_assets.stable_id = ?
+      AND media_assets.management_status = 'managed'
+      AND media_assets.access_policy = 'private'
+      AND media_assets.lifecycle_status = 'active'
+    LIMIT 1
+  `;
+
 async function clientCanSeeMediaAsset(db: D1Database, clientEmail: string, stableId: string) {
   // A depth-agnostic key scan, not a walk of the plan's shape. A published
   // session is a recursive tree of Groups (#131), so fixed `json_each` levels
@@ -253,6 +272,12 @@ async function clientCanSeeMediaAsset(db: D1Database, clientEmail: string, stabl
   const currentExerciseMedia = await db.prepare(clientCurrentExerciseMediaVisibilitySql)
     .bind(clientEmail, stableId, stableId).first();
   if (currentExerciseMedia) return true;
+  const currentAnatomyPoster = await db.prepare(clientCurrentAnatomyPosterVisibilitySql)
+    .bind(clientEmail, stableId).first().catch((error) => {
+      if (/no such table:\s*exercise_anatomy_demos\b/i.test(error instanceof Error ? error.message : String(error))) return null;
+      throw error;
+    });
+  if (currentAnatomyPoster) return true;
   const assignment = await db.prepare(`
     SELECT 1 AS visible
     FROM client_exercises
@@ -264,7 +289,23 @@ async function clientCanSeeMediaAsset(db: D1Database, clientEmail: string, stabl
       AND (media_assets.stable_id = ? OR thumbnail_assets.stable_id = ?)
     LIMIT 1
   `).bind(clientEmail, stableId, stableId).first();
-  return Boolean(assignment);
+  if (assignment) return true;
+  const anatomyAssignment = await db.prepare(`
+    SELECT 1 AS visible
+    FROM client_exercises
+    JOIN exercise_anatomy_demos ON exercise_anatomy_demos.exercise_id = client_exercises.exercise_id
+    JOIN media_assets ON media_assets.id = exercise_anatomy_demos.poster_media_asset_id
+    WHERE client_exercises.client_email = ?
+      AND media_assets.stable_id = ?
+      AND media_assets.management_status = 'managed'
+      AND media_assets.access_policy = 'private'
+      AND media_assets.lifecycle_status = 'active'
+    LIMIT 1
+  `).bind(clientEmail, stableId).first().catch((error) => {
+    if (/no such table:\s*exercise_anatomy_demos\b/i.test(error instanceof Error ? error.message : String(error))) return null;
+    throw error;
+  });
+  return Boolean(anatomyAssignment);
 }
 
 function parseMetadata(value: string) {

@@ -39,7 +39,8 @@ export async function collectLocalMediaReferences(target: string | LocalMediaTar
   for (const draft of exerciseDrafts) {
     const found = (stableId && draft.primaryDemoMediaAssetStableId === stableId ? 1 : 0)
       + (providerAssetId && draft.primaryDemoUrl?.includes(providerAssetId) ? 1 : 0)
-      + count(draft.mediaJson);
+      + count(draft.mediaJson)
+      + count(draft.anatomyDemoJson);
     if (found) { draftCount += found; draftLabels.push(draft.stableId); }
   }
   const planLabels: string[] = [];

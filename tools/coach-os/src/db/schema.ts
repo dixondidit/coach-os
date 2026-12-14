@@ -205,6 +205,26 @@ export const exerciseGuides = sqliteTable('exercise_guides', {
   index('idx_exercise_guides_slug').on(table.guideSlug),
 ]);
 
+// 3D Anatomy Demos (#632): mirrored from production by sync:pull, written there
+// only by a Library Change Set publication.
+export const exerciseAnatomyDemos = sqliteTable('exercise_anatomy_demos', {
+  exerciseId: integer('exercise_id').primaryKey().references(() => exercises.id, { onDelete: 'cascade' }),
+  motionId: text('motion_id').notNull(),
+  cameraPreset: text('camera_preset'),
+  defaultPhase: text('default_phase'),
+  playbackConfigJson: text('playback_config_json').notNull().default('{}'),
+  posterMediaAssetId: integer('poster_media_asset_id').references(() => mediaAssets.id),
+  createdAt: integer('created_at').default(sql`(unixepoch())`),
+  updatedAt: integer('updated_at').default(sql`(unixepoch())`),
+}, (table) => [
+  index('idx_exercise_anatomy_demos_motion').on(table.motionId),
+  index('idx_exercise_anatomy_demos_poster_asset')
+    .on(table.posterMediaAssetId)
+    .where(sql`${table.posterMediaAssetId} IS NOT NULL`),
+  check('chk_exercise_anatomy_demos_motion', sql`length(trim(${table.motionId})) > 0`),
+  check('chk_exercise_anatomy_demos_camera', sql`${table.cameraPreset} IS NULL OR ${table.cameraPreset} IN ('three_quarter', 'front', 'side_right', 'side_left', 'back', 'top')`),
+]);
+
 export const libraryResolutions = sqliteTable('library_resolutions', {
   id: text('id').primaryKey(),
   resolutionType: text('resolution_type').notNull(),
@@ -273,6 +293,7 @@ export const libraryDraftExercises = sqliteTable('library_draft_exercises', {
   primaryDemoMediaAssetStableId: text('primary_demo_media_asset_stable_id'),
   primaryDemoThumbnailTimeSeconds: real('primary_demo_thumbnail_time_seconds'),
   mediaJson: text('media_json').notNull().default('[]'),
+  anatomyDemoJson: text('anatomy_demo_json'),
   tagStableIds: text('tag_stable_ids').notNull().default('[]'),
   modalityStableIds: text('modality_stable_ids').notNull().default('[]'),
   createdAt: integer('created_at').notNull().default(sql`(unixepoch())`),

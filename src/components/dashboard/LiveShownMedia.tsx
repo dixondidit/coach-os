@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { brandingFromDocument } from '../../lib/coachBranding';
 import type { LiveShape, ShownMedia } from '../../lib/realtimeProtocol';
+import AnatomyRigPlayer from '../anatomy/AnatomyRigPlayer';
 import TelestrationCanvas from './TelestrationCanvas';
 
 /** The demo player's link: the signed Stream player, looping and muted so it never competes with the call's sound, without controls, since the coach runs it. */
@@ -18,19 +19,20 @@ export const IMAGE_RETRY_MS = 1500;
 
 /**
  * What the coach shows in the client's call picture (#601): a library demo or an
- * ad hoc image, in place of his video, letterboxed on black and never cropped.
+ * ad hoc image, or interactive 3D anatomy (#632), in place of his video.
  * Render it inside the picture's positioned box, under the self tile and the
  * controls, so it never covers the rep count and timer (#600). The link comes
  * signed in the message; the coach alone hides it. An Exercise's name sits small
  * in the top left corner; an ad hoc image has none. The coach's `marks` (#602)
- * are drawn over an image, never mirrored; a video demo draws none.
+ * are drawn over an image, never mirrored; a video or 3D demo draws none.
  */
 export default function LiveShownMedia({ media, marks }: { media: Exclude<ShownMedia, null>; marks: readonly LiveShape[] }) {
   // The `<img>` is remounted for its retry, so the canvas follows whichever element is up.
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   // An image's load: first try, waiting to retry, the retry, then given up.
   const [load, setLoad] = useState<'first' | 'waiting' | 'retry' | 'failed'>('first');
-  useEffect(() => setLoad('first'), [media.url]);
+  const imageUrl = media.kind === 'image' ? media.url : null;
+  useEffect(() => setLoad('first'), [imageUrl]);
   useEffect(() => {
     if (load !== 'waiting') return;
     const retry = window.setTimeout(() => setLoad('retry'), IMAGE_RETRY_MS);
@@ -41,7 +43,24 @@ export default function LiveShownMedia({ media, marks }: { media: Exclude<ShownM
   const label = media.name ? `${media.name} demo` : `Image from ${coachName}`;
   return (
     <section className="absolute inset-0 z-[5] bg-black" aria-label={label}>
-      {media.kind === 'video' ? (
+      {media.kind === 'anatomy' ? (
+        <div className="absolute inset-0 flex items-center justify-center p-2">
+          <div className="w-full max-w-3xl">
+            <AnatomyRigPlayer
+              anatomyDemo={{
+                motionId: media.motionId,
+                cameraPreset: media.cameraPreset ?? null,
+                defaultPhase: media.defaultPhase ?? null,
+                playbackConfig: {},
+                poster: null,
+              }}
+              compact
+              darkSurface
+              title={label}
+            />
+          </div>
+        </div>
+      ) : media.kind === 'video' ? (
         // Pointer events pass through, so a tap still brings the controls back; the coach controls the demo.
         <iframe src={demoPlayerUrl(media.url)} title={label} tabIndex={-1} className="pointer-events-none absolute inset-0 h-full w-full border-0" allow="autoplay; encrypted-media" />
       ) : load === 'failed' ? (

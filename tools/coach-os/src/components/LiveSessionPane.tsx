@@ -476,9 +476,17 @@ function Stage({
     return (await sendShown(next, drawOn)) ? 'shown' : 'cancelled';
   }, [sendShown]);
 
-  /** A library demo, signed by the Worker through Coach OS, with the Exercise's name. */
+  /** A library demo, signed by the Worker through Coach OS, or 3D anatomy metadata (#601, #632), with the Exercise's name. */
   const showDemo = useCallback((name: string, demo: DemoMedia) =>
-    runShow('Loading the demo', async () => ({ kind: demo.kind, url: await signedDemoUrl(demo), name })), [runShow]);
+    demo.kind === 'anatomy'
+      ? runShow('Showing 3D anatomy', async () => ({
+          kind: 'anatomy',
+          motionId: demo.motionId,
+          ...(demo.cameraPreset ? { cameraPreset: demo.cameraPreset } : {}),
+          ...(demo.defaultPhase ? { defaultPhase: demo.defaultPhase } : {}),
+          name,
+        }))
+      : runShow('Loading the demo', async () => ({ kind: demo.kind, url: await signedDemoUrl(demo), name })), [runShow]);
 
   /** An ad hoc image: uploaded as a private image for this session, shown with no name, never posted to Messages. A file the call cannot take is refused with the reason under the Show row. */
   const showImage = useCallback(async (file: File, drawOn: boolean) => {
@@ -763,7 +771,7 @@ function Stage({
         ) : (
           <p className="live-waiting">{status}</p>
         )}
-        {client && surface === 'image' && shown && (stageImageFailed ? (
+        {client && surface === 'image' && shown?.kind === 'image' && (stageImageFailed ? (
           <p className="live-waiting">
             <span>The image did not load here. <button type="button" className="ledger-button" data-small onClick={toggleDrawOnImage}>Back to live</button></span>
           </p>
@@ -774,7 +782,7 @@ function Stage({
         {client && (
           <TelestrationCanvas
             // A new surface is a new canvas, which drops a stroke still in progress on the old one.
-            key={surface === 'image' ? `image:${shown?.url}` : surface ?? 'off'}
+            key={surface === 'image' && shown?.kind === 'image' ? `image:${shown.url}` : surface ?? 'off'}
             media={surface === 'image' ? stageImage : remoteVideo}
             fit={surface === 'image' ? 'contain' : fit}
             shapes={marks}

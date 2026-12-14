@@ -1,3 +1,4 @@
+import type { AnatomyDemoSpec } from '../../../../src/lib/anatomyDemo';
 import type { LibraryCardExercise } from '../components/ExerciseLibraryCard';
 import { legacyExerciseMediaSnapshot, type ExerciseMediaSnapshot } from '../../../../src/lib/mediaModel';
 
@@ -21,9 +22,11 @@ export type LibraryBrowseExercise = Omit<LibraryCardExercise,
   | 'primaryDemoTitle'
   | 'media'
   | 'baselineMedia'
+  | 'baselineAnatomyDemo'
   | 'baselineMalformedLegacyFields'
 > & {
   primaryDemo: ExerciseMediaSnapshot | null;
+  anatomyDemo?: AnatomyDemoSpec | null;
 };
 
 export function toLibraryBrowseExercise(exercise: LibraryCardExercise): LibraryBrowseExercise {
@@ -53,6 +56,8 @@ export function toLibraryBrowseExercise(exercise: LibraryCardExercise): LibraryB
     baselineModalityIds: exercise.baselineModalityIds,
     guides: exercise.guides,
     baselineGuides: exercise.baselineGuides,
+    anatomyDemo: exercise.anatomyDemo ?? null,
+    ...(exercise.primaryDemoSpokenInstruction ? { primaryDemoSpokenInstruction: true } : {}),
     default_demo_url: exercise.default_demo_url,
     primaryDemo: primary,
     isActive: exercise.isActive,

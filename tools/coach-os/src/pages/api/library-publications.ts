@@ -2,6 +2,7 @@ export const prerender = false;
 
 import type { APIRoute } from 'astro';
 import { z } from 'zod';
+import { serializeAnatomyDemo, type AnatomyDemoSpec } from '../../../../../src/lib/anatomyDemo';
 import { db } from '../../db';
 import { libraryChangeFields } from '../../db/schema';
 import { libraryChangeOperationSchema, type LibraryChangeOperation } from '../../lib/libraryChange';
@@ -80,6 +81,7 @@ function inverseOperations(record: PublicationRecord, baselineVersion: string): 
     const afterValue = after[index]?.value;
     if (operation.field === 'primaryDemo') return libraryChangeOperationSchema.parse({ stableId: operation.stableId, field: operation.field, baselineValue: afterValue, proposedValue: beforeValue, baselineMediaAssetStableId: after[index]?.mediaAssetStableId, proposedMediaAssetStableId: before[index]?.mediaAssetStableId, baselineThumbnailTimeSeconds: after[index]?.thumbnailTimeSeconds ?? null, proposedThumbnailTimeSeconds: before[index]?.thumbnailTimeSeconds ?? null, baselineVersion });
     if (operation.field === 'exerciseMedia') return libraryChangeOperationSchema.parse({ stableId: operation.stableId, field: operation.field, baselineValue: JSON.stringify(afterValue), proposedValue: JSON.stringify(beforeValue), baselineVersion });
+    if (operation.field === 'anatomyDemo') return libraryChangeOperationSchema.parse({ stableId: operation.stableId, field: 'anatomyDemo', baselineValue: serializeAnatomyDemo((afterValue ?? null) as AnatomyDemoSpec | null), proposedValue: serializeAnatomyDemo((beforeValue ?? null) as AnatomyDemoSpec | null), baselineVersion });
     if (['canonicalName', 'tags', 'modalities', 'guides'].includes(operation.field)) return libraryChangeOperationSchema.parse({ stableId: operation.stableId, field: operation.field, baselineValue: afterValue, proposedValue: beforeValue, baselineVersion });
     if (operation.field === 'lifecycle') return libraryChangeOperationSchema.parse({ stableId: operation.stableId, field: 'lifecycle', baselineValue: String(afterValue), proposedValue: String(beforeValue), baselineVersion });
     if (operation.field === 'newExercise') return libraryChangeOperationSchema.parse({ stableId: operation.stableId, field: 'lifecycle', baselineValue: 'true', proposedValue: 'false', baselineVersion });

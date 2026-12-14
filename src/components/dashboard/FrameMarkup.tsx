@@ -6,6 +6,8 @@ import {
 } from '../../lib/frameMarkup';
 import { deleteMarkupDraft, loadMarkupDraft, saveMarkupDraft, type MarkupDraft, type MarkupDraftPanel } from '../../lib/markupDrafts';
 import { COACH_IMAGE_MAX_SIZE_BYTES } from '../../lib/coachReplyLimits';
+import type { AnatomyDemoSpec } from '../../lib/anatomyDemo';
+import AnatomyRigPlayer, { type AnatomyRigPlayerHandle } from '../anatomy/AnatomyRigPlayer';
 import VoiceOverRecorder, { type VoiceOverState, type VoiceOverTake } from './VoiceOverRecorder';
 
 /** A flattened still on its way to the reply, with the moment of the client's video it shows. */
@@ -18,7 +20,7 @@ export type MarkupStill = { file: File; width: number; height: number; sourceTim
 export type GrabbedStill = { timeMs: number; width: number; height: number; image: Blob; thumb: string };
 
 /** A library demo still the coach can put beside a frame (issue #293). The markup view releases `thumb` when it closes. */
-export type LibraryStill = { id: string; name: string; thumb?: string; load: () => Promise<Blob> };
+export type LibraryStill = { id: string; name: string; thumb?: string; anatomyDemo?: AnatomyDemoSpec; load: () => Promise<Blob> };
 
 /**
  * A still in the reply. A compare still (issue #293) holds two panels and is
@@ -143,6 +145,9 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [comparing, setComparing] = useState(false);
+  const [posingStill, setPosingStill] = useState<(LibraryStill & { anatomyDemo: AnatomyDemoSpec }) | null>(null);
+  const [posingCapturing, setPosingCapturing] = useState(false);
+  const anatomyPlayerRef = useRef<AnatomyRigPlayerHandle>(null);
   const [library, setLibrary] = useState<{ state: 'idle' | 'loading' | 'ready' | 'failed'; stills: LibraryStill[] }>({ state: 'idle', stills: [] });
   const [voiceOver, setVoiceOver] = useState<VoiceOverState | null>(null);
   const [zoom, setZoom] = useState<Zoom>(NO_ZOOM);
@@ -387,10 +392,34 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   /** Show what this still can be compared with; the library is asked once, when first wanted. */
   function openCompare() {
     commitText();
-    setComparing(open => !open);
+    setComparing(open => {
+      if (open) setPosingStill(null);
+      return !open;
+    });
     if (!loadLibraryStills || library.state === 'loading' || library.state === 'ready') return;
     setLibrary({ state: 'loading', stills: [] });
     loadLibraryStills().then(stills => setLibrary({ state: 'ready', stills }), () => setLibrary({ state: 'failed', stills: [] }));
+  }
+
+  async function captureAnatomyCompare() {
+    if (!posingStill || !anatomyPlayerRef.current || posingCapturing) return;
+    setPosingCapturing(true);
+    setError('');
+    try {
+      const snapshot = await anatomyPlayerRef.current.captureSnapshot({
+        mimeType: 'image/png',
+        width: 960,
+        height: 720,
+        backgroundColor: '#f5f6f8',
+      });
+      const captured = posingStill;
+      setPosingStill(null);
+      await compareWith({ still: { ...captured, load: async () => snapshot } });
+    } catch (failure) {
+      setError((failure as Error).message || 'Could not capture 3D pose.');
+    } finally {
+      setPosingCapturing(false);
+    }
   }
   /**
    * Put the still on screen and a second picture together as one compare
@@ -429,6 +458,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
       const joined = new Set(own.map(frame => frame.timeMs));
       setFrames(previous => [...previous.filter(frame => { if (joined.has(frame.timeMs)) URL.revokeObjectURL(frame.thumb); return !joined.has(frame.timeMs); }), compare].sort((a, b) => a.timeMs - b.timeMs));
       setComparing(false);
+      setPosingStill(null);
       setView(compare.timeMs);
       setBitmapsReady(count => count + 1);
     } catch (failure) { setError((failure as Error).message || 'The compare still could not be made.'); }
@@ -602,9 +632,33 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
             {frames.filter(frame => !frame.compare && frame.timeMs !== active.timeMs).map(frame => <button key={frame.timeMs} type="button" onClick={() => void compareWith({ frame })}>
               <img src={frame.thumb} alt="" /><span>{frameLabel(frame)}</span>
             </button>)}
-            {library.stills.map(still => <button key={still.id} type="button" onClick={() => void compareWith({ still })}>
-              {still.thumb && <img src={still.thumb} alt="" />}<span>{still.name} demo</span>
-            </button>)}
+            {library.stills.map(still => (
+              <button
+                key={still.id}
+                type="button"
+                onClick={() => {
+                  if (still.anatomyDemo && !still.thumb) {
+                    setPosingStill({ ...still, anatomyDemo: still.anatomyDemo });
+                    return;
+                  }
+                  void compareWith({ still });
+                }}
+              >
+                {still.thumb && <img src={still.thumb} alt="" />}<span>{still.anatomyDemo && !still.thumb ? still.name : `${still.name} demo`}</span>
+              </button>
+            ))}
+            {posingStill && (
+              <div className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-3">
+                <p className="mb-2 text-xs font-semibold text-slate-700">Pose 3D anatomy ({posingStill.name}), then capture</p>
+                <AnatomyRigPlayer ref={anatomyPlayerRef} anatomyDemo={posingStill.anatomyDemo} compact title={posingStill.name} />
+                <div className="mt-2 flex gap-2">
+                  <button type="button" disabled={posingCapturing} onClick={() => void captureAnatomyCompare()}>
+                    {posingCapturing ? 'Capturing…' : 'Use 3D snapshot'}
+                  </button>
+                  <button type="button" disabled={posingCapturing} onClick={() => setPosingStill(null)}>Cancel</button>
+                </div>
+              </div>
+            )}
             {library.state === 'loading' && <p role="status" className="comm-muted">Finding library stills…</p>}
             {library.state === 'failed' && <p className="comm-muted">The library stills could not load.</p>}
             <p className="comm-muted">Grab another frame{loadLibraryStills ? ', or pick a library demo still,' : ''} to put beside this one.</p>

@@ -1,3 +1,4 @@
+import type { AnatomyDemoSpec } from './anatomyDemo';
 import { normalizePrescriptionName } from './prescriptionResolution';
 import type { PrescriptionMediaSnapshot } from './prescriptionMedia';
 import { prescriptionLeaves, type Prescription, type ProgramDay } from './programGroups';
@@ -11,6 +12,7 @@ export type ClientLibraryExercise = {
     modality: string | null;
     default_demo_url: string | null;
     exerciseMedia?: PrescriptionMediaSnapshot[];
+    anatomyDemo?: AnatomyDemoSpec | null;
     isHistoricalSnapshot?: boolean;
 };
 
@@ -45,9 +47,11 @@ export function clientLibraryExercises(trainingPlan: ProgramDay[], assignedIds: 
         const historical = historicalStableIds.has(row.stableId) || historicalNames.has(row.normalizedName) || row.normalizedAliases.some((alias) => historicalNames.has(alias));
         if (historical) { resolvedHistoricalNames.add(row.normalizedName); row.normalizedAliases.forEach((alias) => resolvedHistoricalNames.add(alias)); }
         return row.isActive === 1 && (assignedIds.includes(row.id) || historical);
-    }).map(({ id, stableId, name, tags, modality, default_demo_url, exerciseMedia }) => {
+    }).map(({ id, stableId, name, tags, modality, default_demo_url, exerciseMedia, anatomyDemo }) => {
         const prescriptionSnapshot = prescriptions.find(({ prescription }) => prescription.exerciseStableId === stableId && prescription.exerciseMedia?.length)?.prescription.exerciseMedia;
-        return { id, stableId, name, tags, modality, default_demo_url, exerciseMedia: exerciseMedia?.length ? exerciseMedia : prescriptionSnapshot };
+        const anatomySnapshot = prescriptions.find(({ prescription }) => prescription.exerciseStableId === stableId && prescription.anatomyDemo)?.prescription.anatomyDemo ?? null;
+        const resolvedAnatomy = anatomyDemo ?? anatomySnapshot;
+        return { id, stableId, name, tags, modality, default_demo_url, exerciseMedia: exerciseMedia?.length ? exerciseMedia : prescriptionSnapshot, ...(resolvedAnatomy ? { anatomyDemo: resolvedAnatomy } : {}) };
     });
 
     const newestHistorical = new Map<string, DatedPrescription & { index: number }>();
@@ -64,7 +68,7 @@ export function clientLibraryExercises(trainingPlan: ProgramDay[], assignedIds: 
     }
     for (const { prescription, index } of newestHistorical.values()) {
         const demo = prescription.demo?.images?.[0] || prescription.demo?.gif || prescription.demo?.video || null;
-        exercises.push({ id: -(index + 1), stableId: prescription.exerciseStableId || `historical:${index}`, name: prescription.name, tags: '[]', modality: null, default_demo_url: demo, exerciseMedia: prescription.exerciseMedia, isHistoricalSnapshot: true });
+        exercises.push({ id: -(index + 1), stableId: prescription.exerciseStableId || `historical:${index}`, name: prescription.name, tags: '[]', modality: null, default_demo_url: demo, exerciseMedia: prescription.exerciseMedia, ...(prescription.anatomyDemo ? { anatomyDemo: prescription.anatomyDemo } : {}), isHistoricalSnapshot: true });
     }
     return exercises;
 }
