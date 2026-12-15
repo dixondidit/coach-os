@@ -91,6 +91,7 @@ if (mapped.includes('coach-os-release.mjs')) {
     hasPrivate: fs.existsSync(path.join(releaseDir, 'src/private')),
     hasCars: fs.existsSync(path.join(releaseDir, 'src/lib/cars')),
     hasAppDir: fs.existsSync(path.join(releaseDir, 'tools/coach-os/package.json')),
+    hasAnatomy: fs.existsSync(path.join(releaseDir, 'src/components/anatomy/AnatomyRigPlayer.tsx')),
     hasLib: fs.existsSync(path.join(releaseDir, 'src/lib/tenantConfig.ts')),
   };
   fs.writeFileSync(${JSON.stringify(path.join(work, 'staged-check.json'))}, JSON.stringify(stageChecks));
@@ -120,6 +121,7 @@ process.exit(0);
 
   const staged = JSON.parse(readFileSync(path.join(work, 'staged-check.json'), 'utf8'));
   assert.equal(staged.hasAppDir, true, 'staged release must include tools/coach-os');
+  assert.equal(staged.hasAnatomy, true, 'staged release must include shared Core src/components/anatomy');
   assert.equal(staged.hasLib, true, 'staged release must include shared Core src/lib');
   assert.equal(staged.hasPrivate, false, 'OSS release must never contain src/private');
   assert.equal(staged.hasCars, false, 'OSS release must never contain private movement guides');

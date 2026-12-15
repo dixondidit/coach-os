@@ -73,7 +73,7 @@
     "@marsidev/react-turnstile": "^1.6.1",
     "@tailwindcss/vite": "^4.3.3",
     "@types/three": "^0.186.0",
-    "anatomy-rig-viewer": "^0.1.0",
+    "anatomy-rig-viewer": "^0.2.0",
     "astro": "^7.4.12",
     "jose": "^6.2.12",
     "lucide-react": "^0.575.0",

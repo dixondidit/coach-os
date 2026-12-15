@@ -29,7 +29,7 @@ const ossTenantEnv: Record<string, string> = {
   MEDIA_LEGACY_METADATA_PREFIX: 'legacyBrand',
   CLIENT_SESSION_FILENAME_PATTERN: '^pl[_-]',
   COACH_DASHBOARD_GUIDES: JSON.stringify(SAMPLE_DASHBOARD_GUIDES),
-  ANATOMY_RIG_ASSET_BASE_URL: 'https://anatomy-assets.example/v0.1.0',
+  ANATOMY_RIG_ASSET_BASE_URL: 'https://anatomy-assets.example/v0.2.0',
 };
 
 const childEnv: Record<string, string> = {

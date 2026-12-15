@@ -68,14 +68,14 @@ test -f "$deploy_root/tools/coach-os/.env"
 umask 077
 mkdir -p "$deploy_root/releases"
 mkdir "$deploy_root/releases/$release_id"
-mkdir -p "$deploy_root/releases/$release_id"/{tools/coach-os,src/components/dashboard,src/lib,src/utils,src/styles,scripts}
+mkdir -p "$deploy_root/releases/$release_id"/{tools/coach-os,src/components/anatomy,src/components/dashboard,src/lib,src/utils,src/styles,scripts}
 PREFLIGHT
 
 # Ship only committed Coach OS Core files: ignored local state never reaches the VM.
 SOURCE_DIR="$(mktemp -d)"
 trap 'rm -rf "$SOURCE_DIR"' EXIT
 git -C "$SCRIPT_DIR" archive "$SHA" tools/coach-os src/lib src/components/InstructionMarkers.tsx \
-  src/components/InstructionMarkers.module.css src/components/dashboard src/utils/date.ts src/styles/dashboard.css \
+  src/components/InstructionMarkers.module.css src/components/anatomy src/components/dashboard src/utils/date.ts src/styles/dashboard.css \
   scripts/coach-os-release.mjs scripts/coach-os-run-active.sh | tar -x -C "$SOURCE_DIR"
 
 if [ -n "${COACH_OS_WRANGLER_FILE:-}" ]; then
@@ -120,6 +120,7 @@ rsync -az --delete \
 rsync -az "$SOURCE_DIR/src/lib/" "$HOST:$RELEASE_ROOT/src/lib/"
 rsync -az "$SOURCE_DIR/src/components/InstructionMarkers.tsx" \
   "$SOURCE_DIR/src/components/InstructionMarkers.module.css" "$HOST:$RELEASE_ROOT/src/components/"
+rsync -az "$SOURCE_DIR/src/components/anatomy/" "$HOST:$RELEASE_ROOT/src/components/anatomy/"
 rsync -az "$SOURCE_DIR/src/components/dashboard/" "$HOST:$RELEASE_ROOT/src/components/dashboard/"
 rsync -az "$SOURCE_DIR/src/utils/date.ts" "$HOST:$RELEASE_ROOT/src/utils/"
 rsync -az "$SOURCE_DIR/src/styles/dashboard.css" "$HOST:$RELEASE_ROOT/src/styles/"
