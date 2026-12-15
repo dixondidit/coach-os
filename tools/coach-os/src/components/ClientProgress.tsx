@@ -79,6 +79,7 @@ const METRICS: Record<TrendMetric, { label: string; note: string }> = {
   reps: { label: 'Reps', note: 'top set' },
   holdSeconds: { label: 'Hold', note: 'seconds, top set' },
   level: { label: 'Level', note: 'top set' },
+  rpm: { label: 'RPM', note: 'top set' },
 };
 // The left gutter holds weekday letters and axis numbers; the right one holds a line's end label.
 const GUTTER = { left: 34, right: 46 };
@@ -291,7 +292,7 @@ export default function ClientProgress({ email, clientName, active }: Props) {
 
           <section className="progress-section" aria-labelledby="progress-exercise-heading">
             <h2 id="progress-exercise-heading">Exercise <small>{view.exercises.length ? `${view.exercises.length} with logged numbers, latest first` : 'none with logged numbers yet'}</small></h2>
-            {!exercise && <p className="progress-quiet">No weight, reps, hold or level logged in these weeks. Ticked work shows in the grid above; a graph needs numbers.</p>}
+            {!exercise && <p className="progress-quiet">No weight, reps, hold, level or RPM logged in these weeks. Ticked work shows in the grid above; a graph needs numbers.</p>}
             {exercise && (
               <>
                 <div className="progress-chips">

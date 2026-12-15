@@ -109,10 +109,10 @@ export function lineWords(detail: RoundDetail | undefined): { count: string; aft
     };
 }
 
-/** What was logged on one line, reps first as the line reads: "15 × 105"; a level leads: "L12 · 15 × 105". */
+/** What was logged on one line, reps first as the line reads: "15 × 105"; level and rpm lead: "L12 · 80 rpm · 15 × 105". */
 export function formatDid(values: LoggedValues): string {
     if (values.reps === null || values.weightLb === null) return formatLoggedSet(values);
     const hold = values.holdSeconds !== null ? formatLoggedSet({ ...EMPTY_VALUES, holdSeconds: values.holdSeconds }) : '';
-    const level = values.level !== null ? `L${values.level} · ` : '';
-    return `${level}${values.reps} × ${formatNumber(values.weightLb)}${hold ? ` · ${hold}` : ''}`;
+    const prefix = [values.level !== null ? `L${values.level}` : '', values.rpm !== null ? `${values.rpm} rpm` : ''].filter(Boolean).join(' · ');
+    return `${prefix ? `${prefix} · ` : ''}${values.reps} × ${formatNumber(values.weightLb)}${hold ? ` · ${hold}` : ''}`;
 }

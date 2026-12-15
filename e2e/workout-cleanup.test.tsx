@@ -138,7 +138,7 @@ test('ExerciseRow drops "reps" on bare counts, keeps time-denominated holds, and
             values: [null],
             lastTime: {
               date: '2026-11-27',
-              sets: [{ date: '2026-11-27', occurrence: 'occ:Seated Cable Row', round: 1, side: '', exerciseStableId: null, exerciseName: 'Seated Cable Row', weightLb: 165, reps: 10, holdSeconds: null, level: null }],
+              sets: [{ date: '2026-11-27', occurrence: 'occ:Seated Cable Row', round: 1, side: '', exerciseStableId: null, exerciseName: 'Seated Cable Row', weightLb: 165, reps: 10, holdSeconds: null, level: null, rpm: null }],
             },
             canLog: true,
             onSave: () => undefined,

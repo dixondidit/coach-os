@@ -101,9 +101,9 @@ async function loadRecorded(
             WHERE client_email = ? AND checked = 1
         `).bind(key).all<{ workout_date: string; occurrence_key: string; round: number; side: string; exercise_name: string }>(),
         db.prepare(`
-            SELECT workout_date, occurrence_key, round, side, weight_lb, reps, hold_seconds, level, exercise_stable_id, exercise_name FROM logged_sets
+            SELECT workout_date, occurrence_key, round, side, weight_lb, reps, hold_seconds, level, rpm, exercise_stable_id, exercise_name FROM logged_sets
             WHERE client_email = ?
-        `).bind(key).all<{ workout_date: string; occurrence_key: string; round: number; side: string; weight_lb: number | null; reps: number | null; hold_seconds: number | null; level: number | null; exercise_stable_id: string | null; exercise_name: string }>(),
+        `).bind(key).all<{ workout_date: string; occurrence_key: string; round: number; side: string; weight_lb: number | null; reps: number | null; hold_seconds: number | null; level: number | null; rpm?: number | null; exercise_stable_id: string | null; exercise_name: string }>(),
         db.prepare('SELECT time_zone FROM clients WHERE lower(email) = ?').bind(key).first<{ time_zone: string | null }>(),
     ]);
     const sideOf = (side: string): MarkSide => (side === 'left' || side === 'right' ? side : '');
@@ -113,7 +113,7 @@ async function loadRecorded(
     }));
     const records: LoggedSetRecord[] = (logged.results ?? []).map((row) => ({
         date: row.workout_date, occurrence: row.occurrence_key, round: Number(row.round), side: sideOf(row.side),
-        weightLb: numberOr(row.weight_lb), reps: numberOr(row.reps), holdSeconds: numberOr(row.hold_seconds), level: numberOr(row.level),
+        weightLb: numberOr(row.weight_lb), reps: numberOr(row.reps), holdSeconds: numberOr(row.hold_seconds), level: numberOr(row.level), rpm: numberOr(row.rpm ?? null),
         exerciseStableId: row.exercise_stable_id, exerciseName: row.exercise_name,
     }));
     // Cleared rows stay in: they add no work, but still name the Exercise of a ticked set (`recordedSets`).

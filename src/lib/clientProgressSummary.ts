@@ -256,7 +256,7 @@ export function formatDaySets(sets: readonly LoggedValues[]): string {
     if (
         sets.length > 1
         && first.weightLb !== null
-        && sets.every((set) => set.weightLb === first.weightLb && set.reps !== null && set.holdSeconds === null && set.level === null)
+        && sets.every((set) => set.weightLb === first.weightLb && set.reps !== null && set.holdSeconds === null && set.level === null && set.rpm === null)
     ) {
         return `${formatNumber(first.weightLb)} × ${sets.map((set) => formatNumber(set.reps!)).join(', ')}`;
     }

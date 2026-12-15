@@ -399,6 +399,7 @@ export function liveLoggedRows(records: unknown): LoggedSetRow[] {
             reps: record.reps ?? null,
             holdSeconds: record.holdSeconds ?? null,
             level: record.level ?? null,
+            rpm: record.rpm ?? null,
             exerciseStableId: record.exerciseStableId ?? null,
             exerciseName: record.exerciseName ?? '',
             changedAt: '',

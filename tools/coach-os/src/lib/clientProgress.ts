@@ -50,7 +50,7 @@ const sideOf = (side: string): MarkSide => (side === 'left' || side === 'right' 
 export function recordedFromRows(checks: WorkoutCheckRow[], logged: LoggedSetRow[], publishedDays: ProgramDay[]): RecordedSet[] {
     return recordedSets(
         checks.map((row) => ({ date: row.workoutDate, occurrence: row.occurrenceKey, round: Number(row.round), side: sideOf(row.side), checked: row.checked === true || row.checked === 1, exerciseName: row.exerciseName })),
-        logged.map((row) => ({ date: row.workoutDate, occurrence: row.occurrenceKey, round: Number(row.round), side: sideOf(row.side), weightLb: row.weightLb, reps: row.reps, holdSeconds: row.holdSeconds, level: row.level, exerciseStableId: row.exerciseStableId, exerciseName: row.exerciseName })),
+        logged.map((row) => ({ date: row.workoutDate, occurrence: row.occurrenceKey, round: Number(row.round), side: sideOf(row.side), weightLb: row.weightLb, reps: row.reps, holdSeconds: row.holdSeconds, level: row.level, rpm: row.rpm, exerciseStableId: row.exerciseStableId, exerciseName: row.exerciseName })),
         publishedDays,
     );
 }

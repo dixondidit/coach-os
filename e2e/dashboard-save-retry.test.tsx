@@ -12,7 +12,7 @@ const { useLoggedSets } = await import('../src/components/dashboard/useLoggedSet
 
 const DATE = '2026-11-09';
 const mark = { occurrence: 'occ-goblet', round: 1, side: '' as const };
-const entry = { ...mark, weightLb: 30, reps: 10, holdSeconds: null, level: null, exerciseStableId: 'ex-goblet', exerciseName: 'Goblet Squat' };
+const entry = { ...mark, weightLb: 30, reps: 10, holdSeconds: null, level: null, rpm: null, exerciseStableId: 'ex-goblet', exerciseName: 'Goblet Squat' };
 // Lets the hook's awaited fetch settle; setImmediate is not faked below.
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 

@@ -10,8 +10,9 @@ import { addDays } from './planWeeks';
  * A Logged Set is saved at the grain of a Completion Mark: one per client,
  * workout date, occurrence, round and side. It holds numbers only, so Coach OS
  * can chart them later: weight in pounds, reps as a whole count, hold time in
- * seconds, and level (a cardio machine's resistance, a whole number). Any of
- * the four may be empty; a Logged Set with all four empty is a cleared one,
+ * seconds, level (a cardio machine's resistance, a whole number), and rpm (a
+ * bike/cycling cadence, a whole number). Any of the five may be empty; a
+ * Logged Set with all five empty is a cleared one,
  * and every reader treats it as not logged. Logging "one value for the whole
  * exercise" is written as that value on every slot it covers, so readers only
  * ever see per-slot rows.
@@ -29,6 +30,8 @@ export type LoggedValues = {
     holdSeconds: number | null;
     /** A cardio machine's resistance level, whole number. */
     level: number | null;
+    /** A bike/cycling cadence in revolutions per minute, whole number. */
+    rpm: number | null;
 };
 
 /** One saved Logged Set as it travels to the dashboard and Coach OS. */
@@ -42,18 +45,18 @@ export type LoggedSetRecord = CompletionMark & LoggedValues & {
 };
 
 /** Which inputs an exercise asks for. `weight`/`level: 'optional'` hide behind "Add weight"/"Add level". */
-export type LogFields = { weight: 'shown' | 'optional'; reps: boolean; hold: boolean; level: 'shown' | 'optional' };
+export type LogFields = { weight: 'shown' | 'optional'; reps: boolean; hold: boolean; level: 'shown' | 'optional'; rpm: boolean };
 
-export const EMPTY_VALUES: LoggedValues = { weightLb: null, reps: null, holdSeconds: null, level: null };
+export const EMPTY_VALUES: LoggedValues = { weightLb: null, reps: null, holdSeconds: null, level: null, rpm: null };
 
 /** Upper bounds the API enforces, so a slipped thumb cannot store 25000 lb. */
-export const LIMITS = { weightLb: 2000, reps: 1000, holdSeconds: 3600, level: 100 } as const;
+export const LIMITS = { weightLb: 2000, reps: 1000, holdSeconds: 3600, level: 100, rpm: 300 } as const;
 
 export const isEmptyValues = (values: LoggedValues): boolean =>
-    values.weightLb === null && values.reps === null && values.holdSeconds === null && values.level === null;
+    values.weightLb === null && values.reps === null && values.holdSeconds === null && values.level === null && values.rpm === null;
 
 export const sameValues = (a: LoggedValues, b: LoggedValues): boolean =>
-    a.weightLb === b.weightLb && a.reps === b.reps && a.holdSeconds === b.holdSeconds && a.level === b.level;
+    a.weightLb === b.weightLb && a.reps === b.reps && a.holdSeconds === b.holdSeconds && a.level === b.level && a.rpm === b.rpm;
 
 // ---------------------------------------------------------------------------
 // Reading numbers out of a free-text prescription.
@@ -122,6 +125,7 @@ export function prescribedValues(detail: RoundDetail | undefined): LoggedValues 
         weightLb: parseWeightLb(detail.load),
         reps: repsAreTime ? null : parseReps(detail.reps),
         level: null,
+        rpm: null,
         holdSeconds: repsAreTime ? parseHoldSeconds(detail.reps) : timedHold(detail) ? parseDurationSeconds(detail.duration) : null,
     };
 }
@@ -134,7 +138,11 @@ export function prescribedValues(detail: RoundDetail | undefined): LoggedValues 
 const timedHold = (detail: RoundDetail): boolean =>
     isTimeText(detail.reps) || (parseDurationSeconds(detail.duration) !== null && !detail.reps.trim());
 
-const CARDIO_MACHINE = /\b(bike|cycle|cycling|elliptical|cross[- ]?trainer|rower|rowing|erg)\b/i;
+const BIKE_EXERCISE = /\b(bike|airbike|cycle|cycling)\b/i;
+const CARDIO_MACHINE = /\b(bike|airbike|cycle|cycling|elliptical|cross[- ]?trainer|rower|rowing|erg)\b/i;
+
+/** Is this Prescription name a bike/cycling exercise? Such work logs RPM alongside level. */
+export const isBikeExercise = (name: string | undefined): boolean => BIKE_EXERCISE.test(name ?? '');
 
 /** Is this Prescription name a cardio machine (a bike, rower, elliptical)? Such work logs a level. */
 export const isCardioMachine = (name: string | undefined): boolean => CARDIO_MACHINE.test(name ?? '');
@@ -143,19 +151,20 @@ export const isCardioMachine = (name: string | undefined): boolean => CARDIO_MAC
  * Which inputs to offer for an exercise, across the rounds being logged:
  * reps when a count is prescribed, hold when it is a timed hold, weight when a
  * load is a number of pounds, and level behind "Add level". With nothing to go
- * on, reps. A cardio machine (by name) logs level, and level replaces hold and
- * reps there: "1:00 hard, 1:00 easy" is intervals, not a hold.
+ * on, reps. A cardio machine (by name) logs level (plus RPM on bikes), and
+ * level replaces hold and reps there: "1:00 hard, 1:00 easy" is intervals, not
+ * a hold.
  */
 export function logFieldsFor(name: string | undefined, details: Array<RoundDetail | undefined>): LogFields {
     if (isCardioMachine(name)) {
         const loaded = details.some((detail) => parseWeightLb(detail?.load) !== null);
-        return { weight: loaded ? 'shown' : 'optional', reps: false, hold: false, level: 'shown' };
+        return { weight: loaded ? 'shown' : 'optional', reps: false, hold: false, level: 'shown', rpm: isBikeExercise(name) };
     }
     const present = details.filter((detail): detail is RoundDetail => Boolean(detail));
     const hold = present.some(timedHold);
     const reps = present.some((detail) => Boolean(detail.reps.trim()) && !isTimeText(detail.reps));
     const weight = present.some((detail) => parseWeightLb(detail.load) !== null) ? 'shown' : 'optional';
-    return { weight, reps: reps || !hold, hold, level: 'optional' };
+    return { weight, reps: reps || !hold, hold, level: 'optional', rpm: false };
 }
 
 /** True when a load is written but says there is no external weight. */
@@ -251,7 +260,7 @@ export function setsForDays(records: LoggedSetRecord[], days: readonly ProgramDa
     return records.filter((record) => kept.has(record));
 }
 
-/** The heaviest set from last time — the most weight, then the highest level, then the most reps or longest hold. */
+/** The heaviest set from last time — the most weight, then the highest level, then the highest RPM, then the most reps or longest hold. */
 export function topSet(sets: LoggedValues[]): LoggedValues | null {
     let best: LoggedValues | null = null;
     for (const set of sets) {
@@ -259,8 +268,9 @@ export function topSet(sets: LoggedValues[]): LoggedValues | null {
         if (!best) { best = set; continue; }
         const weight = (set.weightLb ?? -1) - (best.weightLb ?? -1);
         const level = (set.level ?? -1) - (best.level ?? -1);
+        const rpm = (set.rpm ?? -1) - (best.rpm ?? -1);
         const effort = (set.reps ?? set.holdSeconds ?? -1) - (best.reps ?? best.holdSeconds ?? -1);
-        if (weight > 0 || (weight === 0 && (level > 0 || (level === 0 && effort > 0)))) best = set;
+        if (weight > 0 || (weight === 0 && (level > 0 || (level === 0 && (rpm > 0 || (rpm === 0 && effort > 0)))))) best = set;
     }
     return best;
 }
@@ -276,15 +286,18 @@ export const formatNumber = (value: number): string =>
 export const formatHold = (seconds: number): string =>
     seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
-/** One logged set, compactly: "30 × 10", "30 lb", "10 reps", "30 s", "25 lb · 30 s"; a level leads: "L12", "L12 · 30 × 10". */
+/** One logged set, compactly: "30 × 10", "30 lb", "10 reps", "30 s", "25 lb · 30 s"; level and rpm lead: "L12", "80 rpm", "L10 · 80 rpm". */
 export function formatLoggedSet(values: LoggedValues): string {
-    const { weightLb, reps, holdSeconds, level } = values;
-    const rest = formatWithoutLevel({ weightLb, reps, holdSeconds, level: null });
-    if (level === null) return rest;
-    return rest === '—' ? `L${level}` : `L${level} · ${rest}`;
+    const { weightLb, reps, holdSeconds, level, rpm } = values;
+    const parts: string[] = [];
+    if (level !== null) parts.push(`L${level}`);
+    if (rpm !== null) parts.push(`${rpm} rpm`);
+    const rest = formatWithoutCardio({ weightLb, reps, holdSeconds, level: null, rpm: null });
+    if (rest !== '—') parts.push(rest);
+    return parts.length ? parts.join(' · ') : '—';
 }
 
-const formatWithoutLevel = (values: LoggedValues): string => {
+const formatWithoutCardio = (values: LoggedValues): string => {
     const { weightLb, reps, holdSeconds } = values;
     const hold = holdSeconds !== null ? formatHold(holdSeconds) : '';
     if (weightLb !== null && reps !== null) return `${formatNumber(weightLb)} × ${reps}${hold ? ` · ${hold}` : ''}`;

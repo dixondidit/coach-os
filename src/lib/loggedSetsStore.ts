@@ -23,8 +23,9 @@ export const loggedSetsRequestSchema = z.object({
     weightLb: z.number().min(0).max(LIMITS.weightLb).nullable(),
     reps: z.number().int().min(0).max(LIMITS.reps).nullable(),
     holdSeconds: z.number().int().min(0).max(LIMITS.holdSeconds).nullable(),
-    // Optional so a dashboard bundle cached before levels existed still saves.
+    // Optional so a dashboard bundle cached before levels/RPM existed still saves.
     level: z.number().int().min(0).max(LIMITS.level).nullable().optional().transform((level) => level ?? null),
+    rpm: z.number().int().min(0).max(LIMITS.rpm).nullable().optional().transform((rpm) => rpm ?? null),
     changedAt: z.iso.datetime({ offset: true }),
   })).min(1).max(300),
 });
@@ -68,10 +69,10 @@ export async function saveLoggedSets(
 
   const now = (options.now ?? new Date()).getTime();
   const upsertSet = db.prepare(`
-    INSERT INTO logged_sets (client_email, workout_date, occurrence_key, round, side, weight_lb, reps, hold_seconds, level, exercise_stable_id, exercise_name, changed_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO logged_sets (client_email, workout_date, occurrence_key, round, side, weight_lb, reps, hold_seconds, level, rpm, exercise_stable_id, exercise_name, changed_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (client_email, workout_date, occurrence_key, round, side) DO UPDATE SET
-      weight_lb = excluded.weight_lb, reps = excluded.reps, hold_seconds = excluded.hold_seconds, level = excluded.level,
+      weight_lb = excluded.weight_lb, reps = excluded.reps, hold_seconds = excluded.hold_seconds, level = excluded.level, rpm = excluded.rpm,
       exercise_stable_id = excluded.exercise_stable_id, exercise_name = excluded.exercise_name, changed_at = excluded.changed_at
     WHERE excluded.changed_at >= logged_sets.changed_at
   `);
@@ -90,7 +91,7 @@ export async function saveLoggedSets(
     const weightLb = set.weightLb === null ? null : Math.round(set.weightLb * 10) / 10;
     statements.push(upsertSet.bind(
       clientEmail, request.date, set.occurrence, set.round, set.side,
-      weightLb, set.reps, set.holdSeconds, set.level, stableId, slot.name, changedAt,
+      weightLb, set.reps, set.holdSeconds, set.level, set.rpm, stableId, slot.name, changedAt,
     ));
     if (!isEmptyValues(set)) {
       statements.push(upsertMark.bind(clientEmail, request.date, set.occurrence, set.round, set.side, slot.name, changedAt));
@@ -104,7 +105,7 @@ const isMissingTable = (error: unknown) => error instanceof Error && /no such ta
 
 type Row = {
   workout_date: string; occurrence_key: string; round: number; side: string;
-  weight_lb: number | null; reps: number | null; hold_seconds: number | null; level: number | null;
+  weight_lb: number | null; reps: number | null; hold_seconds: number | null; level: number | null; rpm?: number | null;
   exercise_stable_id: string | null; exercise_name: string;
 };
 
@@ -117,10 +118,10 @@ export async function loadLoggedSets(db: D1Database, email: string, fromDate: st
   let rows: Row[];
   try {
     const result = await db.prepare(`
-      SELECT workout_date, occurrence_key, round, side, weight_lb, reps, hold_seconds, level, exercise_stable_id, exercise_name
+      SELECT workout_date, occurrence_key, round, side, weight_lb, reps, hold_seconds, level, rpm, exercise_stable_id, exercise_name
       FROM logged_sets
       WHERE client_email = ? AND workout_date BETWEEN ? AND ?
-        AND (weight_lb IS NOT NULL OR reps IS NOT NULL OR hold_seconds IS NOT NULL OR level IS NOT NULL)
+        AND (weight_lb IS NOT NULL OR reps IS NOT NULL OR hold_seconds IS NOT NULL OR level IS NOT NULL OR rpm IS NOT NULL)
       ORDER BY workout_date, occurrence_key, round, side
     `).bind(email.trim().toLowerCase(), fromDate, toDate).all<Row>();
     rows = result.results ?? [];
@@ -137,6 +138,7 @@ export async function loadLoggedSets(db: D1Database, email: string, fromDate: st
     reps: row.reps === null ? null : Number(row.reps),
     holdSeconds: row.hold_seconds === null ? null : Number(row.hold_seconds),
     level: row.level === null ? null : Number(row.level),
+    rpm: row.rpm === null || row.rpm === undefined ? null : Number(row.rpm),
     exerciseStableId: row.exercise_stable_id,
     exerciseName: row.exercise_name,
   }));

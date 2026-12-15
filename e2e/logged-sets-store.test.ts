@@ -31,6 +31,7 @@ const MIGRATION = readMigrationOrInitial(MIGRATIONS_DIR, '0025_logged_sets.sql')
 const LEVEL_MIGRATION = hasMigrationFile(MIGRATIONS_DIR, '0035_logged_sets_level.sql')
   ? readFileSync(path.join(MIGRATIONS_DIR, '0035_logged_sets_level.sql'), 'utf8')
   : '';
+const RPM_MIGRATION = readFileSync(path.join(MIGRATIONS_DIR, '0003_logged_sets_rpm.sql'), 'utf8');
 
 function tableDdl(name: string) {
   const match = new RegExp(`CREATE TABLE IF NOT EXISTS ${name} \\([\\s\\S]*?\\n\\);`).exec(SCHEMA);
@@ -84,6 +85,7 @@ function fixture(plan: ProgramDay[] = [day]) {
   for (const table of ['clients', 'client_plans', 'workout_checks', 'logged_sets']) sqlite.exec(tableDdl(table));
   sqlite.exec(MIGRATION);
   if (LEVEL_MIGRATION) sqlite.exec(LEVEL_MIGRATION);
+  sqlite.exec(RPM_MIGRATION);
   sqlite.prepare('INSERT INTO client_plans (email, data) VALUES (?, ?)').run(CLIENT, JSON.stringify({ name: 'Client', trainingPlan: plan }));
   const db = d1(sqlite);
   db.sqlite = sqlite;
@@ -99,7 +101,7 @@ type SetInput = Partial<LoggedSetsRequest['sets'][number]> & { occurrence: strin
 const request = (sets: SetInput[], date = DATE): LoggedSetsRequest => ({
   owner: CLIENT,
   date,
-  sets: sets.map((set) => ({ round: 1, side: '', weightLb: 20, reps: 8, holdSeconds: null, level: null, changedAt: at(0), ...set })),
+  sets: sets.map((set) => ({ round: 1, side: '', weightLb: 20, reps: 8, holdSeconds: null, level: null, rpm: null, changedAt: at(0), ...set })),
 });
 const save = (db: any, body: LoggedSetsRequest, email = CLIENT) =>
   saveLoggedSets(db, email, body, { now: new Date('2026-11-10T00:00:00Z') });
@@ -110,11 +112,12 @@ test('migrations 0025 and 0035 apply on top of schema.sql, 0025 again without ha
   const columns = (sqlite: DatabaseSync) => (sqlite.prepare('PRAGMA table_info(logged_sets)').all() as Array<{ name: string; type: string; notnull: number; pk: number }>)
     .map(({ name, type, notnull, pk }) => ({ name, type, notnull, pk }));
   assert.deepEqual(columns(db.sqlite).map((column) => column.name), [
-    'client_email', 'workout_date', 'occurrence_key', 'round', 'side', 'weight_lb', 'reps', 'hold_seconds', 'exercise_stable_id', 'exercise_name', 'changed_at', 'level',
+    'client_email', 'workout_date', 'occurrence_key', 'round', 'side', 'weight_lb', 'reps', 'hold_seconds', 'exercise_stable_id', 'exercise_name', 'changed_at', 'level', 'rpm',
   ]);
   const migrated = new DatabaseSync(':memory:');
   migrated.exec(MIGRATION);
   if (LEVEL_MIGRATION) migrated.exec(LEVEL_MIGRATION);
+  migrated.exec(RPM_MIGRATION);
   assert.deepEqual(columns(migrated), columns(db.sqlite));
   const ddl = (sqlite: DatabaseSync) => (sqlite.prepare("SELECT sql FROM sqlite_master WHERE tbl_name = 'logged_sets' AND sql IS NOT NULL ORDER BY name").all() as Array<{ sql: string }>).map((row) => row.sql.replace(/\s+/g, ' '));
   const fromSchema = new DatabaseSync(':memory:');
@@ -141,9 +144,9 @@ test('saved Logged Sets load back with the plan facts, non-empty only', async ()
   assert.deepEqual(result, { status: 'saved', saved: 4 });
   const loaded = await loadLoggedSets(db, CLIENT, DATE, DATE);
   assert.deepEqual(loaded, [
-    { date: DATE, occurrence: 'bench', round: 2, side: '', weightLb: null, reps: 6, holdSeconds: null, level: null, exerciseStableId: null, exerciseName: 'Bench Press' },
-    { date: DATE, occurrence: 'path:1.0.0', round: 1, side: 'left', weightLb: null, reps: null, holdSeconds: 30, level: null, exerciseStableId: null, exerciseName: 'Copenhagen Plank' },
-    { date: DATE, occurrence: 'squat', round: 1, side: '', weightLb: 25, reps: 10, holdSeconds: null, level: null, exerciseStableId: 'stable-squat', exerciseName: 'Goblet Squat' },
+    { date: DATE, occurrence: 'bench', round: 2, side: '', weightLb: null, reps: 6, holdSeconds: null, level: null, rpm: null, exerciseStableId: null, exerciseName: 'Bench Press' },
+    { date: DATE, occurrence: 'path:1.0.0', round: 1, side: 'left', weightLb: null, reps: null, holdSeconds: 30, level: null, rpm: null, exerciseStableId: null, exerciseName: 'Copenhagen Plank' },
+    { date: DATE, occurrence: 'squat', round: 1, side: '', weightLb: 25, reps: 10, holdSeconds: null, level: null, rpm: null, exerciseStableId: 'stable-squat', exerciseName: 'Goblet Squat' },
   ]);
   assert.equal(rows(db).length, 4, 'the cleared set is kept as a row');
   assert.deepEqual(await loadLoggedSets(db, 'other@example.com', DATE, DATE), []);
@@ -399,5 +402,37 @@ test('the route answers 5xx, not 404, when the plan cannot be read (issue #371)'
     assert.equal((await post(corrupt)).status, 500, 'an unreadable plan');
   } finally {
     console.error = original;
+  }
+});
+
+test('rpm saves, loads, validates integer 0..300 bounds, and stays backward-compatible when omitted', async () => {
+  const db = fixture();
+  // Omitting `rpm` (as an older cached dashboard bundle would) parses as null and saves cleanly.
+  const legacyPayload = {
+    owner: CLIENT,
+    date: DATE,
+    sets: [{ occurrence: 'squat', round: 1, side: '' as const, weightLb: null, reps: null, holdSeconds: null, level: 10, changedAt: at(0) }],
+  };
+  const parsedLegacy = loggedSetsRequestSchema.safeParse(legacyPayload);
+  assert.equal(parsedLegacy.success, true);
+  assert.equal(parsedLegacy.data?.sets[0].rpm, null);
+
+  // Valid whole-number rpm alongside level and rpm-only (including 0) persist and load back.
+  await save(db, request([
+    { occurrence: 'squat', round: 1, weightLb: null, reps: null, holdSeconds: null, level: 10, rpm: 80, changedAt: at(1) },
+    { occurrence: 'squat', round: 2, weightLb: null, reps: null, holdSeconds: null, level: null, rpm: 0, changedAt: at(1) },
+  ]));
+  const loaded = await loadLoggedSets(db, CLIENT, DATE, DATE);
+  assert.deepEqual(loaded.map((set) => [set.round, set.level, set.rpm]), [
+    [1, 10, 80],
+    [2, null, 0],
+  ]);
+
+  // Out-of-bounds or non-integer rpm values are rejected by schema validation.
+  for (const badRpm of [-1, 301, 80.5]) {
+    const parsed = loggedSetsRequestSchema.safeParse(request([
+      { occurrence: 'squat', round: 1, weightLb: null, reps: null, holdSeconds: null, level: 10, rpm: badRpm, changedAt: at(2) },
+    ]));
+    assert.equal(parsed.success, false, `rpm=${badRpm} should be rejected`);
   }
 });

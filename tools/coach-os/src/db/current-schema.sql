@@ -246,6 +246,7 @@ CREATE TABLE IF NOT EXISTS logged_sets (
   reps INTEGER,
   hold_seconds INTEGER,
   level INTEGER,
+  rpm INTEGER,
   exercise_stable_id TEXT,
   exercise_name TEXT NOT NULL,
   changed_at TEXT NOT NULL,

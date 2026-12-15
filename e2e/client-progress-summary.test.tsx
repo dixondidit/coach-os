@@ -16,7 +16,7 @@ const tick = (date: string, occurrence = 'squat', round = 1, side: DatedMark['si
   ({ date, occurrence, round, side, checked: true, exerciseName: 'Goblet Squat' });
 
 const log = (date: string, name: string, values: Partial<LoggedValues>, { round = 1, side = '' as LoggedSetRecord['side'], id = `ex-${name}` } = {}): LoggedSetRecord =>
-  ({ date, occurrence: `${name}@${date}`, round, side, weightLb: null, reps: null, holdSeconds: null, level: null, exerciseStableId: id, exerciseName: name, ...values });
+  ({ date, occurrence: `${name}@${date}`, round, side, weightLb: null, reps: null, holdSeconds: null, level: null, rpm: null, exerciseStableId: id, exerciseName: name, ...values });
 
 const summaryOf = (marks: DatedMark[], logs: LoggedSetRecord[], today = '2026-11-26') => clientProgressSummary(recordedSets(marks, logs), today);
 /** The first indexed exercise's days, fetched by its index key as the page does. */
@@ -312,17 +312,17 @@ test('a 156-workout history renders with totals, moments and an index, not every
 
 test('formatDaySets groups same-weight sets and keeps mixed weights separate', () => {
   assert.equal(formatDaySets([
-    { weightLb: 170, reps: 10, holdSeconds: null, level: null },
-    { weightLb: 170, reps: 10, holdSeconds: null, level: null },
-    { weightLb: 170, reps: 9, holdSeconds: null, level: null },
+    { weightLb: 170, reps: 10, holdSeconds: null, level: null, rpm: null },
+    { weightLb: 170, reps: 10, holdSeconds: null, level: null, rpm: null },
+    { weightLb: 170, reps: 9, holdSeconds: null, level: null, rpm: null },
   ]), '170 × 10, 10, 9');
   assert.equal(formatDaySets([
-    { weightLb: 100, reps: 15, holdSeconds: null, level: null },
-    { weightLb: 120, reps: 12, holdSeconds: null, level: null },
+    { weightLb: 100, reps: 15, holdSeconds: null, level: null, rpm: null },
+    { weightLb: 120, reps: 12, holdSeconds: null, level: null, rpm: null },
   ]), '100 × 15, 120 × 12');
   assert.equal(formatDaySets([
-    { weightLb: null, reps: null, holdSeconds: 30, level: null },
-    { weightLb: null, reps: null, holdSeconds: 45, level: null },
+    { weightLb: null, reps: null, holdSeconds: 30, level: null, rpm: null },
+    { weightLb: null, reps: null, holdSeconds: 45, level: null, rpm: null },
   ]), '30 s, 45 s');
 });
 

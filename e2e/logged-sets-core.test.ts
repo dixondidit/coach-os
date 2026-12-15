@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  compareToPlan, formatLastTimeShort, formatLoggedSet, formatPlannedSet, isCardioMachine, isEmptyValues, lastTimeFor, logFieldsFor, parseHoldSeconds, parseReps,
+  compareToPlan, formatLastTimeShort, formatLoggedSet, formatPlannedSet, isBikeExercise, isCardioMachine, isEmptyValues, lastTimeFor, logFieldsFor, parseHoldSeconds, parseReps,
   parseWeightLb, prescribedValues, topSet, type LoggedSetRecord,
 } from '../src/lib/loggedSets';
 import type { RoundDetail } from '../src/lib/programGroups';
@@ -10,7 +10,7 @@ import type { RoundDetail } from '../src/lib/programGroups';
 
 const detail = (reps: string, load = '', duration?: string): RoundDetail => ({ reps, load, rpe: '', ...(duration !== undefined ? { duration } : {}) });
 const record = (extra: Partial<LoggedSetRecord> & { date: string }): LoggedSetRecord => ({
-  occurrence: 'a', round: 1, side: '', weightLb: 20, reps: 10, holdSeconds: null, level: null, exerciseStableId: 'ex-1', exerciseName: 'Goblet Squat', ...extra,
+  occurrence: 'a', round: 1, side: '', weightLb: 20, reps: 10, holdSeconds: null, level: null, rpm: null, exerciseStableId: 'ex-1', exerciseName: 'Goblet Squat', ...extra,
 });
 
 test('parseWeightLb reads pounds and refuses anything ambiguous', () => {
@@ -39,22 +39,22 @@ test('parseHoldSeconds reads clocks and units, not ranges', () => {
 });
 
 test('prescribedValues: a duration beside reps is a pause, a time as reps or alone is a hold', () => {
-  assert.deepEqual(prescribedValues(detail('10', '20#', ':05')), { weightLb: 20, reps: 10, holdSeconds: null, level: null });
-  assert.deepEqual(prescribedValues(detail('1:00')), { weightLb: null, reps: null, holdSeconds: 60, level: null });
-  assert.deepEqual(prescribedValues(detail('', '', ':30')), { weightLb: null, reps: null, holdSeconds: 30, level: null });
+  assert.deepEqual(prescribedValues(detail('10', '20#', ':05')), { weightLb: 20, reps: 10, holdSeconds: null, level: null, rpm: null });
+  assert.deepEqual(prescribedValues(detail('1:00')), { weightLb: null, reps: null, holdSeconds: 60, level: null, rpm: null });
+  assert.deepEqual(prescribedValues(detail('', '', ':30')), { weightLb: null, reps: null, holdSeconds: 30, level: null, rpm: null });
   // A bare number in the duration field is seconds (the Ledger shows it as "Hold 30"); in reps it stays a count.
-  assert.deepEqual(prescribedValues(detail('', '', '30')), { weightLb: null, reps: null, holdSeconds: 30, level: null });
-  assert.deepEqual(logFieldsFor('Goblet Squat', [detail('', '', '30')]), { weight: 'optional', reps: false, hold: true, level: 'optional' });
-  assert.deepEqual(prescribedValues(detail('10', '', '30')), { weightLb: null, reps: 10, holdSeconds: null, level: null });
-  assert.deepEqual(prescribedValues(undefined), { weightLb: null, reps: null, holdSeconds: null, level: null });
+  assert.deepEqual(prescribedValues(detail('', '', '30')), { weightLb: null, reps: null, holdSeconds: 30, level: null, rpm: null });
+  assert.deepEqual(logFieldsFor('Goblet Squat', [detail('', '', '30')]), { weight: 'optional', reps: false, hold: true, level: 'optional', rpm: false });
+  assert.deepEqual(prescribedValues(detail('10', '', '30')), { weightLb: null, reps: 10, holdSeconds: null, level: null, rpm: null });
+  assert.deepEqual(prescribedValues(undefined), { weightLb: null, reps: null, holdSeconds: null, level: null, rpm: null });
 });
 
 test('logFieldsFor picks inputs from the prescription', () => {
-  assert.deepEqual(logFieldsFor('Goblet Squat', [detail('10', '20#', ':05')]), { weight: 'shown', reps: true, hold: false, level: 'optional' });
-  assert.deepEqual(logFieldsFor('Goblet Squat', [detail('1:00')]), { weight: 'optional', reps: false, hold: true, level: 'optional' });
-  assert.deepEqual(logFieldsFor('Goblet Squat', [detail('', '', ':30')]), { weight: 'optional', reps: false, hold: true, level: 'optional' });
-  assert.deepEqual(logFieldsFor('Goblet Squat', [detail('8', 'medium band')]), { weight: 'optional', reps: true, hold: false, level: 'optional' });
-  assert.deepEqual(logFieldsFor('Goblet Squat', []), { weight: 'optional', reps: true, hold: false, level: 'optional' });
+  assert.deepEqual(logFieldsFor('Goblet Squat', [detail('10', '20#', ':05')]), { weight: 'shown', reps: true, hold: false, level: 'optional', rpm: false });
+  assert.deepEqual(logFieldsFor('Goblet Squat', [detail('1:00')]), { weight: 'optional', reps: false, hold: true, level: 'optional', rpm: false });
+  assert.deepEqual(logFieldsFor('Goblet Squat', [detail('', '', ':30')]), { weight: 'optional', reps: false, hold: true, level: 'optional', rpm: false });
+  assert.deepEqual(logFieldsFor('Goblet Squat', [detail('8', 'medium band')]), { weight: 'optional', reps: true, hold: false, level: 'optional', rpm: false });
+  assert.deepEqual(logFieldsFor('Goblet Squat', []), { weight: 'optional', reps: true, hold: false, level: 'optional', rpm: false });
 });
 
 test('lastTimeFor keys by stable id with a name fallback, skipping same, later and cleared days', () => {
@@ -89,41 +89,50 @@ test('lastTimeFor falls back to the name when either side has no stable id', () 
   assert.equal(lastTimeFor(records, { name: 'Row' }, '2026-10-15'), null);
 });
 
-test('cardio machines are found by name and log a level instead of reps or a hold', () => {
-  for (const name of ['Bike Intervals', 'Assault Bike', 'Rowing', 'Rower', 'Cross-Trainer', 'Elliptical', 'Ski Erg']) assert.equal(isCardioMachine(name), true, name);
+test('cardio machines are found by name and log a level instead of reps or a hold; bikes also log RPM', () => {
+  for (const name of ['Bike Intervals', 'Assault Bike', 'Airbike', 'Indoor Cycling', 'Rowing', 'Rower', 'Cross-Trainer', 'Elliptical', 'Ski Erg']) assert.equal(isCardioMachine(name), true, name);
   for (const name of ['Goblet Squat', 'Bikini Pose', 'Motorcycle Carry', '']) assert.equal(isCardioMachine(name), false, name);
+  for (const name of ['Bike Intervals', 'Assault Bike', 'Airbike', 'Cycle', 'Indoor Cycling']) assert.equal(isBikeExercise(name), true, name);
+  for (const name of ['Rowing', 'Rower', 'Elliptical', 'Ski Erg', 'Goblet Squat', 'Bikini Pose', 'Motorcycle Carry', '']) assert.equal(isBikeExercise(name), false, name);
   const intervals = detail('1:00 hard, 1:00 easy');
-  assert.deepEqual(logFieldsFor('Bike Intervals', [intervals]), { weight: 'optional', reps: false, hold: false, level: 'shown' });
-  assert.deepEqual(logFieldsFor('Goblet Squat', [intervals]), { weight: 'optional', reps: false, hold: true, level: 'optional' });
+  assert.deepEqual(logFieldsFor('Bike Intervals', [intervals]), { weight: 'optional', reps: false, hold: false, level: 'shown', rpm: true });
+  assert.deepEqual(logFieldsFor('Rower', [intervals]), { weight: 'optional', reps: false, hold: false, level: 'shown', rpm: false });
+  assert.deepEqual(logFieldsFor('Goblet Squat', [intervals]), { weight: 'optional', reps: false, hold: true, level: 'optional', rpm: false });
 });
 
-test('a level counts as a logged number, ranks after weight, and leads the wording', () => {
-  const none = { weightLb: null, reps: null, holdSeconds: null, level: null };
+test('a level and rpm count as logged numbers, rank after weight, and lead the wording', () => {
+  const none = { weightLb: null, reps: null, holdSeconds: null, level: null, rpm: null };
   assert.equal(isEmptyValues({ ...none, level: 0 }), false);
+  assert.equal(isEmptyValues({ ...none, rpm: 0 }), false);
   assert.equal(isEmptyValues(none), true);
   assert.deepEqual(topSet([{ ...none, level: 8 }, { ...none, level: 12 }, { ...none, level: 10, reps: 99 }]), { ...none, level: 12 });
+  assert.deepEqual(topSet([{ ...none, level: 10, rpm: 75 }, { ...none, level: 10, rpm: 85 }]), { ...none, level: 10, rpm: 85 });
+  assert.deepEqual(topSet([{ ...none, level: 10, rpm: 95 }, { ...none, level: 12, rpm: 70 }]), { ...none, level: 12, rpm: 70 });
   assert.deepEqual(topSet([{ ...none, level: 12 }, { ...none, weightLb: 5 }]), { ...none, weightLb: 5 });
   assert.equal(formatLoggedSet({ ...none, level: 12 }), 'L12');
+  assert.equal(formatLoggedSet({ ...none, rpm: 80 }), '80 rpm');
+  assert.equal(formatLoggedSet({ ...none, level: 10, rpm: 80 }), 'L10 · 80 rpm');
   assert.equal(formatLoggedSet({ ...none, level: 12, holdSeconds: 30 }), 'L12 · 30 s');
   assert.equal(formatLoggedSet({ ...none, level: 12, weightLb: 30, reps: 10 }), 'L12 · 30 × 10');
   assert.equal(formatLastTimeShort({ date: '2026-10-08', sets: [record({ date: '2026-10-08', ...none, level: 12 })] }), 'last L12');
+  assert.equal(formatLastTimeShort({ date: '2026-10-08', sets: [record({ date: '2026-10-08', ...none, level: 10, rpm: 80 })] }), 'last L10 · 80 rpm');
 });
 
 test('topSet takes the most weight, then the most reps', () => {
-  const none = { weightLb: null, reps: null, holdSeconds: null, level: null };
-  assert.deepEqual(topSet([{ weightLb: 20, reps: 10, holdSeconds: null, level: null }, { weightLb: 25, reps: 6, holdSeconds: null, level: null }, { weightLb: 25, reps: 8, holdSeconds: null, level: null }, none]),
-    { weightLb: 25, reps: 8, holdSeconds: null, level: null });
+  const none = { weightLb: null, reps: null, holdSeconds: null, level: null, rpm: null };
+  assert.deepEqual(topSet([{ weightLb: 20, reps: 10, holdSeconds: null, level: null, rpm: null }, { weightLb: 25, reps: 6, holdSeconds: null, level: null, rpm: null }, { weightLb: 25, reps: 8, holdSeconds: null, level: null, rpm: null }, none]),
+    { weightLb: 25, reps: 8, holdSeconds: null, level: null, rpm: null });
   assert.equal(topSet([none]), null);
   assert.equal(topSet([]), null);
 });
 
 test('formatLoggedSet and formatPlannedSet are compact', () => {
-  assert.equal(formatLoggedSet({ weightLb: 30, reps: 10, holdSeconds: null, level: null }), '30 × 10');
-  assert.equal(formatLoggedSet({ weightLb: 30, reps: null, holdSeconds: null, level: null }), '30 lb');
-  assert.equal(formatLoggedSet({ weightLb: null, reps: 10, holdSeconds: null, level: null }), '10 reps');
-  assert.equal(formatLoggedSet({ weightLb: null, reps: null, holdSeconds: 30, level: null }), '30 s');
-  assert.equal(formatLoggedSet({ weightLb: 25, reps: null, holdSeconds: 30, level: null }), '25 lb · 30 s');
-  assert.equal(formatLoggedSet({ weightLb: null, reps: null, holdSeconds: 90, level: null }), '1:30');
+  assert.equal(formatLoggedSet({ weightLb: 30, reps: 10, holdSeconds: null, level: null, rpm: null }), '30 × 10');
+  assert.equal(formatLoggedSet({ weightLb: 30, reps: null, holdSeconds: null, level: null, rpm: null }), '30 lb');
+  assert.equal(formatLoggedSet({ weightLb: null, reps: 10, holdSeconds: null, level: null, rpm: null }), '10 reps');
+  assert.equal(formatLoggedSet({ weightLb: null, reps: null, holdSeconds: 30, level: null, rpm: null }), '30 s');
+  assert.equal(formatLoggedSet({ weightLb: 25, reps: null, holdSeconds: 30, level: null, rpm: null }), '25 lb · 30 s');
+  assert.equal(formatLoggedSet({ weightLb: null, reps: null, holdSeconds: 90, level: null, rpm: null }), '1:30');
   assert.equal(formatPlannedSet(detail('10', '25#')), '25 × 10');
   assert.equal(formatPlannedSet(detail('8-10', '20# dumbbells')), '20 × 8-10');
   assert.equal(formatPlannedSet(detail('10', 'BW')), 'BW × 10');
@@ -133,10 +142,10 @@ test('formatLoggedSet and formatPlannedSet are compact', () => {
 
 test('compareToPlan shows arrows only where both sides are numbers', () => {
   const planned = detail('10', '20#');
-  assert.deepEqual(compareToPlan([{ planned, done: { weightLb: 25, reps: 8, holdSeconds: null, level: null } }]), { weight: 'up', reps: 'down' });
+  assert.deepEqual(compareToPlan([{ planned, done: { weightLb: 25, reps: 8, holdSeconds: null, level: null, rpm: null } }]), { weight: 'up', reps: 'down' });
   assert.deepEqual(compareToPlan([
-    { planned, done: { weightLb: 25, reps: 10, holdSeconds: null, level: null } },
-    { planned, done: { weightLb: 15, reps: null, holdSeconds: null, level: null } },
+    { planned, done: { weightLb: 25, reps: 10, holdSeconds: null, level: null, rpm: null } },
+    { planned, done: { weightLb: 15, reps: null, holdSeconds: null, level: null, rpm: null } },
   ]), { weight: 'both' });
-  assert.deepEqual(compareToPlan([{ planned: detail('8-10', 'band'), done: { weightLb: 25, reps: 8, holdSeconds: null, level: null } }]), {});
+  assert.deepEqual(compareToPlan([{ planned: detail('8-10', 'band'), done: { weightLb: 25, reps: 8, holdSeconds: null, level: null, rpm: null } }]), {});
 });
