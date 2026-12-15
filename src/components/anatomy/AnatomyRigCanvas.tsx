@@ -20,6 +20,7 @@ import {
   ANATOMY_CAMERA_LABELS,
   ANATOMY_CAMERA_PRESETS,
   anatomyRigManifestUrl,
+  anatomySeekTime,
   resolveAnatomyPhaseTime,
   type AnatomyDemoSpec,
 } from '../../lib/anatomyDemo';
@@ -28,6 +29,7 @@ import {
   releaseAnatomyContext,
   touchAnatomyContext,
 } from '../../lib/anatomyWebglPool';
+import WorkoutDemoControls from './WorkoutDemoControls';
 
 export type AnatomyRigCanvasHandle = {
   captureSnapshot: (options?: CaptureSnapshotOptions) => Promise<Blob>;
@@ -36,6 +38,7 @@ export type AnatomyRigCanvasHandle = {
 type Props = {
   anatomyDemo: AnatomyDemoSpec;
   assetBaseUrl: string;
+  workout?: boolean;
   compact?: boolean;
   darkSurface?: boolean;
   title?: string;
@@ -51,6 +54,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   {
     anatomyDemo,
     assetBaseUrl,
+    workout = false,
     compact = false,
     darkSurface = false,
     title,
@@ -83,6 +87,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   const userPausedRef = useRef(false);
 
   const manifestUrl = useMemo(() => anatomyRigManifestUrl(assetBaseUrl), [assetBaseUrl]);
+  const backgroundColor = workout ? '#182337' : '#f5f6f8';
 
   useImperativeHandle(ref, () => ({
     captureSnapshot: async (options?: CaptureSnapshotOptions) => {
@@ -91,11 +96,11 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
       touchAnatomyContext(instanceId);
       return viewer.captureSnapshot({
         mimeType: 'image/png',
-        backgroundColor: '#f5f6f8',
+        backgroundColor,
         ...options,
       });
     },
-  }), [instanceId]);
+  }), [instanceId, backgroundColor]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -120,7 +125,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
             mimeType: 'image/png',
             width: 640,
             height: 480,
-            backgroundColor: '#f5f6f8',
+            backgroundColor,
           });
         } catch {
           snapshotDataUrl = null;
@@ -143,7 +148,8 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
           assetBaseUrl,
           initialMotion: anatomyDemo.motionId,
           initialPreset: anatomyDemo.cameraPreset ?? 'three_quarter',
-          theme: 'style-a2',
+          theme: workout ? 'dark' : 'style-a2',
+          backgroundColor,
           autoPlay: false,
           showFloor: anatomyDemo.playbackConfig.showFloor ?? true,
           showGrid: anatomyDemo.playbackConfig.showGrid ?? true,
@@ -176,7 +182,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
 
         const phaseTime = resolveAnatomyPhaseTime(mounted.motion, anatomyDemo.defaultPhase);
         if (phaseTime !== null) {
-          mounted.viewer.seek(phaseTime);
+          mounted.viewer.seek(anatomySeekTime(phaseTime, mounted.motion.duration_s));
         }
 
         const preset = anatomyDemo.cameraPreset ?? mounted.motion.recommended_views[0] ?? 'three_quarter';
@@ -221,6 +227,8 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     instanceId,
     manifestUrl,
     assetBaseUrl,
+    workout,
+    backgroundColor,
     anatomyDemo.motionId,
     anatomyDemo.cameraPreset,
     anatomyDemo.defaultPhase,
@@ -279,6 +287,12 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     return map;
   }, [manifest]);
 
+  const speedOptions = useMemo(() => {
+    const rates = new Set<number>(SPEED_OPTIONS);
+    rates.add(anatomyDemo.playbackConfig.speed ?? 1);
+    return [...rates].sort((a, b) => a - b);
+  }, [anatomyDemo.playbackConfig.speed]);
+
   const availableViews = useMemo(() => {
     const base = motion?.recommended_views?.length
       ? [...motion.recommended_views]
@@ -298,11 +312,20 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     if (nextState) setFrame(nextState);
   };
 
-  const handleSeek = (nextTime: number) => {
+  const pauseForReview = () => {
     const viewer = viewerRef.current;
     if (!viewer) return;
+    viewer.pause();
+    userPausedRef.current = true;
+    setPausedByVisibility(false);
+  };
+
+  const handleSeek = (nextTime: number) => {
+    const viewer = viewerRef.current;
+    if (!viewer || !motion) return;
     touchAnatomyContext(instanceId);
-    viewer.seek(nextTime);
+    if (workout) pauseForReview();
+    viewer.seek(anatomySeekTime(nextTime, motion.duration_s));
     const nextState = viewer.getFrameState();
     if (nextState) setFrame(nextState);
   };
@@ -367,34 +390,89 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   const primaryMuscles = motion?.muscles.primary ?? [];
   const secondaryMuscles = motion?.muscles.secondary ?? [];
 
-  return (
-    <div
-      ref={rootRef}
-      data-anatomy-viewer
-      data-anatomy-motion={anatomyDemo.motionId}
-      className={`overflow-hidden rounded-xl border ${surfacePanel}`}
-      onPointerDown={() => touchAnatomyContext(instanceId)}
-    >
-      <div className={`relative w-full ${compact ? 'h-56 sm:h-64' : 'h-64 sm:h-80'} bg-[#f5f6f8]`}>
-        <div
-          ref={stageRef}
-          aria-label={title ? `${title} 3D anatomy viewer` : `3D anatomy viewer (${anatomyDemo.motionId})`}
-          className="h-full w-full"
-        />
-        {loading && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#f5f6f8]/80 text-xs font-semibold text-dash-muted">
-            Loading 3D motion…
-          </div>
-        )}
-        {frame?.phaseLabel && !loading && (
-          <div className="pointer-events-none absolute left-2.5 top-2.5 max-w-[85%] rounded-lg border border-dash-line bg-white/92 px-2.5 py-1 shadow-xs backdrop-blur-xs">
-            <p className="text-[11px] font-bold text-dash-ink">{frame.phaseLabel}</p>
-            {frame.cue && <p className="text-[11px] leading-snug text-dash-muted">{frame.cue}</p>}
-          </div>
-        )}
-      </div>
+  const hasMuscles = primaryMuscles.length > 0 || secondaryMuscles.length > 0;
+  const renderMuscles = () => (
+    <div className={`flex flex-wrap items-center gap-1.5 ${workout ? '[&>button]:min-h-11 [&>button]:text-xs' : ''}`} role="group" aria-label="Highlighted muscles">
+      <button
+        type="button"
+        aria-pressed={autoMuscles}
+        onClick={handleToggleAutoMuscles}
+        className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+          autoMuscles
+            ? 'border-dash-accent bg-dash-accent-tint text-dash-accent'
+            : pillInactive
+        }`}
+      >
+        Auto muscles: {autoMuscles ? 'On' : 'Off'}
+      </button>
+      {primaryMuscles.map((id) => {
+        const active = manualMuscles.has(id) || (autoMuscles && (frame?.primaryMuscles.includes(id) ?? false));
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={manualMuscles.has(id)}
+            onClick={() => handleToggleMuscle(id)}
+            className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+              active
+                ? 'border-dash-accent bg-dash-accent/15 text-dash-accent'
+                : pillInactive
+            }`}
+          >
+            {muscleLabelById.get(id) ?? id}
+          </button>
+        );
+      })}
+      {secondaryMuscles.map((id) => {
+        const active = manualMuscles.has(id) || (autoMuscles && (frame?.secondaryMuscles.includes(id) ?? false));
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={manualMuscles.has(id)}
+            onClick={() => handleToggleMuscle(id)}
+            className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
+              active
+                ? 'border-[#6d8fe0] bg-[#6d8fe0]/15 text-dash-ink'
+                : pillInactive
+            }`}
+          >
+            {muscleLabelById.get(id) ?? id}
+          </button>
+        );
+      })}
+      {manualMuscles.size > 0 && (
+        <button
+          type="button"
+          onClick={handleClearMuscles}
+          className={`text-[11px] font-semibold underline ${controlMuted}`}
+        >
+          Clear
+        </button>
+      )}
+    </div>
+  );
 
-      {/* Controls */}
+  const scrubber = (
+    <>
+      <input
+        type="range"
+        aria-label="Scrub 3D animation"
+        min={0}
+        max={Math.max(0.1, duration)}
+        step={0.05}
+        value={Math.min(currentTime, Math.max(0.1, duration))}
+        onChange={(event) => handleSeek(Number(event.target.value))}
+        className={`flex-1 accent-dash-accent ${workout ? 'h-8 min-w-0' : 'min-w-[110px]'}`}
+      />
+      <span className={`tabular-nums text-[11px] font-medium ${controlMuted}`}>
+        {currentTime.toFixed(1)}s / {duration.toFixed(1)}s
+      </span>
+    </>
+  );
+
+  function renderStandardControls() {
+    return (
       <div className="space-y-2.5 border-t border-dash-line/60 px-3 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -404,22 +482,10 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
           >
             {isPlaying ? 'Pause' : 'Play'}
           </button>
-          <input
-            type="range"
-            aria-label="Scrub 3D animation"
-            min={0}
-            max={Math.max(0.1, duration)}
-            step={0.05}
-            value={Math.min(currentTime, Math.max(0.1, duration))}
-            onChange={(event) => handleSeek(Number(event.target.value))}
-            className="min-w-[110px] flex-1 accent-[#2850c8]"
-          />
-          <span className={`tabular-nums text-[11px] font-medium ${controlMuted}`}>
-            {currentTime.toFixed(1)}s / {duration.toFixed(1)}s
-          </span>
+          {scrubber}
           {!compact && (
             <div className="flex items-center gap-1" role="group" aria-label="Playback speed">
-              {SPEED_OPTIONS.map((option) => (
+              {speedOptions.map((option) => (
                 <button
                   key={option}
                   type="button"
@@ -447,7 +513,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
                   mimeType: 'image/png',
                   width: 960,
                   height: 720,
-                  backgroundColor: '#f5f6f8',
+                  backgroundColor,
                 });
                 await onCapturePoster(blob);
               }}
@@ -503,69 +569,54 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
           </div>
         )}
 
-        {/* Muscle controls */}
-        {!compact && (primaryMuscles.length > 0 || secondaryMuscles.length > 0) && (
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Highlighted muscles">
-            <button
-              type="button"
-              aria-pressed={autoMuscles}
-              onClick={handleToggleAutoMuscles}
-              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
-                autoMuscles
-                  ? 'border-dash-accent bg-dash-accent-tint text-dash-accent'
-                  : pillInactive
-              }`}
-            >
-              Auto muscles: {autoMuscles ? 'On' : 'Off'}
-            </button>
-            {primaryMuscles.map((id) => {
-              const active = manualMuscles.has(id) || (autoMuscles && (frame?.primaryMuscles.includes(id) ?? false));
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={manualMuscles.has(id)}
-                  onClick={() => handleToggleMuscle(id)}
-                  className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                    active
-                      ? 'border-dash-accent bg-dash-accent/15 text-dash-accent'
-                      : pillInactive
-                  }`}
-                >
-                  {muscleLabelById.get(id) ?? id}
-                </button>
-              );
-            })}
-            {secondaryMuscles.map((id) => {
-              const active = manualMuscles.has(id) || (autoMuscles && (frame?.secondaryMuscles.includes(id) ?? false));
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={manualMuscles.has(id)}
-                  onClick={() => handleToggleMuscle(id)}
-                  className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
-                    active
-                      ? 'border-[#6d8fe0] bg-[#6d8fe0]/15 text-dash-ink'
-                      : pillInactive
-                  }`}
-                >
-                  {muscleLabelById.get(id) ?? id}
-                </button>
-              );
-            })}
-            {manualMuscles.size > 0 && (
-              <button
-                type="button"
-                onClick={handleClearMuscles}
-                className={`text-[11px] font-semibold underline ${controlMuted}`}
-              >
-                Clear
-              </button>
-            )}
+        {!compact && hasMuscles && renderMuscles()}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={rootRef}
+      data-anatomy-viewer
+      data-anatomy-motion={anatomyDemo.motionId}
+      className={`overflow-hidden rounded-xl border ${surfacePanel}`}
+      onPointerDown={() => touchAnatomyContext(instanceId)}
+    >
+      <div className={`relative w-full ${compact ? 'h-56 sm:h-64' : 'h-64 sm:h-80'}`} style={{ backgroundColor }}>
+        <div
+          ref={stageRef}
+          aria-label={title ? `${title} 3D anatomy viewer` : `3D anatomy viewer (${anatomyDemo.motionId})`}
+          className="h-full w-full"
+        />
+        {loading && (
+          <div className={`pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-semibold ${workout ? 'text-slate-100' : 'bg-[#f5f6f8]/80 text-dash-muted'}`}>
+            Loading 3D motion…
+          </div>
+        )}
+        {!workout && frame?.phaseLabel && !loading && (
+          <div className="pointer-events-none absolute left-2.5 top-2.5 max-w-[85%] rounded-lg border border-dash-line bg-white/92 px-2.5 py-1 shadow-xs backdrop-blur-xs">
+            <p className="text-[11px] font-bold text-dash-ink">{frame.phaseLabel}</p>
+            {frame.cue && <p className="text-[11px] leading-snug text-dash-muted">{frame.cue}</p>}
           </div>
         )}
       </div>
+
+      {!workout ? renderStandardControls() : motion && frame && !loading && (
+        <WorkoutDemoControls
+          motion={motion}
+          frame={frame}
+          onTogglePlay={togglePlay}
+          onPause={pauseForReview}
+          onSeek={handleSeek}
+          speed={speed}
+          speedOptions={speedOptions}
+          onSpeed={handleSpeed}
+          camera={cameraPreset}
+          onCamera={handleCamera}
+          scrubber={scrubber}
+          renderMuscles={hasMuscles ? renderMuscles : undefined}
+        />
+      )}
     </div>
   );
 });

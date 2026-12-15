@@ -620,6 +620,7 @@ function AnatomyCoexistenceMedia({
         />
       ) : (
         <AnatomyRigPlayer
+          workout
           anatomyDemo={anatomyDemo}
           posterUrl={posterUrl}
           title={exerciseName}

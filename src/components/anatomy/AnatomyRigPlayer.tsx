@@ -35,6 +35,7 @@ type Props = {
   anatomyDemo: AnatomyDemoSpec;
   assetBaseUrl?: string;
   posterUrl?: string | null;
+  workout?: boolean;
   compact?: boolean;
   darkSurface?: boolean;
   title?: string;
@@ -74,6 +75,7 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
     anatomyDemo,
     assetBaseUrl: explicitAssetBaseUrl,
     posterUrl,
+    workout = false,
     compact = false,
     darkSurface = false,
     title,
@@ -203,6 +205,7 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
           ref={canvasRef}
           anatomyDemo={anatomyDemo}
           assetBaseUrl={resolvedBaseUrl}
+          workout={workout}
           compact={compact}
           darkSurface={darkSurface}
           title={title}
