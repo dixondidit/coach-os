@@ -15,6 +15,16 @@ All tenant branding, timezone, authentication identity, media metadata prefixes,
 
 Core modules must remain free of hardcoded personal emails, real domains, cloud account IDs, or private-site coupling. Run `npm run hygiene:check` before committing.
 
+### Public OSS Hygiene & Downstream Separation
+
+This repository is public OSS. Never commit or reference private client details, personal emails, private domains, cloud account IDs, or downstream tenant PR/ADR/script identifiers in source files, tests, docs, issues, PRs, or commit messages. Always run `npm run hygiene:check` before committing or opening a PR.
+
+### 3D Anatomy Integration (`anatomy-rig`)
+
+- Shared 3D player components live in `src/components/anatomy/` (`AnatomyRigPlayer.tsx`, `AnatomyRigCanvas.tsx`) and are consumed by both the Client Worker (`src/`) and Coach OS (`tools/coach-os/`), loading `anatomy-rig-viewer` lazily in the browser so `three` never enters Worker SSR bundles (`dist/server/`).
+- Motion assets (`.glb` clips and `motions/manifest.json`) are served directly to the browser from `ANATOMY_RIG_ASSET_BASE_URL` (with `anatomy-rig-viewer/registry` providing Three-free SSR validation and manifest parsing), while exercise-to-motion metadata (`motionId`, camera preset, default phase, playback config, optional poster image) is stored in D1's `exercise_anatomy_demos` sidecar table.
+- **Shared Tailwind invariant:** Both `src/styles/dashboard.css` (`@source "../components/anatomy";`) and `tools/coach-os/src/styles/global.css` (`@source "../../../../src/components/anatomy";` + shared `--color-dash-*` tokens) must scan `src/components/anatomy/` whenever shared anatomy components change, and `scripts/deploy-coach-os-core.sh` must stage `src/components/anatomy/` so VM production builds find them.
+
 ## Commands
 
 ### Root Worker App

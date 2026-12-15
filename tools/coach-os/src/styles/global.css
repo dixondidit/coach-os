@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "../../../../src/components/anatomy";
 @plugin "@tailwindcss/typography";
 
 :root {
@@ -27,6 +28,20 @@
   --color-coach-accent-soft: var(--coach-accent-soft);
   --color-coach-highlight: var(--coach-highlight);
   --color-coach-focus: var(--coach-focus);
+}
+
+@theme {
+  --color-dash-ink: #15213b;
+  --color-dash-accent: #2850c8;
+  --color-dash-accent-deep: #1f3f9e;
+  --color-dash-accent-tint: #e6ecfa;
+  --color-dash-ground: #f5f6f8;
+  --color-dash-line: #e3e6ea;
+  --color-dash-line-soft: #eef0f3;
+  --color-dash-control: #c9cfd8;
+  --color-dash-control-edge: #8b8f95;
+  --color-dash-muted: #5b6472;
+  --color-dash-faint: #6a717b;
 }
 
 @layer components {
