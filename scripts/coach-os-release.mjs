@@ -305,6 +305,9 @@ export async function deployRelease({ releaseRoot, runtimeDir, expectedNode, exp
     await run('npm', ['ci', '--include=dev'], { cwd: appDir });
     await run(process.execPath, ['-e', "const D = require('better-sqlite3'); const db = new D(':memory:'); db.exec('CREATE TABLE probe (value INTEGER); INSERT INTO probe VALUES (24)'); if (db.prepare('SELECT value FROM probe').get().value !== 24) throw new Error('Native SQLite probe failed'); db.close()"], { cwd: appDir });
     await symlink(path.join(appDir, 'node_modules'), path.join(releaseRoot, 'node_modules'));
+    // Shared src/lib modules live outside tools/coach-os; mark the release root
+    // as ESM so tsx resolves ESM-only package exports identically to the repo root.
+    await writeFile(path.join(releaseRoot, 'package.json'), '{"private":true,"type":"module"}\n', { mode: 0o600 });
     const require = createRequire(path.join(appDir, 'package.json'));
     const defaultsFile = path.join(appDir, 'tenant.defaults.env');
     const defaultsEnv = (await exists(defaultsFile)) ? require('dotenv').parse(await readFile(defaultsFile)) : {};

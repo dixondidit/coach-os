@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -126,6 +126,30 @@ process.exit(0);
   assert.equal(staged.hasPrivate, false, 'OSS release must never contain src/private');
   assert.equal(staged.hasCars, false, 'OSS release must never contain private movement guides');
   assert.ok(existsSync(path.join(remoteRoot, 'current/tools/coach-os/package.json')), 'current symlink must point to staged release');
+
+  // Verify scripts/coach-os-release.mjs marks the release root as ESM and
+  // runtime tsx imports across shared src/lib modules succeed cleanly.
+  const releaseScript = readFileSync(path.join(root, 'scripts/coach-os-release.mjs'), 'utf8');
+  assert.match(releaseScript, /writeFile\(path\.join\(releaseRoot,\s*'package\.json'\),\s*'\{"private":true,"type":"module"\}\\n'/);
+  const tsxLoader = path.join(root, 'tools/coach-os/node_modules/tsx/dist/loader.mjs');
+  if (existsSync(tsxLoader)) {
+    const currentRelease = path.join(remoteRoot, 'current');
+    symlinkSync(path.join(root, 'tools/coach-os/node_modules'), path.join(currentRelease, 'tools/coach-os/node_modules'));
+    symlinkSync(path.join(currentRelease, 'tools/coach-os/node_modules'), path.join(currentRelease, 'node_modules'));
+    writeFileSync(path.join(currentRelease, 'package.json'), '{"private":true,"type":"module"}\n');
+    const esmImport = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        tsxLoader,
+        '--input-type=module',
+        '-e',
+        `await import(${JSON.stringify(path.join(currentRelease, 'tools/coach-os/src/lib/liveSessionTranscript.ts'))});`,
+      ],
+      { cwd: path.join(currentRelease, 'tools/coach-os'), encoding: 'utf8' },
+    );
+    assert.equal(esmImport.status, 0, esmImport.stderr || esmImport.stdout);
+  }
 
   // Verify scripts/coach-os-release.mjs runtime metadata parsing & syntax cleanly.
   const releaseSyntax = spawnSync(process.execPath, ['--check', path.join(root, 'scripts/coach-os-release.mjs')], { encoding: 'utf8' });
