@@ -11,7 +11,7 @@ import { z } from 'zod';
  * Safe for Worker SSR, Node Coach OS, and browser islands.
  */
 
-export const DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL = 'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.1.0';
+export const DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL = 'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.2.0';
 
 export type AnatomyCameraPreset = CameraPreset;
 export const ANATOMY_CAMERA_PRESETS = CAMERA_PRESET_IDS as readonly [CameraPreset, ...CameraPreset[]];

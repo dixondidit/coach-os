@@ -8,7 +8,7 @@ const CLIENT_URL = 'http://127.0.0.1:4323';
 const ADMIN_URL = 'http://127.0.0.1:4324';
 
 const MOCK_MANIFEST = {
-  schema_version: '0.1.0',
+  schema_version: '2.0.0',
   base_figure: 'base.glb',
   muscle_zones: [
     { id: 'quads', label: 'Quads', bone: 'thigh', material: 'mat_quads' },

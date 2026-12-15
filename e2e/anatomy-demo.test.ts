@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { D1Database } from '@cloudflare/workers-types';
+import { parseMotionRegistry, validateMotionManifest } from 'anatomy-rig-viewer/registry';
 import PrintSheet from '../src/components/dashboard/PrintSheet';
 import {
+  DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL,
   anatomyDemoSchema,
   normalizeAnatomyDemo,
   parseAnatomyDemoJson,
@@ -589,4 +591,103 @@ test('SSR ExerciseRow (collapsed) and PrintSheet render zero WebGL canvas elemen
   );
   assert.equal(printHtml.includes('<canvas'), false);
   assert.ok(printHtml.includes('3D'));
+});
+
+test('anatomy-rig-viewer v0.2.0 validates pole apparatus, sandbag accessory, and v0.2.0 R2 asset base URL', () => {
+  assert.equal(
+    DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL,
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.2.0',
+  );
+
+  const v2Manifest = {
+    schema_version: '2.0.0',
+    base_figure: 'base-figure.glb',
+    muscle_mask: 'muscle-mask.png',
+    muscle_zones: [
+      { id: 'gluteus_maximus_L', label: 'Glute Max L', bone: 'pelvis', material: 'mat_glute_max_l' },
+      { id: 'gluteus_medius_R', label: 'Glute Med R', bone: 'pelvis', material: 'mat_glute_med_r' },
+      { id: 'gluteus_medius_L', label: 'Glute Med L', bone: 'pelvis', material: 'mat_glute_med_l' },
+    ],
+    motions: [
+      {
+        id: 'seated-hip-ir-liftoff',
+        name: 'Seated Internal Rotation Lift-Off',
+        description: 'Seated hip IR lift-off using bench, pole dowel, and yoga block.',
+        glb: 'motions/seated-hip-ir-liftoff.glb',
+        fps: 30,
+        duration_s: 5.6,
+        loop: true,
+        ground_contact: 'none',
+        apparatus: [
+          { id: 'seat_bench', kind: 'bench', position_m: [0, 0.08, 0], size_m: [0.56, 0.4, 0.44], yaw_deg: 0 },
+          { id: 'tension_dowel', kind: 'pole', position_m: [-0.03, -0.49, 0], size_m: [0.028, 0.028, 1.15], yaw_deg: 0 },
+        ],
+        accessories: [{ kind: 'yoga_block', attach: 'between_knees' }],
+        recommended_views: ['front', 'three_quarter', 'side_right'],
+        muscles: { primary: ['gluteus_medius_R'], secondary: ['gluteus_medius_L'] },
+        phases: [
+          { t: 0, label: 'Start', cue: 'Setup', active_muscles: { primary: ['gluteus_medius_R'], secondary: [] } },
+          { t: 1.6, label: 'Lift-Off', cue: 'Rotate hip', active_muscles: { primary: ['gluteus_medius_R'], secondary: [] } },
+        ],
+      },
+      {
+        id: 'two-pole-single-leg-hip-opener',
+        name: 'Two-Pole Single-Leg Hip Opener',
+        description: 'Supported hip airplane steadied by twin poles.',
+        glb: 'motions/two-pole-single-leg-hip-opener.glb',
+        fps: 30,
+        duration_s: 5.2,
+        loop: true,
+        ground_contact: 'none',
+        apparatus: [
+          { id: 'pole_left', kind: 'pole', position_m: [0.42, -0.42, 0], size_m: [0.028, 0.028, 1.5], yaw_deg: 0 },
+          { id: 'pole_right', kind: 'pole', position_m: [-0.18, -0.42, 0], size_m: [0.028, 0.028, 1.5], yaw_deg: 0 },
+        ],
+        recommended_views: ['front', 'three_quarter', 'side_left'],
+        muscles: { primary: ['gluteus_medius_L'], secondary: ['gluteus_maximus_L'] },
+        phases: [
+          { t: 0, label: 'Start', cue: 'Hinge', active_muscles: { primary: ['gluteus_medius_L'], secondary: [] } },
+          { t: 2, label: 'Open', cue: 'Rotate outward', active_muscles: { primary: ['gluteus_medius_L'], secondary: [] } },
+        ],
+      },
+      {
+        id: 'single-hip-step-bridge',
+        name: 'Single-Hip Loaded Bridge',
+        description: 'Elevated bridge with sandbag across left hip.',
+        glb: 'motions/single-hip-step-bridge.glb',
+        fps: 30,
+        duration_s: 5.2,
+        loop: true,
+        ground_contact: 'none',
+        apparatus: [
+          { id: 'aerobic_step', kind: 'box', position_m: [0, 0.44, 0], size_m: [0.78, 0.34, 0.165], yaw_deg: 0 },
+        ],
+        accessories: [{ kind: 'sandbag', attach: 'hip_L' }],
+        recommended_views: ['three_quarter', 'side_left'],
+        muscles: { primary: ['gluteus_maximus_L', 'gluteus_medius_L'], secondary: [] },
+        phases: [
+          { t: 0, label: 'Setup', cue: 'Shoulders on step', active_muscles: { primary: ['gluteus_maximus_L'], secondary: [] } },
+          { t: 2.5, label: 'Lockout', cue: 'Drive hip', active_muscles: { primary: ['gluteus_maximus_L', 'gluteus_medius_L'], secondary: [] } },
+        ],
+      },
+    ],
+  };
+
+  const validation = validateMotionManifest(v2Manifest);
+  assert.equal(validation.ok, true, validation.ok ? '' : validation.errors.join('; '));
+
+  const registry = parseMotionRegistry(v2Manifest);
+  assert.equal(registry.listMotions().length, 3);
+  assert.equal(
+    registry.resolveMotionGlbUrl(DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL, 'seated-hip-ir-liftoff'),
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.2.0/motions/seated-hip-ir-liftoff.glb',
+  );
+  assert.equal(
+    registry.resolveMotionGlbUrl(DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL, 'two-pole-single-leg-hip-opener'),
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.2.0/motions/two-pole-single-leg-hip-opener.glb',
+  );
+  assert.equal(
+    registry.resolveMotionGlbUrl(DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL, 'single-hip-step-bridge'),
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.2.0/motions/single-hip-step-bridge.glb',
+  );
 });

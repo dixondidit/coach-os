@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
 const origin = 'https://coaching.example';
-const configuredAssetBase = 'https://anatomy-assets.example/v0.1.0';
+const configuredAssetBase = 'https://anatomy-assets.example/v0.2.0';
 const rollingAssetBase = 'https://anatomy-assets.example/latest';
 
 class FakeCache {
@@ -124,7 +124,7 @@ test('sw.js handles manifest.json and /latest/ network-first with cached offline
   const rollingGlb = `${rollingAssetBase}/motions/hinge/model.glb`;
 
   // Unconfigured third-party origin is never intercepted.
-  assert.equal(await harness.dispatchFetch('https://unconfigured.invalid/v0.1.0/motions/x.glb'), null);
+  assert.equal(await harness.dispatchFetch('https://unconfigured.invalid/v0.2.0/motions/x.glb'), null);
 
   // Manifest is fetched network-first and cached.
   const liveManifest = await harness.dispatchFetch(manifestUrl);
