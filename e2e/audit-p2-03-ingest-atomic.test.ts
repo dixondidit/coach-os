@@ -73,7 +73,7 @@ export function productionTables(): Record<string, any[]> {
     ],
     logged_sets: [
       { client_email: 'Fresh@Example.com', workout_date: '2026-09-20', occurrence_key: 'path:0', round: 1, side: '', weight_lb: 30, reps: 10, hold_seconds: null, exercise_stable_id: 'stable-goblet', exercise_name: 'Goblet Squat', changed_at: '2026-09-20T18:00:00.000Z' },
-      { client_email: 'fresh@example.com', workout_date: '2026-09-20', occurrence_key: 'removed', round: 1, side: 'left', weight_lb: null, reps: null, hold_seconds: 30, exercise_stable_id: null, exercise_name: 'Side Plank', changed_at: '2026-09-20T18:01:00.000Z' },
+      { client_email: 'fresh@example.com', workout_date: '2026-09-20', occurrence_key: 'removed', round: 1, side: 'left', weight_lb: null, reps: null, hold_seconds: 30, level: 10, rpm: 80, exercise_stable_id: null, exercise_name: 'Bike Intervals', changed_at: '2026-09-20T18:01:00.000Z' },
     ],
   };
 }
@@ -284,8 +284,8 @@ test('Logged Sets replace the mirror with the snapshot, emails lowercased', () =
   const sqlite = new Database(fixture.dbPath, { readonly: true });
   try {
     assert.deepEqual(sqlite.prepare('SELECT * FROM logged_sets ORDER BY changed_at').all().map((row: any) => ({ ...row })), [
-      { client_email: 'fresh@example.com', workout_date: '2026-09-20', occurrence_key: 'path:0', round: 1, side: '', weight_lb: 30, reps: 10, hold_seconds: null, level: null, exercise_stable_id: 'stable-goblet', exercise_name: 'Goblet Squat', changed_at: '2026-09-20T18:00:00.000Z' },
-      { client_email: 'fresh@example.com', workout_date: '2026-09-20', occurrence_key: 'removed', round: 1, side: 'left', weight_lb: null, reps: null, hold_seconds: 30, level: null, exercise_stable_id: null, exercise_name: 'Side Plank', changed_at: '2026-09-20T18:01:00.000Z' },
+      { client_email: 'fresh@example.com', workout_date: '2026-09-20', occurrence_key: 'path:0', round: 1, side: '', weight_lb: 30, reps: 10, hold_seconds: null, level: null, rpm: null, exercise_stable_id: 'stable-goblet', exercise_name: 'Goblet Squat', changed_at: '2026-09-20T18:00:00.000Z' },
+      { client_email: 'fresh@example.com', workout_date: '2026-09-20', occurrence_key: 'removed', round: 1, side: 'left', weight_lb: null, reps: null, hold_seconds: 30, level: 10, rpm: 80, exercise_stable_id: null, exercise_name: 'Bike Intervals', changed_at: '2026-09-20T18:01:00.000Z' },
     ]);
   } finally { sqlite.close(); }
 });

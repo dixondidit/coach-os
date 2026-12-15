@@ -495,8 +495,9 @@ async function writeLocalMirror({ prodClients, prodExercises, library, prodAssig
             weightLb: set.weight_lb ?? null,
             reps: set.reps ?? null,
             holdSeconds: set.hold_seconds ?? null,
-            // Absent until production has migration 0035.
+            // Absent until production has the level / rpm migrations.
             level: set.level ?? null,
+            rpm: set.rpm ?? null,
             exerciseStableId: set.exercise_stable_id ?? null,
             exerciseName: set.exercise_name,
             changedAt: set.changed_at,

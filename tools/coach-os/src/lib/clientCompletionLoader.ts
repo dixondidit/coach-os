@@ -38,6 +38,7 @@ export function readLoggedSets(email: string, from: string, to: string): LoggedS
         reps: loggedSets.reps,
         holdSeconds: loggedSets.holdSeconds,
         level: loggedSets.level,
+        rpm: loggedSets.rpm,
         exerciseStableId: loggedSets.exerciseStableId,
         exerciseName: loggedSets.exerciseName,
         changedAt: loggedSets.changedAt,

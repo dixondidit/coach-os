@@ -34,9 +34,9 @@ const row = (date: string, key: string, name: string, checked = 1, changedAt = a
   return { workoutDate: date, occurrenceKey, round: Number(round), side, checked, exerciseName: name, changedAt };
 };
 
-const logRow = (date: string, key: string, name: string, values: Partial<Pick<LoggedSetRow, 'weightLb' | 'reps' | 'holdSeconds' | 'level'>>): LoggedSetRow => {
+const logRow = (date: string, key: string, name: string, values: Partial<Pick<LoggedSetRow, 'weightLb' | 'reps' | 'holdSeconds' | 'level' | 'rpm'>>): LoggedSetRow => {
   const [occurrenceKey, round, side] = key.split('|');
-  return { workoutDate: date, occurrenceKey, round: Number(round), side, weightLb: null, reps: null, holdSeconds: null, level: null, exerciseStableId: null, exerciseName: name, changedAt: at, ...values };
+  return { workoutDate: date, occurrenceKey, round: Number(round), side, weightLb: null, reps: null, holdSeconds: null, level: null, rpm: null, exerciseStableId: null, exerciseName: name, changedAt: at, ...values };
 };
 const rx = (name: string, occurrenceId: string, load: string, reps: string): Prescription => ({
   kind: 'prescription', name, perRound: [{ reps, load, rpe: '' }], uniform: true, notes: '', occurrenceId,
@@ -258,6 +258,20 @@ test('a session with logged sets reads prescribed against done per exercise', ()
     '  Curl: 15 × 12 (removed from plan)',
   ]);
   // Existing wording is untouched by logged values: every logged set also ticks in production, here only Bike and Row do.
+  // Bike intervals with level and RPM render clearly in Coach OS completion and logged lines.
+  const bikeDay: ProgramDay = { date: '2026-10-28', title: 'Cardio', nodes: [group(2, [rx('Bike Intervals', 'bike-int', '', '1:00 hard, 1:00 easy')])] };
+  const bikeLogs = [
+    logRow(bikeDay.date, 'bike-int|1|', 'Bike Intervals', { level: 10, rpm: 80 }),
+    logRow(bikeDay.date, 'bike-int|2|', 'Bike Intervals', { level: null, rpm: 85 }),
+  ];
+  const [bikeLine] = recentCompletion([bikeDay], [], '2026-10-29', undefined, bikeLogs);
+  assert.deepEqual(bikeLine.logged.map((exercise) => [exercise.name, exercise.done, exercise.status]), [
+    ['Bike Intervals', 'L10 · 80 rpm, 85 rpm', 'logged'],
+  ]);
+  assert.deepEqual(renderLoggedLines([bikeLine]), [
+    '- Wed 28 Oct · Cardio',
+    '  Bike Intervals: 2 sets · 1:00 → L10 · 80 rpm, 85 rpm',
+  ]);
   assert.equal(line.summary, recentCompletion([day], [...ticks, row(day.date, 'row|1|', 'Row'), row(day.date, 'row|2|', 'Row')], '2026-10-29')[0].summary);
 
   // A session with nothing logged has no table, and a cleared-only session too.

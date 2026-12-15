@@ -255,6 +255,13 @@ const migrations: Migration[] = [
       ensureColumn(target, 'library_draft_exercises', 'anatomy_demo_json', `ALTER TABLE library_draft_exercises ADD COLUMN anatomy_demo_json TEXT`);
     },
   },
+  {
+    // Bike cadence (RPM) alongside resistance level on Logged Sets (issue #2).
+    version: '0018-logged-sets-rpm',
+    apply: (target) => {
+      ensureColumn(target, 'logged_sets', 'rpm', 'ALTER TABLE logged_sets ADD COLUMN rpm INTEGER');
+    },
+  },
 ];
 
 try {

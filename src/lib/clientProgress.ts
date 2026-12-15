@@ -46,7 +46,7 @@ export type RecordedSet = CompletionMark & {
 const datedKey = (set: CompletionMark & { date: string }): string => `${set.date}|${markKey(set)}`;
 const occurrenceOn = (set: { date: string; occurrence: string }): string => `${set.date}|${set.occurrence}`;
 
-const valuesOf = ({ weightLb, reps, holdSeconds, level }: LoggedValues): LoggedValues => ({ weightLb, reps, holdSeconds, level });
+const valuesOf = ({ weightLb, reps, holdSeconds, level, rpm }: LoggedValues): LoggedValues => ({ weightLb, reps, holdSeconds, level, rpm });
 
 /**
  * Every set the client recorded, once each, oldest first.
@@ -172,12 +172,12 @@ export function consistencyGrid(recorded: RecordedSet[], today: string, weeks = 
 // ---------------------------------------------------------------------------
 // Question 2: what did they log for an exercise?
 
-export type TrendMetric = 'weightLb' | 'reps' | 'holdSeconds' | 'level';
+export type TrendMetric = 'weightLb' | 'reps' | 'holdSeconds' | 'level' | 'rpm';
 
-export const TREND_METRICS = ['weightLb', 'reps', 'holdSeconds', 'level'] as const satisfies readonly TrendMetric[];
+export const TREND_METRICS = ['weightLb', 'reps', 'holdSeconds', 'level', 'rpm'] as const satisfies readonly TrendMetric[];
 
 /** The unit each number is in. A series is always one metric, so one unit. */
-export const METRIC_UNITS: Record<TrendMetric, string> = { weightLb: 'lb', reps: 'reps', holdSeconds: 's', level: 'level' };
+export const METRIC_UNITS: Record<TrendMetric, string> = { weightLb: 'lb', reps: 'reps', holdSeconds: 's', level: 'level', rpm: 'rpm' };
 
 /** One exercise on one day on one side. */
 export type ExerciseSession = {

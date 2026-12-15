@@ -83,11 +83,11 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 function formatSets(values: readonly LoggedValues[]): string {
     const [first] = values;
     const repsOnly = values.every((set) => set.reps !== null && set.holdSeconds === null);
-    if (repsOnly && first.weightLb !== null && values.every((set) => set.weightLb === first.weightLb && set.level === first.level)) {
-        const level = first.level !== null ? `L${first.level} · ` : '';
-        return `${level}${formatNumber(first.weightLb)} lb × ${values.map((set) => set.reps).join(', ')}`;
+    if (repsOnly && first.weightLb !== null && values.every((set) => set.weightLb === first.weightLb && set.level === first.level && set.rpm === first.rpm)) {
+        const prefix = [first.level !== null ? `L${first.level}` : '', first.rpm !== null ? `${first.rpm} rpm` : ''].filter(Boolean).join(' · ');
+        return `${prefix ? `${prefix} · ` : ''}${formatNumber(first.weightLb)} lb × ${values.map((set) => set.reps).join(', ')}`;
     }
-    if (repsOnly && values.every((set) => set.weightLb === null && set.level === null)) {
+    if (repsOnly && values.every((set) => set.weightLb === null && set.level === null && set.rpm === null)) {
         return `${values.map((set) => set.reps).join(', ')} reps`;
     }
     return values.map(formatLoggedSet).join(', ');

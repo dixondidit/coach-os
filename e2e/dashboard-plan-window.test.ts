@@ -148,7 +148,7 @@ function multiMonthPlan(today: string) {
     checks[entry.date] = slots.map(markKey);
     for (const slot of slots.filter((_, index) => index % 2 === 0)) {
       const prescription = prescriptionAt(entry, slot.path);
-      loggedSets.push({ date: entry.date, occurrence: slot.occurrence, round: slot.round, side: slot.side, weightLb: 25 + slot.round, reps: 10, holdSeconds: null, level: null, exerciseStableId: prescription?.exerciseStableId ?? null, exerciseName: slot.name });
+      loggedSets.push({ date: entry.date, occurrence: slot.occurrence, round: slot.round, side: slot.side, weightLb: 25 + slot.round, reps: 10, holdSeconds: null, level: null, rpm: null, exerciseStableId: prescription?.exerciseStableId ?? null, exerciseName: slot.name });
     }
   }
   return { plan, checks, loggedSets };
@@ -210,7 +210,7 @@ test('trimmed Logged Sets answer "last time" exactly as all of them do', () => {
 
 test('"last time" looks a year back from each day, however many weeks are loaded', () => {
   const squat = { exerciseStableId: 'exercise-squat', name: 'Goblet Squat' };
-  const logged = (date: string): LoggedSetRecord => ({ date, occurrence: `occurrence:${date}`, round: 1, side: '', weightLb: 40, reps: 10, holdSeconds: null, level: null, ...{ exerciseStableId: squat.exerciseStableId, exerciseName: squat.name } });
+  const logged = (date: string): LoggedSetRecord => ({ date, occurrence: `occurrence:${date}`, round: 1, side: '', weightLb: 40, reps: 10, holdSeconds: null, level: null, rpm: null, ...{ exerciseStableId: squat.exerciseStableId, exerciseName: squat.name } });
   const records = [logged('2026-03-04')];
   // 362 days before 2027-03-01: within the year. The old page showed it too, opened
   // on 2026-12-01 (three months back to 2026-09-01, then six months before that).

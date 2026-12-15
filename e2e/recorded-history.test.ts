@@ -24,7 +24,7 @@ const mark = (date: string, key: string, name: string): DatedMark => {
 
 const log = (date: string, key: string, name: string, values: Partial<LoggedValues>, exerciseStableId: string | null): LoggedSetRecord => {
     const [occurrence, round, side] = key.split('|');
-    return { date, occurrence, round: Number(round), side: side as LoggedSetRecord['side'], weightLb: null, reps: null, holdSeconds: null, level: null, exerciseStableId, exerciseName: name, ...values };
+    return { date, occurrence, round: Number(round), side: side as LoggedSetRecord['side'], weightLb: null, reps: null, holdSeconds: null, level: null, rpm: null, exerciseStableId, exerciseName: name, ...values };
 };
 
 const historyOf = (marks: DatedMark[], logs: LoggedSetRecord[], identity: { exerciseStableId?: string; name: string }) =>

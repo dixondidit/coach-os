@@ -407,6 +407,7 @@ export const loggedSets = sqliteTable('logged_sets', {
   reps: integer('reps'),
   holdSeconds: integer('hold_seconds'),
   level: integer('level'),
+  rpm: integer('rpm'),
   exerciseStableId: text('exercise_stable_id'),
   exerciseName: text('exercise_name').notNull(),
   changedAt: text('changed_at').notNull(), // ISO

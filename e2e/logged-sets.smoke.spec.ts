@@ -776,3 +776,72 @@ test('a shared phone keeps each client\'s unsent ticks and numbers with that cli
     forgetDays(second);
   }
 });
+
+test('bike intervals log RPM alongside resistance level, while non-bike cardio logs level only', async ({ page, request }) => {
+  const email = 'coach@example.com';
+  const bike = {
+    kind: 'prescription', occurrenceId: 'occurrence:logged:bike:today', exerciseStableId: 'e2e-logged-bike', name: 'Bike Intervals',
+    perRound: [{ reps: '1:00 hard, 1:00 easy', load: '', rpe: '' }], uniform: true, notes: '',
+  };
+  const rower = {
+    kind: 'prescription', occurrenceId: 'occurrence:logged:rower:today', exerciseStableId: 'e2e-logged-rower', name: 'Concept2 Rower',
+    perRound: [{ reps: '1:00 hard, 1:00 easy', load: '', rpe: '' }], uniform: true, notes: '',
+  };
+  forgetDays(email);
+  const savedPlan = await savePlanFixture(request, planUrl, {
+    headers: admin,
+    data: {
+      email,
+      data: JSON.stringify({
+        name: 'Cardio Client',
+        email,
+        joined: '2026-01-01',
+        trainingPlan: [{
+          date: today,
+          title: 'Cardio session',
+          nodes: [straight('Bike', bike), straight('Row', rower)],
+        }],
+      }),
+    },
+  });
+  expect(savedPlan.status(), await savedPlan.text()).toBe(200);
+  try {
+    await page.goto('http://127.0.0.1:4323/dashboard');
+    await island(page);
+
+    // Bike Intervals opens with both Level and RPM inputs (no "Add RPM" toggle).
+    await page.getByRole('button', { name: 'Log Bike Intervals' }).click();
+    const bikeSheet = page.getByRole('dialog', { name: 'Bike Intervals' });
+    await expect(bikeSheet.getByLabel('Level', { exact: true })).toBeVisible();
+    await expect(bikeSheet.getByLabel('RPM', { exact: true })).toBeVisible();
+    await expect(bikeSheet.getByRole('button', { name: 'Add RPM' })).toHaveCount(0);
+    await bikeSheet.getByLabel('Level', { exact: true }).fill('10');
+    await bikeSheet.getByLabel('RPM', { exact: true }).fill('80');
+    const saved = page.waitForResponse((response) => response.url().includes(ENDPOINT) && response.ok());
+    await bikeSheet.getByRole('button', { name: /Save and tick/ }).click();
+    await saved;
+    await expect(did(page, 'Bike Intervals')).toHaveText(['L10 · 80 rpm', 'L10 · 80 rpm', 'L10 · 80 rpm']);
+
+    // Non-bike cardio (Rower) shows Level only, with no RPM field or Add RPM toggle.
+    await page.getByRole('button', { name: /^Row/ }).click();
+    await page.getByRole('button', { name: 'Log Concept2 Rower' }).click();
+    const rowerSheet = page.getByRole('dialog', { name: 'Concept2 Rower' });
+    await expect(rowerSheet.getByLabel('Level', { exact: true })).toBeVisible();
+    await expect(rowerSheet.getByLabel('RPM', { exact: true })).toHaveCount(0);
+    await expect(rowerSheet.getByRole('button', { name: 'Add RPM' })).toHaveCount(0);
+    await rowerSheet.getByRole('button', { name: 'Cancel' }).click();
+
+    // Reload confirms Level + RPM persisted in D1 and renders again (Bike is now done, so reopen it).
+    await page.reload();
+    await island(page);
+    await page.getByRole('button', { name: /^Bike/ }).click();
+    await expect(did(page, 'Bike Intervals')).toHaveText(['L10 · 80 rpm', 'L10 · 80 rpm', 'L10 · 80 rpm']);
+    const db = openD1();
+    try {
+      expect(db.prepare('SELECT round, level, rpm FROM logged_sets WHERE client_email = ? AND workout_date = ? AND occurrence_key = ? ORDER BY round').all(email, today, 'occurrence:logged:bike:today'))
+        .toEqual([{ round: 1, level: 10, rpm: 80 }, { round: 2, level: 10, rpm: 80 }, { round: 3, level: 10, rpm: 80 }]);
+    } finally { db.close(); }
+  } finally {
+    forgetDays(email);
+  }
+});

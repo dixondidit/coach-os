@@ -14,7 +14,7 @@ const mark = (date: string, key: string, name: string, checked = true): DatedMar
 
 const log = (date: string, key: string, name: string, values: Partial<LoggedValues>, exerciseStableId: string | null = null): LoggedSetRecord => {
   const [occurrence, round, side] = key.split('|');
-  return { date, occurrence, round: Number(round), side: side as LoggedSetRecord['side'], weightLb: null, reps: null, holdSeconds: null, level: null, exerciseStableId, exerciseName: name, ...values };
+  return { date, occurrence, round: Number(round), side: side as LoggedSetRecord['side'], weightLb: null, reps: null, holdSeconds: null, level: null, rpm: null, exerciseStableId, exerciseName: name, ...values };
 };
 
 /** A logged set and the tick the same write saves with it. */
@@ -31,7 +31,7 @@ test('a set that was ticked and logged is one recorded set', () => {
   assert.equal(sets.length, 2);
   assert.deepEqual(sets.find((set) => set.occurrence === 'squat'), {
     date: '2026-11-02', occurrence: 'squat', round: 1, side: '', exerciseName: 'Goblet Squat', exerciseStableId: 'ex-squat',
-    values: { weightLb: 30, reps: 10, holdSeconds: null, level: null },
+    values: { weightLb: 30, reps: 10, holdSeconds: null, level: null, rpm: null },
   });
   assert.equal(sets.find((set) => set.occurrence === 'plank')?.values, null);
 });

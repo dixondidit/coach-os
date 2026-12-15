@@ -156,8 +156,10 @@ test('a logged set says what was done under its line, reps first', () => {
     const logged = new Map([[markKey({ occurrence: 'occ:Bench Press', round: 1, side: '' }), { ...EMPTY_VALUES, reps: 15, weightLb: 105 }]]);
     const text = textOf(roundPanel(parseMarkup(render(rampSuperset, { logged })), 1));
     assert.match(text, /15 Bench Press @ 100# did 15 × 105/);
-    assert.equal(formatDid({ weightLb: null, reps: 12, holdSeconds: null, level: null }), '12 reps');
-    assert.equal(formatDid({ weightLb: null, reps: null, holdSeconds: 30, level: null }), '30 s');
+    assert.equal(formatDid({ weightLb: null, reps: 12, holdSeconds: null, level: null, rpm: null }), '12 reps');
+    assert.equal(formatDid({ weightLb: null, reps: null, holdSeconds: 30, level: null, rpm: null }), '30 s');
+    assert.equal(formatDid({ weightLb: null, reps: null, holdSeconds: null, level: 10, rpm: 80 }), 'L10 · 80 rpm');
+    assert.equal(formatDid({ weightLb: null, reps: null, holdSeconds: null, level: null, rpm: 85 }), '85 rpm');
 });
 
 test('an exercise\'s instruction markers show on its current-round line only', () => {

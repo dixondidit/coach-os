@@ -42,8 +42,8 @@ function readPending(owner: string): Pending {
         const raw = readStorageWithLegacy(localStorage, loggedSetsSuffix(owner), brandingFromDocument());
         const parsed = JSON.parse(raw || '{}');
         if (!parsed || typeof parsed !== 'object') return {};
-        // Saves queued before levels existed have no `level`; it reads as none.
-        return Object.fromEntries(Object.entries(parsed as Pending).map(([key, set]) => [key, { ...set, level: set.level ?? null }]));
+        // Saves queued before levels/RPM existed have no `level`/`rpm`; they read as none.
+        return Object.fromEntries(Object.entries(parsed as Pending).map(([key, set]) => [key, { ...set, level: set.level ?? null, rpm: set.rpm ?? null }]));
     } catch {
         return {};
     }
@@ -65,6 +65,7 @@ const recordOf = (date: string, entry: LoggedSetEntry): LoggedSetRecord => ({
     reps: entry.reps,
     holdSeconds: entry.holdSeconds,
     level: entry.level,
+    rpm: entry.rpm,
     exerciseStableId: entry.exerciseStableId,
     exerciseName: entry.exerciseName,
 });
@@ -102,7 +103,7 @@ export function useLoggedSets(initial: LoggedSetRecord[], owner: string | null) 
                         body: JSON.stringify({
                             owner,
                             date: batch[0].date,
-                            sets: batch.map(({ occurrence, round, side, weightLb, reps, holdSeconds, level, changedAt }) => ({ occurrence, round, side, weightLb, reps, holdSeconds, level, changedAt })),
+                            sets: batch.map(({ occurrence, round, side, weightLb, reps, holdSeconds, level, rpm, changedAt }) => ({ occurrence, round, side, weightLb, reps, holdSeconds, level, rpm, changedAt })),
                         }),
                     });
                 } catch (failure) {
@@ -161,7 +162,7 @@ export function useLoggedSets(initial: LoggedSetRecord[], owner: string | null) 
     /** What was logged for this set on this day, or null when nothing was (or it was cleared). */
     const valuesFor = useCallback((date: string, mark: CompletionMark): LoggedValues | null => {
         const record = sets[date]?.[markKey(mark)];
-        return record && !isEmptyValues(record) ? { weightLb: record.weightLb, reps: record.reps, holdSeconds: record.holdSeconds, level: record.level } : null;
+        return record && !isEmptyValues(record) ? { weightLb: record.weightLb, reps: record.reps, holdSeconds: record.holdSeconds, level: record.level, rpm: record.rpm } : null;
     }, [sets]);
 
     // Every non-empty Logged Set, saved or entered since, for "last time".

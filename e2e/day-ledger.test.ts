@@ -21,9 +21,9 @@ const tick = (date: string, key: string, name = '', checked = 1): WorkoutCheckRo
   const [occurrenceKey, round, side] = key.split('|');
   return { workoutDate: date, occurrenceKey: occurrenceKey!, round: Number(round), side: side!, checked, exerciseName: name, changedAt: at };
 };
-const logged = (date: string, key: string, name: string, values: Partial<Pick<LoggedSetRow, 'weightLb' | 'reps' | 'holdSeconds' | 'level'>>): LoggedSetRow => {
+const logged = (date: string, key: string, name: string, values: Partial<Pick<LoggedSetRow, 'weightLb' | 'reps' | 'holdSeconds' | 'level' | 'rpm'>>): LoggedSetRow => {
   const [occurrenceKey, round, side] = key.split('|');
-  return { workoutDate: date, occurrenceKey: occurrenceKey!, round: Number(round), side: side!, weightLb: null, reps: null, holdSeconds: null, level: null, exerciseStableId: null, exerciseName: name, changedAt: at, ...values };
+  return { workoutDate: date, occurrenceKey: occurrenceKey!, round: Number(round), side: side!, weightLb: null, reps: null, holdSeconds: null, level: null, rpm: null, exerciseStableId: null, exerciseName: name, changedAt: at, ...values };
 };
 
 const exercises = (nodes: LedgerGroup['children']): LedgerExercise[] =>
@@ -168,7 +168,7 @@ test('live logged sets map to rows and malformed records are dropped', () => {
     { date: '2026-11-25' },
   ]);
   assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0], { workoutDate: '2026-11-25', occurrenceKey: 'row', round: 2, side: 'left', weightLb: 20, reps: 5, holdSeconds: null, level: null, exerciseStableId: 'stable-row', exerciseName: 'Row', changedAt: '' });
+  assert.deepEqual(rows[0], { workoutDate: '2026-11-25', occurrenceKey: 'row', round: 2, side: 'left', weightLb: 20, reps: 5, holdSeconds: null, level: null, rpm: null, exerciseStableId: 'stable-row', exerciseName: 'Row', changedAt: '' });
   assert.deepEqual(liveLoggedRows('nope'), []);
 });
 

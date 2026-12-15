@@ -11,7 +11,7 @@ import { dayBucket, niceAxis, plotSeries, timeScale, valueY } from '../src/lib/p
 const check = (workoutDate: string, occurrenceKey: string, checked = 1): WorkoutCheckRow =>
   ({ workoutDate, occurrenceKey, round: 1, side: '', checked, exerciseName: 'Goblet Squat', changedAt: `${workoutDate}T18:00:00.000Z` });
 const logRow = (workoutDate: string, occurrenceKey: string, weightLb: number): LoggedSetRow =>
-  ({ workoutDate, occurrenceKey, round: 1, side: '', weightLb, reps: 10, holdSeconds: null, level: null, exerciseStableId: 'ex-squat', exerciseName: 'Goblet Squat', changedAt: `${workoutDate}T18:00:00.000Z` });
+  ({ workoutDate, occurrenceKey, round: 1, side: '', weightLb, reps: 10, holdSeconds: null, level: null, rpm: null, exerciseStableId: 'ex-squat', exerciseName: 'Goblet Squat', changedAt: `${workoutDate}T18:00:00.000Z` });
 const point = (date: string, value: number | null, sets: number[] = value === null ? [] : [value]): TrendPoint => ({ date, value, sets });
 const weight = (points: TrendPoint[], side: TrendSeries['side'] = ''): TrendSeries => ({ metric: 'weightLb', unit: 'lb', side, points });
 

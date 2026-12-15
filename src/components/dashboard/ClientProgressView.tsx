@@ -270,7 +270,7 @@ function ExerciseName({ exercise, onOpen, opener }: { exercise: MomentExercise; 
 }
 
 const metricValue = (metric: TrendMetric, value: number) =>
-    metric === 'weightLb' ? `${formatNumber(value)} lb` : metric === 'reps' ? plural(value, 'rep') : metric === 'holdSeconds' ? formatHold(value) : `level ${value}`;
+    metric === 'weightLb' ? `${formatNumber(value)} lb` : metric === 'reps' ? plural(value, 'rep') : metric === 'holdSeconds' ? formatHold(value) : metric === 'rpm' ? `${value} rpm` : `level ${value}`;
 
 const sideWords = (sides: MarkSide[]) => (sides.length === 2 ? ' each side' : sides[0] === 'left' ? ' on the left' : sides[0] === 'right' ? ' on the right' : '');
 
@@ -532,7 +532,7 @@ function ExerciseDays({ exercise }: { exercise: ExerciseProgress }) {
 }
 
 const CHART = { width: 320, height: 140, left: 34, right: 48, top: 10, bottom: 22 };
-const CHART_UNIT: Record<TrendMetric, string> = { weightLb: 'lb', reps: 'reps', holdSeconds: 'seconds', level: 'level' };
+const CHART_UNIT: Record<TrendMetric, string> = { weightLb: 'lb', reps: 'reps', holdSeconds: 'seconds', level: 'level', rpm: 'rpm' };
 
 /** One metric, one axis; left and right are separate lines. A day done without the number is an open ring, never joined across. */
 function TrendChart({ plot, metric }: { plot: ReturnType<typeof plotSeries>; metric: TrendMetric }) {

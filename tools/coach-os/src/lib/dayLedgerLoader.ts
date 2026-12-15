@@ -99,6 +99,7 @@ export function readWeekLoggedSets(from: string, to: string): Array<ClientRow<Lo
         reps: loggedSets.reps,
         holdSeconds: loggedSets.holdSeconds,
         level: loggedSets.level,
+        rpm: loggedSets.rpm,
         exerciseStableId: loggedSets.exerciseStableId,
         exerciseName: loggedSets.exerciseName,
         changedAt: loggedSets.changedAt,

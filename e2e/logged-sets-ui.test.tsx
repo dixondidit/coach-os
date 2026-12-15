@@ -77,7 +77,7 @@ const rowLog = (prescription: Prescription, values: Array<LoggedValues | null>, 
 };
 
 test('a row with logged values reads Plan beside Did, set by set, in place of the prescription', () => {
-    const root = markup(createElement(ExerciseRow, { prescription: goblet, currentRound: 3, log: rowLog(goblet, [{ weightLb: 30, reps: 10, holdSeconds: null, level: null }, { weightLb: 30, reps: 8, holdSeconds: null, level: null }, null]) }));
+    const root = markup(createElement(ExerciseRow, { prescription: goblet, currentRound: 3, log: rowLog(goblet, [{ weightLb: 30, reps: 10, holdSeconds: null, level: null, rpm: null }, { weightLb: 30, reps: 8, holdSeconds: null, level: null, rpm: null }, null]) }));
     const [table] = byLabel(root, 'Goblet Squat plan and logged');
     assert.ok(table, 'the Plan / Did table');
     const rows = findAll(table, (element) => element.tag === 'tr');
@@ -101,7 +101,7 @@ test('sided slots are labelled by round and side', () => {
         { occurrence: 'occ-goblet', round: 1, side: 'left', section: 0, sectionRound: 1, path: [0, 0], name: 'Goblet Squat', rounds: 1 },
         { occurrence: 'occ-goblet', round: 1, side: 'right', section: 0, sectionRound: 1, path: [0, 0], name: 'Goblet Squat', rounds: 1 },
     ];
-    const log = { ...rowLog(goblet, []), slots, values: [{ weightLb: 20, reps: 10, holdSeconds: null, level: null }, null], details: [goblet.perRound[0], goblet.perRound[0]] };
+    const log = { ...rowLog(goblet, []), slots, values: [{ weightLb: 20, reps: 10, holdSeconds: null, level: null, rpm: null }, null], details: [goblet.perRound[0], goblet.perRound[0]] };
     const [table] = byLabel(markup(createElement(ExerciseRow, { prescription: goblet, log })), 'Goblet Squat plan and logged');
     assert.deepEqual(findAll(table, (element) => element.tag === 'tr').slice(1).map(textOf), ['1 L 25 × 10 20 × 10', '1 R 25 × 10 —']);
 });
@@ -138,22 +138,35 @@ test('the sheet opens on a numeric prescription as one value for every set', () 
     assert.doesNotMatch(text, /Clear logged numbers/);
 });
 
-test('a cardio machine logs a level, not a hold, and other exercises can add one', () => {
+test('a cardio machine logs a level, bikes also log RPM, and other exercises can add level only', () => {
     const bike: Prescription = { kind: 'prescription', occurrenceId: 'occ-bike', name: 'Bike Intervals', perRound: [{ reps: '1:00 hard, 1:00 easy', load: '', rpe: '' }], uniform: true, notes: '' };
+    const rower: Prescription = { kind: 'prescription', occurrenceId: 'occ-rower', name: 'Concept2 Rower', perRound: [{ reps: '1:00 hard, 1:00 easy', load: '', rpe: '' }], uniform: true, notes: '' };
     const intervals: Group = { kind: 'group', rounds: 7, title: 'Intervals', children: [bike] };
     const day: ProgramDay = { date: DATE, title: 'Cardio', nodes: [intervals] };
     const open = (name: string, log: RowLog) => markup(createElement(LogSheet, { exerciseName: name, log, onClose: () => undefined }));
     const cardio = open('Bike Intervals', { ...rowLog(bike, Array(7).fill(null)), slots: daySlots(day), details: daySlots(day).map(() => bike.perRound[0]) });
     assert.equal(byLabel(cardio, 'Level').length, 1);
+    assert.equal(byLabel(cardio, 'RPM').length, 1);
     assert.equal(byLabel(cardio, 'Hold in seconds').length, 0);
     assert.equal(byLabel(cardio, 'Reps').length, 0);
     assert.doesNotMatch(textOf(cardio), /Add level/);
+    assert.doesNotMatch(textOf(cardio), /Add RPM/);
+
+    // Non-bike cardio machines show Level without RPM or an Add RPM toggle.
+    const rowerSheet = open('Concept2 Rower', rowLog(rower, [null, null, null]));
+    assert.equal(byLabel(rowerSheet, 'Level').length, 1);
+    assert.equal(byLabel(rowerSheet, 'RPM').length, 0);
+    assert.doesNotMatch(textOf(rowerSheet), /Add RPM/);
+
     const strengthSheet = open('Goblet Squat', rowLog(goblet, [null, null, null]));
     assert.equal(byLabel(strengthSheet, 'Level').length, 0);
+    assert.equal(byLabel(strengthSheet, 'RPM').length, 0);
     assert.match(textOf(strengthSheet), /Add level/);
-    // A saved level keeps the field visible on reopen, with its value.
-    const saved = open('Goblet Squat', rowLog(goblet, Array(3).fill({ ...EMPTY_VALUES, level: 7 })));
+    assert.doesNotMatch(textOf(strengthSheet), /Add RPM/);
+    // A saved level or RPM keeps the field visible on reopen, with its value.
+    const saved = open('Goblet Squat', rowLog(goblet, Array(3).fill({ ...EMPTY_VALUES, level: 7, rpm: 82 })));
     assert.equal(inputValue(saved, 'Level'), '7');
+    assert.equal(inputValue(saved, 'RPM'), '82');
 });
 
 test('a ramp opens split, one line per set, and last time can fill it', () => {
@@ -181,7 +194,7 @@ test('a ramp opens split, one line per set, and last time can fill it', () => {
 });
 
 test('reopening shows the day\'s logged numbers, split when they differ, and offers to clear them', () => {
-    const log = rowLog(goblet, [{ weightLb: 30, reps: 10, holdSeconds: null, level: null }, { weightLb: 30, reps: 10, holdSeconds: null, level: null }, { weightLb: 30, reps: 8, holdSeconds: null, level: null }]);
+    const log = rowLog(goblet, [{ weightLb: 30, reps: 10, holdSeconds: null, level: null, rpm: null }, { weightLb: 30, reps: 10, holdSeconds: null, level: null, rpm: null }, { weightLb: 30, reps: 8, holdSeconds: null, level: null, rpm: null }]);
     const root = markup(createElement(LogSheet, { exerciseName: 'Goblet Squat', log, onClose: () => undefined }));
     assert.equal(inputValue(root, 'Set 3 reps'), '8');
     assert.match(textOf(root), /Clear logged numbers/);
@@ -223,10 +236,18 @@ test('saving one value for every set logs each set and ticks it on the row', () 
 
 test('typed numbers are clamped and counts are whole', () => {
     const log = rowLog(goblet, [null, null, null]);
-    const state = { ...initialSheet('Goblet Squat', log), whole: { weight: '9999', reps: '8.6', hold: '', level: '' } };
-    assert.deepEqual(sheetValues(state, sheetFields('Goblet Squat', log), 1)[0], { weightLb: 2000, reps: 9, holdSeconds: null, level: null });
-    const empty = { ...state, whole: { weight: '', reps: '', hold: '', level: '' } };
+    const state = { ...initialSheet('Goblet Squat', log), whole: { weight: '9999', reps: '8.6', hold: '', level: '', rpm: '' } };
+    assert.deepEqual(sheetValues(state, sheetFields('Goblet Squat', log), 1)[0], { weightLb: 2000, reps: 9, holdSeconds: null, level: null, rpm: null });
+    const empty = { ...state, whole: { weight: '', reps: '', hold: '', level: '', rpm: '' } };
     assert.deepEqual(sheetValues(empty, sheetFields('Goblet Squat', log), 1)[0], EMPTY_VALUES);
+
+    // Bike RPM is clamped to 0..300 and rounded to whole numbers.
+    const bike: Prescription = { kind: 'prescription', occurrenceId: 'occ-bike', name: 'Bike Intervals', perRound: [detail('1:00 hard, 1:00 easy')], uniform: true, notes: '' };
+    const bikeLog = rowLog(bike, [null, null, null]);
+    const bikeState = { ...initialSheet('Bike Intervals', bikeLog), whole: { weight: '', reps: '', hold: '', level: '12', rpm: '999' } };
+    assert.deepEqual(sheetValues(bikeState, sheetFields('Bike Intervals', bikeLog), 1)[0], { weightLb: null, reps: null, holdSeconds: null, level: 12, rpm: 300 });
+    const roundedBike = { ...bikeState, whole: { ...bikeState.whole, rpm: '82.6' } };
+    assert.deepEqual(sheetValues(roundedBike, sheetFields('Bike Intervals', bikeLog), 1)[0], { weightLb: null, reps: null, holdSeconds: null, level: 12, rpm: 83 });
 });
 
 test('a save is queued and sent only for a signed-in owner', async () => {
@@ -237,7 +258,7 @@ test('a save is queued and sent only for a signed-in owner', async () => {
     globals.localStorage = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); }, removeItem: (key: string) => { storage.delete(key); } };
     globals.fetch = async (url: string, init: RequestInit) => { posts.push({ url: String(url), body: String(init.body) }); return new Response('{"saved":1}', { status: 200 }); };
     try {
-        const entry = { occurrence: 'occ-goblet', round: 1, side: '' as const, weightLb: 30, reps: 10, holdSeconds: null, level: null, exerciseStableId: 'ex-goblet', exerciseName: 'Goblet Squat' };
+        const entry = { occurrence: 'occ-goblet', round: 1, side: '' as const, weightLb: 30, reps: 10, holdSeconds: null, level: null, rpm: null, exerciseStableId: 'ex-goblet', exerciseName: 'Goblet Squat' };
         // A render that saves once, then reads the value back.
         const probe = (owner: string | null) => {
             let sent = false;
@@ -261,7 +282,7 @@ test('a save is queued and sent only for a signed-in owner', async () => {
         const body = JSON.parse(posts[0].body);
         assert.equal(body.date, DATE);
         assert.equal(body.owner, 'client@example.com', 'the save names whose queue it came from (#516)');
-        assert.deepEqual(Object.keys(body.sets[0]).sort(), ['changedAt', 'holdSeconds', 'level', 'occurrence', 'reps', 'round', 'side', 'weightLb']);
+        assert.deepEqual(Object.keys(body.sets[0]).sort(), ['changedAt', 'holdSeconds', 'level', 'occurrence', 'reps', 'round', 'rpm', 'side', 'weightLb']);
         assert.equal(storage.size, 0, 'the saved set leaves the queue');
     } finally {
         globals.localStorage = saved.localStorage;
@@ -290,14 +311,14 @@ test('a superset inside a one-pass section tracks its own rounds, so rounds 2 an
 });
 
 test('single-round scope prefills from that round, saves only its slot(s), and handles sided blocks (#486)', () => {
-    const log = rowLog(goblet, [{ weightLb: 30, reps: 10, holdSeconds: null, level: null }, null, null]);
+    const log = rowLog(goblet, [{ weightLb: 30, reps: 10, holdSeconds: null, level: null, rpm: null }, null, null]);
     const round2 = roundScopeIndices(log.slots, 2);
     assert.deepEqual(round2, [1]);
 
     // Round 2 is unlogged: prefilled from Round 2's prescription (25 × 10), not empty.
     const state = initialSheet('Goblet Squat', log, round2);
     assert.equal(state.mode, 'split');
-    assert.deepEqual(state.round, { weight: '25', reps: '10', hold: '', level: '' });
+    assert.deepEqual(state.round, { weight: '25', reps: '10', hold: '', level: '', rpm: '' });
 
     // Editing in round mode writes and ticks only Round 2; Rounds 1 and 3 stay untouched.
     const entries = sheetEntries({ ...state, mode: 'round', round: { ...state.round, weight: '35' } }, sheetFields('Goblet Squat', log), log.slots, round2);
@@ -307,7 +328,7 @@ test('single-round scope prefills from that round, saves only its slot(s), and h
 
     // When Round 1 is already logged, Round 1's draft prefills from its logged values.
     const round1 = roundScopeIndices(log.slots, 1);
-    assert.deepEqual(initialSheet('Goblet Squat', log, round1).round, { weight: '30', reps: '10', hold: '', level: '' });
+    assert.deepEqual(initialSheet('Goblet Squat', log, round1).round, { weight: '30', reps: '10', hold: '', level: '', rpm: '' });
 
     // Last time while in round mode stays in round mode and fills that round's steppers.
     const last = { date: '2026-11-03', sets: [record('2026-11-03', rdl, 1, { weightLb: 95, reps: 10 }), record('2026-11-03', rdl, 2, { weightLb: 115, reps: 8 }), record('2026-11-03', rdl, 3, { weightLb: 125, reps: 6 })] };
@@ -315,7 +336,7 @@ test('single-round scope prefills from that round, saves only its slot(s), and h
     const roundState = { ...initialSheet('Romanian Deadlift', rdlLog, [1]), mode: 'round' as const };
     const filled = sheetFromLastTime(last, 3, roundState, [1]);
     assert.equal(filled.mode, 'round');
-    assert.deepEqual(filled.round, { weight: '115', reps: '8', hold: '', level: '' });
+    assert.deepEqual(filled.round, { weight: '115', reps: '8', hold: '', level: '', rpm: '' });
 
     // Single-slot sheet (RoundsWrittenOut) renders no scope switcher; finished rounds (currentRound > rounds) drops Round N only.
     const singleSlot = { ...log, slots: [log.slots[0]], values: [null], details: [log.details[0]] };

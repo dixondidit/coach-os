@@ -37,7 +37,7 @@ export type RowLog = {
     onSave: (entries: Array<{ slot: Slot; values: LoggedValues }>) => void;
 };
 
-type Draft = { weight: string; reps: string; hold: string; level: string };
+type Draft = { weight: string; reps: string; hold: string; level: string; rpm: string };
 
 export type SheetMode = 'whole' | 'round' | 'split';
 
@@ -56,7 +56,7 @@ export type SheetState = {
 
 const text = (value: number | null) => (value === null ? '' : String(value));
 
-const draftOf = (values: LoggedValues): Draft => ({ weight: text(values.weightLb), reps: text(values.reps), hold: text(values.holdSeconds), level: text(values.level) });
+const draftOf = (values: LoggedValues): Draft => ({ weight: text(values.weightLb), reps: text(values.reps), hold: text(values.holdSeconds), level: text(values.level), rpm: text(values.rpm) });
 
 const clamp = (value: number, max: number) => Math.min(max, Math.max(0, value));
 
@@ -70,6 +70,7 @@ function parseField(raw: string, max: number, whole: boolean): number | null {
 
 const valuesOf = (draft: Draft, fields: LogFields, showWeight: boolean, showLevel: boolean): LoggedValues => ({
     level: showLevel ? parseField(draft.level, LIMITS.level, true) : null,
+    rpm: fields.rpm ? parseField(draft.rpm, LIMITS.rpm, true) : null,
     weightLb: showWeight ? parseField(draft.weight, LIMITS.weightLb, false) : null,
     reps: fields.reps ? parseField(draft.reps, LIMITS.reps, true) : null,
     holdSeconds: fields.hold ? parseField(draft.hold, LIMITS.holdSeconds, true) : null,
@@ -131,6 +132,7 @@ export function sheetFields(exerciseName: string, log: Pick<RowLog, 'details' | 
     return {
         weight: fields.weight,
         level: fields.level === 'shown' || saved.some((value) => value.level !== null) ? 'shown' : 'optional',
+        rpm: fields.rpm || saved.some((value) => value.rpm !== null),
         reps: fields.reps || saved.some((value) => value.reps !== null),
         hold: fields.hold || saved.some((value) => value.holdSeconds !== null),
     };
@@ -159,7 +161,7 @@ export function initialSheet(exerciseName: string, log: Pick<RowLog, 'details' |
  */
 export function sheetFromLastTime(last: LastTime, slotCount: number, current: SheetState, roundIndices: number[] = []): SheetState {
     const values = last.sets.length === slotCount
-        ? last.sets.map(({ weightLb, reps, holdSeconds, level }) => ({ weightLb, reps, holdSeconds, level }))
+        ? last.sets.map(({ weightLb, reps, holdSeconds, level, rpm }) => ({ weightLb, reps, holdSeconds, level, rpm }))
         : Array.from({ length: slotCount }, () => topSet(last.sets) ?? EMPTY_VALUES);
     const roundValue = roundIndices.length > 0
         ? values[roundIndices[0]] ?? topSet(last.sets) ?? EMPTY_VALUES
@@ -357,6 +359,7 @@ export default function LogSheet({ exerciseName, log, roundLabel = 'Set', curren
                         {state.mode !== 'split' ? (
                             <>
                                 {state.showLevel && <Stepper label="Level" accessible="Level" step={1} inputMode="numeric" value={activeDraft.level} onChange={(value) => setActiveDraft('level', value)} />}
+                                {fields.rpm && <Stepper label="RPM" accessible="RPM" step={5} inputMode="numeric" value={activeDraft.rpm} onChange={(value) => setActiveDraft('rpm', value)} />}
                                 {state.showWeight && <Stepper label="Weight" unit="lb" accessible="Weight in pounds" step={5} inputMode="decimal" value={activeDraft.weight} onChange={(value) => setActiveDraft('weight', value)} />}
                                 {fields.reps && <Stepper label="Reps" accessible="Reps" step={1} inputMode="numeric" value={activeDraft.reps} onChange={(value) => setActiveDraft('reps', value)} />}
                                 {fields.hold && <Stepper label="Hold" unit="s" accessible="Hold in seconds" step={5} inputMode="numeric" value={activeDraft.hold} onChange={(value) => setActiveDraft('hold', value)} />}
@@ -367,6 +370,7 @@ export default function LogSheet({ exerciseName, log, roundLabel = 'Set', curren
                                     <tr className="text-[10px] font-bold uppercase tracking-[0.08em] text-dash-faint">
                                         <th className="px-1 pb-1 text-left font-bold">{roundLabel}</th>
                                         {state.showLevel && <th className="px-1 pb-1 text-left font-bold">Level</th>}
+                                        {fields.rpm && <th className="px-1 pb-1 text-left font-bold">RPM</th>}
                                         {state.showWeight && <th className="px-1 pb-1 text-left font-bold">Weight lb</th>}
                                         {fields.reps && <th className="px-1 pb-1 text-left font-bold">Reps</th>}
                                         {fields.hold && <th className="px-1 pb-1 text-left font-bold">Hold s</th>}
@@ -381,6 +385,7 @@ export default function LogSheet({ exerciseName, log, roundLabel = 'Set', curren
                                             <tr key={index}>
                                                 <td className="border-t border-dash-line-soft px-1 py-1 font-mono font-semibold tabular-nums text-dash-faint">{slotLabel(slot)}</td>
                                                 {state.showLevel && <td className="border-t border-dash-line-soft px-1 py-1"><NumberInput label={`${words} level`} inputMode="numeric" value={row.level} onChange={(value) => setRow(index, 'level', value)} /></td>}
+                                                {fields.rpm && <td className="border-t border-dash-line-soft px-1 py-1"><NumberInput label={`${words} RPM`} inputMode="numeric" value={row.rpm} onChange={(value) => setRow(index, 'rpm', value)} /></td>}
                                                 {state.showWeight && <td className="border-t border-dash-line-soft px-1 py-1"><NumberInput label={`${words} weight in pounds`} inputMode="decimal" value={row.weight} onChange={(value) => setRow(index, 'weight', value)} /></td>}
                                                 {fields.reps && <td className="border-t border-dash-line-soft px-1 py-1"><NumberInput label={`${words} reps`} inputMode="numeric" value={row.reps} onChange={(value) => setRow(index, 'reps', value)} /></td>}
                                                 {fields.hold && <td className="border-t border-dash-line-soft px-1 py-1"><NumberInput label={`${words} hold in seconds`} inputMode="numeric" value={row.hold} onChange={(value) => setRow(index, 'hold', value)} /></td>}

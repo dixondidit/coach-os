@@ -40,7 +40,7 @@ function queryJson(sql) {
 
 try {
   const files = migrationFiles(path.join(rootDir, 'db/migrations'));
-  assert.deepEqual(files, ['0001_initial.sql', '0002_exercise_anatomy_demos.sql']);
+  assert.deepEqual(files, ['0001_initial.sql', '0002_exercise_anatomy_demos.sql', '0003_logged_sets_rpm.sql']);
 
   const applyInitial = execWrangler(['d1', 'migrations', 'apply', 'coach-os-db', '--local', '--persist-to', persistDir]);
   assert.equal(applyInitial.status, 0, applyInitial.stderr || applyInitial.stdout);
@@ -57,6 +57,9 @@ try {
   assert.equal(tables.some((r) => r.name === 'contacts' || r.name === 'postcard_visits'), false);
   assert.ok(tables.some((r) => r.name === 'intake_links'));
   assert.ok(tables.some((r) => r.name === 'exercise_anatomy_demos'));
+
+  const loggedSetColumns = queryJson("PRAGMA table_info('logged_sets')");
+  assert.ok(loggedSetColumns.some((c) => c.name === 'rpm'), 'logged_sets must include rpm column');
 
   const markers = queryJson('SELECT stable_id FROM instruction_marker_definitions ORDER BY display_order');
   assert.equal(markers.length, 5);
