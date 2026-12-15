@@ -1,5 +1,6 @@
 @import "tailwindcss";
 /* Keep shared dashboard and standalone intake utilities when built directly or by Coach OS. */
+@source "../components/anatomy";
 @source "../components/dashboard";
 @source "../components/IntakeForm.tsx";
 @source "../layouts/CoachStandaloneLayout.astro";

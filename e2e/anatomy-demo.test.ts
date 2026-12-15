@@ -691,3 +691,28 @@ test('anatomy-rig-viewer v0.2.0 validates pole apparatus, sandbag accessory, and
     'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.2.0/motions/single-hip-step-bridge.glb',
   );
 });
+
+test('both Tailwind entrypoints scan src/components/anatomy and Coach OS defines dash theme tokens', () => {
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+  const dashboardCss = readFileSync(join(repoRoot, 'src/styles/dashboard.css'), 'utf8');
+  assert.match(dashboardCss, /@source\s+["']\.\.\/components\/anatomy["'];/);
+
+  const studioCss = readFileSync(join(repoRoot, 'tools/coach-os/src/styles/global.css'), 'utf8');
+  assert.match(studioCss, /@source\s+["']\.\.\/\.\.\/\.\.\/\.\.\/src\/components\/anatomy["'];/);
+
+  const anatomySource = [
+    readFileSync(join(repoRoot, 'src/components/anatomy/AnatomyRigCanvas.tsx'), 'utf8'),
+    readFileSync(join(repoRoot, 'src/components/anatomy/AnatomyRigPlayer.tsx'), 'utf8'),
+  ].join('\n');
+  const referencedDashTokens = new Set<string>();
+  for (const match of anatomySource.matchAll(/(?:bg|text|border)-dash-([a-z-]+)/g)) {
+    referencedDashTokens.add(match[1]);
+  }
+  assert.ok(referencedDashTokens.size >= 8, 'expected dash-* utility tokens in anatomy components');
+  for (const token of referencedDashTokens) {
+    assert.ok(
+      studioCss.includes(`--color-dash-${token}:`),
+      `tools/coach-os/src/styles/global.css must define --color-dash-${token}`,
+    );
+  }
+});
