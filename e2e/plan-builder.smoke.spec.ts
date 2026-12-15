@@ -80,12 +80,18 @@ const fitBuildOnScreen = (page: Page) => page.setViewportSize({ width: 1280, hei
 async function drag(page: Page, from: Locator, to: Locator, at: 'top' | 'middle' | 'bottom' = 'middle', whileOver?: () => Promise<void>) {
   await from.hover();
   const start = await from.boundingBox();
-  const end = await to.boundingBox();
-  if (!start || !end) throw new Error('Both ends of the drag must be on screen');
+  if (!start) throw new Error('Drag source must be on screen');
   await page.mouse.down();
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2 + 10, { steps: 4 });
-  const y = at === 'top' ? end.y + 4 : at === 'bottom' ? end.y + end.height - 4 : end.y + end.height / 2;
+  // Let @dnd-kit/core measure droppable rects on the frame after drag activation.
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const end = await to.boundingBox();
+  if (!end) throw new Error('Drag target must be on screen');
+  const edgeInset = end.height > 20 ? 8 : 4;
+  const y = at === 'top' ? end.y + edgeInset : at === 'bottom' ? end.y + end.height - edgeInset : end.y + end.height / 2;
   await page.mouse.move(end.x + end.width / 2, y, { steps: 12 });
+  // Let @dnd-kit/core settle collision detection / `over` before releasing.
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await whileOver?.();
   await page.mouse.up();
   // @dnd-kit/core keeps a capture-phase document click stopper for 50ms in PointerSensor.detach().
@@ -356,7 +362,9 @@ test('Build places Rail exercises by dragging and keeps round ownership on Group
   await pullExercise(page, 'E2E Cable Row');
   const reloadedMainWork = page.getByRole('region', { name: 'Main Work section' });
   await expect(reloadedMainWork.getByText('E2E Cable Row', { exact: true })).toBeVisible();
-  await drag(page, reloadedMainWork.getByRole('button', { name: 'Drag E2E Cable Row' }), reloadedWarmup, 'bottom');
+  await drag(page, reloadedMainWork.getByRole('button', { name: 'Drag E2E Cable Row' }), reloadedWarmup, 'bottom', async () => {
+    await expect(reloadedWarmup.getByText('into Warm-up', { exact: true })).toBeVisible();
+  });
   await expect(reloadedMainWork.getByText('E2E Cable Row', { exact: true })).toHaveCount(0);
   await reloadedWarmup.getByTitle('Expand grid').click();
   await expect(reloadedWarmup.getByLabel('Rounds for E2E Cable Row')).toHaveValue('3');

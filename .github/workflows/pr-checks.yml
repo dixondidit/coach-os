@@ -118,8 +118,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
+      - name: Decide whether browser suite is needed
+        id: scope
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            git diff --name-only HEAD^1 HEAD | node scripts/ci-browser-scope.mjs run
+          else
+            echo "Browser suites run: event is $GITHUB_EVENT_NAME."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: steps.scope.outputs.run == 'true'
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -127,12 +138,14 @@ jobs:
             package-lock.json
             tools/coach-os/package-lock.json
       - name: Install dependencies and Playwright Chromium
+        if: steps.scope.outputs.run == 'true'
         run: |
           node scripts/check-runtime.mjs
           npm ci --include=dev
           npm --prefix tools/coach-os ci --include=dev
           npx playwright install chromium --with-deps
       - name: Run main Core Playwright selection
+        if: steps.scope.outputs.run == 'true'
         run: |
           node e2e/run.mjs --skip-node-checks \
             e2e/dashboard-preview.smoke.spec.ts \
@@ -145,10 +158,14 @@ jobs:
             e2e/follow-up-triage.smoke.spec.ts \
             e2e/guide-links.smoke.spec.ts
       - name: Run isolated Media Catalogue smoke spec
+        if: steps.scope.outputs.run == 'true'
         run: node e2e/run.mjs --skip-node-checks e2e/media-catalogue.smoke.spec.ts
       - name: Run isolated Exercise Library smoke spec
+        if: steps.scope.outputs.run == 'true'
         run: node e2e/run.mjs --skip-node-checks e2e/exercise-library.smoke.spec.ts
       - name: Run isolated Anatomy Rig smoke spec
+        if: steps.scope.outputs.run == 'true'
         run: node e2e/run.mjs --skip-node-checks e2e/anatomy-rig.smoke.spec.ts
       - name: Run Session Publication browser suite
+        if: steps.scope.outputs.run == 'true'
         run: npm run test:session-publication:browser
