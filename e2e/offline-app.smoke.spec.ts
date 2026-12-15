@@ -54,6 +54,12 @@ function cachedUrls(page: Page) {
   });
 }
 
+// Same as cachedUrls, excluding only the public anatomy asset-base config key
+// stored in anatomy-assets-v1 (non-user metadata persisted across logouts).
+async function nonConfigCachedUrls(page: Page) {
+  return (await cachedUrls(page)).filter((url) => url !== '/__anatomy-rig-config__');
+}
+
 test('the dashboard registers the worker and shows the offline page when the network is gone', async ({ page, context }) => {
   await openControlledDashboard(page);
   const scope = await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.scope);
@@ -140,7 +146,7 @@ test('logging out deletes the stored dashboard', async ({ page, context, request
   await syncDashboard(page, dashboard);
 
   await page.getByRole('banner', { name: 'Dashboard header' }).getByRole('link', { name: 'Logout' }).click();
-  await expect.poll(() => cachedUrls(page)).toEqual(['/icons/icon-192.png', '/offline']);
+  await expect.poll(() => nonConfigCachedUrls(page)).toEqual(['/icons/icon-192.png', '/offline']);
 
   await context.setOffline(true);
   await page.goto(`${app}${dashboard}`);
@@ -177,7 +183,7 @@ test('the worker never stores signed media, an Access sign-in redirect, or a log
   await context.route(`${app}/dashboard`, (route) => route.fulfill({ contentType: 'text/html', body: '<html><body><h1>Sign in to Coach OS</h1></body></html>' }));
   await page.goto(`${app}/dashboard`);
   await expect(page.getByRole('heading', { name: 'Sign in to Coach OS' })).toBeVisible();
-  expect(await cachedUrls(page)).toEqual(['/icons/icon-192.png', '/offline']);
+  expect(await nonConfigCachedUrls(page)).toEqual(['/icons/icon-192.png', '/offline']);
 
   // The real dashboard is stored, but not signed media it fetches or shows.
   await context.unrouteAll();
