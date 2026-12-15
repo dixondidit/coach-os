@@ -160,6 +160,20 @@ export function resolveAnatomyPhaseTime(
   return null;
 }
 
+// The GLB viewer activates a phase within 0.1 ms of its timestamp. Match that
+// tolerance even when labels repeat or the frame falls between two positions.
+const PHASE_TOLERANCE = 0.0001;
+
+export function anatomyPhaseIndex(phases: MotionEntry['phases'], time: number): number {
+  if (!phases.length) return -1;
+  return Math.max(0, phases.findLastIndex((phase) => phase.t <= time + PHASE_TOLERANCE));
+}
+
+/** The viewer reports an exact GLB end seek as time zero. Stay inside the final phase. */
+export function anatomySeekTime(time: number, duration: number): number {
+  return time >= duration ? Math.max(0, duration - PHASE_TOLERANCE / 2) : time;
+}
+
 export interface CoexistenceMediaItem {
   mediaAssetStableId?: string | null;
   isPrimary?: boolean;

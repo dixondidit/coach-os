@@ -9,10 +9,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { D1Database } from '@cloudflare/workers-types';
 import { parseMotionRegistry, validateMotionManifest } from 'anatomy-rig-viewer/registry';
+import WorkoutDemoControls from '../src/components/anatomy/WorkoutDemoControls';
 import PrintSheet from '../src/components/dashboard/PrintSheet';
 import {
   DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL,
   anatomyDemoSchema,
+  anatomyPhaseIndex,
+  anatomySeekTime,
   normalizeAnatomyDemo,
   parseAnatomyDemoJson,
   resolveAnatomyPhaseTime,
@@ -171,6 +174,53 @@ test('anatomyDemo domain normalization, phase resolution, and smart coexistence 
   assert.equal(spokenCoexistence.anatomyLeads, false);
   assert.equal(spokenCoexistence.spokenPrimaryLeads, true);
   assert.deepEqual(spokenCoexistence.tabs.map((tab) => tab.label), ['Primary', '3D Anatomy', 'View 2']);
+});
+
+test('anatomy positions use timestamps and keep the last cue at the GLB loop boundary', () => {
+  const phases = [0, 1.6, 3, 4.4].map((t, i) => ({
+    t, label: i % 2 ? 'Hold' : 'Start', cue: `Tip ${i}`, active_muscles: { primary: [], secondary: [] },
+  }));
+  assert.equal(anatomyPhaseIndex([], 0), -1);
+  assert.equal(anatomyPhaseIndex(phases, 1.55), 0);
+  assert.equal(anatomyPhaseIndex(phases, 1.6), 1);
+  assert.equal(anatomyPhaseIndex(phases, 3.2), 2);
+  assert.equal(anatomySeekTime(1.6, 4.4), 1.6);
+  const last = anatomySeekTime(4.4, 4.4);
+  // Compiled GLB playback reports action.time modulo the clip duration.
+  assert.equal(anatomyPhaseIndex(phases, last % 4.4), 3);
+  assert.equal(anatomyPhaseIndex(phases, 0), 0);
+});
+
+test('workout demo shows one position and keeps tips and settings closed initially', () => {
+  const muscles = { primary: [], secondary: [] };
+  const phases = [
+    { t: 0, label: 'Start', cue: 'First tip', active_muscles: muscles },
+    { t: 1, label: 'Hold', cue: 'Second tip', active_muscles: muscles },
+  ];
+  const noop = () => {};
+  const render = (positions: typeof phases) => renderToStaticMarkup(createElement(WorkoutDemoControls, {
+    motion: {
+      id: 'squat', name: 'Squat', description: '', glb: 'squat.glb', fps: 30, duration_s: 2,
+      loop: true, muscles, recommended_views: ['front'], phases: positions,
+    },
+    frame: {
+      time: 1, duration: 2, playing: false, phaseLabel: 'Hold', cue: positions.at(-1)!.cue,
+      primaryMuscles: [], secondaryMuscles: [],
+    },
+    speed: 1, speedOptions: [0.5, 1], camera: 'front', scrubber: 'Timeline',
+    onTogglePlay: noop, onPause: noop, onSeek: noop, onSpeed: noop, onCamera: noop,
+  }));
+  const markup = render(phases);
+  assert.match(markup, /<h4[^>]*>Hold<\/h4>/);
+  assert.match(markup, /2 \/ 2/);
+  assert.match(markup, /aria-label="Previous position"/);
+  assert.match(markup, /aria-label="Next position"/);
+  assert.match(markup, /aria-label="Play"/);
+  assert.match(markup, /Tips<\/button>/);
+  assert.equal(markup.match(/aria-expanded="false"/g)?.length, 2);
+  assert.match(markup, /aria-label="Demo settings"[^>]*aria-expanded="false"/);
+  assert.doesNotMatch(markup, /First tip|Second tip|Start|Timeline/);
+  assert.doesNotMatch(render([{ ...phases[1], cue: '' }]), /Previous position|Next position|Tips/);
 });
 
 test('anatomyWebglPool enforces configurable 1-2 LRU context cap and refresh semantics', () => {
@@ -703,6 +753,7 @@ test('both Tailwind entrypoints scan src/components/anatomy and Coach OS defines
   const anatomySource = [
     readFileSync(join(repoRoot, 'src/components/anatomy/AnatomyRigCanvas.tsx'), 'utf8'),
     readFileSync(join(repoRoot, 'src/components/anatomy/AnatomyRigPlayer.tsx'), 'utf8'),
+    readFileSync(join(repoRoot, 'src/components/anatomy/WorkoutDemoControls.tsx'), 'utf8'),
   ].join('\n');
   const referencedDashTokens = new Set<string>();
   for (const match of anatomySource.matchAll(/(?:bg|text|border)-dash-([a-z-]+)/g)) {
