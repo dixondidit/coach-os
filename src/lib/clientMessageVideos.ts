@@ -7,7 +7,17 @@ import { MediaWorkflowError } from './mediaImageWorkflow';
 import { CommunicationError, communicationMessage, clientCommunicationMessage, resolveSendContext, sendCommunication } from './clientCommunication';
 import { CLIENT_SUBMISSION_KIND, COACH_REPLY_KIND } from './clientSubmissionKind';
 import { CLIENT_VIDEO_LIMITS, COACH_VIDEO_LIMITS, videoProblem } from './clientVideoLimits';
-import { clientVideoView, coachVideoView, type ClientVideoRow, type ClientVideoStatus } from './clientVideoViews';
+import {
+  clientVideoView,
+  coachVideoView,
+  normalizeVideoSide,
+  type AttachedWorkoutVideo,
+  type ClientVideoRow,
+  type ClientVideoStatus,
+} from './clientVideoViews';
+import { daySlots, MARK_SIDES } from './completionMarks';
+import { prescriptionAt } from './loggedSets';
+import type { ProgramDay } from './programGroups';
 
 /**
  * Message videos (issue #278, ADR 0042; coach replies in issue #287, ADR 0043).
@@ -45,9 +55,9 @@ export type ClientVideoUpload = z.infer<typeof clientVideoUploadSchema>;
 export const coachVideoUploadSchema = clientVideoUploadSchema.extend({ notify: z.boolean().default(false) }).strict();
 
 export type VideoSender = 'coach' | 'client';
-/** The row with the message's sender beside it, which says whose video this is. */
-export type SentVideoRow = ClientVideoRow & { sender: VideoSender };
-const SENT_VIDEO = 'SELECT v.*, m.sender FROM client_message_videos v JOIN client_messages m ON m.id = v.message_id';
+/** The row with the message's sender and conversation beside it, which says whose video this is. */
+export type SentVideoRow = ClientVideoRow & { sender: VideoSender; conversation_id?: string };
+const SENT_VIDEO = 'SELECT v.*, m.sender, m.conversation_id FROM client_message_videos v JOIN client_messages m ON m.id = v.message_id';
 
 export type ClientVideoStream = Pick<CloudflareStreamManagementAdapter,
   'createTusUpload' | 'inspectVideo' | 'signPlayback' | 'createDownload' | 'signDownload' | 'setScheduledDeletion' | 'setAccessPolicy'>;
@@ -324,6 +334,159 @@ export async function prepareClientVideoArchive(options: { db: D1Database; strea
 }
 
 export const archivedReportSchema = z.object({ sizeBytes: z.number().int().positive() }).strict();
+
+/** Coach actions to name an unscheduled exercise, attach a client video to a workout exercise/set, or clear it. */
+export const videoContextActionSchema = z.discriminatedUnion('mode', [
+  z.object({
+    action: z.literal('video-context'),
+    messageId: z.string().min(1).max(100),
+    mode: z.literal('clear'),
+  }).strict(),
+  z.object({
+    action: z.literal('video-context'),
+    messageId: z.string().min(1).max(100),
+    mode: z.literal('exercise'),
+    exerciseName: z.string().trim().min(1).max(200),
+    exerciseStableId: z.string().trim().min(1).max(200).nullable().optional(),
+  }).strict(),
+  z.object({
+    action: z.literal('video-context'),
+    messageId: z.string().min(1).max(100),
+    mode: z.literal('set'),
+    workoutDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    occurrenceId: z.string().min(1).max(200),
+    round: z.number().int().min(1).max(50).nullable().optional(),
+    side: z.enum(MARK_SIDES).nullable().optional(),
+  }).strict(),
+]);
+export type VideoContextAction = z.infer<typeof videoContextActionSchema>;
+
+/**
+ * Tag a client's video with either an unscheduled exercise name (optionally
+ * matched to the Exercise Library) or an exercise / specific set on one of
+ * their published workouts, or clear that coach-assigned context.
+ */
+export async function setClientVideoContext(
+  db: D1Database,
+  email: string,
+  input: VideoContextAction,
+  now = Date.now(),
+) {
+  const row = await videoFor(db, email, input.messageId);
+  if (!row) throw new CommunicationError('Video not found', 404);
+  if (row.sender !== 'client') throw new CommunicationError('Only client videos can be tagged with an exercise or set', 400);
+
+  let exerciseName: string | null = null;
+  let exerciseStableId: string | null = null;
+  let workoutDate: string | null = null;
+  let occurrenceId: string | null = null;
+  let setRound: number | null = null;
+  let setSide: string | null = null;
+
+  if (input.mode === 'exercise') {
+    exerciseName = input.exerciseName;
+    exerciseStableId = input.exerciseStableId ?? null;
+  } else if (input.mode === 'set') {
+    const planRow = await db.prepare('SELECT data FROM client_plans WHERE email = ?').bind(email).first<{ data: string }>();
+    let days: ProgramDay[] | undefined;
+    try { days = JSON.parse(planRow?.data || '{}').trainingPlan as ProgramDay[] | undefined; } catch { days = undefined; }
+    const day = days?.find((candidate) => candidate.date === input.workoutDate);
+    if (!day) throw new CommunicationError('Workout not found', 404);
+    const matchingSlots = daySlots(day).filter((slot) => slot.occurrence === input.occurrenceId);
+    if (matchingSlots.length === 0) throw new CommunicationError('Exercise not found in this workout', 404);
+    const prescription = prescriptionAt(day, matchingSlots[0]!.path);
+    exerciseName = matchingSlots[0]!.name;
+    exerciseStableId = prescription?.exerciseStableId?.trim() || null;
+    workoutDate = input.workoutDate;
+    occurrenceId = input.occurrenceId;
+
+    if (input.round != null) {
+      const roundSlots = matchingSlots.filter((slot) => slot.round === input.round);
+      const matched = input.side != null
+        ? roundSlots.find((slot) => slot.side === input.side)
+        : (roundSlots.find((slot) => slot.side === '') ?? (roundSlots.length === 1 ? roundSlots[0] : undefined));
+      if (!matched) throw new CommunicationError('Set not found in this workout', 400);
+      setRound = matched.round;
+      setSide = matched.side;
+    }
+  }
+
+  await db.prepare(`UPDATE client_message_videos
+    SET exercise_name = ?, exercise_stable_id = ?, workout_date = ?, occurrence_id = ?, set_round = ?, set_side = ?
+    WHERE message_id = ? AND client_email = ?`)
+    .bind(exerciseName, exerciseStableId, workoutDate, occurrenceId, setRound, setSide, input.messageId, email)
+    .run();
+
+  const updated = (await videoFor(db, email, input.messageId))!;
+  return {
+    video: coachVideoView(updated, now),
+    conversationId: updated.conversation_id ?? row.conversation_id ?? '',
+  };
+}
+
+type AttachedVideoQueryRow = {
+  message_id: string;
+  conversation_id: string;
+  effective_workout_date: string;
+  effective_occurrence_id: string;
+  effective_round: number | null;
+  effective_side: string | null;
+  effective_exercise_name: string | null;
+  exercise_stable_id: string | null;
+  duration_seconds: number | null;
+  created_at: number;
+};
+
+/**
+ * Client videos attached to a client's workout exercises/sets between two dates
+ * (inclusive), for the Client Cockpit's Day Ledger. Includes both videos the
+ * coach explicitly attached to a workout/set and client form-check videos sent
+ * directly from an exercise unless the coach re-tagged them as unscheduled.
+ */
+export async function loadAttachedVideosForRange(
+  db: D1Database,
+  email: string,
+  fromDate: string,
+  toDate: string,
+): Promise<AttachedWorkoutVideo[]> {
+  const result = await db.prepare(`
+    SELECT v.message_id, m.conversation_id,
+      COALESCE(v.workout_date, CASE WHEN v.exercise_name IS NULL THEN c.workout_date ELSE NULL END) AS effective_workout_date,
+      COALESCE(v.occurrence_id, CASE WHEN v.exercise_name IS NULL THEN c.occurrence_id ELSE NULL END) AS effective_occurrence_id,
+      CASE WHEN v.workout_date IS NOT NULL THEN v.set_round ELSE NULL END AS effective_round,
+      CASE WHEN v.workout_date IS NOT NULL THEN v.set_side ELSE NULL END AS effective_side,
+      COALESCE(v.exercise_name, c.exercise_name, c.title) AS effective_exercise_name,
+      v.exercise_stable_id,
+      v.duration_seconds,
+      m.created_at
+    FROM client_message_videos v
+    JOIN client_messages m ON m.id = v.message_id
+    JOIN client_conversations c ON c.id = m.conversation_id
+    WHERE lower(v.client_email) = ? AND m.sender = 'client' AND v.status != 'error'
+      AND COALESCE(v.workout_date, CASE WHEN v.exercise_name IS NULL THEN c.workout_date ELSE NULL END) BETWEEN ? AND ?
+      AND COALESCE(v.occurrence_id, CASE WHEN v.exercise_name IS NULL THEN c.occurrence_id ELSE NULL END) IS NOT NULL
+    ORDER BY effective_workout_date, m.created_at, v.message_id
+  `).bind(email.trim().toLowerCase(), fromDate, toDate).all<AttachedVideoQueryRow>();
+
+  return (result.results || []).map((row) => {
+    const round = row.effective_round != null && Number.isInteger(Number(row.effective_round)) && Number(row.effective_round) > 0
+      ? Number(row.effective_round)
+      : null;
+    const side = normalizeVideoSide(row.effective_side);
+    return {
+      messageId: row.message_id,
+      conversationId: row.conversation_id,
+      workoutDate: row.effective_workout_date,
+      occurrenceId: row.effective_occurrence_id,
+      round,
+      side: round !== null ? (side ?? '') : side,
+      exerciseName: row.effective_exercise_name?.trim() || '',
+      exerciseStableId: row.exercise_stable_id?.trim() || null,
+      durationSeconds: row.duration_seconds == null ? null : Number(row.duration_seconds),
+      createdAt: Number(row.created_at),
+    };
+  });
+}
 
 /** The archive copy is on the VM's disk; record it once. */
 export async function recordClientVideoArchived(options: { db: D1Database; messageId: string; body: unknown; now?: number }) {

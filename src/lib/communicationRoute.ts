@@ -6,6 +6,7 @@ import {
   type CommunicationMessage,
   clientConversation,
   clientCommunicationMessage,
+  coachConversationFor,
   communicationMessage,
   communicationSendSchema,
   conversationFor,
@@ -18,6 +19,7 @@ import {
   updateConversationState,
   type CommunicationEmailOptions,
 } from './clientCommunication';
+import { setClientVideoContext, videoContextActionSchema } from './clientMessageVideos';
 import { sendCoachFeedbackAlert } from './coachAlerts';
 import { fileNoteActions, fileNotesForMessages, markFileNote, queuedFileNotes, resolveFileNote } from './clientFileNotes';
 import { emailRepliesByDefault, setEmailRepliesByDefault } from './clientEmailDefault';
@@ -103,6 +105,14 @@ export async function communicationPost(options: {
     coachName: options.coachName,
     publicOrigin: options.publicOrigin,
   };
+  if (options.body && typeof options.body === 'object' && (options.body as { action?: unknown }).action === 'video-context') {
+    const parsedVideo = videoContextActionSchema.safeParse(options.body);
+    if (!parsedVideo.success) throw new CommunicationError('Invalid video exercise context');
+    if (options.role !== 'coach') throw new CommunicationError('Only the coach can tag client videos', 403);
+    const updated = await setClientVideoContext(options.db, options.email, parsedVideo.data);
+    const conversation = updated.conversationId ? await coachConversationFor(options.db, options.email, updated.conversationId) : null;
+    return { video: updated.video, ...(conversation ? { conversation } : {}) };
+  }
   const parsed = actionSchema.safeParse(options.body);
   if (!parsed.success) throw new CommunicationError('Invalid communication action');
   const input = parsed.data;
@@ -166,8 +176,10 @@ export async function communicationPost(options: {
     return { message: await communicationMessage(options.db, options.email, input.messageId) };
   }
   await updateConversationState(options.db, options.email, input.conversationId, options.role, input.action, input.action === 'read' ? input.through : undefined);
-  const conversation = await conversationFor(options.db, options.email, input.conversationId);
-  return { conversation: options.role === 'coach' ? conversation : clientConversation(conversation) };
+  const conversation = options.role === 'coach'
+    ? await coachConversationFor(options.db, options.email, input.conversationId)
+    : clientConversation(await conversationFor(options.db, options.email, input.conversationId));
+  return { conversation };
 }
 
 export function communicationErrorResponse(error: unknown) {

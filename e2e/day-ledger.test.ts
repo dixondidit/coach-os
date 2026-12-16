@@ -136,12 +136,12 @@ test('a failed tick lookup beside an empty logged-set lookup says so for each, o
 });
 
 test('a Worker with no availability field reads as unknown, never as an empty answer', () => {
-  assert.deepEqual(liveAvailability({ plan: [], checks: {}, loggedSets: [], roundsWrittenOut: false }), { checks: 'unknown', loggedSets: 'unknown', roundsWrittenOut: 'unknown', runs: 'unknown' });
+  assert.deepEqual(liveAvailability({ plan: [], checks: {}, loggedSets: [], roundsWrittenOut: false }), { checks: 'unknown', loggedSets: 'unknown', roundsWrittenOut: 'unknown', runs: 'unknown', videos: 'unknown' });
   assert.equal(liveAvailability({ plan: [], checks: { '2030-01-02': ['row|1|'] }, loggedSets: [] }).checks, 'ok');
   assert.equal(liveAvailability({ plan: [], checks: {}, loggedSets: [], roundsWrittenOut: true }).roundsWrittenOut, 'ok');
   assert.deepEqual(
-    liveAvailability({ plan: [], checks: { '2030-01-02': ['row|1|'] }, loggedSets: [], availability: { checks: 'unavailable', loggedSets: 'ok', roundsWrittenOut: 'ok', runs: 'ok' } }),
-    { checks: 'unavailable', loggedSets: 'ok', roundsWrittenOut: 'ok', runs: 'ok' },
+    liveAvailability({ plan: [], checks: { '2030-01-02': ['row|1|'] }, loggedSets: [], availability: { checks: 'unavailable', loggedSets: 'ok', roundsWrittenOut: 'ok', runs: 'ok', videos: 'ok' } }),
+    { checks: 'unavailable', loggedSets: 'ok', roundsWrittenOut: 'ok', runs: 'ok', videos: 'ok' },
   );
   const ledger = buildLedgerDay(upper, [], [], { checks: 'unknown', loggedSets: 'unknown' }, TODAY);
   assert.equal(ledger.ticks, 'ticks unknown');

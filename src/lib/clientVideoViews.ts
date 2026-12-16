@@ -1,4 +1,5 @@
 import type { D1Database } from '@cloudflare/workers-types';
+import type { MarkSide } from './completionMarks';
 
 /**
  * A client message video's row and what each side of Communication sees of it
@@ -7,6 +8,35 @@ import type { D1Database } from '@cloudflare/workers-types';
  */
 
 export type ClientVideoStatus = 'uploading' | 'processing' | 'ready' | 'error';
+
+/**
+ * Coach-assigned exercise name or workout set attachment on a client video.
+ * Stored on `client_message_videos` and shown only in Coach OS (Messages,
+ * Frame Markup, downloads, and Day Ledger), never on the client dashboard.
+ */
+export type VideoExerciseContext = {
+  exerciseName: string;
+  exerciseStableId: string | null;
+  workoutDate: string | null;
+  occurrenceId: string | null;
+  round: number | null;
+  side: MarkSide | null;
+};
+
+/** A client video attached to a workout exercise/set, as `week-ledger` sends to the Day Ledger. */
+export type AttachedWorkoutVideo = {
+  messageId: string;
+  conversationId: string;
+  workoutDate: string;
+  occurrenceId: string;
+  round: number | null;
+  side: MarkSide | null;
+  exerciseName: string;
+  exerciseStableId: string | null;
+  durationSeconds: number | null;
+  createdAt: number;
+};
+
 export type ClientVideoRow = {
   message_id: string;
   stream_uid: string;
@@ -26,6 +56,12 @@ export type ClientVideoRow = {
   coach_notified_at: number | null;
   archived_at: number | null;
   archive_size_bytes: number | null;
+  exercise_name?: string | null;
+  exercise_stable_id?: string | null;
+  workout_date?: string | null;
+  occurrence_id?: string | null;
+  set_round?: number | null;
+  set_side?: string | null;
 };
 
 /** What a message carries about its video. `expired` replaces the status once Stream has deleted it. */
@@ -43,7 +79,38 @@ export type CoachVideoView = ClientVideoView & {
   archived_at: number | null;
   ready_at: number | null;
   error_message: string | null;
+  context?: VideoExerciseContext | null;
 };
+
+export function normalizeVideoSide(value: string | null | undefined): MarkSide | null {
+  if (value === 'left' || value === 'right' || value === '') return value;
+  return null;
+}
+
+/** Compact label for an attached set, e.g. "Set 2", "Set 2 · Left", or null for the whole exercise. */
+export function formatVideoSetLabel(round: number | null | undefined, side: MarkSide | null | undefined): string | null {
+  const sideLabel = side === 'left' ? 'Left' : side === 'right' ? 'Right' : '';
+  if (round != null && Number.isInteger(round) && round > 0) {
+    return sideLabel ? `Set ${round} · ${sideLabel}` : `Set ${round}`;
+  }
+  return sideLabel ? `${sideLabel} side` : null;
+}
+
+export function videoContextFromRow(row: Pick<ClientVideoRow, 'exercise_name' | 'exercise_stable_id' | 'workout_date' | 'occurrence_id' | 'set_round' | 'set_side'>): VideoExerciseContext | null {
+  const exerciseName = row.exercise_name?.trim() || '';
+  const workoutDate = row.workout_date?.trim() || null;
+  if (!exerciseName && !workoutDate) return null;
+  const round = row.set_round != null && Number.isInteger(Number(row.set_round)) && Number(row.set_round) > 0 ? Number(row.set_round) : null;
+  const side = normalizeVideoSide(row.set_side);
+  return {
+    exerciseName,
+    exerciseStableId: row.exercise_stable_id?.trim() || null,
+    workoutDate,
+    occurrenceId: row.occurrence_id?.trim() || null,
+    round,
+    side: round !== null ? (side ?? '') : side,
+  };
+}
 
 export function clientVideoView(row: ClientVideoRow, now: number): ClientVideoView {
   const expired = row.scheduled_deletion_at <= now;
@@ -57,7 +124,15 @@ export function clientVideoView(row: ClientVideoRow, now: number): ClientVideoVi
 }
 
 export function coachVideoView(row: ClientVideoRow, now: number): CoachVideoView {
-  return { ...clientVideoView(row, now), stream_uid: row.stream_uid, archived_at: row.archived_at, ready_at: row.ready_at, error_message: row.error_message };
+  const context = videoContextFromRow(row);
+  return {
+    ...clientVideoView(row, now),
+    stream_uid: row.stream_uid,
+    archived_at: row.archived_at,
+    ready_at: row.ready_at,
+    error_message: row.error_message,
+    ...(context ? { context } : {}),
+  };
 }
 
 export async function videosForMessages(db: D1Database, messageIds: string[]) {

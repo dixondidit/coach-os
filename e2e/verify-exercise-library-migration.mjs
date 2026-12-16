@@ -40,7 +40,7 @@ function queryJson(sql) {
 
 try {
   const files = migrationFiles(path.join(rootDir, 'db/migrations'));
-  assert.deepEqual(files, ['0001_initial.sql', '0002_exercise_anatomy_demos.sql', '0003_logged_sets_rpm.sql']);
+  assert.deepEqual(files, ['0001_initial.sql', '0002_exercise_anatomy_demos.sql', '0003_logged_sets_rpm.sql', '0004_client_video_exercise_context.sql']);
 
   const applyInitial = execWrangler(['d1', 'migrations', 'apply', 'coach-os-db', '--local', '--persist-to', persistDir]);
   assert.equal(applyInitial.status, 0, applyInitial.stderr || applyInitial.stdout);
@@ -60,6 +60,11 @@ try {
 
   const loggedSetColumns = queryJson("PRAGMA table_info('logged_sets')");
   assert.ok(loggedSetColumns.some((c) => c.name === 'rpm'), 'logged_sets must include rpm column');
+
+  const videoColumns = queryJson("PRAGMA table_info('client_message_videos')");
+  for (const col of ['exercise_name', 'exercise_stable_id', 'workout_date', 'occurrence_id', 'set_round', 'set_side']) {
+    assert.ok(videoColumns.some((c) => c.name === col), `client_message_videos must include ${col} column`);
+  }
 
   const markers = queryJson('SELECT stable_id FROM instruction_marker_definitions ORDER BY display_order');
   assert.equal(markers.length, 5);

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDashboardRuntime } from '../../lib/dashboardRuntime';
-import type { ClientVideoView } from '../../lib/clientVideoViews';
+import type { ClientVideoView, VideoExerciseContext } from '../../lib/clientVideoViews';
 
-/** What a message carries about its video; Coach OS also sees whether it is archived. */
-export type MessageVideoView = ClientVideoView & { archived_at?: number | null };
+/** What a message carries about its video; Coach OS also sees archive state and coach-assigned exercise/set context. */
+export type MessageVideoView = ClientVideoView & { archived_at?: number | null; context?: VideoExerciseContext | null };
 
 /**
  * Coach OS can save the original MP4 (issue #288): `name` is the file name it

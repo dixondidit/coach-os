@@ -6,7 +6,7 @@ import { addDaysToKey, weekStartOf } from '../lib/dateKeys';
 import { dayAnatomyDemos, demoNames, exerciseNames } from '../lib/dayLedger';
 import type { DayLedgerPayload } from '../lib/dayLedgerLoader';
 import { describeAsOf, formatMonthDay, formatShortDate } from '../lib/todayDashboard';
-import DayLedgerView, { DayDot, dayLabel, LedgerStatus, useDayLedger, type ShowOnCall } from './DayLedgerView';
+import DayLedgerView, { DayDot, dayLabel, LedgerStatus, useDayLedger, type OpenLedgerVideo, type ShowOnCall } from './DayLedgerView';
 import { DayRunsCard, RunFormDialog } from './ClientRunForm';
 import { RecentRhythmCard } from './ClientProgress';
 import LiveSessionPane from './LiveSessionPane';
@@ -42,6 +42,8 @@ export type ClientCockpitProps = {
   onOpenBuild: (date?: string) => void;
   /** Opens the Progress mode, from the Recent rhythm card. */
   onOpenProgress: () => void;
+  /** Opens a client video attached to an exercise/set in Messages. */
+  onOpenVideo?: OpenLedgerVideo;
 };
 
 /** Where the day on screen came from, and how the client reads supersets. */
@@ -117,7 +119,7 @@ function ClientFileCard({ email }: { email: string }) {
   );
 }
 
-export default function ClientCockpit({ email, clientName, initialDate, active, onPickDate, onOpenBuild, onOpenProgress, onDirtyChange, onAgendaStored }: ClientCockpitProps) {
+export default function ClientCockpit({ email, clientName, initialDate, active, onPickDate, onOpenBuild, onOpenProgress, onOpenVideo, onDirtyChange, onAgendaStored }: ClientCockpitProps) {
   // No picked day means today, which only the server's answer names.
   const [picked, setPicked] = useState(initialDate);
   // One read per week: moving between its days asks production for nothing more.
@@ -208,7 +210,7 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
                 {day && <LedgerStatus day={day} />}
               </div>
               {dayRuns.length > 0 && <DayRunsCard runs={dayRuns} onEdit={(run) => setRunDialog({ open: true, run })} />}
-              {day ? <DayLedgerView day={day} onShowOnCall={showOnCall ?? undefined} />
+              {day ? <DayLedgerView day={day} onShowOnCall={showOnCall ?? undefined} onOpenVideo={onOpenVideo} />
                 : dayRuns.length > 0 ? (cell?.draft ? <p className="ledger-empty">This day also has an unpublished draft. Open Build to see it.</p> : null)
                 : <p className="ledger-empty">{cell?.draft ? 'This day is a draft that is not published yet. Open Build to see it.' : 'Rest day. Nothing is published for this date.'}</p>}
             </>

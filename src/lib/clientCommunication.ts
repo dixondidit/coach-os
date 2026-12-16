@@ -1,10 +1,45 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import { z } from 'zod';
 import { prescriptionLeaves, type ProgramDay } from './programGroups';
-import { clientVideoView, coachVideoView, videosForMessages, type ClientVideoView } from './clientVideoViews';
+import { clientVideoView, coachVideoView, normalizeVideoSide, videosForMessages, type ClientVideoView } from './clientVideoViews';
 import { activeClientCondition } from './activeClient';
 import { DEFAULT_COACH_BRANDING } from './coachBranding';
 import { coachImageView, imagesForMessages, messageImageView, type MessageImageView } from './coachReplyImageViews';
+import { daySlots, markKey, type MarkSide, type Slot } from './completionMarks';
+import { formatLoggedSet, formatPlannedSet, indexLoggedSets, prescriptionAt, slotDetail } from './loggedSets';
+import { loadLoggedSets } from './loggedSetsStore';
+import { loadCompletionMarksForPlan } from './workoutChecks';
+
+/** Coach-only summary of coach-tagged client videos inside a conversation. */
+export type ConversationVideoContext = {
+  exercise_name: string | null;
+  exercise_stable_id: string | null;
+  workout_date: string | null;
+  occurrence_id: string | null;
+  set_round: number | null;
+  set_side: MarkSide | null;
+  tagged_exercises: string[];
+};
+
+/** Coach-only set picker option for attaching a client video to a workout exercise or set. */
+export type CoachAttachableSet = {
+  round: number;
+  side: MarkSide;
+  planned: string;
+  done: string | null;
+  ticked: boolean;
+};
+export type CoachAttachableExercise = {
+  occurrenceId: string;
+  name: string;
+  exerciseStableId: string | null;
+  sets: CoachAttachableSet[];
+};
+export type CoachAttachableWorkout = {
+  date: string;
+  title: string;
+  exercises: CoachAttachableExercise[];
+};
 
 export const communicationSendSchema = z.object({
   messageId: z.string().uuid(),
@@ -15,7 +50,7 @@ export const communicationSendSchema = z.object({
   notify: z.boolean().default(false),
 }).strict();
 export type CommunicationSend = z.infer<typeof communicationSendSchema>;
-export type Conversation = { id: string; client_email: string; title: string; workout_date: string | null; occurrence_id: string | null; exercise_name: string | null; coach_read_at: number; client_read_at: number; addressed_at: number | null; updated_at: number; unread?: number; excerpt?: string | null };
+export type Conversation = { id: string; client_email: string; title: string; workout_date: string | null; occurrence_id: string | null; exercise_name: string | null; coach_read_at: number; client_read_at: number; addressed_at: number | null; updated_at: number; unread?: number; excerpt?: string | null; video_context?: ConversationVideoContext };
 export type CommunicationMessage = { id: string; conversation_id: string; sender: 'coach' | 'client'; body: string; created_at: number; notification_status: string; notification_started_at: number | null; notification_attempt_at: number | null; notification_error: string | null };
 export type ClientConversation = Pick<Conversation, 'id' | 'title' | 'workout_date' | 'occurrence_id' | 'exercise_name' | 'updated_at' | 'unread' | 'excerpt'>;
 export const clientConversation = (c: Conversation): ClientConversation => ({ id: c.id, title: c.title, workout_date: c.workout_date, occurrence_id: c.occurrence_id, exercise_name: c.exercise_name, updated_at: c.updated_at, unread: c.unread, ...(c.excerpt !== undefined ? { excerpt: c.excerpt } : {}) });
@@ -76,6 +111,120 @@ export async function conversationFor(db: D1Database, email: string, id: string)
   const row = await db.prepare('SELECT * FROM client_conversations WHERE id = ? AND client_email = ?').bind(id, email).first<Conversation>();
   if (!row) throw new CommunicationError('Conversation not found', 404);
   return row;
+}
+
+/** Load one coach-facing conversation enriched with its latest tagged client video context. */
+export async function coachConversationFor(db: D1Database, email: string, id: string): Promise<Conversation> {
+  const row = await conversationFor(db, email, id);
+  const contexts = await videoContextsForConversations(db, [row.id]);
+  const ctx = contexts.get(row.id);
+  return ctx ? { ...row, video_context: ctx } : row;
+}
+
+async function videoContextsForConversations(db: D1Database, conversationIds: string[]): Promise<Map<string, ConversationVideoContext>> {
+  const map = new Map<string, ConversationVideoContext>();
+  if (conversationIds.length === 0) return map;
+  type Row = {
+    conversation_id: string;
+    exercise_name: string | null;
+    exercise_stable_id: string | null;
+    workout_date: string | null;
+    occurrence_id: string | null;
+    set_round: number | null;
+    set_side: string | null;
+  };
+  try {
+    for (let index = 0; index < conversationIds.length; index += 90) {
+      const ids = conversationIds.slice(index, index + 90);
+      const result = await db.prepare(`
+        SELECT m.conversation_id, v.exercise_name, v.exercise_stable_id, v.workout_date, v.occurrence_id, v.set_round, v.set_side
+        FROM client_message_videos v
+        JOIN client_messages m ON m.id = v.message_id
+        WHERE m.conversation_id IN (${ids.map(() => '?').join(', ')})
+          AND m.sender = 'client'
+          AND (v.exercise_name IS NOT NULL OR v.workout_date IS NOT NULL)
+        ORDER BY m.created_at DESC, m.id DESC
+      `).bind(...ids).all<Row>();
+      for (const row of result.results || []) {
+        const name = row.exercise_name?.trim() || null;
+        const existing = map.get(row.conversation_id);
+        if (!existing) {
+          const round = row.set_round != null && Number.isInteger(Number(row.set_round)) && Number(row.set_round) > 0 ? Number(row.set_round) : null;
+          const side = normalizeVideoSide(row.set_side);
+          map.set(row.conversation_id, {
+            exercise_name: name,
+            exercise_stable_id: row.exercise_stable_id?.trim() || null,
+            workout_date: row.workout_date?.trim() || null,
+            occurrence_id: row.occurrence_id?.trim() || null,
+            set_round: round,
+            set_side: round !== null ? (side ?? '') : side,
+            tagged_exercises: name ? [name] : [],
+          });
+        } else if (name && !existing.tagged_exercises.includes(name)) {
+          existing.tagged_exercises.push(name);
+        }
+      }
+    }
+  } catch (error) {
+    // Databases that have not yet run migration 0004 still load conversations normally.
+    if (/no such column|no such table/i.test(String(error))) return map;
+    throw error;
+  }
+  return map;
+}
+
+async function buildCoachAttachableWorkouts(db: D1Database, email: string, days: ProgramDay[]): Promise<CoachAttachableWorkout[]> {
+  if (!days.length) return [];
+  const validDates = days.map((day) => day.date).filter((date) => typeof date === 'string' && date).sort();
+  if (!validDates.length) return [];
+  let checksByDate: Record<string, string[]> = {};
+  let loggedByDate: ReturnType<typeof indexLoggedSets> = {};
+  try {
+    const [checks, logged] = await Promise.all([
+      loadCompletionMarksForPlan(db, email, days),
+      loadLoggedSets(db, email, validDates[0]!, validDates[validDates.length - 1]!),
+    ]);
+    checksByDate = checks;
+    loggedByDate = indexLoggedSets(logged);
+  } catch { /* Attachable workout picker still works with prescribed slots if recorded lookups fail. */ }
+
+  return [...days]
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .map((day) => {
+      const checkedKeys = new Set(checksByDate[day.date] ?? []);
+      const dayLogged = loggedByDate[day.date] ?? {};
+      const byOccurrence = new Map<string, { name: string; exerciseStableId: string | null; slots: Slot[] }>();
+      for (const slot of daySlots(day)) {
+        const group = byOccurrence.get(slot.occurrence);
+        if (group) {
+          group.slots.push(slot);
+        } else {
+          const prescription = prescriptionAt(day, slot.path);
+          byOccurrence.set(slot.occurrence, {
+            name: slot.name,
+            exerciseStableId: prescription?.exerciseStableId?.trim() || null,
+            slots: [slot],
+          });
+        }
+      }
+      const exercises: CoachAttachableExercise[] = [];
+      for (const [occurrenceId, group] of byOccurrence) {
+        const prescription = prescriptionAt(day, group.slots[0]!.path);
+        const sets: CoachAttachableSet[] = group.slots.map((slot) => {
+          const key = markKey(slot);
+          const loggedRow = dayLogged[key];
+          return {
+            round: slot.round,
+            side: slot.side,
+            planned: prescription ? formatPlannedSet(slotDetail(prescription, slot)) : '—',
+            done: loggedRow ? formatLoggedSet(loggedRow) : null,
+            ticked: checkedKeys.has(key),
+          };
+        });
+        exercises.push({ occurrenceId, name: group.name, exerciseStableId: group.exerciseStableId, sets });
+      }
+      return { date: day.date, title: day.title, exercises };
+    });
 }
 
 /**
@@ -155,7 +304,17 @@ export async function readCommunication(db: D1Database, email: string, role: 'co
         ...(stills ? { images: stills.map(image => role === 'coach' ? coachImageView(image, now) : messageImageView(image, now)) } : {}),
       };
     };
-    return { conversation: role === 'coach' ? conversation : clientConversation(conversation), messages: messages.map(message => role === 'coach' ? withAttachments(message) : clientCommunicationMessage(withAttachments(message))), hasMore: result.results.length > 100, nextCursor: result.results.length > 100 && oldest ? encodeCommunicationCursor({ timestamp: oldest.created_at, id: oldest.id }) : null };
+    const coachConversation = role === 'coach'
+      ? (() => {
+        const ctxMapPromise = videoContextsForConversations(db, [conversation.id]);
+        return ctxMapPromise.then((map) => {
+          const ctx = map.get(conversation.id);
+          return ctx ? { ...conversation, video_context: ctx } : conversation;
+        });
+      })()
+      : null;
+    const resolvedConversation = coachConversation ? await coachConversation : clientConversation(conversation);
+    return { conversation: resolvedConversation, messages: messages.map(message => role === 'coach' ? withAttachments(message) : clientCommunicationMessage(withAttachments(message))), hasMore: result.results.length > 100, nextCursor: result.results.length > 100 && oldest ? encodeCommunicationCursor({ timestamp: oldest.created_at, id: oldest.id }) : null };
   }
   const readField = role === 'coach' ? 'coach_read_at' : 'client_read_at';
   const sender = role === 'coach' ? 'client' : 'coach';
@@ -183,15 +342,29 @@ export async function readCommunication(db: D1Database, email: string, role: 'co
   const result = await db.prepare(listSql).bind(...bindings).all<Conversation & { excerpt: string | null }>();
   const plan = await db.prepare('SELECT data FROM client_plans WHERE email = ?').bind(email).first<{ data: string }>();
   let workouts: { date: string; title: string; exercises: { occurrenceId: string; name: string }[] }[] = [];
+  let planDays: ProgramDay[] = [];
   try {
     const days = JSON.parse(plan?.data || '{}').trainingPlan as ProgramDay[] | undefined;
-    workouts = (days || []).map(day => ({ date: day.date, title: day.title, exercises: prescriptionLeaves(day).filter(({ prescription }) => prescription.occurrenceId).map(({ prescription }) => ({ occurrenceId: prescription.occurrenceId!, name: prescription.name })) })).sort((a,b) => b.date.localeCompare(a.date));
+    planDays = Array.isArray(days) ? days : [];
+    workouts = planDays.map(day => ({ date: day.date, title: day.title, exercises: prescriptionLeaves(day).filter(({ prescription }) => prescription.occurrenceId).map(({ prescription }) => ({ occurrenceId: prescription.occurrenceId!, name: prescription.name })) })).sort((a,b) => b.date.localeCompare(a.date));
   } catch { /* Historical conversation context remains usable if the plan cannot load. */ }
   const brief = role === 'coach' ? await db.prepare('SELECT summary, private_note, updated_at FROM coach_client_briefs WHERE client_email = ?').bind(email).first() : undefined;
   const latestClientMessage = role === 'coach' ? await db.prepare(`SELECT COALESCE(NULLIF(m.body, ''), 'Video') AS body, m.created_at, c.workout_date FROM client_messages m JOIN client_conversations c ON c.id = m.conversation_id WHERE c.client_email = ? AND m.sender = 'client' ORDER BY m.created_at DESC, m.id DESC LIMIT 1`).bind(email).first() : undefined;
-  const conversations = result.results.slice(0, 50);
-  const oldest = conversations.at(-1);
-  return { conversations: role === 'coach' ? conversations : conversations.map(clientConversation), hasMore: result.results.length > 50, nextCursor: result.results.length > 50 && oldest ? encodeCommunicationCursor({ timestamp: oldest.updated_at, id: oldest.id }) : null, workouts, ...(role === 'coach' ? { brief, latestClientMessage } : {}) };
+  const rawConversations = result.results.slice(0, 50);
+  const oldest = rawConversations.at(-1);
+  const [videoContexts, videoWorkouts] = role === 'coach'
+    ? await Promise.all([
+      videoContextsForConversations(db, rawConversations.map((c) => c.id)),
+      buildCoachAttachableWorkouts(db, email, planDays),
+    ])
+    : [null, undefined];
+  const conversations = role === 'coach'
+    ? rawConversations.map((c) => {
+      const ctx = videoContexts?.get(c.id);
+      return ctx ? { ...c, video_context: ctx } : c;
+    })
+    : rawConversations.map(clientConversation);
+  return { conversations, hasMore: result.results.length > 50, nextCursor: result.results.length > 50 && oldest ? encodeCommunicationCursor({ timestamp: oldest.updated_at, id: oldest.id }) : null, workouts, ...(role === 'coach' ? { videoWorkouts, brief, latestClientMessage } : {}) };
 }
 
 export async function saveClientBrief(db: D1Database, email: string, summary: string, privateNote: string) {

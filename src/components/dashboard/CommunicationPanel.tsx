@@ -17,6 +17,9 @@ import { listMarkupDrafts } from '../../lib/markupDrafts';
 import { forgetStillUpload, insertStillUpload, loadStillUpload, newStillUpload, recordStillLanded } from '../../lib/stillUploads';
 import type { FileNoteView } from '../../lib/clientFileNotes';
 import FileNoteControl from './FileNoteControl';
+import type { CoachAttachableWorkout, ConversationVideoContext } from '../../lib/clientCommunication';
+import { formatVideoSetLabel, type VideoExerciseContext } from '../../lib/clientVideoViews';
+import VideoContextControl, { type LibraryExerciseOption, type VideoContextSaveInput } from './VideoContextControl';
 
 // Coach OS only, so the client dashboard never downloads the drawing code.
 const FrameMarkup = lazy(() => import('./FrameMarkup'));
@@ -42,7 +45,7 @@ type ImagesJob = {
   stored?: { resolve: () => void; reject: (failure: unknown) => void };
 };
 /** A frame markup open on a client's video, or a draft of one waiting after a reload. */
-type MarkupTarget = { sourceMessageId: string; conversationId: string; title: string };
+type MarkupTarget = { sourceMessageId: string; conversationId: string; title: string; videoContext?: VideoExerciseContext | null };
 const imageRequest = (item: StagedImage) => ({ contentType: item.file.type, sizeBytes: item.file.size, width: item.width, height: item.height, ...(item.source ? { sourceVideoMessageId: item.source.videoMessageId, sourceTimeMs: item.source.timeMs } : {}) });
 const waitingVideo = (message: Message) => Boolean(message.video && !message.video.abandoned && (message.video.status === 'uploading' || message.video.status === 'processing'));
 const waitingAttachment = (message: Message) => waitingVideo(message) || Boolean(message.images?.some(image => image.status === 'uploading' && !image.abandoned));
@@ -64,10 +67,10 @@ const attachmentInFlight = (message: Message) => message.video?.status === 'uplo
 const refused = (failure: unknown) => { const status = (failure as { status?: number }).status; return failure instanceof UploadWindowClosedError || (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429); };
 const replySent = (message: Message) => message.notification_status === 'failed' ? 'Reply sent. Email notification failed; you can retry it below.' : message.notification_status === 'sent' ? 'Reply sent. Email notification sent.' : 'Reply sent.';
 const ATTACH_ACCEPT = [...COACH_IMAGE_CONTENT_TYPES, 'video/*'].join(',');
-type Thread = { id: string; title: string; workout_date: string | null; exercise_name: string | null; occurrence_id?: string | null; updated_at: number; excerpt?: string; unread?: number; addressed_at?: number | null };
+type Thread = { id: string; title: string; workout_date: string | null; exercise_name: string | null; occurrence_id?: string | null; updated_at: number; excerpt?: string; unread?: number; addressed_at?: number | null; video_context?: ConversationVideoContext };
 type Workout = { date: string; title: string; exercises: { occurrenceId: string; name: string }[] };
 /** `owner` names the signed-in client on the dashboard, so a shared browser never resumes another account's video. */
-type Props = { endpoint: string; owner?: string; coach?: boolean; clientName: string; readOnly?: boolean; branding?: CoachBranding; onDirtyChange?: (dirty: boolean) => void; onOpenWorkout?: (date: string, context: string) => void };
+type Props = { endpoint: string; owner?: string; coach?: boolean; clientName: string; readOnly?: boolean; branding?: CoachBranding; onDirtyChange?: (dirty: boolean) => void; onOpenWorkout?: (date: string, context: string) => void; focusMessage?: { conversationId: string; messageId?: string; revision: number } | null };
 const dateLabel = (value: number) => new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const shortDateLabel = (value: number, nowYear: number) => {
   const date = new Date(value);
@@ -114,7 +117,7 @@ export default function CommunicationPanel({ branding, ...props }: Props) {
   );
 }
 
-function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientName, readOnly: propReadOnly = false, onDirtyChange, onOpenWorkout }: Omit<Props, 'branding'>) {
+function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientName, readOnly: propReadOnly = false, onDirtyChange, onOpenWorkout, focusMessage }: Omit<Props, 'branding'>) {
   const runtime = useDashboardRuntime();
   const coachName = runtime.branding.coachName;
   const readOnly = runtime.readOnly || propReadOnly;
@@ -122,6 +125,12 @@ function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientNa
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
   const [threads, setThreads] = useState<Thread[]>([]);
   const [workouts, setWorkouts] = useState<Workout[]>([]);
+  const [videoWorkouts, setVideoWorkouts] = useState<CoachAttachableWorkout[]>([]);
+  const [libraryExercises, setLibraryExercises] = useState<LibraryExerciseOption[]>([]);
+  const libraryRequested = useRef(false);
+  const [focusedMessageId, setFocusedMessageId] = useState<string | null>(null);
+  const handledFocusRevision = useRef<number>(0);
+  const pendingFocusMessageId = useRef<string | null>(null);
   const [latestFeedback, setLatestFeedback] = useState<{ body: string; created_at: number; workout_date: string | null } | null>(null);
   const [selected, setSelected] = useState<Thread | null>(null);
   const selectedRef = useRef(selected);
@@ -313,15 +322,19 @@ function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientNa
   }
   /**
    * Coach OS only (issue #293): the library demo still of the Exercise this
-   * conversation is about, fetched through Coach OS so frame markup can draw it
-   * into a compare still. None when the Exercise has no library still.
+   * video or conversation is about, fetched through Coach OS so frame markup
+   * can draw it into a compare still. None when the Exercise has no library still.
    */
-  async function loadDemoStills(thread: Thread): Promise<LibraryStill[]> {
+  async function loadDemoStills(thread: Thread, videoContext?: VideoExerciseContext | null): Promise<LibraryStill[]> {
     const url = new URL(endpoint, window.location.origin);
     url.pathname = `${url.pathname.replace(/\/$/, '')}/demo-still`;
-    for (const [key, value] of [['workoutDate', thread.workout_date], ['occurrenceId', thread.occurrence_id], ['exercise', thread.exercise_name]] as const) if (value) url.searchParams.set(key, value);
+    const workoutParam = videoContext ? videoContext.workoutDate : thread.workout_date;
+    const occurrenceParam = videoContext ? videoContext.occurrenceId : thread.occurrence_id;
+    const exerciseParam = videoContext ? videoContext.exerciseName : thread.exercise_name;
+    const stableIdParam = videoContext ? videoContext.exerciseStableId : null;
+    for (const [key, value] of [['workoutDate', workoutParam], ['occurrenceId', occurrenceParam], ['exercise', exerciseParam], ['exerciseStableId', stableIdParam]] as const) if (value) url.searchParams.set(key, value);
     const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-    const name = thread.exercise_name || thread.title;
+    const name = exerciseParam || thread.exercise_name || thread.title;
     const rawHeader = response.headers.get('X-Anatomy-Demo');
     let headerAnatomy = undefined;
     if (rawHeader) {
@@ -352,6 +365,30 @@ function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientNa
     }
     return stills;
   }
+  /** Coach OS only: lazily load the Exercise Library index for unscheduled exercise autocomplete. */
+  function loadLibraryExercises() {
+    if (!coach || libraryRequested.current) return;
+    libraryRequested.current = true;
+    void fetch('/api/library-exercise-index', { signal: AbortSignal.timeout(15_000), headers: { Accept: 'application/json' } })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const payload = await response.json() as { exercises?: LibraryExerciseOption[] };
+        if (Array.isArray(payload.exercises)) setLibraryExercises(payload.exercises);
+      })
+      .catch(() => { libraryRequested.current = false; });
+  }
+  const threadDisplayTitle = (thread: Thread) => {
+    if (thread.exercise_name) return thread.exercise_name;
+    if (coach && thread.video_context?.exercise_name) {
+      const count = thread.video_context.tagged_exercises.length;
+      return count > 1 ? `${thread.video_context.exercise_name} (+${count - 1})` : thread.video_context.exercise_name;
+    }
+    return thread.title;
+  };
+  const threadDisplayWorkoutDate = (thread: Thread | null) =>
+    thread ? (thread.workout_date || (coach ? thread.video_context?.workout_date : null) || null) : null;
+  const threadDisplaySetLabel = (thread: Thread | null) =>
+    coach && thread?.video_context?.workout_date ? formatVideoSetLabel(thread.video_context.set_round, thread.video_context.set_side) : null;
   async function loadImages(messageId: string) {
     const data = await attachmentRequest(attachmentUrl('images', messageId, '/delivery'), undefined, 'Images could not load.');
     return (data.images || []) as MessageImageDelivery[];
@@ -377,7 +414,10 @@ function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientNa
   }
   /** `<client>-<yyyy-mm-dd>-<exercise-or-title>`: what a downloaded video is saved as. */
   function downloadName(message: Message) {
-    const words = [clientName, formatDateKey(new Date(message.created_at)), selected?.exercise_name || selected?.title || 'video'].join(' ');
+    const videoCtx = message.video?.context;
+    const setSuffix = videoCtx?.round != null ? `set ${videoCtx.round}${videoCtx.side ? ` ${videoCtx.side}` : ''}` : '';
+    const topic = videoCtx?.exerciseName || selected?.exercise_name || (coach ? selected?.video_context?.exercise_name : null) || selected?.title || 'video';
+    const words = [clientName, formatDateKey(new Date(message.created_at)), topic, setSuffix].filter(Boolean).join(' ');
     return words.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   }
   async function refreshThread(conversationId: string, generation = requestGeneration.current) {
@@ -633,6 +673,7 @@ function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientNa
     setThreads(previous => append ? [...previous, ...data.conversations.filter((row: Thread) => !previous.some(item => item.id === row.id))] : data.conversations);
     setListMore(data.hasMore); setListCursor(data.nextCursor || null);
     setWorkouts(data.workouts || []);
+    if (coach && Array.isArray(data.videoWorkouts)) setVideoWorkouts(data.videoWorkouts);
     setLatestFeedback(data.latestClientMessage || null);
     return data;
   }
@@ -878,6 +919,30 @@ function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientNa
     } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); }
     finally { sending.current = false; setBusy(false); }
   }
+  /** Tags a client video with an exercise name or attaches it to a workout set, or clears the tag. */
+  async function saveVideoContext(messageId: string, input: VideoContextSaveInput) {
+    if (sending.current) throw new Error('Busy');
+    sending.current = true; setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await api({}, { action: 'video-context', messageId, ...input });
+      if (result.video) {
+        setMessages(previous => previous.map(item => item.id === messageId ? { ...item, video: result.video } : item));
+      }
+      if (result.conversation) {
+        if (result.conversation.id === selectedRef.current?.id) setSelected(result.conversation);
+        setThreads(previous => previous.map(thread => thread.id === result.conversation.id ? { ...thread, ...result.conversation } : thread));
+      }
+      const savedCtx: VideoExerciseContext | null = result.video?.context ?? null;
+      if (!savedCtx) setNotice('Cleared exercise tag on this video.');
+      else if (savedCtx.workoutDate) {
+        const setLabel = formatVideoSetLabel(savedCtx.round, savedCtx.side);
+        setNotice(`Attached video to ${savedCtx.exerciseName} (${savedCtx.workoutDate}${setLabel ? ` · ${setLabel}` : ''}).`);
+      } else {
+        setNotice(`Tagged video as ${savedCtx.exerciseName}.`);
+      }
+    } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); throw failure; }
+    finally { sending.current = false; setBusy(false); }
+  }
   /** Queues a sent reply's note for the next client brief (issue #295); throws so the note editor stays open. */
   async function saveFileNote(messageId: string, note: string) {
     if (sending.current) throw new Error('Busy');
@@ -897,6 +962,30 @@ function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientNa
     finally { sending.current = false; setBusy(false); }
   }
   useEffect(() => { if (!loading) void loadList().catch(failure => setError(failure.message)); }, [filter]);
+  useEffect(() => {
+    if (!coach || loading || !focusMessage || focusMessage.revision === handledFocusRevision.current) return;
+    handledFocusRevision.current = focusMessage.revision;
+    pendingFocusMessageId.current = focusMessage.messageId ?? null;
+    if (selectedRef.current?.id !== focusMessage.conversationId) {
+      const existing = threads.find(thread => thread.id === focusMessage.conversationId);
+      void openThread(existing ?? { id: focusMessage.conversationId, title: '', workout_date: null, exercise_name: null, updated_at: 0 });
+    } else if (focusMessage.messageId) {
+      setFocusedMessageId(focusMessage.messageId);
+    }
+  }, [coach, loading, focusMessage, threads]);
+  useEffect(() => {
+    const targetId = pendingFocusMessageId.current || focusedMessageId;
+    if (!coach || !targetId) return;
+    const item = Array.from(messagesListRef.current?.children ?? []).find(
+      (el): el is HTMLElement => el instanceof HTMLElement && el.dataset.messageId === targetId,
+    );
+    if (!item) return;
+    pendingFocusMessageId.current = null;
+    setFocusedMessageId(targetId);
+    item.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const timer = window.setTimeout(() => setFocusedMessageId(current => current === targetId ? null : current), 3000);
+    return () => window.clearTimeout(timer);
+  }, [coach, messages, focusedMessageId]);
   useEffect(() => {
     if (loading || !composeOnOpen || selected || readOnly) return;
     const field = composerRef.current;
@@ -1008,7 +1097,7 @@ function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientNa
         clientName={clientName}
         notifyByDefault={notifyDefault.current}
         loadSource={onProgress => ensureArchive(markup.sourceMessageId, onProgress)}
-        loadLibraryStills={selected?.id === markup.conversationId && (selected.occurrence_id || selected.exercise_name) ? () => loadDemoStills(selected) : undefined}
+        loadLibraryStills={selected?.id === markup.conversationId && (markup.videoContext?.exerciseName || markup.videoContext?.exerciseStableId || selected.occurrence_id || selected.exercise_name) ? () => loadDemoStills(selected, markup.videoContext) : undefined}
         onSend={(stills, text, wantsEmail, messageId) => sendStills(markup, stills, text, wantsEmail, messageId)}
         onSendVoiceOver={(take, text, wantsEmail) => sendVoiceOver(markup, take, text, wantsEmail)}
         onClose={() => { setMarkup(null); refreshMarkupDrafts(); }}
@@ -1021,7 +1110,11 @@ function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientNa
           <button disabled={busy || uploading} onClick={() => void refreshConversations()}>Refresh conversations</button>
           <div className="comm-filters">{[['all', 'All'], ['unread', 'Unread'], ['review', 'To review']].map(([value, label]) => <button key={value} disabled={busy} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
           {visible.length === 0 && <p className="comm-muted">{filter === 'all' ? 'No conversations yet.' : 'No conversations in this view.'}</p>}
-          <ul>{visible.map(thread => <li key={thread.id}><button data-thread-id={thread.id} disabled={busy} aria-current={selected?.id === thread.id ? 'true' : undefined} onClick={() => openThread(thread, true)}><span className="comm-thread-title">{Boolean(thread.unread) && <span className="comm-unread" aria-label="Unread" />}{thread.exercise_name || thread.title}</span><span className="comm-thread-meta">{thread.workout_date ? `Workout ${thread.workout_date} · ` : ''}{dateLabel(thread.updated_at)}{thread.addressed_at ? ' · Addressed' : ''}</span>{thread.excerpt && <span className="comm-thread-excerpt">{thread.excerpt.slice(0, 100)}</span>}</button></li>)}</ul>
+          <ul>{visible.map(thread => {
+            const workoutDateLabel = threadDisplayWorkoutDate(thread);
+            const setLabel = threadDisplaySetLabel(thread);
+            return <li key={thread.id}><button data-thread-id={thread.id} disabled={busy} aria-current={selected?.id === thread.id ? 'true' : undefined} onClick={() => openThread(thread, true)}><span className="comm-thread-title">{Boolean(thread.unread) && <span className="comm-unread" aria-label="Unread" />}{threadDisplayTitle(thread)}</span><span className="comm-thread-meta">{workoutDateLabel ? `Workout ${workoutDateLabel}${setLabel ? ` · ${setLabel}` : ''} · ` : ''}{dateLabel(thread.updated_at)}{thread.addressed_at ? ' · Addressed' : ''}</span>{thread.excerpt && <span className="comm-thread-excerpt">{thread.excerpt.slice(0, 100)}</span>}</button></li>;
+          })}</ul>
           {listMore && <button disabled={busy} onClick={() => { void loadList(true).catch(failure => setError(failure.message)); }}>Load more conversations</button>}
         </> : <>
           {showClientFilters && <div className="comm-filters comm-client-seg" role="group" aria-label="Filter conversations">
@@ -1054,9 +1147,13 @@ function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientNa
         </>}
       </aside>}
       {showConversation && <div className={`comm-conversation${!coach ? ' comm-client-conversation' : ''}`} aria-busy={busy}>
-        {coach ? (
-          <div className="comm-heading"><div><h2 ref={threadHeading} tabIndex={-1} aria-live="polite">{selected ? selected.exercise_name || selected.title : 'New message'}</h2>{selected?.workout_date && <p className="comm-muted"><span>Workout · {selected.workout_date}</span>{onOpenWorkout && <> <button onClick={() => onOpenWorkout(selected.workout_date!, [...messages].reverse().find(message => message.sender === 'client')?.body || selected.excerpt || selected.title)}>Open workout</button></>}</p>}</div>{currentThread && <button disabled={busy} onClick={() => act({ action: currentThread.addressed_at ? 'reopen' : 'addressed', conversationId: currentThread.id }, currentThread.addressed_at ? 'Reopened for review.' : 'Marked addressed.')}>{currentThread.addressed_at ? 'Reopen' : 'Mark addressed'}</button>}</div>
-        ) : (
+        {coach ? (() => {
+          const headerWorkoutDate = threadDisplayWorkoutDate(selected);
+          const headerSetLabel = threadDisplaySetLabel(selected);
+          return (
+            <div className="comm-heading"><div><h2 ref={threadHeading} tabIndex={-1} aria-live="polite">{selected ? threadDisplayTitle(selected) : 'New message'}</h2>{headerWorkoutDate && <p className="comm-muted"><span>Workout · {headerWorkoutDate}{headerSetLabel ? ` · ${headerSetLabel}` : ''}</span>{onOpenWorkout && <> <button onClick={() => onOpenWorkout(headerWorkoutDate, [...messages].reverse().find(message => message.sender === 'client')?.body || selected?.excerpt || selected?.title || '')}>Open workout</button></>}</p>}</div>{currentThread && <button disabled={busy} onClick={() => act({ action: currentThread.addressed_at ? 'reopen' : 'addressed', conversationId: currentThread.id }, currentThread.addressed_at ? 'Reopened for review.' : 'Marked addressed.')}>{currentThread.addressed_at ? 'Reopen' : 'Mark addressed'}</button>}</div>
+          );
+        })() : (
           <div className={masterDetail ? 'comm-mobile-bar comm-chat-bar' : 'comm-chat-bar'}>
             {masterDetail && <button type="button" className="comm-back comm-back-icon" aria-label="Back to messages" disabled={uploading} onClick={backToList}><BackChevronIcon /></button>}
             <div className="comm-chat-head-text">
@@ -1073,7 +1170,7 @@ function CommunicationPanelInner({ endpoint, owner = '', coach = false, clientNa
         {olderCursor && selected && <button type="button" className="comm-earlier" disabled={busy} onClick={() => void loadEarlierMessages()}>Earlier messages</button>}
         <ol ref={messagesListRef} className={`comm-messages${!coach ? ' comm-chat-stream' : ''}`}>
           {coach ? messages.map(message => (
-            <li key={message.id} data-message-id={message.id} className={message.sender === 'coach' ? 'comm-from-coach' : ''}><div className="comm-message-byline"><strong>{message.sender === 'coach' ? coachName : clientName}</strong><time dateTime={new Date(message.created_at).toISOString()}>{dateLabel(message.created_at)}</time></div>{message.body && <p>{message.body}</p>}{message.video && <MessageVideo video={message.video} coach={coach} sender={message.sender} loadPlayback={() => loadPlayback(message.id)} archiveUrl={String(attachmentUrl('videos', message.id, '/archive'))} download={{ name: downloadName(message), ensure: onProgress => ensureArchive(message.id, onProgress) }} markup={message.sender === 'client' && selected && !readOnly ? { resume: markupDrafts.some(draft => draft.sourceMessageId === message.id), open: () => setMarkup({ sourceMessageId: message.id, conversationId: selected.id, title: selected.exercise_name || selected.title }) } : null} seek={seek?.messageId === message.id ? seek : null} />}{message.images?.length ? <MessageImages images={message.images} own={message.sender === 'coach'} loadDelivery={() => loadImages(message.id)} sourceOf={sourceOf} /> : null}{['failed', 'sending', 'pending'].includes(message.notification_status || '') && !attachmentInFlight(message) && <button disabled={busy} onClick={async () => { if (sending.current) return; sending.current = true; setBusy(true); try { const result = await api({}, { action: 'notify', messageId: message.id }); setMessages(previous => previous.map(item => item.id === message.id ? result.message : item)); setNotice(result.message.notification_status === 'sent' ? 'Email notification sent.' : 'Message remains on the dashboard. Email notification was not confirmed.'); } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); } finally { sending.current = false; setBusy(false); } }}>Retry email notification</button>}{message.notification_status === 'sent' && <span className="comm-muted">Email notification sent</span>}{!readOnly && message.sender === 'coach' && <FileNoteControl body={message.body} fileNote={message.file_note} disabled={busy} onSave={note => saveFileNote(message.id, note)} />}</li>
+            <li key={message.id} data-message-id={message.id} className={[message.sender === 'coach' ? 'comm-from-coach' : '', focusedMessageId === message.id ? 'comm-message-focused' : ''].filter(Boolean).join(' ')}><div className="comm-message-byline"><strong>{message.sender === 'coach' ? coachName : clientName}</strong><time dateTime={new Date(message.created_at).toISOString()}>{dateLabel(message.created_at)}</time></div>{message.body && <p>{message.body}</p>}{message.video && <MessageVideo video={message.video} coach={coach} sender={message.sender} loadPlayback={() => loadPlayback(message.id)} archiveUrl={String(attachmentUrl('videos', message.id, '/archive'))} download={{ name: downloadName(message), ensure: onProgress => ensureArchive(message.id, onProgress) }} markup={message.sender === 'client' && selected && !readOnly ? { resume: markupDrafts.some(draft => draft.sourceMessageId === message.id), open: () => setMarkup({ sourceMessageId: message.id, conversationId: selected.id, title: message.video?.context?.exerciseName || threadDisplayTitle(selected), videoContext: message.video?.context ?? null }) } : null} seek={seek?.messageId === message.id ? seek : null} />}{!readOnly && message.sender === 'client' && message.video && <VideoContextControl context={message.video.context} conversationWorkoutDate={selected?.workout_date} conversationOccurrenceId={selected?.occurrence_id} conversationExerciseName={selected?.exercise_name} messageCreatedAt={message.created_at} workouts={videoWorkouts} libraryExercises={libraryExercises} onLoadLibrary={loadLibraryExercises} disabled={busy} onSave={input => saveVideoContext(message.id, input)} onOpenWorkout={onOpenWorkout ? (date) => onOpenWorkout(date, message.body || message.video?.context?.exerciseName || selected?.title || '') : undefined} />}{message.images?.length ? <MessageImages images={message.images} own={message.sender === 'coach'} loadDelivery={() => loadImages(message.id)} sourceOf={sourceOf} /> : null}{['failed', 'sending', 'pending'].includes(message.notification_status || '') && !attachmentInFlight(message) && <button disabled={busy} onClick={async () => { if (sending.current) return; sending.current = true; setBusy(true); try { const result = await api({}, { action: 'notify', messageId: message.id }); setMessages(previous => previous.map(item => item.id === message.id ? result.message : item)); setNotice(result.message.notification_status === 'sent' ? 'Email notification sent.' : 'Message remains on the dashboard. Email notification was not confirmed.'); } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); } finally { sending.current = false; setBusy(false); } }}>Retry email notification</button>}{message.notification_status === 'sent' && <span className="comm-muted">Email notification sent</span>}{!readOnly && message.sender === 'coach' && <FileNoteControl body={message.body} fileNote={message.file_note} disabled={busy} onSave={note => saveFileNote(message.id, note)} />}</li>
           )) : messages.flatMap((message, index) => {
             const currentDay = formatDateKey(new Date(message.created_at));
             const previousDay = index > 0 ? formatDateKey(new Date(messages[index - 1].created_at)) : null;
