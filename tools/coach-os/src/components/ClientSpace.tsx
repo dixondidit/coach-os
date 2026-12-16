@@ -76,6 +76,7 @@ export default function ClientSpace(props: Props) {
     const builderImportRef = useRef<Promise<void> | null>(null);
     const mountedRef = useRef(true);
     const [workoutFocus, setWorkoutFocus] = useState<{ date: string; revision: number; context?: string; label?: string } | null>(() => (props.initialMode === 'build' && props.initialDate ? { date: props.initialDate, revision: 1 } : null));
+    const [messageFocus, setMessageFocus] = useState<{ conversationId: string; messageId?: string; revision: number } | null>(null);
     const clientName = workspace?.initialData?.name || props.clientName;
     // The day the coach has picked in the Cockpit (or arrived on); undefined until they pick one.
     const cockpitDateRef = useRef(props.initialDate);
@@ -184,6 +185,11 @@ export default function ClientSpace(props: Props) {
         setWorkoutFocus({ date, context, label, revision: Date.now() });
         openMode('build');
     };
+    // Opens Messages directly to a conversation and client video message (from Day Ledger video badges).
+    const openVideoInMessages = (target: { conversationId: string; messageId: string }) => {
+        setMessageFocus({ ...target, revision: Date.now() });
+        openMode('messages');
+    };
 
     return (
         <div ref={rootRef} className="min-h-screen bg-coach-surface text-coach-ink">
@@ -226,6 +232,7 @@ export default function ClientSpace(props: Props) {
                     onAgendaStored={() => setAgendaSaves((count) => count + 1)}
                     onOpenBuild={openBuild}
                     onOpenProgress={() => openMode('progress')}
+                    onOpenVideo={openVideoInMessages}
                 />
             </div>}
 
@@ -240,6 +247,7 @@ export default function ClientSpace(props: Props) {
                     onOpenBuild={() => openBuild()}
                     onDirtyChange={(dirty) => { communicationDirtyRef.current = dirty; }}
                     onOpenWorkout={openWorkout}
+                    focusMessage={messageFocus}
                 />
             </div>}
 

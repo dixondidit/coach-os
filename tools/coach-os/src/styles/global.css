@@ -407,6 +407,11 @@
 .ledger-cue { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--today-muted); white-space: pre-wrap; }
 .ledger-tag { margin-left: 6px; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #92400e; }
 .ledger-marker { margin-left: 6px; border: 1px solid var(--today-border); border-radius: 4px; padding: 0 5px; font-size: 10.5px; font-weight: 600; color: var(--today-muted); }
+.ledger-video-badges { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.ledger-video-badge { display: inline-flex; align-items: center; gap: 3px; border: 1px solid #b9dcd5; border-radius: 999px; padding: 1px 7px; font: inherit; font-size: 11px; font-weight: 650; line-height: 1.35; color: #064f48; background: var(--today-accent-soft); cursor: pointer; white-space: nowrap; }
+.ledger-video-badge:hover { background: #d6ede8; border-color: #8cc4b9; }
+.ledger-video-badge:focus-visible { outline: 2px solid var(--coach-focus); outline-offset: 2px; }
+.ledger-video-badge[data-static] { cursor: default; }
 .ledger-empty { margin: 0; padding: 18px 14px; font-size: 13px; color: var(--today-muted); }
 @container ledger (max-width: 520px) {
   .ledger-columns, .ledger-row { grid-template-columns: 1fr 1fr; }

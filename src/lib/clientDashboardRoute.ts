@@ -8,7 +8,8 @@ import { loadCurrentExerciseMedia, resolveCurrentExerciseMedia } from './current
 import { isLibraryServiceIdentity, type AccessIdentity } from './libraryServiceAuth';
 import { sessionPublicationClientGet } from './sessionPublicationRoute';
 import type { CloudflareStreamManagementAdapter } from './cloudflareStreamManagement';
-import { clientVideoErrorResponse, signClientVideoPlayback } from './clientMessageVideos';
+import { clientVideoErrorResponse, loadAttachedVideosForRange, signClientVideoPlayback } from './clientMessageVideos';
+import type { AttachedWorkoutVideo } from './clientVideoViews';
 import { coachAttachmentErrorResponse, signCoachImagesDelivery } from './coachReplyAttachments';
 import { loadCompletionMarks, loadCompletionMarksForPlan } from './workoutChecks';
 import { loadLoggedSets, loadLoggedSetsForPlan } from './loggedSetsStore';
@@ -153,19 +154,20 @@ function weekLedgerRange(url: URL) {
  */
 async function loadWeekLedger(db: D1Database, email: string, trainingPlan: ProgramDay[], { from, to }: { from: string; to: string }) {
   const rawPlan = trainingPlan.filter((day) => isDateKey(day?.date) && day.date >= from && day.date <= to);
-  const [checks, loggedSets, writtenOut, runs, currentMedia, currentAnatomy] = await Promise.all([
+  const [checks, loggedSets, writtenOut, runs, videos, currentMedia, currentAnatomy] = await Promise.all([
     lookup<Record<string, string[]>>('completion-marks', {}, () => loadCompletionMarks(db, email, from, to)),
     lookup<LoggedSetRecord[]>('logged-sets', [], () => loadLoggedSets(db, email, from, to)),
     lookup('rounds-written-out', false, () => roundsWrittenOut(db, email)),
     lookup<ClientRun[]>('logged-runs', [], () => loadClientRuns(db, email, { from, to })),
+    lookup<AttachedWorkoutVideo[]>('videos', [], () => loadAttachedVideosForRange(db, email, from, to)),
     loadCurrentExerciseMedia(db, rawPlan).catch(() => null),
     loadCurrentAnatomyDemos(db, rawPlan).catch(() => null),
   ]);
   let plan = rawPlan;
   if (currentMedia) plan = resolveCurrentExerciseMedia(plan, currentMedia);
   if (currentAnatomy) plan = resolveCurrentAnatomyDemos(plan, currentAnatomy);
-  const availability = { checks: checks.availability, loggedSets: loggedSets.availability, roundsWrittenOut: writtenOut.availability, runs: runs.availability };
-  return { from, to, plan, checks: checks.value, loggedSets: loggedSets.value, runs: runs.value, roundsWrittenOut: writtenOut.value, availability };
+  const availability = { checks: checks.availability, loggedSets: loggedSets.availability, roundsWrittenOut: writtenOut.availability, runs: runs.availability, videos: videos.availability };
+  return { from, to, plan, checks: checks.value, loggedSets: loggedSets.value, runs: runs.value, videos: videos.value, roundsWrittenOut: writtenOut.value, availability };
 }
 
 async function deliverClientMedia(options: ClientDashboardRouteOptions, email: string, kind: string, stableId: string) {

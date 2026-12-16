@@ -16,6 +16,7 @@ import { dayCompletion, daySlots, markKey, type DayCompletion, type MarkSide, ty
 import { compareToPlan, EMPTY_VALUES, formatLoggedSet, formatPlannedSet, isEmptyValues, isTimeText, slotDetail, type Direction, type LoggedSetRecord } from '../../../../src/lib/loggedSets';
 import { resolveExerciseVisualTabs, type AnatomyCameraPreset, type AnatomyDemoSpec } from '../../../../src/lib/anatomyDemo';
 import type { ClientRun } from '../../../../src/lib/clientRuns';
+import { formatVideoSetLabel, normalizeVideoSide, type AttachedWorkoutVideo } from '../../../../src/lib/clientVideoViews';
 import { orderedPrescriptionMedia } from '../../../../src/lib/prescriptionMedia';
 import { groupShape, hoistedBlock, isGroup, isGroupOfOne, sidedPassWords, type Group, type Prescription, type ProgramDay, type ProgramNode, type RoundDetail } from '../../../../src/lib/programGroups';
 import { formatSessionDate, marksByDate, tickedAllAtOnce, type LoggedSetRow, type WorkoutCheckRow } from './clientCompletion';
@@ -26,7 +27,18 @@ export type { DayFacts, DayState };
 /** `unknown` is a Worker that did not say (one from before #458): an empty value proves nothing. */
 export type Availability = 'ok' | 'unavailable' | 'unknown';
 
-export type LedgerAvailability = { checks: Availability; loggedSets: Availability; roundsWrittenOut: Availability; runs?: Availability };
+export type LedgerAvailability = { checks: Availability; loggedSets: Availability; roundsWrittenOut: Availability; runs?: Availability; videos?: Availability };
+
+/** A client video linked to a workout exercise or specific set, shown in the Day Ledger. */
+export type LedgerVideo = {
+    messageId: string;
+    conversationId: string;
+    round: number | null;
+    side: MarkSide | null;
+    durationSeconds: number | null;
+    /** Compact label like "Set 2", "Set 1 · Left", or null when attached to the exercise as a whole. */
+    setLabel: string | null;
+};
 
 export type LedgerSet = {
     /** 1-based round, or null when the exercise is done once. */
@@ -36,6 +48,8 @@ export type LedgerSet = {
     /** The logged values, or null when no numbers were entered. */
     done: string | null;
     ticked: boolean;
+    /** Client videos attached specifically to this set, when any. */
+    videos?: LedgerVideo[];
 };
 
 export type LedgerExercise = {
@@ -58,6 +72,8 @@ export type LedgerExercise = {
     demo: DemoMedia | null;
     /** Optional 3D anatomy demo carried on the prescription (#632). */
     anatomyDemo?: AnatomyDemoSpec | null;
+    /** Client videos attached to this exercise (or any of its sets) on this workout day. */
+    videos?: LedgerVideo[];
 };
 
 /** The names of a day's Exercises with a library demo, once each, for comparing a grabbed frame with (#582). */
@@ -244,20 +260,44 @@ const unavailableText = (what: string, availability: Availability) => `${what} $
  * (`nodes: []`) for a date whose workout was removed after work was recorded.
  * `checks` and `logged` are that date's rows only. `today` decides `upcoming`.
  */
-export function buildLedgerDay(day: ProgramDay, checks: WorkoutCheckRow[], logged: LoggedSetRow[], availability: Pick<LedgerAvailability, 'checks' | 'loggedSets'>, today: string): LedgerDay {
+export function buildLedgerDay(day: ProgramDay, checks: WorkoutCheckRow[], logged: LoggedSetRow[], availability: Pick<LedgerAvailability, 'checks' | 'loggedSets'>, today: string, attachedVideos: AttachedWorkoutVideo[] = []): LedgerDay {
     const slots = daySlots(day);
     const { saved, entered } = recordedWork(checks, logged);
     const ticked = new Set(saved.filter((mark) => mark.checked).map(markKey));
     const slotsByPath = new Map<string, Slot[]>();
     for (const slot of slots) slotsByPath.set(slot.path.join('.'), [...(slotsByPath.get(slot.path.join('.')) ?? []), slot]);
+    const videosByOccurrence = new Map<string, LedgerVideo[]>();
+    for (const video of attachedVideos) {
+        const entry: LedgerVideo = {
+            messageId: video.messageId,
+            conversationId: video.conversationId,
+            round: video.round,
+            side: video.side,
+            durationSeconds: video.durationSeconds,
+            setLabel: formatVideoSetLabel(video.round, video.side),
+        };
+        const list = videosByOccurrence.get(video.occurrenceId);
+        if (list) list.push(entry);
+        else videosByOccurrence.set(video.occurrenceId, [entry]);
+    }
 
     const exercise = (prescription: Prescription, path: number[], rest = ''): LedgerExercise => {
         const own = slotsByPath.get(path.join('.')) ?? [];
         const details = own.map((slot) => slotDetail(prescription, slot));
         const planned = details.map(plannedText);
+        const occurrenceKey = own[0]?.occurrence ?? (prescription.occurrenceId || `path:${path.join('.')}`);
+        const exerciseVideos = videosByOccurrence.get(occurrenceKey) ?? [];
         const sets: LedgerSet[] = own.map((slot, index) => {
             const values = entered.get(markKey(slot));
-            return { round: slot.rounds > 1 ? slot.round : null, side: slot.side, planned: planned[index]!, done: values ? formatLoggedSet(values) : null, ticked: ticked.has(markKey(slot)) };
+            const setVideos = exerciseVideos.filter((video) => video.round === slot.round && (video.side ?? '') === slot.side);
+            return {
+                round: slot.rounds > 1 ? slot.round : null,
+                side: slot.side,
+                planned: planned[index]!,
+                done: values ? formatLoggedSet(values) : null,
+                ticked: ticked.has(markKey(slot)),
+                ...(setVideos.length ? { videos: setVideos } : {}),
+            };
         });
         const sided = own.some((slot) => slot.side);
         const perSide = sided ? own.length / 2 : own.length;
@@ -285,6 +325,7 @@ export function buildLedgerDay(day: ProgramDay, checks: WorkoutCheckRow[], logge
             direction: compareToPlan(own.map((slot, index) => ({ planned: details[index], done: entered.get(markKey(slot)) ?? EMPTY_VALUES }))),
             demo: demoMedia(prescription),
             ...(prescription.anatomyDemo ? { anatomyDemo: prescription.anatomyDemo } : {}),
+            ...(exerciseVideos.length ? { videos: exerciseVideos } : {}),
         };
     };
 
@@ -342,6 +383,7 @@ export type LiveWorkout = {
     checks?: unknown;
     loggedSets?: unknown;
     runs?: unknown;
+    videos?: unknown;
     roundsWrittenOut?: unknown;
     availability?: Partial<Record<keyof LedgerAvailability, unknown>> | null;
 };
@@ -363,6 +405,7 @@ export function liveAvailability(payload: LiveWorkout): LedgerAvailability {
         loggedSets: said('loggedSets', Array.isArray(payload.loggedSets) && payload.loggedSets.length > 0),
         roundsWrittenOut: said('roundsWrittenOut', payload.roundsWrittenOut === true),
         runs: said('runs', Array.isArray(payload.runs) && payload.runs.length > 0),
+        videos: said('videos', Array.isArray(payload.videos) && payload.videos.length > 0),
     };
 }
 
@@ -431,6 +474,29 @@ export function liveRunRows(records: unknown): ClientRun[] {
             externalId: typeof record.externalId === 'string' ? record.externalId : null,
             createdAt: Number(record.createdAt ?? 0) || 0,
             updatedAt: Number(record.updatedAt ?? 0) || 0,
+        }];
+    });
+}
+
+/** The Worker's attached client videos, defensively normalized across the network. */
+export function liveVideoRows(records: unknown): AttachedWorkoutVideo[] {
+    if (!Array.isArray(records)) return [];
+    return (records as Array<Partial<AttachedWorkoutVideo> | null>).flatMap((record) => {
+        if (!record || typeof record.messageId !== 'string' || typeof record.conversationId !== 'string'
+            || typeof record.workoutDate !== 'string' || typeof record.occurrenceId !== 'string') return [];
+        const round = record.round != null && Number.isInteger(Number(record.round)) && Number(record.round) > 0 ? Number(record.round) : null;
+        const side = normalizeVideoSide(typeof record.side === 'string' ? record.side : null);
+        return [{
+            messageId: record.messageId,
+            conversationId: record.conversationId,
+            workoutDate: record.workoutDate,
+            occurrenceId: record.occurrenceId,
+            round,
+            side: round !== null ? (side ?? '') : side,
+            exerciseName: typeof record.exerciseName === 'string' ? record.exerciseName : '',
+            exerciseStableId: typeof record.exerciseStableId === 'string' ? record.exerciseStableId : null,
+            durationSeconds: record.durationSeconds == null || !Number.isFinite(Number(record.durationSeconds)) ? null : Number(record.durationSeconds),
+            createdAt: Number(record.createdAt ?? 0) || 0,
         }];
     });
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { LedgerDay, LedgerExercise, LedgerNode } from '../lib/dayLedger';
+import type { LedgerDay, LedgerExercise, LedgerNode, LedgerVideo } from '../lib/dayLedger';
 import type { DayLedgerPayload } from '../lib/dayLedgerLoader';
 import { DAY_STATE_LABEL, describeDay, formatMonthDay, type DayCell } from '../lib/todayDashboard';
 import { Directions } from './WorkoutCompletionCard';
@@ -76,6 +76,40 @@ function Prose({ text }: { text: string }) {
 /** Puts an Exercise's demo in the client's call picture (#582, #601), through the live pane's Show row; present only while a live call is joined. */
 export type ShowOnCall = (exercise: LedgerExercise) => Promise<'shown' | 'cancelled'>;
 
+/** Opens a client video attached to a workout exercise/set in Messages. */
+export type OpenLedgerVideo = (target: { conversationId: string; messageId: string }) => void;
+
+function formatVideoLength(seconds: number | null) {
+  if (seconds == null || !Number.isFinite(seconds)) return '';
+  const whole = Math.round(seconds);
+  return ` ${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
+function VideoBadges({ exerciseName, videos, onOpenVideo }: { exerciseName: string; videos: LedgerVideo[]; onOpenVideo?: OpenLedgerVideo }) {
+  return (
+    <span className="ledger-video-badges">
+      {videos.map((video, index) => {
+        const base = video.setLabel ? `Video · ${video.setLabel}` : videos.length > 1 ? `Video ${index + 1}` : 'Video';
+        const text = `▶ ${base}${formatVideoLength(video.durationSeconds)}`;
+        const aria = `Open client video for ${exerciseName}${video.setLabel ? ` (${video.setLabel})` : ''} in Messages`;
+        if (!onOpenVideo) return <span key={video.messageId} className="ledger-video-badge" data-static>{text}</span>;
+        return (
+          <button
+            key={video.messageId}
+            type="button"
+            className="ledger-video-badge"
+            aria-label={aria}
+            title={aria}
+            onClick={() => onOpenVideo({ conversationId: video.conversationId, messageId: video.messageId })}
+          >
+            {text}
+          </button>
+        );
+      })}
+    </span>
+  );
+}
+
 /** "Show on call" for one ledger row: says Shown for a moment, or why it was not; a show a later pick or Hide replaced goes back to idle. */
 function ShowOnCallButton({ exercise, onShow }: { exercise: LedgerExercise; onShow: ShowOnCall }) {
   const [state, setState] = useState<'idle' | 'sending' | 'shown' | 'failed'>('idle');
@@ -95,7 +129,7 @@ function ShowOnCallButton({ exercise, onShow }: { exercise: LedgerExercise; onSh
   );
 }
 
-function Exercise({ exercise, removed = false, onShowOnCall }: { exercise: Pick<LedgerExercise, 'name' | 'prescribed' | 'did'> & Partial<LedgerExercise>; removed?: boolean; onShowOnCall?: ShowOnCall }) {
+function Exercise({ exercise, removed = false, onShowOnCall, onOpenVideo }: { exercise: Pick<LedgerExercise, 'name' | 'prescribed' | 'did'> & Partial<LedgerExercise>; removed?: boolean; onShowOnCall?: ShowOnCall; onOpenVideo?: OpenLedgerVideo }) {
   const logged = exercise.sets?.some((set) => set.done) ?? removed;
   const plan = [exercise.prescribed, exercise.rest ? `rest ${exercise.rest}` : ''].filter(Boolean).join(' · ');
   return (
@@ -105,6 +139,7 @@ function Exercise({ exercise, removed = false, onShowOnCall }: { exercise: Pick<
         {removed && <span className="ledger-tag">removed</span>}
         {exercise.anatomyDemo?.motionId && <span className="ledger-tag">3D</span>}
         {exercise.markers?.map((marker) => <span key={marker} className="ledger-marker">{marker}</span>)}
+        {exercise.videos && exercise.videos.length > 0 && <VideoBadges exerciseName={exercise.name} videos={exercise.videos} onOpenVideo={onOpenVideo} />}
         {onShowOnCall && !removed && exercise.kind === 'exercise' && exercise.demo && <ShowOnCallButton exercise={exercise as LedgerExercise} onShow={onShowOnCall} />}
       </span>
       {/* The column headings are hidden from screen readers, so each value carries its own column name. */}
@@ -120,8 +155,8 @@ function Exercise({ exercise, removed = false, onShowOnCall }: { exercise: Pick<
   );
 }
 
-function Node({ node, top, onShowOnCall }: { node: LedgerNode; top: boolean; onShowOnCall?: ShowOnCall }) {
-  if (node.kind === 'exercise') return top ? <section className="ledger-section"><Exercise exercise={node} onShowOnCall={onShowOnCall} /></section> : <Exercise exercise={node} onShowOnCall={onShowOnCall} />;
+function Node({ node, top, onShowOnCall, onOpenVideo }: { node: LedgerNode; top: boolean; onShowOnCall?: ShowOnCall; onOpenVideo?: OpenLedgerVideo }) {
+  if (node.kind === 'exercise') return top ? <section className="ledger-section"><Exercise exercise={node} onShowOnCall={onShowOnCall} onOpenVideo={onOpenVideo} /></section> : <Exercise exercise={node} onShowOnCall={onShowOnCall} onOpenVideo={onOpenVideo} />;
   const label = [node.label, node.rest ? `rest ${node.rest}` : ''].filter(Boolean).join(' · ');
   const body = (
     <>
@@ -133,7 +168,7 @@ function Node({ node, top, onShowOnCall }: { node: LedgerNode; top: boolean; onS
         </p>
       )}
       {node.notes && <p className="ledger-notes"><Prose text={node.notes} /></p>}
-      {node.children.map((child) => <Node key={child.key} node={child} top={false} onShowOnCall={onShowOnCall} />)}
+      {node.children.map((child) => <Node key={child.key} node={child} top={false} onShowOnCall={onShowOnCall} onOpenVideo={onOpenVideo} />)}
     </>
   );
   return top ? <section className="ledger-section">{body}</section> : <div className="ledger-sub">{body}</div>;
@@ -155,11 +190,11 @@ export function LedgerStatus({ day }: { day: LedgerDay }) {
   );
 }
 
-export default function DayLedgerView({ day, onShowOnCall }: { day: LedgerDay; onShowOnCall?: ShowOnCall }) {
+export default function DayLedgerView({ day, onShowOnCall, onOpenVideo }: { day: LedgerDay; onShowOnCall?: ShowOnCall; onOpenVideo?: OpenLedgerVideo }) {
   return (
     <div className="ledger">
       {day.nodes.length > 0 && <p className="ledger-columns" aria-hidden="true"><span>Exercise</span><span>Plan</span><span>Did</span></p>}
-      {day.nodes.map((node) => <Node key={node.key} node={node} top onShowOnCall={onShowOnCall} />)}
+      {day.nodes.map((node) => <Node key={node.key} node={node} top onShowOnCall={onShowOnCall} onOpenVideo={onOpenVideo} />)}
       {day.nodes.length === 0 && <p className="ledger-empty">This workout is no longer published. What was recorded on it is below.</p>}
       {day.removed.length > 0 && (
         <section className="ledger-section">

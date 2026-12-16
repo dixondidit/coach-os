@@ -12,11 +12,12 @@ import { currentAnatomyDemoByStableId, resolveCurrentAnatomyDemos, type CurrentA
 import { currentExerciseMediaByStableId, resolveCurrentExerciseMedia, type CurrentExerciseMediaRow } from '../../../../src/lib/currentExerciseMedia';
 import { prescriptionLeaves, type ProgramDay } from '../../../../src/lib/programGroups';
 import type { ClientRun } from '../../../../src/lib/clientRuns';
+import type { AttachedWorkoutVideo } from '../../../../src/lib/clientVideoViews';
 import type { LoggedSetRow, WorkoutCheckRow } from './clientCompletion';
 import { readLoggedSets, readPublishedDays, readWorkoutChecks } from './clientCompletionLoader';
 import { readClientRuns } from './clientRunsLoader';
 import { clientDashboardProxy } from './clientDashboardProxy';
-import { buildLedgerDay, dayFacts, liveAvailability, liveCheckRows, liveLoggedRows, liveRunRows, type DayFacts, type LedgerAvailability, type LedgerDay, type LiveWorkout } from './dayLedger';
+import { buildLedgerDay, dayFacts, liveAvailability, liveCheckRows, liveLoggedRows, liveRunRows, liveVideoRows, type DayFacts, type LedgerAvailability, type LedgerDay, type LiveWorkout } from './dayLedger';
 import { readProductionSyncStatus } from './productionSyncStatus';
 import { addDays, buildWeek, draftState, weekStartOf, type DayCell, type DraftState } from './todayDashboard';
 import { summarizeRunsByDate } from './todayDashboardLoader';
@@ -130,7 +131,7 @@ function readDraft(email: string): DraftState | null {
     }
 }
 
-type Evidence = { days: ProgramDay[]; checks: WorkoutCheckRow[]; logged: LoggedSetRow[]; runs: ClientRun[]; availability: LedgerAvailability; roundsWrittenOut: boolean | null };
+type Evidence = { days: ProgramDay[]; checks: WorkoutCheckRow[]; logged: LoggedSetRow[]; runs: ClientRun[]; videos: AttachedWorkoutVideo[]; availability: LedgerAvailability; roundsWrittenOut: boolean | null };
 
 function assemble(email: string, date: string, today: string, evidence: Evidence): Pick<DayLedgerPayload, 'availability' | 'roundsWrittenOut' | 'week' | 'days' | 'runs' | 'draft'> {
     const from = weekStartOf(date);
@@ -141,7 +142,14 @@ function assemble(email: string, date: string, today: string, evidence: Evidence
     for (const on of facts.keys()) {
         // A date with recorded work and no published day is a workout removed after the client started.
         const published = evidence.days.find((day) => day?.date === on) ?? { date: on, title: '', nodes: [] };
-        days[on] = buildLedgerDay(published, evidence.checks.filter((row) => row.workoutDate === on), evidence.logged.filter((row) => row.workoutDate === on), evidence.availability, today);
+        days[on] = buildLedgerDay(
+            published,
+            evidence.checks.filter((row) => row.workoutDate === on),
+            evidence.logged.filter((row) => row.workoutDate === on),
+            evidence.availability,
+            today,
+            evidence.videos.filter((row) => row.workoutDate === on),
+        );
     }
     const weekRuns = evidence.runs.filter((run) => run.runDate >= from && run.runDate <= to);
     const runs: Record<string, ClientRun[]> = {};
@@ -251,8 +259,9 @@ function mirrorEvidence(email: string, date: string): Evidence {
         checks: checks.rows,
         logged: logged.rows,
         runs: runs.rows,
-        // The mirror's clients table has no rounds_written_out column, so only a live read knows it.
-        availability: { checks: checks.availability, loggedSets: logged.availability, roundsWrittenOut: 'unavailable', runs: runs.availability },
+        videos: [],
+        // The mirror has no rounds_written_out column or client_message_videos table, so only a live read knows them.
+        availability: { checks: checks.availability, loggedSets: logged.availability, roundsWrittenOut: 'unavailable', runs: runs.availability, videos: 'unavailable' },
         roundsWrittenOut: null,
     };
 }
@@ -283,6 +292,7 @@ async function liveEvidence(email: string, date: string): Promise<{ evidence: Ev
             checks: liveCheckRows(payload.checks),
             logged: liveLoggedRows(payload.loggedSets),
             runs,
+            videos: liveVideoRows(payload.videos),
             availability,
             roundsWrittenOut: availability.roundsWrittenOut === 'ok' ? payload.roundsWrittenOut === true : null,
         },

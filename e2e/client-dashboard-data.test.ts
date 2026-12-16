@@ -367,7 +367,7 @@ test('the week ledger reads marks and sets on the requested dates after the late
   assert.deepEqual(payload.checks, { '2030-01-09': ['squat|1|'] });
   assert.deepEqual(payload.loggedSets.map(set => [set.date, set.weightLb]), [['2030-01-09', 95]]);
   assert.equal(payload.roundsWrittenOut, true);
-  assert.deepEqual(payload.availability, { checks: 'ok', loggedSets: 'ok', roundsWrittenOut: 'ok', runs: 'ok' });
+  assert.deepEqual(payload.availability, { checks: 'ok', loggedSets: 'ok', roundsWrittenOut: 'ok', runs: 'ok', videos: 'ok' });
   // Both reads are bounded by the requested week, not by Monday, and nothing is written.
   for (const table of ['workout_checks', 'logged_sets']) {
     assert.deepEqual(queries.find(query => query.sql.includes(table))?.args, ['client@example.com', '2030-01-07', '2030-01-13'], table);
@@ -387,7 +387,7 @@ test('the week ledger marks each failed lookup unavailable on its own', async ()
   console.error = () => {};
   try {
     const payload = await weekLedger(ledgerDb([], /logged_sets/).db);
-    assert.deepEqual(payload.availability, { checks: 'ok', loggedSets: 'unavailable', roundsWrittenOut: 'ok', runs: 'ok' });
+    assert.deepEqual(payload.availability, { checks: 'ok', loggedSets: 'unavailable', roundsWrittenOut: 'ok', runs: 'ok', videos: 'ok' });
     assert.deepEqual(payload.loggedSets, []);
     assert.deepEqual(payload.checks, { '2030-01-09': ['squat|1|'] });
   } finally { console.error = original; }
