@@ -7,7 +7,7 @@ import { loadClientActivity, loadClientLibrary, loadClientResources, loadClientW
 import { loadCurrentAnatomyDemos, resolveCurrentAnatomyDemos } from './currentAnatomyDemo';
 import { loadCurrentExerciseMedia, resolveCurrentExerciseMedia } from './currentExerciseMedia';
 import { isLibraryServiceIdentity, type AccessIdentity } from './libraryServiceAuth';
-import { sessionPublicationClientGet } from './sessionPublicationRoute';
+import { latestCoachNote, sessionPublicationClientGet } from './sessionPublicationRoute';
 import type { CloudflareStreamManagementAdapter } from './cloudflareStreamManagement';
 import { clientVideoErrorResponse, loadAttachedVideosForRange, signClientVideoPlayback } from './clientMessageVideos';
 import type { AttachedWorkoutVideo } from './clientVideoViews';
@@ -90,7 +90,10 @@ export async function clientDashboardGet(options: ClientDashboardRouteOptions): 
       // And their Logged Runs (issue #570), shown on the workout calendar.
       const runs = await lookup<ClientRun[]>('logged-runs', [], () => loadClientRuns(options.db, email));
       const availability: ClientWorkoutAvailability = { checks: checks.availability, loggedSets: loggedSets.availability, roundsWrittenOut: writtenOut.availability, autoRestTimer: autoRest.availability, runs: runs.availability };
-      return json({ clientEmail: email, ...workout, checks: checks.value, loggedSets: loggedSets.value, runs: runs.value, roundsWrittenOut: writtenOut.value, autoRestTimer: autoRest.value, availability });
+      const coachNote = workout.available && !target.paused
+        ? (await lookup('coach-note', null, () => latestCoachNote(options.db, email))).value
+        : null;
+      return json({ clientEmail: email, ...workout, paused: target.paused, coachNote, checks: checks.value, loggedSets: loggedSets.value, runs: runs.value, roundsWrittenOut: writtenOut.value, autoRestTimer: autoRest.value, availability });
     }
     if (range) return json({ clientEmail: email, ...(await loadWeekLedger(options.db, email, target.clientData?.trainingPlan ?? [], range)) });
     if (resource === 'library') return json({ clientEmail: email, ...(await loadClientLibrary(options.db, email)) });

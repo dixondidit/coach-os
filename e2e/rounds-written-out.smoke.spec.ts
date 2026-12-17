@@ -144,7 +144,7 @@ test('a client who opts in reads rounds written out, and a tick there is the mar
     await page.screenshot({ path: 'test-results/playwright/rounds-written-out-sided-mobile.png', fullPage: true });
 
     // Off: today's view reads the same mark on the same row, and unticking it there clears that row.
-    await expect.poll(() => page.evaluate(() => localStorage.getItem('twd:completion-marks:pending:coach@example.com'))).toBeNull();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('coach-os:completion-marks:pending:coach@example.com'))).toBeNull();
     setWrittenOut(email, 'E2E Coach', false);
     await page.reload();
     await island(page);
@@ -163,11 +163,11 @@ test('a client who opts in reads rounds written out, and a tick there is the mar
     await island(page);
     const rounds = page.getByRole('region', { name: 'Superset', exact: true });
     response = savedTick(page);
-    await rounds.getByRole('region', { name: 'Round 1' }).getByRole('button', { name: 'Round 1 done', exact: true }).click();
+    await rounds.getByRole('region', { name: 'Round 1' }).getByRole('button', { name: 'Mark Round 1 done', exact: true }).click();
     expect((await response).status()).toBe(200);
     await expect(rounds.getByRole('region', { name: 'Round 1' })).toHaveAttribute('data-round-state', 'done');
     await expect(rounds.getByRole('region', { name: 'Round 2' })).toHaveAttribute('data-round-state', 'current');
-    await expect(rounds.getByRole('button', { name: 'Round 1, done' })).toBeVisible();
+    await expect(rounds.getByRole('img', { name: 'Round 1, done' })).toBeVisible();
   } finally {
     setWrittenOut(email, 'E2E Coach', false);
     const restored = await savePlanFixture(request, planUrl, { headers: admin, data: { email, data: JSON.stringify(base) } });

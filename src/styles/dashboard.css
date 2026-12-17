@@ -28,9 +28,48 @@
 	--color-dash-faint: #6a717b;
 }
 
+/* Follow the device, including changes while the app is open. Leave print,
+   standalone pages and Coach OS outside the client dashboard untouched. */
+@media screen and (prefers-color-scheme: dark) {
+    body.dashboard-shell {
+        color-scheme: dark;
+        --color-dash-ground: #000;
+        --color-dash-ink: #fff;
+        --color-dash-muted: #b9bdc7;
+        --color-dash-faint: #a6abb5;
+        --color-dash-line: #34363e;
+        --color-dash-line-soft: #23252b;
+        --color-dash-control: #545863;
+        --color-dash-control-edge: #858b99;
+        --color-dash-accent: #315bd5;
+        --color-dash-accent-deep: #2347b5;
+        --color-dash-accent-tint: #162447;
+        --dash-link: #99baff;
+        --dash-surface: #121318;
+        --dash-solid: #334b80;
+    }
+
+    /* The original palette shares ink with solid controls, and cobalt with
+       links. Separate them on dark surfaces to keep the labels legible. */
+    @layer utilities {
+        :where(body.dashboard-shell) .bg-white { background-color: var(--dash-surface); }
+        :where(body.dashboard-shell) .bg-dash-ink { background-color: var(--dash-solid); }
+        :where(body.dashboard-shell) :is(.text-dash-accent, .text-dash-accent-deep, .hover\:text-dash-accent:hover, .hover\:text-dash-accent-deep:hover) { color: var(--dash-link); }
+        :where(body.dashboard-shell) .text-dash-accent-tint { color: #e6ecfa; }
+        :where(body.dashboard-shell) .ring-white { --tw-ring-color: var(--dash-surface); }
+        :where(body.dashboard-shell) .prose {
+            --tw-prose-body: var(--color-dash-ink);
+            --tw-prose-headings: var(--color-dash-ink);
+            --tw-prose-bold: var(--color-dash-ink);
+            --tw-prose-links: var(--dash-link);
+            --tw-prose-bullets: var(--color-dash-muted);
+        }
+    }
+}
+
 /* The dashboard shell uses cobalt for its focus rings. */
 .dashboard-shell :focus-visible {
-	outline-color: var(--color-dash-accent);
+	outline-color: var(--dash-link, var(--color-dash-accent));
 }
 
 /* Keep the page behind an open modal <dialog> from scrolling on wheel or touch. */

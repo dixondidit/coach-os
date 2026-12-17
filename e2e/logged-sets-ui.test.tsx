@@ -115,7 +115,7 @@ test('the preview shows last time and logged values but never the Log button', (
     assert.equal(byLabel(renderSection(dayOf(goblet), { records }), 'Log Goblet Squat').length, 1);
 });
 
-test('the sheet opens on a numeric prescription as one value for every set', () => {
+test('the sheet opens on a numeric prescription for just the current set', () => {
     const root = markup(createElement(LogSheet, { exerciseName: 'Goblet Squat', log: rowLog(goblet, [null, null, null]), currentRound: 1, onClose: () => undefined }));
     const [dialog] = findAll(root, (element) => element.tag === 'dialog');
     assert.ok(dialog, 'LogSheet renders a native <dialog>');
@@ -128,13 +128,13 @@ test('the sheet opens on a numeric prescription as one value for every set', () 
     assert.ok(scope, '3-way segmented scope control');
     const buttons = findAll(scope, (element) => element.tag === 'button');
     assert.deepEqual(buttons.map((button) => [textOf(button), button.attrs['aria-pressed']]), [
-        ['All 3 sets', 'true'],
-        ['Round 1 only', 'false'],
+        ['Set 1 only', 'true'],
+        ['All 3 sets', 'false'],
         ['Each set', 'false'],
     ]);
     const text = textOf(root);
-    assert.match(text, /Prescribed 3 sets of 25 × 10/);
-    assert.match(text, /Save and tick 3 sets/);
+    assert.match(text, /Set 1 of 3 · Plan 25 × 10/);
+    assert.match(text, /Save set 1 only/);
     assert.doesNotMatch(text, /Clear logged numbers/);
 });
 
@@ -169,21 +169,20 @@ test('a cardio machine logs a level, bikes also log RPM, and other exercises can
     assert.equal(inputValue(saved, 'RPM'), '82');
 });
 
-test('a ramp opens split, one line per set, and last time can fill it', () => {
+test('a ramp opens on the current prescription, and last time can fill it', () => {
     const last = { date: '2026-11-03', sets: [record('2026-11-03', rdl, 1, { weightLb: 95, reps: 10 }), record('2026-11-03', rdl, 2, { weightLb: 115, reps: 8 }), record('2026-11-03', rdl, 3, { weightLb: 125, reps: 6 })] };
     const log = rowLog(rdl, [null, null, null], { lastTime: last });
     const root = markup(createElement(LogSheet, { exerciseName: 'Romanian Deadlift', log, currentRound: 2, onClose: () => undefined }));
-    assert.equal(inputValue(root, 'Set 1 weight in pounds'), '95');
-    assert.equal(inputValue(root, 'Set 2 weight in pounds'), '115');
-    assert.equal(inputValue(root, 'Set 3 reps'), '6');
+    assert.equal(inputValue(root, 'Weight in pounds'), '115');
+    assert.equal(inputValue(root, 'Reps'), '8');
     const [scope] = byLabel(root, 'Log scope');
     const buttons = findAll(scope, (element) => element.tag === 'button');
     assert.deepEqual(buttons.map((button) => [textOf(button), button.attrs['aria-pressed']]), [
+        ['Set 2 only', 'true'],
         ['All 3 sets', 'false'],
-        ['Round 2 only', 'false'],
-        ['Each set', 'true'],
+        ['Each set', 'false'],
     ]);
-    assert.match(textOf(root), /Last time, Tue 3 Nov 95 × 10, 115 × 8, 125 × 6 Use these/);
+    assert.match(textOf(root), /Last time, Tue 3 Nov 115 × 8 Use last set/);
 
     // One set per slot fills each line; any other count fills every set with the top set.
     const used = sheetFromLastTime(last, 3, initialSheet('Goblet Squat', log));
@@ -317,11 +316,11 @@ test('single-round scope prefills from that round, saves only its slot(s), and h
 
     // Round 2 is unlogged: prefilled from Round 2's prescription (25 × 10), not empty.
     const state = initialSheet('Goblet Squat', log, round2);
-    assert.equal(state.mode, 'split');
+    assert.equal(state.mode, 'round');
     assert.deepEqual(state.round, { weight: '25', reps: '10', hold: '', level: '', rpm: '' });
 
     // Editing in round mode writes and ticks only Round 2; Rounds 1 and 3 stay untouched.
-    const entries = sheetEntries({ ...state, mode: 'round', round: { ...state.round, weight: '35' } }, sheetFields('Goblet Squat', log), log.slots, round2);
+    const entries = sheetEntries({ ...state, round: { ...state.round, weight: '35' } }, sheetFields('Goblet Squat', log), log.slots, round2);
     const writes = logSaveWrites(goblet, entries, (mark) => mark.round === 1);
     assert.deepEqual(writes.sets.map((set) => [set.round, set.weightLb, set.reps]), [[2, 35, 10]]);
     assert.deepEqual(writes.tick.map((mark) => mark.round), [2]);
@@ -351,7 +350,7 @@ test('single-round scope prefills from that round, saves only its slot(s), and h
     assert.deepEqual(roundScopeIndices(sidedSlots, 2, 'left'), [2]);
     assert.deepEqual(roundScopeIndices(sidedSlots, 2), [2, 3]);
     const oneRoundSided = sidedSlots.slice(0, 2);
-    assert.deepEqual(roundScopeIndices(oneRoundSided, 1, 'left'), []);
+    assert.deepEqual(roundScopeIndices(oneRoundSided, 1, 'left'), [0]);
     assert.deepEqual(roundScopeIndices(oneRoundSided, 1), []);
 });
 

@@ -98,8 +98,8 @@ test('a signed-in client logs one value or one per set, sees last time, and the 
   try {
     const reloadClean = async () => {
       // Everything reached the server, so what comes back after a reload is the saved state, not this device's queue.
-      await expect.poll(() => page.evaluate(() => localStorage.getItem('twd:logged-sets:pending:coach@example.com'))).toBeNull();
-      await expect.poll(() => page.evaluate(() => localStorage.getItem('twd:completion-marks:pending:coach@example.com'))).toBeNull();
+      await expect.poll(() => page.evaluate(() => localStorage.getItem('coach-os:logged-sets:pending:coach@example.com'))).toBeNull();
+      await expect.poll(() => page.evaluate(() => localStorage.getItem('coach-os:completion-marks:pending:coach@example.com'))).toBeNull();
       await page.reload();
       await island(page);
     };
@@ -121,7 +121,7 @@ test('a signed-in client logs one value or one per set, sees last time, and the 
     await expect(page.getByText(/^last /)).toHaveCount(0);
     await expect(page.getByRole('table', { name: 'Goblet Squat plan and logged' })).toHaveCount(0);
 
-    // 1. Log the earlier day as prescribed: the sheet opens on the prescription, so it is one tap.
+    // 1. Log the earlier day as prescribed: choose all three explicitly.
     await goEarlier();
     const earlierLogButton = page.getByRole('button', { name: 'Log Goblet Squat' });
     await earlierLogButton.click();
@@ -162,12 +162,14 @@ test('a signed-in client logs one value or one per set, sees last time, and the 
     await expect(earlierLogButton).toBeFocused();
 
     await earlierLogButton.click();
+    await expect(sheet.getByRole('button', { name: 'Set 1 only', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await sheet.getByRole('button', { name: 'All 3 sets' }).click();
     await expect(sheet.getByText('3 sets of 25 × 10')).toBeVisible();
     await expect(sheet.getByLabel('Weight in pounds', { exact: true })).toHaveValue('25');
     await expect(sheet.getByLabel('Reps', { exact: true })).toHaveValue('10');
     await expect(sheet.getByText(/^Last time/)).toHaveCount(0);
     let response = savedLog(page);
-    await sheet.getByRole('button', { name: 'Save and tick 3 sets' }).click();
+    await sheet.getByRole('button', { name: 'Save all 3 sets' }).click();
     expect((await response).status()).toBe(200);
     await expect(sheet).toHaveCount(0);
     await expect(did(page, 'Goblet Squat')).toHaveText(['25 × 10', '25 × 10', '25 × 10']);
@@ -191,79 +193,81 @@ test('a signed-in client logs one value or one per set, sees last time, and the 
     await shot(page, '1-row-log-pill-last-hint.png');
     await squat.getByRole('button', { name: 'Log Goblet Squat' }).click();
     sheet = page.getByRole('dialog', { name: 'Goblet Squat' });
-    await expect(sheet.getByText(/^Last time, /)).toBeVisible();
-    await expect(sheet.getByText('25 × 10, 25 × 10, 25 × 10', { exact: true })).toBeVisible();
+    await expect(sheet.getByText(/^Last time, /)).toContainText('25 × 10');
     const scope = sheet.getByRole('group', { name: 'Log scope' });
-    await expect(scope.getByRole('button', { name: 'All 3 sets' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(scope.getByRole('button', { name: 'Round 1 only' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(scope.getByRole('button', { name: 'All 3 sets' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(scope.getByRole('button', { name: 'Set 1 only', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(scope.getByRole('button', { name: 'Each set' })).toHaveAttribute('aria-pressed', 'false');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    await shot(page, '2-sheet-whole.png');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+    await expect(sheet).toHaveCSS('background-color', 'rgb(18, 19, 24)');
+    await expect(sheet.getByRole('heading')).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await shot(page, '2-sheet-current-dark.png');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(sheet).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(sheet.getByRole('heading')).toHaveCSS('color', 'rgb(21, 33, 59)');
     await sheet.getByLabel('Weight in pounds', { exact: true }).fill('40');
-    await sheet.getByRole('button', { name: 'Use these' }).click();
+    await sheet.getByRole('button', { name: 'Use last set' }).click();
     await expect(sheet.getByLabel('Weight in pounds', { exact: true })).toHaveValue('25');
     await sheet.getByRole('button', { name: 'Increase weight in pounds' }).click();
     await expect(sheet.getByLabel('Weight in pounds', { exact: true })).toHaveValue('30');
 
-    // Mid-workout single-round logging (#486): "Round 1 only" logs and ticks only Round 1 without touching Rounds 2 and 3.
-    await scope.getByRole('button', { name: 'Round 1 only' }).click();
-    await expect(scope.getByRole('button', { name: 'Round 1 only' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(sheet.getByLabel('Weight in pounds', { exact: true })).toHaveValue('25');
-    await expect(sheet.getByLabel('Reps', { exact: true })).toHaveValue('10');
-    await sheet.getByRole('button', { name: 'Increase weight in pounds' }).click();
-    await expect(sheet.getByLabel('Weight in pounds', { exact: true })).toHaveValue('30');
+    // Save without touching the scope control. Only the current set should be written.
     response = savedLog(page);
-    await sheet.getByRole('button', { name: 'Save and tick Round 1', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Save set 1 only', exact: true }).click();
     let sent = (await response).request().postDataJSON() as { date: string; sets: Array<{ occurrence: string; round: number; side: string; weightLb: number | null; reps: number | null; holdSeconds: number | null }> };
     expect(sent.date).toBe(today);
     expect(sent.sets.map(({ occurrence, round, side, weightLb, reps, holdSeconds }) => [occurrence, round, side, weightLb, reps, holdSeconds])).toEqual([['occurrence:logged:goblet:today', 1, '', 30, 10, null]]);
     await expect(did(page, 'Goblet Squat')).toHaveText(['30 × 10', '—', '—']);
-    await expect(squat.getByRole('button', { name: 'Set 1, done' })).toBeVisible();
-    await expect(squat.getByRole('button', { name: 'Set 2, in progress' })).toBeVisible();
-    await expect(squat.getByRole('button', { name: 'Set 3', exact: true })).toBeVisible();
+    await expect(squat.getByRole('img', { name: 'Set 1, done' })).toBeVisible();
+    await expect(squat.getByRole('img', { name: 'Set 2, in progress' })).toBeVisible();
+    await expect(squat.getByRole('img', { name: 'Set 3', exact: true })).toBeVisible();
 
-    // Now on Round 2: "Round 2 only" prefills Round 2's prescription (25 × 10) and writes/ticks only Round 2, leaving Round 1 and Round 3 alone.
+    // Now on Round 2: "Set 2 only" prefills Round 2's prescription (25 × 10) and writes/ticks only Round 2, leaving Round 1 and Round 3 alone.
     await squat.getByRole('button', { name: 'Log Goblet Squat' }).click();
     sheet = page.getByRole('dialog', { name: 'Goblet Squat' });
-    await sheet.getByRole('button', { name: 'Round 2 only' }).click();
+    await sheet.getByRole('button', { name: 'Set 2 only', exact: true }).click();
     await expect(sheet.getByLabel('Weight in pounds', { exact: true })).toHaveValue('25');
     await expect(sheet.getByLabel('Reps', { exact: true })).toHaveValue('10');
     response = savedLog(page);
-    await sheet.getByRole('button', { name: 'Save and tick Round 2', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Save set 2 only', exact: true }).click();
     sent = (await response).request().postDataJSON();
     expect(sent.sets.map(({ round, weightLb, reps }) => [round, weightLb, reps])).toEqual([[2, 25, 10]]);
     await expect(did(page, 'Goblet Squat')).toHaveText(['30 × 10', '25 × 10', '—']);
-    await expect(squat.getByRole('button', { name: 'Set 1, done' })).toBeVisible();
-    await expect(squat.getByRole('button', { name: 'Set 2, done' })).toBeVisible();
-    await expect(squat.getByRole('button', { name: 'Set 3, in progress' })).toBeVisible();
+    await expect(squat.getByRole('img', { name: 'Set 1, done' })).toBeVisible();
+    await expect(squat.getByRole('img', { name: 'Set 2, done' })).toBeVisible();
+    await expect(squat.getByRole('img', { name: 'Set 3, in progress' })).toBeVisible();
 
     // a. One value for the whole exercise: switching to "All 3 sets" applies to every set and ticks what is left.
     await squat.getByRole('button', { name: 'Log Goblet Squat' }).click();
     sheet = page.getByRole('dialog', { name: 'Goblet Squat' });
+    await sheet.getByLabel('Weight in pounds', { exact: true }).fill('30');
     await sheet.getByRole('button', { name: 'All 3 sets' }).click();
     await expect(sheet.getByLabel('Weight in pounds', { exact: true })).toHaveValue('30');
     response = savedLog(page);
-    await sheet.getByRole('button', { name: 'Save and tick 3 sets' }).click();
+    await sheet.getByRole('button', { name: 'Save all 3 sets' }).click();
     sent = (await response).request().postDataJSON();
     expect(sent.date).toBe(today);
     expect(sent.sets.map(({ occurrence, round, side, weightLb, reps, holdSeconds }) => [occurrence, round, side, weightLb, reps, holdSeconds])).toEqual([1, 2, 3].map((round) => ['occurrence:logged:goblet:today', round, '', 30, 10, null]));
     await expect(did(page, 'Goblet Squat')).toHaveText(['30 × 10', '30 × 10', '30 × 10']);
     await expect(plan(page, 'Goblet Squat')).toHaveText(['25 × 10', '25 × 10', '25 × 10']);
-    for (const round of [1, 2, 3]) await expect(squat.getByRole('button', { name: `Set ${round}, done` })).toBeVisible();
+    for (const round of [1, 2, 3]) await expect(squat.getByRole('img', { name: `Set ${round}, done` })).toBeVisible();
     await expect(squat.getByRole('button', { name: 'Goblet Squat done' })).toHaveAttribute('aria-pressed', 'true');
     await expect(squat.getByText('All 3 sets done.')).toBeVisible();
     await expect(squat.getByRole('button', { name: 'Log Goblet Squat' })).toHaveAttribute('data-logged', 'true');
     // Last time stays the earlier day's, not today's.
     await expect(squat.getByText('last 25 × 10', { exact: true })).toBeVisible();
 
-    // b. A ramp opens one line per set, on the prescription; only set 3 changed.
+    // b. A ramp can still be edited one line per set; only set 3 changed.
     await page.getByRole('button', { name: /^Hinge/ }).click();
     const hinge = page.getByRole('region', { name: 'Hinge', exact: true });
     await expect(hinge.getByText(/^last /)).toHaveCount(0);
     await hinge.getByRole('button', { name: 'Log Romanian Deadlift' }).click();
     sheet = page.getByRole('dialog', { name: 'Romanian Deadlift' });
     await expect(sheet.getByRole('button', { name: 'All 3 sets' })).toHaveAttribute('aria-pressed', 'false');
-    await expect(sheet.getByRole('button', { name: 'Round 1 only' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(sheet.getByRole('button', { name: 'Set 1 only', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await sheet.getByRole('button', { name: 'Each set' }).click();
     await expect(sheet.getByRole('button', { name: 'Each set' })).toHaveAttribute('aria-pressed', 'true');
     await expect(sheet.getByLabel('Set 1 weight in pounds', { exact: true })).toHaveValue('95');
     await expect(sheet.getByLabel('Set 2 reps', { exact: true })).toHaveValue('8');
@@ -281,10 +285,11 @@ test('a signed-in client logs one value or one per set, sees last time, and the 
     await expect(hinge.getByText('All 3 sets done.')).toBeVisible();
     await shot(page, '4b-logged-hinge-plan-did.png');
 
-    // "Each set" splits a whole value: only set 2's reps dropped off.
+    // Reopening a completed block targets the last set. Choose Each set to edit set 2.
     await page.getByRole('button', { name: /^Squat/ }).click();
     await squat.getByRole('button', { name: 'Log Goblet Squat' }).click();
     sheet = page.getByRole('dialog', { name: 'Goblet Squat' });
+    await expect(sheet.getByRole('button', { name: 'Set 3 only', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(sheet.getByLabel('Weight in pounds', { exact: true })).toHaveValue('30');
     await sheet.getByRole('button', { name: 'Each set' }).click();
     await expect(sheet.getByLabel('Set 2 weight in pounds', { exact: true })).toHaveValue('30');
@@ -315,12 +320,14 @@ test('a signed-in client logs one value or one per set, sees last time, and the 
     await page.getByRole('button', { name: /^Hinge/ }).click();
     await hinge.getByRole('button', { name: 'Log Romanian Deadlift' }).click();
     sheet = page.getByRole('dialog', { name: 'Romanian Deadlift' });
+    await expect(sheet.getByRole('button', { name: 'Set 3 only', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await sheet.getByRole('button', { name: 'Each set' }).click();
     await expect(sheet.getByLabel('Set 3 weight in pounds', { exact: true })).toHaveValue('140');
     await sheet.getByLabel('Set 1 reps', { exact: true }).fill('9');
     await sheet.getByRole('button', { name: 'Save and tick 3 sets' }).click();
     await expect(page.getByText('Your logged numbers are not saved yet. They will send when you are back online.')).toBeVisible();
     await expect(did(page, 'Romanian Deadlift')).toHaveText(['95 × 9', '115 × 8', '140 × 5']);
-    expect(await page.evaluate(() => localStorage.getItem('twd:logged-sets:pending:coach@example.com'))).not.toBeNull();
+    expect(await page.evaluate(() => localStorage.getItem('coach-os:logged-sets:pending:coach@example.com'))).not.toBeNull();
     await page.waitForTimeout(1_200);
     expect(attempts).toBe(1);
     response = savedLog(page);
@@ -377,7 +384,7 @@ test('impersonation and the Coach OS preview show logged numbers and last time, 
   await page.reload();
   await island(page);
   await expect(did(page, 'Goblet Squat')).toHaveText(['30 × 10', '30 × 10', '30 × 10']);
-  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('twd:logged-sets:pending')))).toEqual([]);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('coach-os:logged-sets:pending')))).toEqual([]);
 
   // The Coach OS preview reads the same rows through the admin dashboard route.
   const local = new DatabaseSync(process.env.COACH_OS_DB_PATH!);
@@ -401,7 +408,7 @@ test('impersonation and the Coach OS preview show logged numbers and last time, 
   expect(writes).toEqual([]);
 });
 
-test('mid-workout single-round logging shows Save Round N when already ticked and scopes sided work to the active side (#486)', async ({ page, request }) => {
+test('mid-workout logging preserves prior ticks on undo and defaults to the active side (#486)', async ({ page, request }) => {
   const email = 'coach@example.com';
   const current = await request.get(`http://127.0.0.1:4324/api/admin/client-plan?email=${encodeURIComponent(email)}`, { headers: admin });
   expect(current.status(), await current.text()).toBe(200);
@@ -440,26 +447,32 @@ test('mid-workout single-round logging shows Save Round N when already ticked an
 
     await superset.getByRole('button', { name: 'Log Goblet Squat' }).click();
     let sheet = page.getByRole('dialog', { name: 'Goblet Squat' });
-    await sheet.getByRole('button', { name: 'Round 1 only' }).click();
-    await expect(sheet.getByRole('button', { name: 'Save Round 1', exact: true })).toBeVisible();
+    await expect(sheet.getByRole('button', { name: 'Set 1 only', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(sheet.getByRole('button', { name: 'Save set 1 only', exact: true })).toBeVisible();
     await sheet.getByRole('button', { name: 'Increase weight in pounds' }).click();
     let response = savedLog(page);
-    await sheet.getByRole('button', { name: 'Save Round 1', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Save set 1 only', exact: true }).click();
     let sent = (await response).request().postDataJSON() as { sets: Array<{ round: number; side: string; weightLb: number | null; reps: number | null }> };
     expect(sent.sets.map(({ round, side, weightLb, reps }) => [round, side, weightLb, reps])).toEqual([[1, '', 30, 10]]);
     await expect(did(page, 'Goblet Squat')).toHaveText(['30 × 10', '—', '—']);
-    await expect(superset.getByRole('button', { name: 'Round 1, in progress' })).toBeVisible();
+    await expect(superset.getByRole('img', { name: 'Round 1, in progress' })).toBeVisible();
 
-    // Sided 2-round section: Round 1 L only logs/ticks Left side without touching Right side or Round 2.
+    await expect(superset.getByText('Next in round 1')).toBeVisible();
+    response = savedLog(page);
+    await superset.getByRole('button', { name: 'Undo', exact: true }).click();
+    expect((await response).request().postDataJSON().sets).toMatchObject([{ round: 1, weightLb: null, reps: null }]);
+    await expect(superset.getByRole('button', { name: 'Goblet Squat done' })).toHaveAttribute('aria-pressed', 'true');
+
+    // Sided 2-round section: Set 1 L only logs/ticks Left side without touching Right side or Round 2.
     await page.getByRole('button', { name: /^Sided/ }).click();
     const sided = page.getByRole('region', { name: 'Sided', exact: true });
     await sided.getByRole('button', { name: 'Log Split Squat' }).click();
     sheet = page.getByRole('dialog', { name: 'Split Squat' });
-    await expect(sheet.getByRole('button', { name: 'All 4 sets' })).toHaveAttribute('aria-pressed', 'true');
-    await sheet.getByRole('button', { name: 'Round 1 L only' }).click();
-    await expect(sheet.getByRole('button', { name: 'Save and tick Round 1 left', exact: true })).toBeVisible();
+    await expect(sheet.getByRole('button', { name: 'All 4 sets' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(sheet.getByRole('button', { name: 'Set 1 L only' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(sheet.getByRole('button', { name: 'Save set 1 left only', exact: true })).toBeVisible();
     response = savedLog(page);
-    await sheet.getByRole('button', { name: 'Save and tick Round 1 left', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Save set 1 left only', exact: true }).click();
     sent = (await response).request().postDataJSON();
     expect(sent.sets.map(({ round, side, weightLb, reps }) => [round, side, weightLb, reps])).toEqual([[1, 'left', 20, 8]]);
     await expect(did(page, 'Split Squat')).toHaveText(['20 × 8', '—', '—', '—']);
@@ -467,18 +480,18 @@ test('mid-workout single-round logging shows Save Round N when already ticked an
     await sided.getByRole('button', { name: 'Right', exact: true }).click();
     await expect(sided.getByRole('button', { name: 'Split Squat done' })).toHaveAttribute('aria-pressed', 'false');
 
-    // Even after all 4 Split Squat sets are logged/ticked, Single-arm Row keeps Round 1 active, so Split Squat still offers Save Round 1.
+    // Even after all 4 Split Squat sets are logged/ticked, Single-arm Row keeps Round 1 active, so Split Squat still offers Save set 1 only.
     await sided.getByRole('button', { name: 'Left', exact: true }).click();
     await sided.getByRole('button', { name: 'Log Split Squat' }).click();
     sheet = page.getByRole('dialog', { name: 'Split Squat' });
     await sheet.getByRole('button', { name: 'All 4 sets' }).click();
     response = savedLog(page);
-    await sheet.getByRole('button', { name: 'Save and tick 4 sets' }).click();
+    await sheet.getByRole('button', { name: 'Save all 4 sets' }).click();
     expect((await response).status()).toBe(200);
     await sided.getByRole('button', { name: 'Log Split Squat' }).click();
     sheet = page.getByRole('dialog', { name: 'Split Squat' });
-    await sheet.getByRole('button', { name: 'Round 1 L only' }).click();
-    await expect(sheet.getByRole('button', { name: 'Save Round 1 left', exact: true })).toBeVisible();
+    await expect(sheet.getByRole('button', { name: 'Set 1 L only' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(sheet.getByRole('button', { name: 'Save set 1 left only', exact: true })).toBeVisible();
     await sheet.getByRole('button', { name: 'Cancel' }).click();
   } finally {
     const restored = await savePlanFixture(request, planUrl, { headers: admin, data: { email, data: JSON.stringify(base) } });
@@ -566,15 +579,15 @@ test.describe('an open sheet', () => {
       const squat = page.getByRole('region', { name: 'Squat', exact: true });
       await squat.getByRole('button', { name: 'Log Goblet Squat' }).click();
       const sheet = page.getByRole('dialog', { name: 'Goblet Squat' });
-      await sheet.getByRole('button', { name: 'Round 1 only' }).click();
+      await expect(sheet.getByRole('button', { name: 'Set 1 only', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await sheet.getByRole('textbox', { name: 'Weight in pounds' }).fill('37');
-      await expect(sheet.getByRole('button', { name: 'Save and tick Round 1', exact: true })).toBeVisible();
+      await expect(sheet.getByRole('button', { name: 'Save set 1 only', exact: true })).toBeVisible();
       await release();
       // The tick arrived (set 1 now reads as ticked), and the sheet still targets set 1 with the typed number.
-      await expect(sheet.getByRole('button', { name: 'Save Round 1', exact: true })).toBeVisible();
-      await expect(sheet.getByRole('button', { name: 'Round 1 only' })).toHaveAttribute('aria-pressed', 'true');
+      await expect(sheet.getByRole('button', { name: 'Save set 1 only', exact: true })).toBeVisible();
+      await expect(sheet.getByRole('button', { name: 'Set 1 only', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await expect(sheet.getByRole('textbox', { name: 'Weight in pounds' })).toHaveValue('37');
-      expect(await save(page, sheet.getByRole('button', { name: 'Save Round 1', exact: true }))).toEqual([[occurrence, 1, '', 37, 10]]);
+      expect(await save(page, sheet.getByRole('button', { name: 'Save set 1 only', exact: true }))).toEqual([[occurrence, 1, '', 37, 10]]);
       await expect(did(page, 'Goblet Squat')).toHaveText(['37 × 10', '—', '—']);
     });
   });
@@ -593,13 +606,13 @@ test.describe('an open sheet', () => {
       const superset = page.getByRole('region', { name: 'Superset', exact: true });
       await superset.getByRole('button', { name: 'Log Split Squat' }).click();
       const sheet = page.getByRole('dialog', { name: 'Split Squat' });
-      await sheet.getByRole('button', { name: 'Round 1 L only' }).click();
+      await expect(sheet.getByRole('button', { name: 'Set 1 L only' })).toHaveAttribute('aria-pressed', 'true');
       await sheet.getByRole('textbox', { name: 'Weight in pounds' }).fill('37');
       await release();
       // Round 1 is done everywhere now, and the header has moved on; the sheet has not.
       await expect(superset.getByRole('button', { name: 'Round 2 done' })).toBeAttached();
       await expect(sheet.getByRole('textbox', { name: 'Weight in pounds' })).toHaveValue('37');
-      expect(await save(page, sheet.getByRole('button', { name: 'Save Round 1 left', exact: true }))).toEqual([[split, 1, 'left', 37, 8]]);
+      expect(await save(page, sheet.getByRole('button', { name: 'Save set 1 left only', exact: true }))).toEqual([[split, 1, 'left', 37, 8]]);
     });
   });
 
@@ -643,7 +656,7 @@ test('a shared phone keeps each client\'s unsent ticks and numbers with that cli
     expect(saved.status(), await saved.text()).toBe(200);
     forgetDays(email);
   }
-  const signInAs = (email: string) => context.addCookies([{ name: 'twd-mock-email', value: email, url: 'http://127.0.0.1:4323' }]);
+  const signInAs = (email: string) => context.addCookies([{ name: 'coach-os-mock-email', value: email, url: 'http://127.0.0.1:4323' }]);
   const savedRows = (email: string) => {
     const db = openD1();
     try {
@@ -668,10 +681,10 @@ test('a shared phone keeps each client\'s unsent ticks and numbers with that cli
     const loggedQueue = (weightLb: number, reps: number) => Object.fromEntries([1, 2, 3].map((round) => [`${earlier}|occurrence:logged:goblet:earlier|${round}|`, loggedSet(round, weightLb, reps)]));
     const tickQueue = (round: number) => ({ [`${today}|occurrence:logged:goblet:today|${round}|`]: tick(round) });
     const seeded = {
-      [`twd:completion-marks:pending:${first}`]: tickQueue(1),
-      [`twd:logged-sets:pending:${first}`]: loggedQueue(45, 7),
-      'twd:completion-marks:pending': tickQueue(2),
-      'twd:logged-sets:pending': loggedQueue(99, 9),
+      [`coach-os:completion-marks:pending:${first}`]: tickQueue(1),
+      [`coach-os:logged-sets:pending:${first}`]: loggedQueue(45, 7),
+      'coach-os:completion-marks:pending': tickQueue(2),
+      'coach-os:logged-sets:pending': loggedQueue(99, 9),
     };
     await page.goto('http://127.0.0.1:4323/');
     await page.evaluate((entries) => { for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, JSON.stringify(value)); }, seeded);
@@ -684,7 +697,7 @@ test('a shared phone keeps each client\'s unsent ticks and numbers with that cli
     await expect(page.getByRole('heading', { name: 'Logged sets session' })).toBeVisible();
     await expect(squat.getByRole('button', { name: 'Log Goblet Squat' })).toHaveAttribute('data-logged', 'false');
     await expect(page.getByText(/^last /)).toHaveCount(0);
-    await expect(squat.getByRole('button', { name: /^Set \d, done$/ })).toHaveCount(0);
+    await expect(squat.getByRole('img', { name: /^Set \d, done$/ })).toHaveCount(0);
     await page.waitForTimeout(1_000);
     expect(sent).toEqual([]);
     expect(await queues()).toEqual(seeded);
@@ -692,7 +705,8 @@ test('a shared phone keeps each client\'s unsent ticks and numbers with that cli
     // 2. Their own saves name them, and leave everyone else's queue alone.
     let response = savedLog(page);
     await squat.getByRole('button', { name: 'Log Goblet Squat' }).click();
-    await page.getByRole('dialog', { name: 'Goblet Squat' }).getByRole('button', { name: 'Save and tick 3 sets' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'All 3 sets' }).click();
+    await page.getByRole('dialog', { name: 'Goblet Squat' }).getByRole('button', { name: 'Save all 3 sets' }).click();
     expect((await response).status()).toBe(200);
     await expect.poll(() => savedRows(second)).toEqual([
       ...[1, 2, 3].map((round) => `logged_sets occurrence:logged:goblet:today ${round}`),
@@ -710,6 +724,7 @@ test('a shared phone keeps each client\'s unsent ticks and numbers with that cli
     await page.getByRole('button', { name: /^Hinge/ }).click();
     const hinge = page.getByRole('region', { name: 'Hinge', exact: true });
     await hinge.getByRole('button', { name: 'Log Romanian Deadlift' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Each set' }).click();
     await page.getByRole('dialog', { name: 'Romanian Deadlift' }).getByRole('button', { name: 'Save and tick 3 sets' }).click();
     expect(await (await refused).json()).toEqual({ error: 'owner-mismatch' });
     await expect(page.getByText('Your sign-in has expired. Reload the page to sign in again; your logged numbers are kept on this device until then.')).toBeVisible();
@@ -717,8 +732,8 @@ test('a shared phone keeps each client\'s unsent ticks and numbers with that cli
     expect(new Set(sent.map(({ owner }) => owner))).toEqual(new Set([second]));
     expect(savedRows(first)).toEqual([]);
     const secondsQueue = await queues();
-    expect(Object.keys(secondsQueue[`twd:logged-sets:pending:${second}`])).toEqual([1, 2, 3].map((round) => `${today}|occurrence:logged:rdl:today|${round}|`));
-    expect(Object.keys(secondsQueue[`twd:completion-marks:pending:${second}`])).toEqual([1, 2, 3].map((round) => `${today}|occurrence:logged:rdl:today|${round}|`));
+    expect(Object.keys(secondsQueue[`coach-os:logged-sets:pending:${second}`])).toEqual([1, 2, 3].map((round) => `${today}|occurrence:logged:rdl:today|${round}|`));
+    expect(Object.keys(secondsQueue[`coach-os:completion-marks:pending:${second}`])).toEqual([1, 2, 3].map((round) => `${today}|occurrence:logged:rdl:today|${round}|`));
 
     // 4. Back as the first client: their own work returns and is sent, the ownerless entries
     //    and the second client's unsent numbers stay where they are, unseen.
@@ -728,8 +743,8 @@ test('a shared phone keeps each client\'s unsent ticks and numbers with that cli
     await page.goto('http://127.0.0.1:4323/dashboard');
     await island(page);
     await expect(squat.getByText('last 45 × 7', { exact: true })).toBeVisible();
-    await expect(squat.getByRole('button', { name: 'Set 1, done' })).toBeVisible();
-    await expect(squat.getByRole('button', { name: 'Set 2, in progress' })).toBeVisible();
+    await expect(squat.getByRole('img', { name: 'Set 1, done' })).toBeVisible();
+    await expect(squat.getByRole('img', { name: 'Set 2, in progress' })).toBeVisible();
     await expect.poll(() => savedRows(first)).toEqual([
       ...[1, 2, 3].map((round) => `logged_sets occurrence:logged:goblet:earlier ${round}`),
       // A Logged Set ticks its Completion Mark in the same write.
@@ -740,10 +755,10 @@ test('a shared phone keeps each client\'s unsent ticks and numbers with that cli
     await expect(hinge.getByRole('button', { name: 'Log Romanian Deadlift' })).toHaveAttribute('data-logged', 'false');
     expect(new Set(sent.map(({ owner }) => owner))).toEqual(new Set([first]));
     await expect.poll(queues).toEqual({
-      'twd:completion-marks:pending': seeded['twd:completion-marks:pending'],
-      [`twd:completion-marks:pending:${second}`]: secondsQueue[`twd:completion-marks:pending:${second}`],
-      'twd:logged-sets:pending': seeded['twd:logged-sets:pending'],
-      [`twd:logged-sets:pending:${second}`]: secondsQueue[`twd:logged-sets:pending:${second}`],
+      'coach-os:completion-marks:pending': seeded['coach-os:completion-marks:pending'],
+      [`coach-os:completion-marks:pending:${second}`]: secondsQueue[`coach-os:completion-marks:pending:${second}`],
+      'coach-os:logged-sets:pending': seeded['coach-os:logged-sets:pending'],
+      [`coach-os:logged-sets:pending:${second}`]: secondsQueue[`coach-os:logged-sets:pending:${second}`],
     });
 
     // 5. The second client signs back in: the save the first client's session refused shows and arrives.
@@ -767,8 +782,8 @@ test('a shared phone keeps each client\'s unsent ticks and numbers with that cli
         .toEqual([{ round: 1, weight_lb: 95, reps: 10 }, { round: 2, weight_lb: 115, reps: 8 }, { round: 3, weight_lb: 135, reps: 6 }]);
     } finally { recovered.close(); }
     await expect.poll(queues).toEqual({
-      'twd:completion-marks:pending': seeded['twd:completion-marks:pending'],
-      'twd:logged-sets:pending': seeded['twd:logged-sets:pending'],
+      'coach-os:completion-marks:pending': seeded['coach-os:completion-marks:pending'],
+      'coach-os:logged-sets:pending': seeded['coach-os:logged-sets:pending'],
     });
   } finally {
     await context.clearCookies();
@@ -818,7 +833,8 @@ test('bike intervals log RPM alongside resistance level, while non-bike cardio l
     await bikeSheet.getByLabel('Level', { exact: true }).fill('10');
     await bikeSheet.getByLabel('RPM', { exact: true }).fill('80');
     const saved = page.waitForResponse((response) => response.url().includes(ENDPOINT) && response.ok());
-    await bikeSheet.getByRole('button', { name: /Save and tick/ }).click();
+    await bikeSheet.getByRole('button', { name: 'All 3 sets' }).click();
+    await bikeSheet.getByRole('button', { name: 'Save all 3 sets' }).click();
     await saved;
     await expect(did(page, 'Bike Intervals')).toHaveText(['L10 · 80 rpm', 'L10 · 80 rpm', 'L10 · 80 rpm']);
 

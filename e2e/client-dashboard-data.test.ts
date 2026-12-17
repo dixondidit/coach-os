@@ -118,7 +118,7 @@ test('the workout preview follows the client\'s Write workouts out round by roun
   assert.equal(offBody.autoRestTimer, false);
 });
 
-type WorkoutPayload = { available: boolean; checks: unknown; loggedSets: unknown; roundsWrittenOut: unknown; autoRestTimer: unknown; availability: unknown };
+type WorkoutPayload = { available: boolean; paused: boolean; coachNote: unknown; checks: unknown; loggedSets: unknown; roundsWrittenOut: unknown; autoRestTimer: unknown; availability: unknown };
 async function workoutPayload(db: never) {
   const original = console.error;
   console.error = () => {};
@@ -128,6 +128,15 @@ async function workoutPayload(db: never) {
     return await response.json() as WorkoutPayload;
   } finally { console.error = original; }
 }
+
+test('a paused preview keeps history and omits coaching prompts', async () => {
+  const { db, queries } = workoutDb(() => [], [], { status: 'paused' });
+  const payload = await workoutPayload(db);
+  assert.equal(payload.available, true);
+  assert.equal(payload.paused, true);
+  assert.equal(payload.coachNote, null);
+  assert.ok(!queries.some(query => query.sql.includes('session_recap_publications')));
+});
 
 test('the workout read reports every lookup ok, empty results included (issue #458)', async () => {
   const today = new Date().toISOString().slice(0, 10);
@@ -283,7 +292,7 @@ test('a failed registry or plan read, or an unreadable plan, is an error', async
 
 test('a client with a D1 plan gets that plan, and a registered client without one gets no workout', async () => {
   const target = await resolveClientDashboardTarget(brokenDb(null, JSON.stringify({ name: 'Old', trainingPlan: [{ date: '2026-11-09', title: 'Lower', nodes: [] }] })), ' Client@Example.com ');
-  assert.deepEqual(target, { exists: true, archived: false, email: 'client@example.com', clientData: { name: 'Client', trainingPlan: [{ date: '2026-11-09', title: 'Lower', nodes: [] }] } });
+  assert.deepEqual(target, { exists: true, archived: false, paused: false, email: 'client@example.com', clientData: { name: 'Client', trainingPlan: [{ date: '2026-11-09', title: 'Lower', nodes: [] }] } });
   assert.deepEqual(await resolveClientDashboardTarget(brokenDb(null), 'client@example.com'), { exists: true, archived: false, email: 'client@example.com', clientData: null });
 });
 

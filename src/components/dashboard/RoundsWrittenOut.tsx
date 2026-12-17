@@ -5,7 +5,7 @@ import { isEmptyValues } from '../../lib/loggedSets';
 import type { Group } from '../../lib/programGroups';
 import { formatDid, lineWords, roundRest, roundsIntro, writtenOutRounds, type WrittenLine } from '../../lib/roundsWrittenOut';
 import { useDashboardRuntime } from '../../lib/dashboardRuntime';
-import { FormCheckLink, LogIconButton, RowDetails, RowStill, rowMedia, stillIdentity, useFormCheck } from './ExerciseRow';
+import { FormCheckLink, LogConfirmation, LogIconButton, RowDetails, RowStill, rowMedia, stillIdentity, useFormCheck } from './ExerciseRow';
 import LogSheet from './LogSheet';
 import InstructionMarkers from '../InstructionMarkers';
 import { RestChip } from './RestTimerBar';
@@ -74,7 +74,7 @@ export default function RoundsWrittenOut({ node, index, done, current, onRoundDo
                                 </div>
                                 {state === 'current' && (
                                     <div className="px-4 pb-3 pt-1">
-                                        <button type="button" onClick={() => onRoundDone(round)} disabled={locked} className="h-11 w-full rounded-[10px] bg-dash-ink text-sm font-bold text-white transition-colors hover:bg-dash-accent-deep disabled:cursor-not-allowed disabled:opacity-40">Round {round} done</button>
+                                        <button type="button" onClick={() => onRoundDone(round)} disabled={locked} className="h-11 w-full rounded-[10px] bg-dash-ink text-sm font-bold text-white transition-colors hover:bg-dash-accent-deep disabled:cursor-not-allowed disabled:opacity-40">Mark Round {round} done</button>
                                     </div>
                                 )}
                             </section>
@@ -150,7 +150,7 @@ function Line({ line, current }: { line: WrittenLine; current: boolean }) {
                     {current && <InstructionMarkers markers={prescription.markers} density="full" ariaLabel="Exercise instructions" className="mt-1.5" />}
                     {logged && !isEmptyValues(logged) && <p className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-dash-muted">did {formatDid(logged)}</p>}
                     {(log || showFormCheck) && (
-                        <div className="mt-1 flex items-center justify-between gap-2">
+                        <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5">
                                 {log && (
                                     <LogIconButton
@@ -180,6 +180,7 @@ function Line({ line, current }: { line: WrittenLine; current: boolean }) {
                 )}
             </div>
             {open && showStill && <RowDetails prescription={prescription} media={media} />}
+            <LogConfirmation slot={slot} exact />
             {logging && log && <LogSheet exerciseName={prescription.name} log={log} roundLabel="Round" onClose={closeLog} />}
         </div>
     );

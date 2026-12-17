@@ -13,6 +13,7 @@ import { emptySessionDraft } from '../tools/coach-os/src/lib/sessionReview';
 import { SessionStore } from '../tools/coach-os/src/lib/sessionStore';
 import {
   getPublishedSessionRecaps,
+  latestCoachNote,
   getSessionPublicationReceipt,
   markSessionRecapsRead,
   publishSessionRecap,
@@ -176,14 +177,17 @@ test('client projection returns only latest revisions in date order without priv
     revision: 2,
     recap: { ...base.recap, nextSteps: 'Updated next step.' },
   }, 2000);
+  assert.deepEqual(await latestCoachNote(db, base.clientEmail), { sessionId: base.sessionId, date: base.date, text: 'Updated next step.' });
+  assert.equal(await latestCoachNote(db, 'other@example.com'), null);
   await publishSessionRecap(db, {
     ...base,
-    publicationId: '33333333-3333-4333-8333-333333333333', sessionId: 'session:two', revision: 1, date: '2026-09-16',
+    publicationId: '33333333-3333-4333-8333-333333333333', sessionId: 'session:two', revision: 1, date: '2026-09-16', recap: { ...base.recap, nextSteps: '' },
   }, 3000);
   await publishSessionRecap(db, {
     ...base,
     publicationId: '44444444-4444-4444-8444-444444444444', sessionId: 'other:one', clientEmail: 'other@example.com',
   }, 4000);
+  assert.equal(await latestCoachNote(db, base.clientEmail), null, 'no fallback to an outdated cue');
   const sessions = await getPublishedSessionRecaps(db, 'client@example.com');
   assert.deepEqual(sessions.map((session) => [session.sessionId, session.revision]), [['session:two', 1], ['session:one', 2]]);
   assert.equal(JSON.stringify(sessions).includes('clientEmail'), false);

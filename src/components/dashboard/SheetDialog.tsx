@@ -83,7 +83,7 @@ export default function SheetDialog({
                 pressedBackdrop.current = false;
                 if (hitBackdrop) event.currentTarget.close();
             }}
-            className={`fixed inset-0 mx-auto mb-0 mt-auto max-h-[90dvh] w-full max-w-md overflow-hidden rounded-t-[18px] rounded-b-none border-0 bg-white p-0 text-left text-dash-ink shadow-[0_-6px_24px_rgba(21,33,59,0.18)] outline-none backdrop:bg-dash-ink/40 sm:my-auto sm:w-[calc(100%-2rem)] sm:rounded-[18px] sm:shadow-[0_18px_44px_rgba(21,33,59,0.22)] ${className}`.trim()}
+            className={`fixed inset-0 mx-auto mb-0 mt-auto max-h-[90dvh] w-full max-w-md overflow-hidden rounded-t-[18px] rounded-b-none border-0 bg-white p-0 text-left text-dash-ink shadow-[0_-6px_24px_rgba(21,33,59,0.18)] outline-none backdrop:bg-black/45 sm:my-auto sm:w-[calc(100%-2rem)] sm:rounded-[18px] sm:shadow-[0_18px_44px_rgba(21,33,59,0.22)] ${className}`.trim()}
         >
             <div
                 ref={panelRef}

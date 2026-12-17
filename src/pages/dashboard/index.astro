@@ -14,6 +14,7 @@ import { loadDashboardDays, planWindows, type DashboardDays } from '../../lib/da
 import { isDateKey, weekStart, weekWindow } from '../../lib/planWeeks';
 import { localClock } from '../../lib/clientTime';
 import { roundsWrittenOut } from '../../lib/clientRoundsWrittenOut';
+import { latestCoachNote } from '../../lib/sessionPublicationRoute';
 import { autoRestTimer } from '../../lib/clientAutoRestTimer';
 import { getWorkerTenantConfig } from '../../lib/workerTenant';
 
@@ -29,6 +30,8 @@ const tenant = getWorkerTenantConfig();
 // Data Fetching
 let clientData: ClientDashboardProfile | null = null;
 let notesHtml = '';
+let paused = false;
+let coachNote: Awaited<ReturnType<typeof latestCoachNote>> = null;
 const db = env.DB;
 
 // Track Visit, after the response: nothing on the page waits for it.
@@ -42,6 +45,7 @@ if (db && user.email && !user.impersonating) {
 let loadFailed = false;
 try {
     const target = await resolveClientDashboardTarget(db, user.email);
+    paused = target.paused === true;
     clientData = target.archived ? null : target.clientData;
     if (clientData?.coachNotes) {
         notesHtml = await marked.parse(clientData.coachNotes, { breaks: true });
@@ -72,12 +76,13 @@ let writtenOut = false;
 let autoRest = false;
 if (db && clientData?.trainingPlan) {
     const email = user.email;
-    [days, writtenOut, autoRest] = await Promise.all([
+    [days, writtenOut, autoRest, coachNote] = await Promise.all([
         loadDashboardDays(db, email, planWindows(clientData.trainingPlan, loaded), loaded),
         // Write workouts out round by round (issue #419). Without it the workout draws as everyone else's.
         settle('Rounds written out', writtenOut, () => roundsWrittenOut(db, email)),
         // Auto-start rest timer (issue #485). Without it the client can still start any rest chip manually.
         settle('Auto-start rest timer', autoRest, () => autoRestTimer(db, email)),
+        paused ? null : settle('Coach note', null, () => latestCoachNote(db, email)),
     ]);
 }
 
@@ -100,12 +105,14 @@ if (db && clientData?.trainingPlan) {
             progressFailed={days.progressFailed}
             roundsWrittenOut={writtenOut}
             autoRestTimer={autoRest}
+            paused={paused}
+            coachNote={coachNote}
             owner={user.impersonating ? undefined : user.email}
         />
     ) : loadFailed ? (
         <div class="max-w-2xl mx-auto text-center py-12" role="alert">
-            <h2 class="text-2xl font-bold text-gray-900 mb-4">Your workouts couldn't load</h2>
-            <p class="text-gray-600">Something went wrong on our side. Refresh the page in a moment to try again.</p>
+            <h2 class="text-2xl font-bold text-dash-ink mb-4">Your workouts couldn't load</h2>
+            <p class="text-dash-muted">Something went wrong on our side. Refresh the page in a moment to try again.</p>
         </div>
     ) : (
         <UnauthorizedView />

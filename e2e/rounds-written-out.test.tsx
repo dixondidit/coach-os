@@ -111,7 +111,7 @@ test('a uniform circuit of 6 writes every round in full, "per side" and a hold a
         assert.deepEqual(lines, ['10 Goblet Squat @ 35#', 'Dead Bug 8 per side', '12 Push-up', 'Plank hold 0:30', 'Reverse Lunge 6 per side @ 20#', '15 Band Pull-apart']);
     }
     const root = parseMarkup(render(circuit));
-    assert.match(textOf(root), /^Circuit Round 1 2 3 4 4 rounds\. Rest 60s between rounds\. Round 1 now 10 Goblet Squat @ 35#/);
+    assert.match(textOf(root), /^Circuit Round 1 of 4 4 rounds\. Rest 60s between rounds\. Round 1 now 10 Goblet Squat @ 35#/);
     // One tick per set: 4 rounds of 6.
     assert.equal(findAll(root, (element) => /round \d done$/.test(element.attrs['aria-label'] ?? '')).length, 24);
 });

@@ -81,7 +81,7 @@ export default function ClientDashboardScreen({
         </div>
       )}
       {data && tab === 'workout' && (data.available
-        ? <WeeklyManager clientName={data.clientName} notesHtml={data.notesHtml} plan={data.plan} checks={data.checks} loggedSets={data.loggedSets} runs={data.runs} roundsWrittenOut={data.roundsWrittenOut} autoRestTimer={data.autoRestTimer} />
+        ? <WeeklyManager clientName={data.clientName} notesHtml={data.notesHtml} plan={data.plan} checks={data.checks} loggedSets={data.loggedSets} runs={data.runs} roundsWrittenOut={data.roundsWrittenOut} autoRestTimer={data.autoRestTimer} paused={data.paused} coachNote={data.coachNote} />
         : <InactiveAccountNotice displayName={activeBranding.displayName} showWelcome />)}
       {data && tab === 'progress' && (data.summary
         ? <ClientProgressView summary={data.summary} />

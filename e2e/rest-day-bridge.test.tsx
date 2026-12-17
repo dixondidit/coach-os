@@ -64,6 +64,7 @@ test('nextScheduledWorkout handles tomorrow across month, year, and DST boundari
     date: '2026-12-01',
     title: 'Upper Body B',
     sectionCount: 2,
+    exerciseNames: ['Band Pull-apart', 'Dead Bug'],
     exerciseCount: 4,
     daysAway: 1,
     weekday: 'Tuesday',
@@ -180,6 +181,7 @@ test('recentUnfinishedWorkout returns most recent unfinished session within 6 da
     exerciseCount: 3,
     daysAgo: 3,
     started: true,
+    nextExercise: 'RDL',
     weekday: 'Friday',
     readableDate: 'Friday, Nov 27',
     dayLabel: 'Friday',
@@ -255,6 +257,7 @@ test('RestDayView renders empty state, up-next card, catch-up card, and suppress
     date: '2026-12-01',
     title: 'Upper Body B',
     sectionCount: 2,
+    exerciseNames: ['Band Pull-apart', 'Dead Bug'],
     exerciseCount: 5,
     daysAway: 1,
     weekday: 'Tuesday',
@@ -269,46 +272,49 @@ test('RestDayView renders empty state, up-next card, catch-up card, and suppress
     exerciseCount: 7,
     daysAgo: 1,
     started: true,
+    nextExercise: 'RDL',
     weekday: 'Sunday',
     readableDate: 'Sunday, Nov 29',
     dayLabel: 'yesterday',
   };
 
-  // Empty plan on today -> calm dashed rest-day empty state only.
-  const emptyRest = renderToStaticMarkup(
-    <RestDayView isFuture={false} todayKey="2026-11-30" nextWorkout={null} unfinishedWorkout={null} onJumpToDate={noop} />,
+  const render = (changes: Partial<Parameters<typeof RestDayView>[0]> = {}) => renderToStaticMarkup(
+    <RestDayView isFuture={false} todayKey="2026-11-30" selectedDate="2026-11-30" nextWorkout={next} unfinishedWorkout={unfinished} onJumpToDate={noop} {...changes} />,
   );
-  assert.match(emptyRest, /Take it easy today\. Focus on hydration and mobility\./);
-  assert.doesNotMatch(emptyRest, /Up next/);
-  assert.doesNotMatch(emptyRest, /Unfinished from/);
+  const empty = render({ nextWorkout: null, unfinishedWorkout: null });
+  assert.match(empty, /No more workouts this week/);
+  assert.match(empty, /View next week/);
+  assert.match(empty, /Message coach/);
+  assert.doesNotMatch(empty, /Resume|Up next/);
 
-  // Today with both upcoming and unfinished -> calm copy + both cards.
-  const bothCards = renderToStaticMarkup(
-    <RestDayView isFuture={false} todayKey="2026-11-30" nextWorkout={next} unfinishedWorkout={unfinished} onJumpToDate={noop} />,
-  );
-  assert.match(bothCards, /Take it easy today\. Focus on hydration and mobility\./);
-  assert.match(bothCards, /Up next · Tomorrow · Tuesday, Dec 1/);
-  assert.match(bothCards, /Upper Body B/);
-  assert.match(bothCards, /2 sections · 5 exercises/);
-  assert.match(bothCards, /Preview Tuesday&#x27;s workout/);
-  assert.match(bothCards, /Unfinished from yesterday/);
-  assert.match(bothCards, /Lower Body A/);
-  assert.match(bothCards, /1 of 3 sections done · 7 exercises/);
-  assert.match(bothCards, /Resume/);
+  const both = render();
+  assert.match(both, /Up next · Tomorrow · Tuesday, Dec 1/);
+  assert.match(both, /Upper Body B/);
+  assert.match(both, /2 sections · 5 exercises/);
+  assert.match(both, /Preview workout/);
+  assert.match(both, /In progress · Sunday, Nov 29/);
+  assert.match(both, /Lower Body A/);
+  assert.match(both, /1 of 3 sections done/);
+  assert.match(both, /Resume workout/);
+  assert.ok(both.indexOf('Up next') < both.indexOf('In progress'));
 
-  // Future empty day: NEVER shows the unfinished catch-up card, even if passed.
-  const futureWithNext = renderToStaticMarkup(
-    <RestDayView isFuture={true} todayKey="2026-11-30" nextWorkout={next} unfinishedWorkout={unfinished} onJumpToDate={noop} />,
-  );
-  assert.match(futureWithNext, /Nothing is scheduled for this day yet\./);
-  assert.match(futureWithNext, /Up next/);
-  assert.doesNotMatch(futureWithNext, /Unfinished from/);
-  assert.doesNotMatch(futureWithNext, /Resume/);
+  const untouched = render({ unfinishedWorkout: { ...unfinished, started: false, sectionsDone: 0 } });
+  assert.match(untouched, /View Sunday/);
+  assert.doesNotMatch(untouched, /Resume|Unfinished|In progress/);
 
-  const futureNoNext = renderToStaticMarkup(
-    <RestDayView isFuture={true} todayKey="2026-11-30" nextWorkout={null} unfinishedWorkout={unfinished} onJumpToDate={noop} />,
-  );
-  assert.match(futureNoNext, /Nothing is scheduled for this day yet\./);
-  assert.doesNotMatch(futureNoNext, /Unfinished from/);
-  assert.doesNotMatch(futureNoNext, /Resume/);
+  const future = render({ isFuture: true });
+  assert.match(future, /Up next/);
+  assert.doesNotMatch(future, /Resume|Previous workout|In progress/);
+
+  const coachNote = { sessionId: 'client/session', date: '2026-11-28', text: 'Slow the lowering phase.' };
+  const withNote = render({ coachNote });
+  assert.match(withNote, /Slow the lowering phase/);
+  assert.match(withNote, /href="\/dashboard\/sessions\?session=client%2Fsession"/);
+  assert.ok(withNote.indexOf('Up next') < withNote.indexOf('Slow the lowering phase'));
+  assert.doesNotMatch(render({ coachNote, selectedDate: '2026-11-20' }), /Read full recap/);
+
+  const paused = render({ paused: true, coachNote });
+  assert.match(paused, /View past workouts/);
+  assert.match(paused, /Message coach/);
+  assert.doesNotMatch(paused, /Resume|Up next|Preview|In progress|Read full recap/);
 });
