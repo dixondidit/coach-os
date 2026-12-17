@@ -322,7 +322,9 @@ export async function reconcileStreamUpload(options: {
 
     const completedAt = now();
     const providerMetadata = providerFacts(inspected);
-    await options.db.batch([
+    // Polls and webhooks can both inspect a ready video. Only the first batch
+    // can transition this attempt to verified and write its provider metadata.
+    const [, verification] = await options.db.batch([
       options.db.prepare(`
         INSERT OR IGNORE INTO media_assets (
           stable_id, provider, provider_asset_id, media_type, management_status,
@@ -331,7 +333,7 @@ export async function reconcileStreamUpload(options: {
           size_bytes, provider_created_at, provider_modified_at, provider_status,
           contains_spoken_instruction, provider_metadata_json, content_fingerprint, created_at, updated_at
         ) SELECT ?, 'cloudflare-stream', ?, 'video', 'managed', 'private', 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?
-        WHERE EXISTS (${OPEN_ATTEMPT_SQL})
+        WHERE EXISTS (${OPEN_ATTEMPT_SQL} AND status <> 'verified')
       `).bind(
         reservation.stableId,
         inspected.providerAssetId,
@@ -357,7 +359,7 @@ export async function reconcileStreamUpload(options: {
       options.db.prepare(`
         UPDATE media_upload_reservations
         SET status = 'verified', provider_metadata_json = ?, error_json = NULL, updated_at = ?
-        WHERE id = ? AND provider_asset_id = ? AND status NOT IN ('abandoned', 'dismissed')
+        WHERE id = ? AND provider_asset_id = ? AND status NOT IN ('verified', 'abandoned', 'dismissed')
       `).bind(JSON.stringify(providerMetadata), completedAt, reservation.id, inspected.providerAssetId),
       options.db.prepare(`
         UPDATE media_action_records SET status = 'succeeded', after_json = ?, completed_at = ? WHERE id = ?
@@ -373,7 +375,7 @@ export async function reconcileStreamUpload(options: {
       processingState: 'ready',
       progressPercent: 100,
       asset: await requireManagedStreamAsset(options.db, reservation.stableId),
-      recordedOutcome: false,
+      recordedOutcome: verification.meta.changes === 0,
     };
   } catch (cause) {
     const error = reconciliationError(cause);
@@ -907,7 +909,7 @@ async function readyReconciliationResult(db: D1Database, reservation: StreamUplo
     processingState: 'ready',
     progressPercent: 100,
     asset: await requireManagedStreamAsset(db, reservation.stableId),
-    recordedOutcome: false,
+    recordedOutcome: true,
   };
 }
 
