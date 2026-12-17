@@ -5,7 +5,8 @@ import GroupCanvas from './GroupCanvas';
 import { BuildDragProvider } from './BuildDrag';
 import WeekCanvas from './WeekCanvas';
 import CoachNotesDrawer from './CoachNotesDrawer';
-import DashboardVisits from './DashboardVisits';
+import type { BuildPanel } from './ClientSettings';
+import MobileExercisePicker from './build/MobileExercisePicker';
 import WorkoutHistoryDrawer from './WorkoutHistoryDrawer';
 import PrescriptionHistoryPanel from './PrescriptionHistoryPanel';
 import LibraryRail from './build/LibraryRail';
@@ -19,7 +20,7 @@ import { usePlanDraft } from './build/usePlanDraft';
 import { usePrescriptionHistory } from './build/usePrescriptionHistory';
 import { useInstructionVocabulary } from './build/useInstructionVocabulary';
 import { useRowSwap } from './build/useRowSwap';
-import { todayKey, type ActivityRecord, type BuildMessage, type Exercise, type FeedbackRecord, type HistoryRecord, type Resource } from './build/types';
+import { todayKey, type BuildMessage, type Exercise, type FeedbackRecord, type HistoryRecord, type Resource } from './build/types';
 import { sessionToDay, appendGroupOfOne, markDraftPrescriptions, type ProgramDay, type ProgramNode } from '../lib/programGroups';
 import { BUILD_DAYS, railPrescription } from '../lib/planBuilderDraft';
 import { addDaysToKey, isDateKey, weekIndexOf, weekStartOf } from '../lib/dateKeys';
@@ -45,7 +46,9 @@ type Props = {
     /** Dates the saved draft holds a session for. */
     draftDates?: string[];
     clientFeedback?: FeedbackRecord[];
-    initialActivity?: ActivityRecord[];
+    focusPanel?: { target: BuildPanel };
+    onPickDate?: (date: string) => void;
+    active?: boolean;
     /** Size of the library change set — the rail's quiet pointer (#67 §7). */
     libraryChangeCount?: number;
     onDirtyChange?: (dirty: boolean) => void;
@@ -68,7 +71,7 @@ type Props = {
  * `useWorkoutTemplates`; `useClientResources`; and `LibraryRail` (#506).
  * `ClientSpace` imports it lazily when Build opens.
  */
-export default function PlanBuilder({ clientEmail, initialExercises, clientHistory, initialData, initialAssignedExercises, initialResources, draftSavedAt: initialDraftSavedAt, initialWeekStart, draftDates = [], clientFeedback = [], initialActivity = [], libraryChangeCount = 0, onDirtyChange, publishedWorkouts = [], publishedDates = [], publishedPlanHash, focusWorkoutDate = null, recordedHistory = null }: Props) {
+export default function PlanBuilder({ clientEmail, initialExercises, clientHistory, initialData, initialAssignedExercises, initialResources, draftSavedAt: initialDraftSavedAt, initialWeekStart, draftDates = [], clientFeedback = [], focusPanel, onPickDate, active = true, libraryChangeCount = 0, onDirtyChange, publishedWorkouts = [], publishedDates = [], publishedPlanHash, focusWorkoutDate = null, recordedHistory = null }: Props) {
     // Default to today's day index if opening the current week (not a draft week)
     const [activeDayIndex, setActiveDayIndex] = useState(initialWeekStart ? 0 : weekIndexOf(todayKey()));
     const [mediaFixExercise, setMediaFixExercise] = useState<Exercise | null>(null);
@@ -87,6 +90,19 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
     const [showCoachNotes, setShowCoachNotes] = useState(false);
     const [dayNoteOpenDate, setDayNoteOpenDate] = useState<string | null>(null);
     const [activeTab, setActiveTab] = useState<'builder' | 'resources'>('builder');
+
+    const [adding, setAdding] = useState(false);
+    const [narrow, setNarrow] = useState(false);
+    useEffect(() => {
+        const desktop = window.matchMedia('(min-width: 64rem)');
+        const sync = () => {
+            setNarrow(!desktop.matches);
+            if (desktop.matches) setAdding(false);
+        };
+        sync();
+        desktop.addEventListener('change', sync);
+        return () => desktop.removeEventListener('change', sync);
+    }, []);
 
     const feedbackByDate = useMemo(() => {
         const map: Record<string, FeedbackRecord[]> = {};
@@ -134,6 +150,14 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
         setDensity('day');
         setActiveTab('builder');
     }, [focusWorkoutDate?.revision]);
+
+    const selectedDate = weekDates[activeDayIndex];
+    useEffect(() => { onPickDate?.(selectedDate); }, [selectedDate, onPickDate]);
+    useEffect(() => {
+        if (!focusPanel) return;
+        setActiveTab(focusPanel.target === 'resources' ? 'resources' : 'builder');
+        setShowCoachNotes(focusPanel.target === 'notes');
+    }, [focusPanel]);
 
     // The tree is the session (#131) — there is no second flat copy to keep in
     // step, which is what used to let a section's notes fall on the floor.
@@ -219,17 +243,17 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
     return (
         // Spans the canvas and the Rail, so Rail cards can drop onto the day (#284).
         <BuildDragProvider day={density === 'day' ? activeProgramDay : null} onEdit={handleGroupEdit} instructionMarkerDefinitions={vocabulary.definitions}>
-        <div className="h-[calc(100vh-64px)] flex overflow-hidden bg-coach-surface font-sans text-sm text-coach-ink md:text-base">
+        <div className="client-build flex overflow-hidden bg-coach-surface font-sans text-sm text-coach-ink md:text-base">
 
             {/* LEFT: Builder Canvas */}
-            <div className="flex-1 overflow-y-auto border-r border-coach-border p-3 md:p-5">
+            <div className="min-w-0 flex-1 overflow-y-auto border-r border-coach-border p-3 md:p-5">
                 <div className="mx-auto max-w-4xl">
 
                     {/* Header with Tabs */}
                     <div className="mb-4 flex flex-col items-start justify-between gap-4 border-b border-coach-border pb-3 md:flex-row md:items-end">
                         <div className="flex-1">
                             <div className="flex flex-wrap items-center justify-between gap-3">
-                                <h1 className="text-3xl font-black text-coach-ink uppercase tracking-tighter">{initialData?.name || clientEmail}</h1>
+                                <h1 className="sr-only">{initialData?.name || clientEmail}</h1>
                                 {/* The client-wide notes rarely change, so they open in a side panel (#341). */}
                                 <button
                                     type="button"
@@ -245,8 +269,6 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
                                     </>}
                                 </button>
                             </div>
-                            {/* When the client last loaded their dashboard; opens the visit history (#343). */}
-                            <DashboardVisits key={clientEmail} clientEmail={clientEmail} clientName={initialData?.name || clientEmail} mirrorVisits={initialActivity} />
                             <div className="flex items-center gap-6 mt-4">
                                 <button
                                     onClick={() => setActiveTab('builder')}
@@ -271,8 +293,9 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
 
                     {activeTab === 'resources' && <ClientResourcesPanel state={resources} />}
 
+                    <div hidden={activeTab !== 'builder'}>
                     {/* Week nav: calendar picker + week label */}
-                    <div className="flex items-center justify-between mb-3">
+                    <div className="build-week flex flex-wrap items-center justify-between gap-2 mb-3">
                         <div className="flex items-center gap-2 text-[10px] font-bold text-coach-muted uppercase tracking-widest bg-coach-card border border-coach-border px-3 py-1 rounded-full">
                             <Calendar size={12} />
                             Week of {weekDates[0]}
@@ -282,7 +305,7 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
                                 </span>
                             )}
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
                         <WeekCopyControls copy={copy} />
                         {/* Density zoom (#67 §6) — granularity reduces as we zoom out */}
                         <div className="flex bg-coach-card rounded-lg border border-coach-border p-1">
@@ -331,7 +354,7 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
                         }`}>{message.text}</p>
                     )}
                     {/* Save / Publish actions */}
-                    <div className="flex items-center justify-end gap-3 mt-3 mb-6 [&>button]:shrink-0 [&>button]:whitespace-nowrap">
+                    <div className="build-actions flex flex-wrap items-center justify-end gap-2 my-3">
                         {draft.isDraftDirty && (
                             <span role="status" className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-amber-700">
                                 <span aria-hidden="true" className="h-2 w-2 rounded-full bg-amber-500" />
@@ -381,9 +404,9 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
                     /* Active Day Content */
                     <div className="space-y-3 pb-16">
                         <div className="rounded-xl border border-coach-border bg-coach-card p-4">
-                            <div className="mb-4 flex items-center gap-2">
+                            <div className="mb-4 flex flex-wrap items-center gap-2">
                                 <input
-                                    className="min-w-0 flex-1 rounded border-none bg-transparent text-xl font-black text-coach-ink outline-none placeholder-coach-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus md:text-2xl"
+                                    className="min-w-0 flex-1 basis-full sm:basis-40 rounded border-none bg-transparent text-xl font-black text-coach-ink outline-none placeholder-coach-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus md:text-2xl"
                                     value={activeSession.title}
                                     onChange={(e) => {
                                         // Replace, never mutate: publication and draft saves snapshot weekPlan by reference.
@@ -499,13 +522,31 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
                                 swapTargetPath={swap.activeSwap?.rowPath ?? null}
                                 onSwapRow={swap.request}
                             />
+                            <button type="button" className="ledger-button mt-3 w-full lg:hidden" onClick={() => setAdding(true)}>
+                                Add exercise
+                            </button>
                         </div>
                     </div>
                     )}
+                    </div>
                 </div>
             </div>
 
+            {active && activeTab === 'builder' && narrow && (adding || swap.activeSwap) && (
+                <MobileExercisePicker
+                    exercises={initialExercises}
+                    swapName={swap.activeSwap?.name}
+                    onClose={() => { swap.cancel(); setAdding(false); }}
+                    onPick={exercise => {
+                        if (swap.activeSwap) swap.swapIn(exercise);
+                        else addExerciseToDay(exercise);
+                        setAdding(false);
+                    }}
+                />
+            )}
+
             {/* RIGHT: Library & History Panel */}
+            <div hidden={activeTab !== 'builder'} className="build-rail">
             <LibraryRail
                 clientEmail={clientEmail}
                 exercises={initialExercises}
@@ -533,6 +574,7 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
                     />
                 )}
             </LibraryRail>
+            </div>
 
             {history.selection && (
                 <PrescriptionHistoryPanel

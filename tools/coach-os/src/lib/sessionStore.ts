@@ -4,7 +4,7 @@ import type { SessionPublicationStatus } from './sessionReview';
 import { mkdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { SessionRecordingDisabledError, type SessionRecordingPreference } from './sessionRecordingPreference';
+import { SessionRecordingDisabledError, type RecordingChange, type SessionRecordingPreference } from './sessionRecordingPreference';
 import { SessionAgendaStore } from './sessionAgendaStore';
 import { SessionPromiseStore } from './sessionPromiseStore';
 import {
@@ -104,6 +104,14 @@ export class SessionStore {
         updated_at INTEGER NOT NULL,
         UNIQUE(session_id, revision)
       );
+      CREATE TABLE IF NOT EXISTS session_recording_history (
+        client_email TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        enabled INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (client_email, revision)
+      );
       CREATE TABLE IF NOT EXISTS session_recording_preferences (
         client_email TEXT PRIMARY KEY,
         enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
@@ -133,7 +141,14 @@ export class SessionStore {
     return new Set(rows.map((row) => row.client_email));
   }
 
-  setRecordingPreference(clientEmail: string, enabled: boolean, expectedRevision: number): SessionRecordingPreference {
+  recordingHistory(clientEmail: string): RecordingChange[] {
+    const rows = this.db.prepare(`SELECT enabled, revision, source, updated_at AS updatedAt
+      FROM session_recording_history WHERE client_email = ? ORDER BY revision DESC LIMIT 20`)
+      .all(validateClientEmail(clientEmail)) as (Omit<RecordingChange, 'enabled'> & { enabled: number })[];
+    return rows.map(row => ({ ...row, enabled: row.enabled === 1 }));
+  }
+
+  setRecordingPreference(clientEmail: string, enabled: boolean, expectedRevision: number, source: RecordingChange['source'] = 'settings'): SessionRecordingPreference {
     const email = validateClientEmail(clientEmail);
     if (typeof enabled !== 'boolean') throw new SessionValidationError('enabled must be a boolean');
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
@@ -150,6 +165,8 @@ export class SessionStore {
         this.db.prepare('UPDATE session_recording_preferences SET enabled = ?, revision = ?, updated_at = ? WHERE client_email = ? AND revision = ?')
           .run(enabled ? 1 : 0, current.revision + 1, now, email, current.revision);
       }
+      this.db.prepare('INSERT INTO session_recording_history (client_email, revision, enabled, source, updated_at) VALUES (?, ?, ?, ?, ?)')
+        .run(email, current.revision + 1, enabled ? 1 : 0, source, now);
       return { enabled, revision: current.revision + 1, updatedAt: now };
     }).immediate();
   }

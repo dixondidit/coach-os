@@ -37,6 +37,7 @@ const secondaryCurrent = secondaryLinks.some((link) => isCurrent(link.href));
 <!doctype html>
 <html
 	lang="en"
+	data-workspace={(pathname === '/' || pathname.startsWith('/builder/')) || undefined}
 	data-coach-branding={JSON.stringify(branding)}
 	data-coach-guides={JSON.stringify(guides)}
 	data-coach-timezone={defaultTimeZone}

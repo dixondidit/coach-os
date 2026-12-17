@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildQueue, buildWeek, countUnread, deriveSessionSignals, describeProgramme, draftState, relativeTime, selectNewIntakes, weekStartOf,
+  buildQueue, buildWeek, nextClientAction, deriveSessionSignals, describeProgramme, draftState, relativeTime, selectNewIntakes, weekStartOf,
   type TodayClient,
 } from '../tools/coach-os/src/lib/todayDashboard';
 import type { DayFacts } from '../tools/coach-os/src/lib/dayLedger';
@@ -120,8 +120,15 @@ test('relative time reads naturally at each scale', () => {
   assert.equal(relativeTime(now / 1000 - 21 * 86400, now), '3 weeks ago');
 });
 
-test('unread counts sum the coach communication payload and tolerate junk', () => {
-  assert.equal(countUnread({ conversations: [{ unread: 2 }, { unread: '1' }, { unread: null }, {}] }), 3);
-  assert.equal(countUnread({ error: 'nope' }), 0);
-  assert.equal(countUnread(null), 0);
+test('the roster gives review priority over drafts and prompts for programming only for active clients', () => {
+  const next = (row: TodayClient) => nextClientAction(row, weekStartOf(TODAY));
+  const ends = client({ programme: { kind: 'ends-today' } });
+  const draft = { weekStart: TODAY, savedAt: null, sessionCount: 1, dates: [TODAY] };
+  assert.equal(next(client()), null);
+  assert.equal(next({ ...ends, status: 'paused' }), null);
+  assert.deepEqual(next(ends), { label: 'Build next week', href: '/builder/anna%40example.com?view=build&date=2026-10-19' });
+  assert.equal(next(client({ programme: { kind: 'stale', last: null } }))?.label, 'Plan workouts');
+  assert.equal(next({ ...ends, draft })?.label, 'Open draft');
+  assert.deepEqual(next({ ...ends, draft, sessions: { failed: 0, processing: 0, toReview: 1 } }),
+    { label: 'Review sessions', href: '/builder/anna%40example.com?view=sessions' });
 });

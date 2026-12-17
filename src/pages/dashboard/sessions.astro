@@ -16,8 +16,8 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
 const tenant = getWorkerTenantConfig();
 const db = env.DB;
 if (db) {
-  await trackVisit(db, user.email, Astro.url.pathname, tenant.coachEmail);
   if (!user.impersonating) {
+    await trackVisit(db, user.email, Astro.url.pathname, tenant.coachEmail);
     try {
       await markSessionRecapsRead(db, user.email);
     } catch (error) {

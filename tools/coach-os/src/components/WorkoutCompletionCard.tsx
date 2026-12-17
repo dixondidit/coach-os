@@ -96,20 +96,24 @@ export default function WorkoutCompletionCard({ email, compact = false, onOpenWo
 
   return <section aria-labelledby="workout-completion-heading" className="mb-4 rounded-lg border border-gray-200 bg-white shadow-sm">
     <div className="flex items-center justify-between gap-3 border-b border-gray-100 px-4 py-2.5">
-      <h2 id="workout-completion-heading" className="text-sm font-bold text-gray-900">Workout completion</h2>
+      <h2 id="workout-completion-heading" className="text-sm font-bold text-gray-900">Workout completion <small className="text-coach-muted">· last sync</small></h2>
       {sessions.length > COLLAPSED && <button type="button" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded} className="text-xs font-semibold text-blue-700 hover:underline">
         {expanded ? 'Show latest 3' : 'Show last 4 weeks'}
       </button>}
     </div>
     <ul className="divide-y divide-gray-100">
       {shown.map((line) => {
+        const logged = line.logged?.filter(row => row.status === 'logged').length ?? 0;
         const body = <>
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
             <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-gray-900">
               {line.heading}
               {line.planChanged && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 ring-1 ring-amber-200">plan changed after start</span>}
             </span>
-            <span className={`text-sm tabular-nums ${line.summary === 'Not started' ? 'text-gray-500' : 'text-gray-800'}`}>{line.summary}</span>
+            <span className={`text-sm tabular-nums ${line.summary === 'Not started' ? 'text-gray-500' : 'text-gray-800'}`}>
+              {logged > 0 && `${logged} logged · `}
+              {line.summary === 'Not started' ? 'None checked' : `Checked · ${line.summary}`}
+            </span>
           </div>
           <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-gray-100" role="progressbar" aria-label={`${line.heading} exercises ticked`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(line.fraction * 100)}>
             <div className={`h-full rounded-full ${line.fraction >= 1 ? 'bg-green-600' : 'bg-blue-600'}`} style={{ width: `${Math.round(line.fraction * 100)}%` }} />

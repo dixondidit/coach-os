@@ -6,10 +6,10 @@ const now = Date.parse('2026-11-09T18:00:00Z');
 const secondsAgo = (ms: number) => (now - ms) / 1000;
 const MIN = 60_000;
 
-test('a live visit inside the last 10 minutes reads Active now, and lapses at the 10-minute mark', () => {
+test('a recent page load shows elapsed time without claiming online presence', () => {
   assert.equal(ACTIVE_WINDOW_MS, 10 * MIN);
-  assert.equal(describeLastVisit(secondsAgo(0), now, 'live').label, 'Active now');
-  assert.equal(describeLastVisit(secondsAgo(9 * MIN + 59_000), now, 'live').label, 'Active now');
+  assert.equal(describeLastVisit(secondsAgo(0), now, 'live').label, 'Visited just now');
+  assert.equal(describeLastVisit(secondsAgo(9 * MIN + 59_000), now, 'live').label, 'Visited 9m ago');
   assert.deepEqual(describeLastVisit(secondsAgo(10 * MIN), now, 'live'), { kind: 'visited', label: 'Visited 10m ago', at: now - 10 * MIN });
 });
 

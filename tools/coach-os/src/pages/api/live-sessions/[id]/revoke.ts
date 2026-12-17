@@ -21,7 +21,7 @@ import {
  *    `{ outcome: 'revoked' }` unconditionally (even if the local preference
  *    revision moved concurrently) so D1 clears `transcribe_on_end` and RealtimeKit
  *    disables `transcribe_on_end` on the active meeting before the call ends.
- * 3. Turns `session_recording_preferences` Off for the client (honoring
+ * 3. Unless discarding just this session, turns `session_recording_preferences` Off for the client (honoring
  *    `expectedRevision` unless already Off; returns 409 on revision conflict
  *    while still reporting `remoteRevoked`).
  */
@@ -29,6 +29,7 @@ export const POST: APIRoute = async ({ request, params }) => {
   const id = params.id ?? '';
   let email: string;
   let expectedRevision: number;
+  let sessionOnly: boolean;
   try {
     assertSessionWriteOrigin(request);
     if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) throw new SessionValidationError('Invalid live session id');
@@ -38,6 +39,10 @@ export const POST: APIRoute = async ({ request, params }) => {
       throw new SessionValidationError('expectedRevision must be a nonnegative integer');
     }
     expectedRevision = body.expectedRevision as number;
+    if (body.sessionOnly !== undefined && typeof body.sessionOnly !== 'boolean') {
+      throw new SessionValidationError('sessionOnly must be a boolean');
+    }
+    sessionOnly = body.sessionOnly === true;
     requireActiveSessionClient(email);
   } catch (error) { return sessionErrorResponse(error); }
 
@@ -51,8 +56,8 @@ export const POST: APIRoute = async ({ request, params }) => {
   let recording = null;
   try {
     const current = getSessionStore().getRecordingPreference(email);
-    recording = current.enabled
-      ? getSessionStore().setRecordingPreference(email, false, expectedRevision)
+    recording = !sessionOnly && current.enabled
+      ? getSessionStore().setRecordingPreference(email, false, expectedRevision, 'live')
       : current;
   } catch (error) {
     prefError = error;

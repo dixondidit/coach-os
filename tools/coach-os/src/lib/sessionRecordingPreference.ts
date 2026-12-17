@@ -6,6 +6,8 @@ export type SessionRecordingPreference = {
   updatedAt: number | null;
 };
 
+export type RecordingChange = SessionRecordingPreference & { source: 'settings' | 'live' };
+
 /** Error `code` on a refused upload while recording is Off; the Session Inbox stops retrying on it. */
 export const RECORDING_OFF_CODE = 'recording_off';
 

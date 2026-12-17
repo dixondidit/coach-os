@@ -110,7 +110,7 @@ test('bullets tick and the one live note autosaves through a failed save, a mode
   expect((await stored(request, agenda)).liveNote).toBe('Hip IR about 35 degrees left.\n#2 ✓ wider stance feels stable');
 
   // Leaving the Cockpit for another mode and coming back keeps the unsaved text and its status.
-  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'Client preview', exact: true }).click();
   await expect(card).toBeHidden();
   await page.getByRole('button', { name: 'Cockpit', exact: true }).click();
   await expect(note).toHaveValue('Hip IR about 35 degrees left.\n#2 ✓ wider stance feels stable Keep it.');

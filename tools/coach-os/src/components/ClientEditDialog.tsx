@@ -45,10 +45,11 @@ function toDraft(client: Client): ClientDraft {
  * or an archive succeeds. Render it only while open: it opens as a native
  * modal, so the page behind it is inert and focus returns to the opener.
  */
-export default function ClientEditDialog({ client, onClose, onDone }: {
+export default function ClientEditDialog({ client, onClose, onDone, profileOnly = false }: {
+  profileOnly?: boolean;
   client: Client | null;
   onClose: () => void;
-  onDone: () => void;
+  onDone: (saved?: Client) => void;
 }) {
   const editingEmail = client?.email ?? null;
   const [draft, setDraft] = useState<ClientDraft>(() => client ? toDraft(client) : emptyDraft());
@@ -77,7 +78,7 @@ export default function ClientEditDialog({ client, onClose, onDone }: {
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || 'Could not save client.');
-      onDone();
+      onDone(payload.client);
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : 'Could not save client.');
     } finally {
@@ -149,7 +150,7 @@ export default function ClientEditDialog({ client, onClose, onDone }: {
               <select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as ClientStatus })} className="mt-2 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
                 <option value="active">Active</option>
                 <option value="paused">Paused</option>
-                <option value="archived">Archived</option>
+                {(!profileOnly || client?.status === 'archived') && <option value="archived">Archived</option>}
               </select>
             </label>
             <label className="block">
@@ -159,20 +160,20 @@ export default function ClientEditDialog({ client, onClose, onDone }: {
           </div>
 
           <label className="block">
-            <span className="text-xs font-black uppercase tracking-widest text-gray-400">Coach Summary</span>
+            <span className="text-xs font-black uppercase tracking-widest text-gray-400">Profile summary</span>
             <textarea rows={4} maxLength={1000} value={draft.summary} onChange={(event) => setDraft({ ...draft, summary: event.target.value })} className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" placeholder="Short context for scanning the client list." />
           </label>
 
-          {editingEmail && <ClientSettingToggle setting="emailRepliesByDefault" email={editingEmail} clientName={draft.name || editingEmail} />}
-          {editingEmail && <ClientSettingToggle setting="roundsWrittenOut" email={editingEmail} clientName={draft.name || editingEmail} />}
-          {editingEmail && <ClientSettingToggle setting="autoRestTimer" email={editingEmail} clientName={draft.name || editingEmail} />}
-          {editingEmail && <WorkoutReminders email={editingEmail} clientName={draft.name || editingEmail} />}
-          {editingEmail && <HabitPrompts email={editingEmail} clientName={draft.name || editingEmail} />}
+          {!profileOnly && editingEmail && <ClientSettingToggle setting="emailRepliesByDefault" email={editingEmail} clientName={draft.name || editingEmail} />}
+          {!profileOnly && editingEmail && <ClientSettingToggle setting="roundsWrittenOut" email={editingEmail} clientName={draft.name || editingEmail} />}
+          {!profileOnly && editingEmail && <ClientSettingToggle setting="autoRestTimer" email={editingEmail} clientName={draft.name || editingEmail} />}
+          {!profileOnly && editingEmail && <WorkoutReminders email={editingEmail} clientName={draft.name || editingEmail} />}
+          {!profileOnly && editingEmail && <HabitPrompts email={editingEmail} clientName={draft.name || editingEmail} />}
 
           {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-800">{error}</div>}
 
           <div className="flex flex-wrap items-center justify-end gap-3 border-t border-gray-100 pt-5">
-            {client && client.status !== 'archived' && (
+            {!profileOnly && client && client.status !== 'archived' && (
               <div className="mr-auto flex flex-wrap gap-3">
                 <a href={`/builder/${encodeURIComponent(client.email)}?view=dashboard`} className="flex items-center gap-2 rounded-lg border border-gray-300 px-4 py-2 text-sm font-bold text-gray-700 hover:bg-gray-50">
                   <Eye size={16} aria-hidden="true" />

@@ -16,7 +16,7 @@ if (!user || !user.email) {
 
 const tenant = getWorkerTenantConfig();
 
-if (db && user.email) {
+if (db && user.email && !user.impersonating) {
     await trackVisit(db, user.email, Astro.url.pathname, tenant.coachEmail);
 }
 ---

@@ -1,10 +1,13 @@
 ---
-import { asc, ne } from 'drizzle-orm';
+import { asc, desc, eq, ne } from 'drizzle-orm';
 import ClientSpace from '../../components/ClientSpace';
 import { db } from '../../db';
-import { clients } from '../../db/schema';
+import { clients, clientActivity } from '../../db/schema';
 import Layout from '../../layouts/Layout.astro';
-import { isDateKey } from '../../lib/dateKeys';
+import { normalizeClientStatus } from '../../lib/clientRecord';
+import { readLastPrescribed } from '../../lib/dayLedgerLoader';
+import { getSessionStore } from '../../lib/sessionRoute';
+import { coachDay, isDateKey } from '../../lib/dateKeys';
 import { loadPublishedClientData, normalizeClientEmail } from '../../lib/clientWorkspaceLoader';
 
 const email = normalizeClientEmail(Astro.params.email, true);
@@ -20,6 +23,19 @@ if (!clientName) {
   clientName = typeof published?.name === 'string' && published.name ? published.name : email.split('@')[0]!;
   clientOptions.unshift({ email, name: clientName });
 }
+const record = db.select().from(clients).where(eq(clients.email, email)).get();
+const client = record && { ...record, status: normalizeClientStatus(record.status) };
+const mirrorVisits = db.select({ id: clientActivity.id, path: clientActivity.path, createdAt: clientActivity.createdAt })
+  .from(clientActivity).where(eq(clientActivity.clientEmail, email)).orderBy(desc(clientActivity.createdAt)).limit(100).all();
+let lastSession;
+let programmedThrough;
+try {
+  const today = coachDay(new Date());
+  const last = getSessionStore().listSummaries(email).find(session => session.date <= today);
+  if (last) lastSession = { id: last.id, date: last.date };
+} catch (error) { console.error('Could not read latest session', error); }
+try { programmedThrough = readLastPrescribed(email)[0]?.last; }
+catch (error) { console.error('Could not read plan end date', error); }
 const requestedView = Astro.url.searchParams.get('view');
 const initialMode = requestedView === 'progress' || requestedView === 'messages' || requestedView === 'sessions' || requestedView === 'dashboard' || requestedView === 'build' ? requestedView : 'overview';
 // `?view=sessions&session=<id>` opens that session; the workspace checks it belongs to this client.
@@ -29,5 +45,5 @@ const requestedDate = Astro.url.searchParams.get('date');
 const initialDate = isDateKey(requestedDate) ? requestedDate : undefined;
 ---
 <Layout title={`Client: ${email}`}>
-  <ClientSpace client:load clientEmail={email} clientName={clientName} clientOptions={clientOptions} initialMode={initialMode} initialDate={initialDate} initialSessionId={initialSessionId} />
+  <ClientSpace client:load client={client} mirrorVisits={mirrorVisits} lastSession={lastSession} programmedThrough={programmedThrough} clientEmail={email} clientName={clientName} clientOptions={clientOptions} initialMode={initialMode} initialDate={initialDate} initialSessionId={initialSessionId} />
 </Layout>

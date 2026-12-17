@@ -3,7 +3,7 @@ import { desc, eq } from 'drizzle-orm';
 import { isCameraPreset } from 'anatomy-rig-viewer/registry';
 import { parseAnatomyPlaybackConfigJson, type AnatomyDemoSpec } from '../../../../src/lib/anatomyDemo';
 import { db } from '../db';
-import { clientActivity, clientExercises, clientResources, exerciseAliases, exerciseAnatomyDemos, exerciseIdentities, exerciseMedia, exerciseMediaDetails, exercises, exerciseModalities, exerciseTags, feedback, history, libraryBaselines, libraryChangeFields, localDrafts, mediaAssets, modalities, tags } from '../db/schema';
+import { clientExercises, clientResources, exerciseAliases, exerciseAnatomyDemos, exerciseIdentities, exerciseMedia, exerciseMediaDetails, exercises, exerciseModalities, exerciseTags, feedback, history, libraryBaselines, libraryChangeFields, localDrafts, mediaAssets, modalities, tags } from '../db/schema';
 import { fetchLibrarySnapshot } from './libraryApi';
 import { productionD1 } from './productionD1';
 import { parseLibraryBaselineSnapshot, type LibraryBaselineSnapshot } from './libraryBaseline';
@@ -89,8 +89,8 @@ export async function loadClientWorkspace(email: string) {
     const retired = Boolean(published && local && !isDraft);
     return { ...exercise, name: local ? exercise.name : remote?.canonicalName || exercise.name, isActive: retired ? false : (local ? exercise.isActive : remote?.isActive ?? exercise.isActive) ?? true, tagTerms: local ? tagRows.filter(row => row.exerciseId === exercise.id).map(row => ({ name: row.name, governanceStatus: row.status })) : terms(remote?.tags || []), aliases: local ? aliasRows.filter(row => row.exerciseId === exercise.id).map(row => row.alias) : remote?.aliases || [], modalityTerms: local ? modalityRows.filter(row => row.exerciseId === exercise.id).map(row => ({ name: row.name, governanceStatus: row.status })) : terms(remote?.modalities || []), default_demo_url: local ? primary?.url || remote?.primaryDemo?.url || null : remote?.primaryDemo?.url || null, exerciseMedia: media.length ? media : undefined, anatomyDemo, isDraft };
   });
-  const [clientHistory, assigned, initialResources, clientFeedback, initialActivity, draft] = await Promise.all([
-    db.select().from(history).where(eq(history.client_email, email)).orderBy(desc(history.date)), db.select({ id: clientExercises.exerciseId }).from(clientExercises).where(eq(clientExercises.clientEmail, email)), db.select().from(clientResources).where(eq(clientResources.clientEmail, email)).orderBy(desc(clientResources.createdAt)), db.select().from(feedback).where(eq(feedback.clientEmail, email)).orderBy(desc(feedback.createdAt)), db.select().from(clientActivity).where(eq(clientActivity.clientEmail, email)).orderBy(desc(clientActivity.createdAt)), db.select().from(localDrafts).where(eq(localDrafts.clientEmail, email)).get(),
+  const [clientHistory, assigned, initialResources, clientFeedback, draft] = await Promise.all([
+    db.select().from(history).where(eq(history.client_email, email)).orderBy(desc(history.date)), db.select({ id: clientExercises.exerciseId }).from(clientExercises).where(eq(clientExercises.clientEmail, email)), db.select().from(clientResources).where(eq(clientResources.clientEmail, email)).orderBy(desc(clientResources.createdAt)), db.select().from(feedback).where(eq(feedback.clientEmail, email)).orderBy(desc(feedback.createdAt)), db.select().from(localDrafts).where(eq(localDrafts.clientEmail, email)).get(),
   ]);
   let draftSavedAt: number | null = null, initialWeekStart: string | null = null, draftDates: string[] = [];
   if (draft) { draftSavedAt = draft.savedAt ?? null; initialWeekStart = draft.weekStart; const sessions = JSON.parse(draft.weekPlan); const dates = new Set<string>(sessions.map((item: any) => item.date)); draftDates = [...dates]; currentClientData ||= { name: email.split('@')[0], email, trainingPlan: [] }; currentClientData.trainingPlan = [...(currentClientData.trainingPlan || []).filter((item: any) => !dates.has(item.date)), ...sessions].sort((a: any, b: any) => a.date.localeCompare(b.date));
@@ -98,7 +98,7 @@ export async function loadClientWorkspace(email: string) {
     // never owned them (a legacy row or an omitted field) and inherits; any string,
     // including an intentionally cleared '', is the draft's value.
     if (draft.coachNotes !== null) currentClientData.coachNotes = draft.coachNotes; }
-  return { clientEmail: email, initialExercises, clientHistory, initialData: currentClientData, initialAssignedExercises: assigned.map(item => item.id), initialResources, draftSavedAt, initialWeekStart, draftDates, clientFeedback, initialActivity, libraryChangeCount: changes.length, publishedWorkouts, publishedDates, publishedPlanHash: publishedPlanHash(publishedData), recordedHistory: loadRecordedHistory(email, today) };
+  return { clientEmail: email, initialExercises, clientHistory, initialData: currentClientData, initialAssignedExercises: assigned.map(item => item.id), initialResources, draftSavedAt, initialWeekStart, draftDates, clientFeedback, libraryChangeCount: changes.length, publishedWorkouts, publishedDates, publishedPlanHash: publishedPlanHash(publishedData), recordedHistory: loadRecordedHistory(email, today) };
 }
 
 function toMedia(media: { exerciseMediaStableId: string; mediaAssetStableId: string | null; mediaType: unknown; url: string; isPrimary: boolean; displayOrder: number; caption: string | null; accessibilityDescription: string | null; thumbnail: PrescriptionMediaSnapshot['thumbnail']; containsSpokenInstruction?: boolean }): PrescriptionMediaSnapshot {

@@ -177,7 +177,7 @@ function Node({ node, top, onShowOnCall, onOpenVideo }: { node: LedgerNode; top:
 /** The line under a day's heading: how much was recorded, each lookup labelled on its own, and the plan-changed warning. */
 export function LedgerStatus({ day }: { day: LedgerDay }) {
   // An upcoming day has nothing to report, but an unavailable lookup is still worth saying.
-  const facts = [day.ticks, day.logged].filter((text) => !(day.upcoming && text.startsWith('no ')));
+  const facts = [day.logged, day.ticks].filter((text) => !(day.upcoming && text.startsWith('no ')));
   const chip = day.upcoming ? 'upcoming' : day.state === 'some' || day.state === 'recorded' ? DAY_STATE_LABEL[day.state] : null;
   return (
     <>

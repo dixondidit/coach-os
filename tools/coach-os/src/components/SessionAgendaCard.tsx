@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { coachDay } from '../lib/dateKeys';
 import { agendaReference, startBlankAgenda, type AgendaSaveState } from '../lib/liveAgenda';
 import { formatShortDate } from '../lib/todayDashboard';
@@ -21,14 +21,14 @@ import { useSessionAgendas } from './useSessionAgendas';
  * screen. `onDirtyChange` hears true only while an edit is unsaved or failed;
  * `onStored` is called each time a write is stored.
  */
-type Props = { email: string; date?: string; active: boolean; onDirtyChange?: (dirty: boolean) => void; onStored?: () => void };
+type Props = { children?: ReactNode; email: string; date?: string; active: boolean; onDirtyChange?: (dirty: boolean) => void; onStored?: () => void };
 
 /** The store's limit on a live note. */
 const NOTE_LIMIT = 20_000;
 
 const clock = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
-export default function SessionAgendaCard({ email, date, active, onDirtyChange, onStored }: Props) {
+export default function SessionAgendaCard({ email, date, active, onDirtyChange, onStored, children }: Props) {
   const agendas = useSessionAgendas(email, date, active, onDirtyChange, onStored);
   const { selected, live } = agendas;
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -66,17 +66,17 @@ export default function SessionAgendaCard({ email, date, active, onDirtyChange, 
   );
 
   if (!selected || !live) {
-    if (!agendas.loaded && !agendas.error) return null;
     return (
       <section className="cockpit-card cockpit-agenda" aria-label="Session agenda">
         <div className="cockpit-section">
           <h2>Session agenda</h2>
           {agendas.loaded
             ? <p className="cockpit-quiet">No approved agenda. Approve one in chat.</p>
-            : <p className="cockpit-quiet" role="alert">{agendas.error} <button type="button" className="agenda-link" onClick={agendas.reload}>Try again</button></p>}
+            : !agendas.error ? <p role="status">Loading agenda…</p> : <p className="cockpit-quiet" role="alert">{agendas.error} <button type="button" className="agenda-link" onClick={agendas.reload}>Try again</button></p>}
           {agendas.loaded && startButton}
           {refused && <p className="agenda-refused" role="alert">{refused}</p>}
         </div>
+        {children}
       </section>
     );
   }
@@ -139,12 +139,13 @@ export default function SessionAgendaCard({ email, date, active, onDirtyChange, 
         {!todayOpen && startButton}
       </div>
 
+      {children}
       <div className="cockpit-section agenda-note">
         <h2><label htmlFor={`live-note-${agenda.agendaId}`}>Live note</label></h2>
         <textarea
           id={`live-note-${agenda.agendaId}`}
           ref={noteRef}
-          rows={7}
+          rows={4}
           maxLength={NOTE_LIMIT}
           value={agenda.liveNote}
           placeholder="Type as the session goes. It saves by itself."

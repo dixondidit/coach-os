@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./workspace.css";
 @source "../../../../src/components/anatomy";
 @plugin "@tailwindcss/typography";
 
@@ -258,7 +259,9 @@
 .today-panel-head a { font-size: 13px; font-weight: 650; color: var(--today-accent); text-decoration: none; }
 .today-panel-head a:hover { text-decoration: underline; }
 
-.today-board-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 150px auto; gap: 16px; align-items: center; padding: 14px 20px; border-top: 1px solid var(--today-border); }
+.today-roster { display: grid; grid-template-columns: minmax(0, 1fr) auto 128px auto; column-gap: 16px; }
+.today-visit { font-size: 12px; color: var(--today-muted); }
+.today-board-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; gap: 16px; align-items: center; padding: 14px 20px; border-top: 1px solid var(--today-border); }
 .today-board-labels { padding-block: 4px 10px; border-top: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--today-faint); }
 .today-client:hover { background: #fafcfb; }
 .today-client-identity { min-width: 0; display: grid; gap: 6px; justify-items: start; }
@@ -268,8 +271,7 @@
 .today-client-edit { display: inline-grid; place-items: center; width: 26px; height: 26px; border: 1px solid transparent; border-radius: 6px; color: var(--today-faint); background: none; cursor: pointer; }
 .today-client-edit:hover { border-color: var(--today-border); background: var(--today-accent-soft); color: #064f48; }
 .today-client-signals { display: flex; flex-wrap: wrap; gap: 6px; }
-/* The unread island is always present; hide the row until something inside it renders. */
-.today-client-signals:not(:has(> :not(astro-island:empty))) { display: none; }
+.today-client-signals:not(:has(> *)) { display: none; }
 .today-chip { display: inline-flex; align-items: center; border: 1px solid var(--today-border); border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600; color: var(--today-muted); background: var(--coach-surface); }
 
 .today-week { display: grid; grid-template-columns: repeat(7, 28px); gap: 6px; margin: 0; padding: 0; list-style: none; }
@@ -307,7 +309,13 @@
 .today-programme[data-tone=ends], .today-programme[data-tone=stale] { color: var(--today-warm); }
 .today-programme[data-tone=paused] { color: var(--today-faint); }
 
-.today-client-actions { display: flex; justify-content: flex-end; gap: 2px; }
+.today-client-actions { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 13px; color: var(--today-muted); }
+.today-client-actions:has(.today-unread) .today-next { display: none; }
+.today-client-actions details { position: relative; }
+.today-client-actions summary { cursor: pointer; padding: 7px; list-style: none; }
+.today-client-actions summary::-webkit-details-marker { display: none; }
+.today-client-actions details > div { position: absolute; display: grid; z-index: 2; right: 0; top: 100%; border: 1px solid var(--today-border); background: var(--coach-card); padding: 4px; border-radius: 6px; }
+.today-client-actions :is(.today-unread, .today-next a) { padding-inline: 0; color: var(--today-accent); }
 .today-client-actions a { border: 1px solid transparent; border-radius: 7px; padding: 6px 8px; font-size: 13px; font-weight: 650; color: var(--today-muted); text-decoration: none; white-space: nowrap; }
 .today-client-actions a:first-child { color: var(--today-accent); }
 .today-client-actions a:hover { border-color: var(--today-border); background: var(--today-accent-soft); color: #064f48; }
@@ -359,6 +367,7 @@
 }
 /* The board stacks each row when its own width cannot hold name, week, programme and actions side by side. */
 @container today-board (max-width: 760px) {
+  .today-roster { display: block; }
   .today-board-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'identity week' 'programme programme' 'actions actions'; row-gap: 10px; padding-inline: 16px; }
   .today-board-labels { grid-template-areas: 'blank week'; row-gap: 0; }
   .today-board-labels > span { display: none; }
@@ -366,14 +375,14 @@
   .today-client-identity { grid-area: identity; }
   .today-client .today-week { grid-area: week; align-self: start; }
   .today-programme { grid-area: programme; }
-  .today-client-actions { grid-area: actions; justify-content: flex-start; margin-left: -8px; }
+  .today-client-actions { grid-area: actions; }
 }
 /* On a phone the week takes its own line, so each day is a 44px tap: the dot keeps its size and its link's area fills the day. */
 @container today-board (max-width: 420px) {
   .today-board-row { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'identity' 'week' 'programme' 'actions'; }
   .today-board-labels { grid-template-areas: 'week'; }
-  .today-board-row .today-week { grid-template-columns: repeat(7, 44px); gap: 0; }
-  .today-board-row .today-day { width: 44px; height: 44px; }
+  .today-board-row .today-week { grid-template-columns: repeat(7, minmax(0, 44px)); gap: 0; }
+  .today-board-row .today-day { width: 100%; height: 44px; }
   .today-board-row .today-day[data-plan-changed]::after { top: 11px; right: 11px; }
   /* Positioned on the link itself: a paused client's filter would otherwise confine the area to the dot. */
   .today-board-row a.today-dot { position: relative; }

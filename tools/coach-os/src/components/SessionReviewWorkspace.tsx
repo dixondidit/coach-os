@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { LIVE_CONSENT_BROADCAST_CHANNEL } from '../lib/liveSessionRecorder';
+import { RecordingSettings, useRecording } from './RecordingSettings';
 import SessionCloseoutPanel from './SessionCloseoutPanel';
 import SessionLiveCapture from './SessionLiveCapture';
 import { coachDay } from '../lib/dateKeys';
@@ -7,7 +7,6 @@ import { fetchAgendas } from '../lib/liveAgenda';
 import type { SessionAgenda } from '../lib/sessionAgendaStore';
 import SessionRecordingUpload from './SessionRecordingUpload';
 import type { ClientSessionPreview, SessionDictation, SessionDraft, SessionPublicationStatus, SessionReview, SessionSummary } from '../lib/sessionReview';
-import type { SessionRecordingPreference as RecordingSetting } from '../lib/sessionRecordingPreference';
 
 type Props = {
   clientEmail: string;
@@ -15,6 +14,8 @@ type Props = {
   onDirtyChange?: (dirty: boolean) => void;
   /** A `?session=` deep link. Opened on first load only if it is one of this client's sessions. */
   initialSessionId?: string;
+  focusSession?: { id: string };
+  onSessionChange?: (id?: string) => void;
   /** False while another workspace mode covers this one. Coming back reads the Cockpit's live capture again. Defaults to true. */
   active?: boolean;
   /** Goes up each time a Cockpit agenda write is stored, which also reads the live capture again. */
@@ -152,7 +153,7 @@ function PublicationBadge({ publication, revision, publishing }: { publication: 
   return <span className={`rounded-full px-2 py-1 text-xs font-semibold ${styles}`}>{label}</span>;
 }
 
-export default function SessionReviewWorkspace({ clientEmail, clientName, onDirtyChange, initialSessionId, active = true, agendaSaves = 0 }: Props) {
+export default function SessionReviewWorkspace({ clientEmail, clientName, onDirtyChange, initialSessionId, focusSession, onSessionChange, active = true, agendaSaves = 0 }: Props) {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [session, setSession] = useState<SessionReview | null>(null);
   const [draft, setDraft] = useState<SessionDraft | null>(null);
@@ -185,11 +186,7 @@ export default function SessionReviewWorkspace({ clientEmail, clientName, onDirt
   const [metadataBusy, setMetadataBusy] = useState(false);
   const [metadataError, setMetadataError] = useState('');
   const [metadataNotice, setMetadataNotice] = useState('');
-  const [recordingSetting, setRecordingSetting] = useState<RecordingSetting | null>(null);
-  const [recordingSettingEmail, setRecordingSettingEmail] = useState('');
-  const [recordingSettingLoading, setRecordingSettingLoading] = useState(true);
-  const [recordingSettingSaving, setRecordingSettingSaving] = useState(false);
-  const [recordingSettingError, setRecordingSettingError] = useState('');
+  const recording = useRecording();
   /** Promises waiting on a decision in the open session's closeout, for the tab's count. */
   const [closeoutWaiting, setCloseoutWaiting] = useState(0);
   /** Closed agendas with no recording, each a closeout of its own (issue #465). */
@@ -204,9 +201,6 @@ export default function SessionReviewWorkspace({ clientEmail, clientName, onDirt
   const currentSessionIdRef = useRef<string | null>(null);
   const publicationRequestRef = useRef(0);
   const metadataRequestRef = useRef(0);
-  const recordingSettingRequestRef = useRef(0);
-  const recordingClientRef = useRef(clientEmail);
-  recordingClientRef.current = clientEmail;
   const draftRef = useRef<SessionDraft | null>(null);
   currentSessionIdRef.current = session?.id || null;
   draftRef.current = draft;
@@ -220,75 +214,6 @@ export default function SessionReviewWorkspace({ clientEmail, clientName, onDirt
     dirtyCallbackRef.current?.(dirty || busy || intakeBusy || metadataBusy);
   }, [dirty, busy, intakeBusy, metadataBusy]);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; requestRef.current?.abort(); dirtyCallbackRef.current?.(false); }; }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let current = true;
-    const requestId = ++recordingSettingRequestRef.current;
-    setRecordingSetting(null);
-    setRecordingSettingEmail('');
-    setRecordingSettingLoading(true);
-    setRecordingSettingSaving(false);
-    setRecordingSettingError('');
-    fetch(`/api/session-recording-settings?email=${encodeURIComponent(clientEmail)}`, { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(await responseError(response));
-        return response.json() as Promise<{ recording: RecordingSetting }>;
-      })
-      .then((payload) => { if (current && recordingSettingRequestRef.current === requestId) { setRecordingSetting(payload.recording); setRecordingSettingEmail(clientEmail); } })
-      .catch((reason) => { if (current && recordingSettingRequestRef.current === requestId && reason?.name !== 'AbortError') setRecordingSettingError(reason instanceof Error ? reason.message : 'Session recording setting could not load.'); })
-      .finally(() => { if (current && recordingSettingRequestRef.current === requestId) setRecordingSettingLoading(false); });
-    return () => { current = false; controller.abort(); };
-  }, [clientEmail]);
-
-  async function refreshRecordingSetting() {
-    const scope = clientEmail;
-    const requestId = ++recordingSettingRequestRef.current;
-    setRecordingSettingLoading(true);
-    setRecordingSettingError('');
-    try {
-      const response = await fetch(`/api/session-recording-settings?email=${encodeURIComponent(clientEmail)}`);
-      if (!response.ok) throw new Error(await responseError(response));
-      const payload = await response.json() as { recording: RecordingSetting };
-      if (!mountedRef.current || recordingSettingRequestRef.current !== requestId || scope !== recordingClientRef.current) return;
-      setRecordingSetting(payload.recording);
-      setRecordingSettingEmail(scope);
-    } catch (reason) {
-      if (mountedRef.current && recordingSettingRequestRef.current === requestId && scope === recordingClientRef.current) setRecordingSettingError(reason instanceof Error ? reason.message : 'Session recording setting could not load.');
-    } finally { if (mountedRef.current && recordingSettingRequestRef.current === requestId && scope === recordingClientRef.current) setRecordingSettingLoading(false); }
-  }
-
-  async function updateRecordingSetting(enabled: boolean) {
-    if (!recordingSetting || recordingSettingEmail !== clientEmail || recordingSettingLoading || recordingSettingSaving || recordingSettingError) return;
-    const scope = clientEmail;
-    const requestId = ++recordingSettingRequestRef.current;
-    setRecordingSettingSaving(true);
-    setRecordingSettingError('');
-    try {
-      const response = await fetch('/api/session-recording-settings', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: clientEmail, enabled, expectedRevision: recordingSetting.revision }),
-      });
-      if (!response.ok) throw new Error(await responseError(response));
-      const payload = await response.json() as { recording: RecordingSetting };
-      if (!mountedRef.current || recordingSettingRequestRef.current !== requestId || scope !== recordingClientRef.current) return;
-      setRecordingSetting(payload.recording);
-      setRecordingSettingEmail(scope);
-      try {
-        if (typeof BroadcastChannel !== 'undefined') {
-          const channel = new BroadcastChannel(LIVE_CONSENT_BROADCAST_CHANNEL);
-          channel.postMessage({
-            email: clientEmail.trim().toLowerCase(),
-            enabled: payload.recording.enabled,
-            revision: payload.recording.revision,
-          });
-          channel.close();
-        }
-      } catch { /* cross-tab notice is best-effort; Cockpit also polls */ }
-    } catch (reason) {
-      if (mountedRef.current && recordingSettingRequestRef.current === requestId && scope === recordingClientRef.current) setRecordingSettingError(reason instanceof Error ? reason.message : 'Session recording setting could not be saved. Refresh and retry.');
-    } finally { if (mountedRef.current && recordingSettingRequestRef.current === requestId && scope === recordingClientRef.current) setRecordingSettingSaving(false); }
-  }
 
   useEffect(() => {
     requestRef.current?.abort();
@@ -404,7 +329,7 @@ export default function SessionReviewWorkspace({ clientEmail, clientName, onDirt
 
   const recapBodyAvailable = Boolean(draft && recapFields.some((field) => draft.recap[field.key].trim()));
   const metadataMissing = Boolean(draft && !draft.recap.overview.trim());
-  const recordingEnabled = Boolean(recordingSetting?.enabled && recordingSettingEmail === clientEmail && !recordingSettingLoading && !recordingSettingSaving && !recordingSettingError);
+  const recordingEnabled = recording.ready && recording.pref?.enabled === true;
 
   function confirmDiscard() {
     return !dirtyRef.current || window.confirm('Discard your unsaved session edits?');
@@ -419,6 +344,17 @@ export default function SessionReviewWorkspace({ clientEmail, clientName, onDirt
     setOpenAgenda(null);
     await loadSession(id);
   }
+
+  const handledFocus = useRef(focusSession);
+  useEffect(() => {
+    if (!focusSession || handledFocus.current === focusSession || !active || busy || publicationBusy || metadataBusy || loading) return;
+    handledFocus.current = focusSession;
+    if (sessions.some(item => item.id === focusSession.id)) void selectSession(focusSession.id);
+    else setLinkNotice('That session is no longer in the list.');
+  }, [focusSession, sessions, active, busy, publicationBusy, metadataBusy, loading]);
+  useEffect(() => {
+    if (!loading) onSessionChange?.(session?.id);
+  }, [loading, session?.id, onSessionChange]);
 
   // Agenda-only closeouts: agendas that ended, or whose day has passed, with no recording linked.
   useEffect(() => {
@@ -684,14 +620,7 @@ export default function SessionReviewWorkspace({ clientEmail, clientName, onDirt
       <button type="button" disabled={busy || metadataBusy || loading || intakeBusy} onClick={() => setShowCreate((value) => !value)} className={primaryButtonClass}>New session</button>
     </header>
 
-    <section aria-label="Session recording & recaps" className="mb-4 rounded-xl border border-coach-border bg-coach-card p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h2 className="text-sm font-bold text-coach-ink">Session recording &amp; recaps</h2><p className="mt-1 text-xs text-coach-muted">{recordingSetting?.enabled ? 'New recordings, transcription, and recap generation are enabled. Turning this off stops new processing and preserves history.' : 'Off: new recordings, transcription, and recap generation are stopped. Session history, typed notes, and published recaps are preserved.'}</p><p className="mt-1 text-xs text-coach-muted">Enable after the client agrees to recording and transcription.</p></div>
-        <label className="flex items-center gap-2 text-sm font-semibold text-coach-ink"><input type="checkbox" className="accent-coach-accent" aria-label="Enable session recording & recaps" checked={Boolean(recordingSetting?.enabled && recordingSettingEmail === clientEmail)} disabled={!recordingSetting || recordingSettingEmail !== clientEmail || recordingSettingLoading || recordingSettingSaving || Boolean(recordingSettingError)} onChange={(event) => void updateRecordingSetting(event.target.checked)} /> Enable</label>
-      </div>
-      {(recordingSettingLoading || recordingSettingSaving) && <p role="status" className="mt-2 text-xs text-coach-muted">{recordingSettingSaving ? 'Saving setting…' : 'Loading setting…'}</p>}
-      {recordingSettingError && <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-red-800"><span>Session recording setting could not be confirmed: {recordingSettingError}</span><button type="button" disabled={recordingSettingLoading || recordingSettingSaving} onClick={() => void refreshRecordingSetting()} className="font-bold underline">Refresh and retry</button></div>}
-    </section>
+    <RecordingSettings clientName={clientName} compact />
 
     {recordingEnabled && <SessionRecordingUpload key={clientEmail} email={clientEmail} session={session || undefined} disabled={busy || loading || dirty || !recordingEnabled} onBusy={setIntakeBusy} onOpen={id => { if (confirmDiscard()) void loadSession(id); }} />}
 

@@ -305,7 +305,7 @@ function Row({ p, rounds, rest, sideOrder, groupPath, groupMarkers, path, paired
     const hint = ctx.recordedHint?.(p) ?? null;
     return (
         <div className={`rounded-md border px-3 py-2 ${isSwapTarget ? 'border-coach-accent bg-coach-accent-soft ring-2 ring-coach-accent/20' : isSelected ? 'border-coach-accent bg-coach-accent-soft/70' : 'border-coach-border bg-coach-card'}`}>
-            <div className="flex items-center gap-2">
+            <div className="prescription-row flex items-center gap-2">
                 {ctx.editable && (
                     <input
                         type="checkbox"
@@ -390,10 +390,11 @@ function Row({ p, rounds, rest, sideOrder, groupPath, groupMarkers, path, paired
                         onClick={() => ctx.onSwapRow!(path, p)}
                         aria-pressed={isSwapTarget}
                         aria-label={`Swap ${p.name}`}
-                        title={isSwapTarget ? `Cancel swapping ${p.name}` : `Swap ${p.name} for a Rail exercise`}
+                        title={isSwapTarget ? `Cancel swapping ${p.name}` : `Choose a replacement for ${p.name}`}
                         className={`shrink-0 rounded p-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus ${isSwapTarget ? 'bg-coach-accent text-white' : 'text-coach-faint hover:bg-coach-accent-soft hover:text-coach-accent'}`}
                     >
-                        <ArrowLeftRight size={13} />
+                        <ArrowLeftRight size={13} className="hidden lg:block" />
+                        <span className="text-xs font-bold text-coach-accent lg:hidden">Swap</span>
                     </button>
                 )}
                 <MoveButtons path={path} ctx={ctx} />

@@ -1100,6 +1100,21 @@ test('Coach OS /api/live-sessions and /api/session-jobs enforce opt-out, engine 
       revokeCalls.push(`${init?.method} ${String(url)} ${String(init?.body)}`);
       return Response.json({ ok: true, meetingUpdated: true });
     }) as typeof fetch;
+    // Discarding one session must never switch off future calls, even on a retry.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const discard = await revokeLive({
+        params: { id: 'live-discard-only' },
+        request: new Request('https://coach.example.test/api/live-sessions/live-discard-only/revoke', {
+          method: 'POST',
+          headers: { Origin: 'https://coach.example.test', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: ALICE, expectedRevision: 1, sessionOnly: true }),
+        }),
+      } as unknown as Parameters<typeof revokeLive>[0]);
+      assert.equal(discard.status, 200);
+      assert.equal((await discard.json()).recording.enabled, true);
+      assert.ok(getSessionProcessingStore().getLiveSessionConsent('live-discard-only')?.revokedAt);
+      assert.equal(getSessionStore().getRecordingPreference(ALICE).revision, 1);
+    }
     const revokeRes = await revokeLive({
       params: { id: 'live-0000-2' },
       request: new Request('https://coach.example.test/api/live-sessions/live-0000-2/revoke', {
@@ -1111,6 +1126,9 @@ test('Coach OS /api/live-sessions and /api/session-jobs enforce opt-out, engine 
     assert.equal(revokeRes.status, 200);
     const revokeJson = await revokeRes.json();
     assert.equal(revokeJson.recording.enabled, false);
+    assert.deepEqual(getSessionStore().recordingHistory(ALICE).map(row => [row.enabled, row.source]), [
+      [false, 'live'], [true, 'settings'],
+    ]);
     assert.equal(revokeJson.remoteRevoked, true);
     assert.ok(revokeCalls.some((c) => c.includes('/api/admin/live-sessions/live-0000-2/transcript') && c.includes('"revoked"')));
     assert.ok(getSessionProcessingStore().getLiveSessionConsent('live-0000-2')?.revokedAt != null);

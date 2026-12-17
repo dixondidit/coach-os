@@ -137,7 +137,7 @@ test('Dashboard renders the selected client inside Coach OS with local navigatio
 
   await page.goto(`/builder/${encodeURIComponent(clientEmail)}?view=dashboard`);
   const frame = page.frameLocator('iframe[title="Preview E2E Client\'s client dashboard"]');
-  await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Client preview', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('link', { name: 'Open client dashboard' })).toHaveCount(0);
   await expect(frame.getByRole('heading', { name: 'Preview E2E Client workout' })).toBeVisible();
   expect(page.context().pages()).toHaveLength(1);
@@ -325,7 +325,7 @@ test('Dashboard renders the selected client inside Coach OS with local navigatio
   expect(visitCount()).toBe(visitsBefore);
 
   await page.getByLabel('Switch client workspace').selectOption(otherEmail);
-  await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Client preview', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.frameLocator('iframe').getByRole('heading', { name: 'Other Preview Client workout' })).toBeVisible();
   expect(page.context().pages()).toHaveLength(1);
 
@@ -338,6 +338,7 @@ test('Dashboard renders the selected client inside Coach OS with local navigatio
   // in the browser without the impersonation query, so the server HTML is what this checks.
   const sessionsPage = await request.get(`http://127.0.0.1:4323/dashboard/sessions?impersonate=${encodeURIComponent(clientEmail)}`);
   expect(sessionsPage.status()).toBe(200);
+  expect(visitCount()).toBe(visitsBefore);
   const sessionsHtml = await sessionsPage.text();
   expect(sessionsHtml).toContain('>Sessions</h1>');
   expect(sessionsHtml).not.toContain(legacyNotes.dynamic);
@@ -357,8 +358,8 @@ test('Dashboard renders the selected client inside Coach OS with local navigatio
   await expect(page.getByRole('button', { name: 'Client Notes & History' })).toHaveCount(0);
   // Under the client's name: when they last loaded their dashboard, read live from production.
   const lastVisit = page.getByTestId('dashboard-visits');
-  await expect(lastVisit).toHaveText('Active now');
-  await expect(lastVisit).toHaveAttribute('title', /Last visit .*not that they are still there/);
+  await expect(lastVisit).toHaveText(/^Visited (just now|\d+m ago)$/);
+  await expect(lastVisit).toHaveAttribute('title', /Last visit .*Coach visits and previews are excluded/);
   await lastVisit.click();
   const visits = page.getByRole('dialog', { name: 'Dashboard visits' });
   await expect(visits.getByText('From production.')).toBeVisible();
@@ -380,7 +381,7 @@ test('Dashboard renders the selected client inside Coach OS with local navigatio
   await page.screenshot({ path: 'test-results/playwright/coach-resources-grouped.png', style: 'astro-dev-toolbar { display: none; }' });
 
   // With production out of reach, the indicator falls back to the mirror and says so, and never reads as live.
-  await page.route('**/api/client-dashboard/*/activity', route => route.fulfill({ status: 502, contentType: 'application/json', body: '{"error":"unavailable"}' }));
+  await page.route('**/api/client-dashboard/*/activity*', route => route.fulfill({ status: 502, contentType: 'application/json', body: '{"error":"unavailable"}' }));
   await page.reload();
   await expect(lastVisit).toHaveText(/^Visited \d+m ago\s*· as of last sync$/);
   await lastVisit.click();

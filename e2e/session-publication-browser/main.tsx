@@ -1,5 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import { RecordingProvider } from '../../tools/coach-os/src/components/RecordingSettings';
 import SessionReviewWorkspace from '../../tools/coach-os/src/components/SessionReviewWorkspace';
 import SessionRecaps, { LatestSessionRecap } from '../../src/components/dashboard/SessionRecaps';
 import LiveSessionCall from '../../src/components/dashboard/LiveSessionCall';
@@ -53,9 +54,9 @@ function LiveCoach() {
 if (view === 'live-client') {
   root.render(<LiveSessionCall />);
 } else if (view === 'live-coach') {
-  root.render(<LiveCoach />);
+  root.render(<RecordingProvider email="browser.fixture@example.com"><LiveCoach /></RecordingProvider>);
 } else if (view === 'client') {
   root.render(<React.StrictMode><main>{!params.get('session') && <section aria-label="Workout recap entry"><LatestSessionRecap /></section>}<SessionRecaps initialPublicationId={params.get('session') || ''} /></main></React.StrictMode>);
 } else {
-  root.render(<React.StrictMode><SessionReviewWorkspace clientEmail="browser.fixture@example.com" clientName="Browser Fixture" initialSessionId={params.get('session') || undefined} /></React.StrictMode>);
+  root.render(<React.StrictMode><RecordingProvider email="browser.fixture@example.com"><SessionReviewWorkspace clientEmail="browser.fixture@example.com" clientName="Browser Fixture" initialSessionId={params.get('session') || undefined} /></RecordingProvider></React.StrictMode>);
 }

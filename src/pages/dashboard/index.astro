@@ -32,7 +32,7 @@ let notesHtml = '';
 const db = env.DB;
 
 // Track Visit, after the response: nothing on the page waits for it.
-if (db && user.email) {
+if (db && user.email && !user.impersonating) {
     Astro.locals.cfContext.waitUntil(trackVisit(db, user.email, Astro.url.pathname, tenant.coachEmail));
 }
 

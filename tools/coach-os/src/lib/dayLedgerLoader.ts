@@ -65,11 +65,12 @@ export function readPublishedWeek(from: string, to: string): Array<{ email: stri
 }
 
 /** The latest date each client has a published day with anything on it. */
-export function readLastPrescribed(): Array<{ email: string; last: string }> {
+export function readLastPrescribed(email?: string): Array<{ email: string; last: string }> {
     return db.all<{ email: string; last: string }>(sql`
         SELECT lower(plan.email) AS email, max(${SESSION_DATE}) AS last
         FROM (SELECT email, data FROM published_client_plans WHERE json_valid(data)) AS plan, json_each(plan.data, '$.trainingPlan') AS session
         WHERE CASE WHEN session.type = 'object' THEN json_type(session.value, '$.nodes') = 'array' AND json_array_length(session.value, '$.nodes') > 0 END
+        ${email ? sql`AND lower(plan.email) = ${email}` : sql``}
         GROUP BY lower(plan.email)
         HAVING last IS NOT NULL`);
 }
