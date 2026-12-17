@@ -2,7 +2,7 @@ export const prerender = false;
 
 import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
-import { sessionPublicationClientGet } from '../../lib/sessionPublicationRoute';
+import { sessionPublicationClientGet, sessionPublicationRead } from '../../lib/sessionPublicationRoute';
 import { requireActiveClient } from '../../lib/activeClient';
 
 export const GET: APIRoute = async ({ locals }) => {
@@ -14,3 +14,6 @@ export const GET: APIRoute = async ({ locals }) => {
   }
   return sessionPublicationClientGet({ db: env.DB, identity: locals.user });
 };
+
+export const POST: APIRoute = ({ locals, request, url }) =>
+  sessionPublicationRead({ db: env.DB, user: locals.user, request, url });

@@ -65,6 +65,10 @@ test('Progress counts up from a new client to a drawn line, and shows only the s
       db.prepare("INSERT INTO clients (email, name, status) VALUES (?, ?, 'active') ON CONFLICT(email) DO UPDATE SET status = 'active'").run(email, email === client ? 'Progress Client' : 'Other Client');
       for (const table of ['workout_checks', 'logged_sets']) db.prepare(`DELETE FROM ${table} WHERE client_email = ?`).run(email);
     }
+    const plan = { trainingPlan: [{ date: daysAgo(7), title: 'Upper body day', nodes: [
+      { kind: 'prescription', name: 'Seated Row Machine', perRound: [{ reps: '8', load: '180 lb', rpe: '' }], uniform: true, notes: '' },
+    ] }] };
+    db.prepare('INSERT OR REPLACE INTO client_plans (email, data) VALUES (?, ?)').run(client, JSON.stringify(plan));
     // Another client's heavy lift: it must never reach this client's page.
     logRow(db, other, daysAgo(3), 'Other Client Secret Lift', 900, 1);
   });
@@ -73,7 +77,7 @@ test('Progress counts up from a new client to a drawn line, and shows only the s
   await open(page);
   await expect(page.getByText('Your first workout goes here. Tick off a set and it starts.')).toBeVisible();
   await expect(progress(page)).not.toContainText(JUDGING);
-  // Five tabs on the phone bar; Resources moved off it and Sessions links to it.
+  // Five tabs on the phone bar; Library contains the client’s resources.
   const phoneBar = page.getByRole('navigation', { name: 'Dashboard', exact: true });
   await expect(phoneBar.getByRole('link')).toHaveText(['Workout', 'Progress', 'Messages', 'Library', 'Sessions']);
   await expect(phoneBar.getByRole('link', { name: 'Progress' })).toHaveAttribute('aria-current', 'page');
@@ -86,7 +90,7 @@ test('Progress counts up from a new client to a drawn line, and shows only the s
     logRow(db, client, daysAgo(7), 'Seated Row Machine', 180, 8);
   });
   await open(page);
-  await expect(page.getByText('2 workouts · 2 sets', { exact: true })).toBeVisible();
+  await expect(page.getByText('2 days logged · 2 sets', { exact: true })).toBeVisible();
   await expect(page.getByText(/Seated Row Machine 180 lb × 8/)).toBeVisible();
   await expect(page.getByText('+30 lb', { exact: true })).toBeVisible();
   // Segmented switch defaults to Highlights on the left, with Exercises on the right.
@@ -94,7 +98,7 @@ test('Progress counts up from a new client to a drawn line, and shows only the s
   await expect(switcher.getByRole('button', { name: 'Highlights' })).toHaveAttribute('aria-pressed', 'true');
   await expect(switcher.getByRole('button', { name: 'Exercises (1)' })).toHaveAttribute('aria-pressed', 'false');
   // Eight bars fit inside their card at phone width.
-  const bars = page.getByRole('list', { name: 'Workouts each week' });
+  const bars = page.getByRole('list', { name: 'Days logged each week' });
   await expect(bars.getByRole('listitem')).toHaveCount(8);
   expect(await bars.evaluate((list) => list.scrollWidth <= list.clientWidth)).toBe(true);
   await expect(page.getByText('Other Client Secret Lift')).toHaveCount(0);
@@ -135,15 +139,66 @@ test('Progress counts up from a new client to a drawn line, and shows only the s
   // Returning keeps the Exercises tab open and restores focus to the exact row button.
   await expect(page.getByRole('region', { name: "Exercises you've logged" }).getByRole('button', { name: /Seated Row Machine/ })).toBeFocused();
 
-  // Desktop: the top row keeps all six tabs.
+  // Desktop: the top row keeps the same five tabs.
   await page.setViewportSize({ width: 1280, height: 900 });
   const topRow = page.getByRole('navigation', { name: 'Dashboard', exact: true });
-  await expect(topRow.getByRole('link')).toHaveText(['Workout', 'Progress', 'Messages', 'Library', 'Sessions', 'Resources']);
+  await expect(topRow.getByRole('link')).toHaveText(['Workout', 'Progress', 'Messages', 'Library', 'Sessions']);
   await page.screenshot({ path: 'test-results/playwright/client-progress-dashboard-desktop.png', fullPage: true });
 
-  // On a phone, Sessions is the way to Resources.
+  await page.setViewportSize({ width: 640, height: 812 });
+  const strip = topRow.locator('div').first();
+  expect(await strip.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto(`${app}/dashboard/sessions`);
-  await page.getByRole('link', { name: 'Resources and guides' }).click();
-  await expect(page).toHaveURL(/\/dashboard\/resources$/);
+  await page.getByRole('region', { name: "Exercises you've logged" }).getByRole('button', { name: /Seated Row Machine/ }).click();
+  const dates = page.getByRole('table').getByRole('link', { name: /workout/ });
+  await expect(dates).toHaveCount(1);
+  await dates.click();
+  await expect(page.getByRole('heading', { name: 'Upper body day' })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to exercise history' }).click();
+  await expect(page.getByRole('heading', { name: 'Seated Row Machine', level: 1 })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Dashboard', exact: true }).getByRole('link', { name: 'Library' }).click();
+  await expect(page.getByRole('link', { name: /Exercises.*exercise/i })).toBeVisible();
+  await page.screenshot({ path: 'test-results/playwright/client-library-375.png' });
+  await page.getByRole('link', { name: /Shared files/ }).click();
+  await expect(page.getByRole('heading', { name: 'Shared files', exact: true })).toBeVisible();
+});
+
+test('opening a recap marks only that revision read and links back from its workout', async ({ page }) => {
+  const clientEmail = 'coach@example.com';
+  const recaps = ['First visit', 'Second visit'].map((overview, index) => ({
+    publicationId: crypto.randomUUID(), sessionId: crypto.randomUUID(), clientEmail, revision: 1,
+    date: index ? '2026-07-01' : '2026-06-30', overview, topics: [],
+    recap: { takeaways: 'Hold at the top.', feedback: '', nextSteps: '' },
+  }));
+  withD1(db => {
+    for (const recap of recaps) {
+      db.prepare('INSERT INTO session_recap_sessions (session_id, client_email) VALUES (?, ?)').run(recap.sessionId, clientEmail);
+      db.prepare('INSERT INTO session_recap_publications (publication_id, revision, session_id, client_email, payload, published_at) VALUES (?, 1, ?, ?, ?, ?)')
+        .run(recap.publicationId, recap.sessionId, clientEmail, JSON.stringify(recap), Date.now());
+    }
+  });
+  try {
+    const badge = page.locator('[data-tab-count="/dashboard/sessions"]:visible');
+    await page.goto(`${app}/dashboard/sessions`);
+    await expect(page.getByText('● New')).toHaveCount(2);
+    await expect(badge).toHaveText('2');
+    await page.getByRole('link', { name: /Second visit/ }).click();
+    await expect(badge).toHaveText('1');
+    await page.getByRole('link', { name: /Jul 1.*workout/ }).click();
+    await expect(page).toHaveURL(/date=2026-07-01&recap=/);
+    await page.getByRole('link', { name: /Back to .*recap/i }).click();
+    await expect(page.getByText('Hold at the top.')).toBeVisible();
+    await page.getByRole('link', { name: 'Sessions', exact: true }).click();
+    await expect(page.getByText('● New')).toHaveCount(1);
+    await page.getByRole('link', { name: /New.*First visit/ }).click();
+    await expect(page.getByText('Hold at the top.')).toBeVisible();
+    await expect(badge).toHaveCount(0);
+  } finally {
+    withD1(db => {
+      for (const recap of recaps) {
+        db.prepare('DELETE FROM session_recap_publications WHERE publication_id = ?').run(recap.publicationId);
+        db.prepare('DELETE FROM session_recap_sessions WHERE session_id = ?').run(recap.sessionId);
+      }
+    });
+  }
 });

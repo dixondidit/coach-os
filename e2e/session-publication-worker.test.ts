@@ -15,7 +15,7 @@ import {
   getPublishedSessionRecaps,
   latestCoachNote,
   getSessionPublicationReceipt,
-  markSessionRecapsRead,
+  sessionPublicationRead,
   publishSessionRecap,
   sessionPublicationAdminGet,
   sessionPublicationAdminPost,
@@ -64,6 +64,7 @@ function fixture() {
     sqlite.exec('CREATE TABLE clients (email TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT \'active\')');
     sqlite.exec('CREATE TABLE client_plans (email TEXT PRIMARY KEY, data TEXT NOT NULL)');
   });
+  sqlite.exec(readMigrationOrInitial(migrationsDir, '0005_session_recap_reads.sql'));
   sqlite.prepare('INSERT INTO clients (email, name, status) VALUES (?, ?, ?)').run('client@example.com', 'Client', 'active');
   sqlite.prepare('INSERT INTO clients (email, name, status) VALUES (?, ?, ?)').run('other@example.com', 'Other', 'active');
   sqlite.prepare('INSERT INTO client_plans (email, data) VALUES (?, ?)').run('client@example.com', '{}');
@@ -304,27 +305,46 @@ test('reapplying the additive migration preserves published recaps and receipts'
   assert.equal((await getPublishedSessionRecaps(db, base.clientEmail)).length, 1);
 });
 
-test('unreadSessionRecapCount tracks newly published recaps and clears on markSessionRecapsRead', async () => {
+test('recap reads belong to an active client and one displayed revision', async () => {
   const { db, sqlite } = fixture();
-  assert.equal(await unreadSessionRecapCount(db, base.clientEmail), 0);
+  const email = base.clientEmail;
+  const url = new URL('https://example.com/api/session-recaps');
+  function read(publicationId: string, who = email, impersonating = false, origin = url.origin) {
+    const request = new Request(url, { method: 'POST', headers: { Origin: origin }, body: JSON.stringify({ publicationId }) });
+    return sessionPublicationRead({ db, request, url, user: { email: who, impersonating } });
+  }
+  await publishSessionRecap(db, base, 1000);
+  sqlite.prepare('UPDATE clients SET session_recaps_read_at = ? WHERE email = ?').run(1100, email);
+  assert.equal(await unreadSessionRecapCount(db, email), 0);
+  const revision = { ...base, publicationId: '77777777-7777-4777-8777-777777777777', revision: 2 };
+  await publishSessionRecap(db, revision, 2000);
+  await publishSessionRecap(db, { ...base, publicationId: '88888888-8888-4888-8888-888888888888', sessionId: 'session:two', date: '2026-09-22' }, 3000);
+  assert.equal((await read(revision.publicationId, email, true)).status, 403);
+  assert.equal((await read(revision.publicationId, email, false, 'https://other.example.com')).status, 403);
+  await read(revision.publicationId, 'other@example.com');
+  await read(base.publicationId);
+  assert.equal(await unreadSessionRecapCount(db, email), 2);
+  assert.equal((await read(revision.publicationId)).status, 200);
+  await read(revision.publicationId);
+  assert.equal(await unreadSessionRecapCount(db, email), 1);
+  const sessions = await getPublishedSessionRecaps(db, email);
+  assert.deepEqual(sessions.map(item => item.unread), [true, false]);
+  await publishSessionRecap(db, { ...revision, publicationId: '99999999-9999-4999-8999-999999999999', revision: 3 }, 4000);
+  assert.equal(await unreadSessionRecapCount(db, email), 2);
+  sqlite.prepare("UPDATE clients SET status = 'archived' WHERE email = ?").run(email);
+  assert.equal(await unreadSessionRecapCount(db, email), 0);
+});
 
-  await publishSessionRecap(db, base, 1_800_000_001_000);
-  assert.equal(await unreadSessionRecapCount(db, base.clientEmail), 1);
-  assert.equal(await unreadSessionRecapCount(db, 'other@example.com'), 0);
-
-  // Publishing revision 2 of the same session still counts as 1 unread session, not 2.
-  await publishSessionRecap(db, { ...base, publicationId: '77777777-7777-4777-8777-777777777777', revision: 2 }, 1_800_000_002_000);
-  assert.equal(await unreadSessionRecapCount(db, base.clientEmail), 1);
-
-  // Visiting /dashboard/sessions clears the badge even when published_at is ahead of the clock.
-  await markSessionRecapsRead(db, base.clientEmail, 1_700_000_000_000);
-  assert.equal(await unreadSessionRecapCount(db, base.clientEmail), 0);
-
-  // A subsequent session publication lights up the badge again.
-  await publishSessionRecap(db, { ...base, publicationId: '88888888-8888-4888-8888-888888888888', sessionId: 'session:two', date: '2026-09-22' }, 1_800_000_005_000);
-  assert.equal(await unreadSessionRecapCount(db, base.clientEmail), 1);
-
-  // Archived clients always count 0.
-  sqlite.prepare("UPDATE clients SET status = 'archived' WHERE email = ?").run(base.clientEmail);
-  assert.equal(await unreadSessionRecapCount(db, base.clientEmail), 0);
+test('clients with a published plan and no registry row see their own linked workout and unread recap', async () => {
+  const { db, sqlite } = fixture();
+  const email = base.clientEmail;
+  sqlite.prepare('DELETE FROM clients WHERE email = ?').run(email);
+  sqlite.prepare('UPDATE client_plans SET data = ? WHERE email = ?').run(JSON.stringify({ trainingPlan: [{ date: base.date }] }), email);
+  await publishSessionRecap(db, base, 1000);
+  assert.equal(await unreadSessionRecapCount(db, email), 1);
+  const response = await sessionPublicationClientGet({ db, identity: { email } });
+  assert.equal(response.status, 200);
+  const { sessions } = await response.json() as { sessions: { unread: boolean; hasWorkout: boolean }[] };
+  assert.equal(sessions[0].unread, true);
+  assert.equal(sessions[0].hasWorkout, true);
 });

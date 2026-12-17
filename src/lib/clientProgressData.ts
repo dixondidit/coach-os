@@ -45,7 +45,10 @@ export async function loadClientExerciseProgress(
     defaultTimeZone?: string,
 ): Promise<ExerciseProgress | null> {
     const { recorded, today } = await loadRecorded(db, email, plan, now, defaultTimeZone);
-    return clientExerciseProgress(recorded, today, exerciseKey);
+    const exercise = clientExerciseProgress(recorded, today, exerciseKey);
+    if (!exercise) return null;
+    const scheduled = new Set(plan.map(day => day.date));
+    return { ...exercise, sessions: exercise.sessions.map(session => ({ ...session, hasWorkout: scheduled.has(session.date) })) };
 }
 
 /** Exercise keys are `id:<stable id>` or `name:<name>`. Published names have no length limit, so neither do keys. */

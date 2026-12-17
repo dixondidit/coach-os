@@ -145,7 +145,8 @@ test('logging out deletes the stored dashboard', async ({ page, context, request
   const dashboard = await publishTodaysWorkout(request, 'e2e-offline-logout@example.com', 'Offline Logout Row');
   await syncDashboard(page, dashboard);
 
-  await page.getByRole('banner', { name: 'Dashboard header' }).getByRole('link', { name: 'Logout' }).click();
+  await page.getByRole('banner', { name: 'Dashboard header' }).getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('link', { name: 'Log out' }).click();
   await expect.poll(() => nonConfigCachedUrls(page)).toEqual(['/icons/icon-192.png', '/offline']);
 
   await context.setOffline(true);

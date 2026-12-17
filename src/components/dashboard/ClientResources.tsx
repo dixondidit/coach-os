@@ -1,10 +1,9 @@
 import { useState } from 'react';
-import { BookOpen, ChevronRight, Dumbbell, ExternalLink, FileText, Link2, Play, Smartphone, Video, X } from 'lucide-react';
+import { BookOpen, ChevronRight, Dumbbell, ExternalLink, FileText, Link2, Play, Video, X } from 'lucide-react';
 import { anchorableGuides, type ClientDashboardGuide } from '../../lib/dashboardGuides';
 import type { CoachBranding } from '../../lib/coachBranding';
 import { groupClientResources } from '../../lib/clientResourceGroups';
 import { DashboardIslandProvider, useDashboardRuntime } from '../../lib/dashboardRuntime';
-import PushNotificationsCard from './PushNotificationsCard';
 
 type Resource = {
     id: number;
@@ -16,6 +15,7 @@ type Resource = {
 
 type Props = {
     resources: Resource[];
+    view?: string;
     branding?: CoachBranding;
     guides?: readonly ClientDashboardGuide[];
 };
@@ -34,19 +34,19 @@ function ResourceTypeIcon({ type }: { type: string }) {
     return <FileText size={18} />;
 }
 
-export default function ClientResources({ resources, branding, guides }: Props) {
+export default function ClientResources({ resources, branding, guides, view }: Props) {
     return (
         <DashboardIslandProvider branding={branding} guides={guides}>
-            <ClientResourcesInner resources={resources} />
+            <ClientResourcesInner resources={resources} view={view} />
         </DashboardIslandProvider>
     );
 }
 
-function ClientResourcesInner({ resources }: { resources: Resource[] }) {
+function ClientResourcesInner({ resources, view }: Props) {
     // Inside Coach OS's preview this points the guide at the preview's own copy.
     const { dashboardUrl, guides } = useDashboardRuntime();
     const movementGuides = anchorableGuides(guides);
-    const installGuide = guides.find((guide) => guide.slug === 'install');
+    const heading = view === 'guides' ? 'Movement guides' : view === 'files' ? 'Shared files' : 'Resources';
     const [expandedVideoIds, setExpandedVideoIds] = useState<ReadonlySet<number>>(() => new Set());
 
     const toggleVideo = (id: number) => {
@@ -62,13 +62,14 @@ function ClientResourcesInner({ resources }: { resources: Resource[] }) {
 
     return (
         <div className="mx-auto max-w-2xl px-4 py-5 sm:py-8">
+            <a href={dashboardUrl('/dashboard/library')} className="inline-flex min-h-11 items-center text-sm font-semibold text-dash-accent">‹ Library</a>
             <header className="mb-5">
-                <h1 className="text-2xl font-bold tracking-tight text-dash-ink">Resources</h1>
+                <h1 className="text-2xl font-bold tracking-tight text-dash-ink">{heading}</h1>
             </header>
 
-            {movementGuides.length > 0 && (
-                <section className="mb-8" aria-labelledby="resources-movement-guides">
-                    <h2 id="resources-movement-guides" className="mb-2.5 text-[11px] font-bold uppercase tracking-[0.08em] text-dash-muted">Movement guides</h2>
+            {view !== 'files' && movementGuides.length > 0 && (
+                <section className="mb-8" aria-label="Movement guides">
+                    {view !== 'guides' && <h2 id="resources-movement-guides" className="mb-2.5 text-[11px] font-bold uppercase tracking-[0.08em] text-dash-muted">Movement guides</h2>}
                     <ul className="divide-y divide-dash-line-soft overflow-hidden rounded-xl border border-dash-line bg-white">
                         {movementGuides.map((guide) => (
                             <li key={guide.slug}>
@@ -91,7 +92,7 @@ function ClientResourcesInner({ resources }: { resources: Resource[] }) {
                 </section>
             )}
 
-            {groupedResources.length > 0 && groupedResources.map((group) => (
+            {view !== 'guides' && groupedResources.length > 0 && groupedResources.map((group) => (
                     <section key={group.key} className="mb-8" aria-labelledby={`client-resources-${group.key}`}>
                         <h2 id={`client-resources-${group.key}`} className="mb-2.5 text-[11px] font-bold uppercase tracking-[0.08em] text-dash-muted">{group.heading}</h2>
                         <ul className="divide-y divide-dash-line-soft overflow-hidden rounded-xl border border-dash-line bg-white">
@@ -159,29 +160,11 @@ function ClientResourcesInner({ resources }: { resources: Resource[] }) {
                     </section>
             ))}
 
-            <section aria-labelledby="resources-app-notifications">
-                <h2 id="resources-app-notifications" className="mb-2.5 text-[11px] font-bold uppercase tracking-[0.08em] text-dash-muted">App &amp; notifications</h2>
-                <div className="space-y-3">
-                    <PushNotificationsCard headingLevel={3} installGuideHref={dashboardUrl('/dashboard/guides/install')} />
-                    {installGuide && (
-                        <div className="overflow-hidden rounded-xl border border-dash-line bg-white">
-                            <a
-                                href={dashboardUrl(installGuide.path)}
-                                className="flex min-h-11 items-center gap-3.5 px-4 py-3.5 transition-colors hover:bg-dash-ground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-dash-accent"
-                            >
-                                <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-dash-accent-tint text-dash-accent">
-                                    <Smartphone size={18} />
-                                </span>
-                                <span className="min-w-0 flex-1">
-                                    <span className="block text-[15px] font-semibold leading-snug text-dash-ink">{installGuide.title}</span>
-                                    <span className="mt-0.5 block text-[13px] leading-snug text-dash-muted">{installGuide.description}</span>
-                                </span>
-                                <ChevronRight size={18} aria-hidden="true" className="shrink-0 text-dash-accent" />
-                            </a>
-                        </div>
-                    )}
-                </div>
-            </section>
+            {view === 'guides' && !movementGuides.length && <p>No movement guides yet.</p>}
+            {view !== 'guides' && !resources.length && <p className="text-sm text-dash-muted">No shared files yet.</p>}
+            {view !== 'guides' && view !== 'files' && (
+                <a className="inline-flex min-h-11 items-center font-semibold text-dash-accent" href={dashboardUrl('/dashboard/settings')}>App settings and notifications</a>
+            )}
         </div>
     );
 }

@@ -46,6 +46,15 @@ export default function ClientProgressView({ summary }: { summary: ClientProgres
     const [allRuns, setAllRuns] = useState(false);
     const details = useExerciseDetails();
     const runs = summary.runs ?? [];
+    useEffect(() => {
+        const key = new URLSearchParams(window.location.search).get('exercise');
+        if (key && summary.exercises.some(exercise => exercise.key === key)) {
+            setView('exercises');
+            setOpenKey(key);
+            setOpener('list-' + key);
+            void details.ensure(key);
+        }
+    }, []);
     const open = summary.exercises.find((exercise) => exercise.key === openKey);
     const show: OpenExercise = (key, from) => { setOpenKey(key); setOpener(from); window.scrollTo({ top: 0 }); void details.ensure(key); };
     useEffect(() => {
@@ -56,7 +65,14 @@ export default function ClientProgressView({ summary }: { summary: ClientProgres
     if (open) {
         return (
             <TodayContext.Provider value={summary.today}>
-                <ExerciseView entry={open} state={details.states[open.key]} onRetry={() => void details.ensure(open.key)} onBack={() => setOpenKey(null)} />
+                <ExerciseView entry={open} state={details.states[open.key]} onRetry={() => void details.ensure(open.key)} onBack={() => {
+                    setOpenKey(null);
+                    const url = new URL(window.location.href);
+                    if (url.searchParams.has('exercise')) {
+                        url.searchParams.delete('exercise');
+                        window.history.replaceState(window.history.state, '', url);
+                    }
+                }} />
             </TodayContext.Provider>
         );
     }
@@ -211,18 +227,18 @@ function SummaryWeekCard({ workouts, sets, since, today, weeks }: {
         <figure className="mt-3 rounded-xl border border-dash-line bg-white px-3.5 pb-2.5 pt-3">
             <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-dash-line-soft pb-2">
                 <p className="text-[13px] text-dash-muted">
-                    <strong className="font-extrabold tabular-nums text-dash-ink">{workouts}</strong> {workouts === 1 ? 'workout' : 'workouts'}
+                    <strong className="font-extrabold tabular-nums text-dash-ink">{workouts}</strong> {workouts === 1 ? 'day logged' : 'days logged'}
                     {' · '}
                     <strong className="font-extrabold tabular-nums text-dash-ink">{sets}</strong> {sets === 1 ? 'set' : 'sets'}
                 </p>
                 <p className="text-xs text-dash-faint">since {formatDay(since, today)}</p>
             </div>
-            <ol aria-label="Workouts each week" className="flex h-[92px] items-end gap-1.5 pt-1">
+            {weeks.length > 1 && <ol aria-label="Days logged each week" className="flex h-[92px] items-end gap-1.5 pt-1">
                 {weeks.map((week, index) => {
                     const isCurrent = index === weeks.length - 1;
                     return (
                         <li key={week.weekStart} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
-                            <span className="sr-only">Week of {monthDay(week.weekStart)}: {week.workouts ? plural(week.workouts, 'workout') : 'nothing recorded'}</span>
+                            <span className="sr-only">Week of {monthDay(week.weekStart)}: {week.workouts ? plural(week.workouts, 'day') + ' logged' : 'nothing recorded'}</span>
                             {week.workouts > 0 && <span aria-hidden="true" className="text-[11px] font-bold tabular-nums">{week.workouts}</span>}
                             <span
                                 aria-hidden="true"
@@ -236,8 +252,8 @@ function SummaryWeekCard({ workouts, sets, since, today, weeks }: {
                         </li>
                     );
                 })}
-            </ol>
-            <figcaption className="sr-only">Workouts each week</figcaption>
+            </ol>}
+            {weeks.length > 1 && <figcaption className="sr-only">Days logged each week</figcaption>}
         </figure>
     );
 }
@@ -275,8 +291,8 @@ const metricValue = (metric: TrendMetric, value: number) =>
 const sideWords = (sides: MarkSide[]) => (sides.length === 2 ? ' each side' : sides[0] === 'left' ? ' on the left' : sides[0] === 'right' ? ' on the right' : '');
 
 function MomentWords({ moment, onOpen, place }: { moment: Moment; onOpen: OpenExercise; place: string }) {
-    if (moment.kind === 'first-workout') return <>First workout recorded</>;
-    if (moment.kind === 'workout-count') return <>{ordinal(moment.count)} workout</>;
+    if (moment.kind === 'first-workout') return <>First day logged</>;
+    if (moment.kind === 'workout-count') return <>{ordinal(moment.count)} day logged</>;
     if (moment.kind === 'first-numbers') {
         if (moment.exercises.length > 2) {
             return moment.firstEver
@@ -490,6 +506,13 @@ function DaysLoading({ failed, signedOut, onRetry }: { failed: boolean; signedOu
 
 /** What was logged for one exercise: its line once it has three days, and a clean 2-column Day / Sets table newest first. */
 function ExerciseDays({ exercise }: { exercise: ExerciseProgress }) {
+    const { dashboardUrl, dashboardBase } = useDashboardRuntime();
+    function workoutLink(date: string) {
+        const query = new URLSearchParams({ date, history: exercise.key });
+        const impersonate = !dashboardBase && new URL(window.location.href).searchParams.get('impersonate');
+        if (impersonate) query.set('impersonate', impersonate);
+        return dashboardUrl(`/dashboard?${query}`);
+    }
     const monthDay = useMonthDay();
     const logged = exercise.sessions.filter((session) => session.sets.length > 0).reverse();
     const lead = leadMetric(exercise);
@@ -520,7 +543,11 @@ function ExerciseDays({ exercise }: { exercise: ExerciseProgress }) {
                     {logged.map((session) => (
                         <tr key={`${session.date}-${session.side}`} className="border-t border-dash-line-soft align-top">
                             <th scope="row" className="whitespace-nowrap px-3.5 py-2.5 text-left font-normal text-dash-muted">
-                                {monthDay(session.date)}{sided && session.side ? ` · ${SIDE_LABEL[session.side]}` : ''}
+                                {session.hasWorkout ? (
+                                    <a href={workoutLink(session.date)} className="inline-flex min-h-11 items-center gap-1 font-semibold text-dash-accent underline underline-offset-4">
+                                        {monthDay(session.date)}<span className="sr-only"> workout</span><ChevronRight size={14} aria-hidden="true" />
+                                    </a>
+                                ) : monthDay(session.date)}{sided && session.side ? ` · ${SIDE_LABEL[session.side]}` : ''}
                             </th>
                             <td className="px-3.5 py-2.5 font-mono font-bold tabular-nums text-dash-ink">{formatDaySets(session.sets)}</td>
                         </tr>

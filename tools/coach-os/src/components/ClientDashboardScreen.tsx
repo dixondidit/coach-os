@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentProps, type ComponentType } from 'react';
 import WeeklyManager from '../../../../src/components/dashboard/WeeklyManager';
 import ClientExerciseLibrary from '../../../../src/components/dashboard/ClientExerciseLibrary';
+import ClientSettings from '../../../../src/components/dashboard/ClientSettings';
 import ClientResources from '../../../../src/components/dashboard/ClientResources';
 import ClientProgressView from '../../../../src/components/dashboard/ClientProgressView';
 import type { ClientProgressSummary } from '../../../../src/lib/clientProgressSummary';
@@ -22,6 +23,7 @@ export default function ClientDashboardScreen({
   clientEmail,
   tab,
   guide = '',
+  view = '',
   sessionId,
   branding,
   guides,
@@ -31,6 +33,7 @@ export default function ClientDashboardScreen({
   clientEmail: string;
   tab: string;
   guide?: string;
+  view?: string;
   sessionId: string;
   branding?: CoachBranding;
   guides?: readonly ClientDashboardGuide[];
@@ -51,7 +54,7 @@ export default function ClientDashboardScreen({
 
   useEffect(() => {
     // Messages, Sessions, and guides fetch their own data (Sessions reads published recaps only, #342).
-    if (tab === 'messages' || tab === 'sessions' || guide) return;
+    if (tab === 'messages' || tab === 'sessions' || tab === 'settings' || guide) return;
     const controller = new AbortController();
     let mounted = true;
     setData(null); setError('');
@@ -70,11 +73,11 @@ export default function ClientDashboardScreen({
   const activeGuide = guide ? activeGuides.find((item) => item.slug === guide) ?? null : null;
 
   return <DashboardRuntimeProvider value={{ apiBase, dashboardBase: base, readOnly: true, branding: activeBranding, guides: activeGuides, anatomyRigAssetBaseUrl: activeAnatomyBaseUrl }}>
-    <DashboardHeader homeHref={base} label="Client dashboard header" identity={clientEmail} logout={{ disabled: true, title: 'Sign-out is disabled in this preview' }} branding={activeBranding} />
+    <DashboardHeader homeHref={base} label="Client dashboard header" identity={clientEmail} settingsHref={base + '/settings'} branding={activeBranding} />
     <DashboardTabs tabs={clientDashboardTabs} currentPath={tab === 'workout' ? '/dashboard' : `/dashboard/${tab}`} basePath={base} label="Client dashboard" />
     <main className="dashboard-shell mx-auto min-h-[calc(100vh-112px)] w-full max-w-3xl pb-20 text-dash-ink sm:pb-8">
       {error && <div role="alert" className="m-6 rounded-xl border border-red-200 bg-white p-6 text-red-800"><p>{error}</p><button type="button" onClick={() => setRevision(value => value + 1)} className="mt-4 min-h-11 rounded-lg bg-dash-accent px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-dash-accent-deep">Retry</button></div>}
-      {!error && !data && tab !== 'messages' && tab !== 'sessions' && !guide && <p role="status" className="p-8 text-center text-sm text-dash-muted">Loading client dashboard…</p>}
+      {!error && !data && tab !== 'messages' && tab !== 'sessions' && tab !== 'settings' && !guide && <p role="status" className="p-8 text-center text-sm text-dash-muted">Loading client dashboard…</p>}
       {tab === 'messages' && (
         <div className="px-4 py-5 sm:py-8">
           <CommunicationPanel endpoint="/api/communication" clientName="You" />
@@ -86,12 +89,13 @@ export default function ClientDashboardScreen({
       {data && tab === 'progress' && (data.summary
         ? <ClientProgressView summary={data.summary} />
         : <InactiveAccountNotice displayName={activeBranding.displayName} />)}
-      {data && tab === 'library' && <ClientExerciseLibrary exercises={data.exercises} assignedIds={data.assignedIds} />}
-      {data && tab === 'resources' && <ClientResources resources={data.resources} />}
+      {tab === 'settings' && <ClientSettings />}
+      {data && tab === 'library' && <ClientExerciseLibrary view={view} exercises={data.exercises} assignedIds={data.assignedIds} />}
+      {data && tab === 'resources' && <ClientResources view={view} resources={data.resources} />}
       {guide && mounted && CustomGuideRenderer && <CustomGuideRenderer />}
       {guide && mounted && !CustomGuideRenderer && guide === 'install' && <ClientInstallGuide />}
       {guide && mounted && !CustomGuideRenderer && guide !== 'install' && activeGuide && (
-        <ExternalGuidePreview guide={activeGuide} resourcesHref={`${base}/resources`} />
+        <ExternalGuidePreview guide={activeGuide} resourcesHref={`${base}/resources?view=guides`} />
       )}
       {tab === 'sessions' && <SessionRecaps initialPublicationId={sessionId} />}
     </main>
@@ -114,7 +118,7 @@ function ExternalGuidePreview({ guide, resourcesHref }: { guide: ClientDashboard
         </p>
         <div className="mt-6 flex flex-wrap gap-3">
           <a href={resourcesHref} className="inline-flex min-h-11 items-center rounded-lg border border-dash-line px-4 py-2 text-sm font-semibold text-dash-ink hover:bg-dash-ground">
-            Back to Resources
+            Back to movement guides
           </a>
         </div>
       </div>

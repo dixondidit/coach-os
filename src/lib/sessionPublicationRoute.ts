@@ -1,4 +1,6 @@
 import type { D1Database } from '@cloudflare/workers-types';
+import { requireSameOrigin } from './sameOrigin';
+import { activeClientCondition, requireActiveClient } from './activeClient';
 import { logEvent } from './logEvent';
 import { isLibraryServiceIdentity, type AccessIdentity } from './libraryServiceAuth';
 import {
@@ -180,16 +182,22 @@ export async function getSessionPublicationReceipt(db: D1Database, email: string
   return row ? receipt(row) : null;
 }
 
+// Preserve the old list-wide cutoff. New reads apply only to the revision on screen.
+const currentPublication = `FROM session_recap_publications p
+  WHERE p.client_email = ?1 AND (${activeClientCondition('?1')})
+    AND p.revision = (SELECT MAX(latest.revision) FROM session_recap_publications latest WHERE latest.session_id = p.session_id)`;
+const unreadPublication = `p.published_at > COALESCE((SELECT MAX(session_recaps_read_at) FROM clients WHERE lower(email) = ?1), 0)
+  AND NOT EXISTS (SELECT 1 FROM session_recap_reads r WHERE r.publication_id = p.publication_id)`;
+
 export async function getPublishedSessionRecaps(db: D1Database, email: string, latestOnly = false): Promise<PublishedSessionRecap[]> {
-  const result = await db.prepare(`SELECT p.publication_id, p.session_id, p.client_email, p.revision, p.payload, p.published_at
-    FROM session_recap_publications p
-    WHERE p.client_email = ?
-      AND p.revision = (SELECT MAX(latest.revision) FROM session_recap_publications latest WHERE latest.session_id = p.session_id)
-    ORDER BY json_extract(p.payload, '$.date') DESC, p.published_at DESC, p.session_id ASC${latestOnly ? ' LIMIT 1' : ''}`).bind(email).all<PublicationRow>();
+  const result = await db.prepare(`SELECT p.publication_id, p.session_id, p.client_email, p.revision, p.payload, p.published_at,
+    (${unreadPublication}) AS unread
+    ${currentPublication}
+    ORDER BY json_extract(p.payload, '$.date') DESC, p.published_at DESC, p.session_id ASC${latestOnly ? ' LIMIT 1' : ''}`).bind(email).all<PublicationRow & { unread: number }>();
   return result.results.map((row) => {
     const payload = sessionPublicationPayloadSchema.parse(JSON.parse(row.payload));
     const { clientEmail: _privateScope, ...visible } = payload;
-    return { ...visible, publishedAt: row.published_at };
+    return { ...visible, publishedAt: row.published_at, unread: Boolean(row.unread) };
   });
 }
 
@@ -201,47 +209,33 @@ export async function latestCoachNote(db: D1Database, email: string) {
   return { sessionId: latest.sessionId, date: latest.date, text: step.length > 240 ? step.slice(0, 239).trimEnd() + '…' : step };
 }
 
-/**
- * Count published session recaps (latest revision per session) published after
- * the client last opened /dashboard/sessions. Strictly read-only, safe for the
- * dashboard layout on every tab and under dev `?impersonate=`.
- */
 export async function unreadSessionRecapCount(db: D1Database, email: string): Promise<number> {
-  const normalized = email.trim().toLowerCase();
-  if (!normalized) return 0;
-  const row = await db.prepare(`SELECT CASE
-    WHEN EXISTS (SELECT 1 FROM clients WHERE lower(email) = ?1 AND status != 'archived')
-    THEN (
-      SELECT COUNT(*)
-      FROM session_recap_publications p
-      JOIN clients c ON lower(c.email) = ?1
-      WHERE p.client_email = ?1
-        AND p.revision = (
-          SELECT MAX(latest.revision)
-          FROM session_recap_publications latest
-          WHERE latest.session_id = p.session_id
-        )
-        AND p.published_at > COALESCE(c.session_recaps_read_at, 0)
-    )
-    ELSE 0
-  END AS unread`).bind(normalized).first<{ unread: number }>();
+  const row = await db.prepare(`SELECT COUNT(*) AS unread ${currentPublication} AND ${unreadPublication}`)
+    .bind(email.trim().toLowerCase()).first<{ unread: number }>();
   return Number(row?.unread ?? 0);
 }
 
-/**
- * Record that the client opened /dashboard/sessions so the Sessions tab alert
- * badge clears for all recaps published so far.
- */
-export async function markSessionRecapsRead(db: D1Database, email: string, now = Date.now()): Promise<void> {
-  const normalized = email.trim().toLowerCase();
-  if (!normalized) return;
-  await db.prepare(`UPDATE clients
-    SET session_recaps_read_at = MAX(
-      COALESCE(session_recaps_read_at, 0),
-      ?1,
-      COALESCE((SELECT MAX(published_at) FROM session_recap_publications WHERE client_email = ?2), 0)
-    )
-    WHERE lower(email) = ?2 AND status != 'archived'`).bind(now, normalized).run();
+export async function sessionPublicationRead({ db, request, url, user }: {
+  db: D1Database;
+  request: Request;
+  url: URL;
+  user?: { email?: string; impersonating?: boolean };
+}) {
+  const email = user?.email?.trim().toLowerCase();
+  if (!email) return json({ error: 'Unauthorized' }, { status: 401 });
+  const forbidden = requireSameOrigin(request, url);
+  if (forbidden) return forbidden;
+  if (user?.impersonating) return json({ error: 'Read only' }, { status: 403 });
+  const inactive = await requireActiveClient(db, email);
+  if (inactive) return inactive;
+  try {
+    const parsed = sessionPublicationPayloadSchema.pick({ publicationId: true }).safeParse(await readBoundedJson(request, 1024));
+    if (!parsed.success) throw new SessionPublicationError('Invalid publication id');
+    await db.prepare(`INSERT OR IGNORE INTO session_recap_reads (publication_id, read_at)
+      SELECT publication_id, ? FROM session_recap_publications
+      WHERE publication_id = ? AND client_email = ?`).bind(Date.now(), parsed.data.publicationId, email).run();
+    return json({ unread: await unreadSessionRecapCount(db, email) });
+  } catch (error) { return sessionPublicationErrorResponse(error); }
 }
 
 export async function sessionPublicationAdminGet(options: {
@@ -284,7 +278,15 @@ export async function sessionPublicationAdminPost(options: {
 export async function sessionPublicationClientGet(options: { db: D1Database; identity?: AccessIdentity }) {
   const email = typeof options.identity?.email === 'string' ? options.identity.email.trim().toLowerCase() : '';
   if (!email) return json({ error: 'Unauthorized' }, { status: 401 });
-  try { return json({ sessions: await getPublishedSessionRecaps(options.db, email) }); }
+  try {
+    const sessions = await getPublishedSessionRecaps(options.db, email);
+    if (!sessions.length) return json({ sessions });
+    const days = await options.db.prepare(`SELECT json_extract(day.value, '$.date') AS date
+      FROM client_plans plan, json_each(CASE WHEN json_valid(plan.data) THEN plan.data END, '$.trainingPlan') day
+      WHERE plan.email = ? AND day.type = 'object'`).bind(email).all<{ date: string }>();
+    const dates = new Set(days.results.map(day => day.date));
+    return json({ sessions: sessions.map(session => ({ ...session, hasWorkout: dates.has(session.date) })) });
+  }
   catch (error) { return sessionPublicationErrorResponse(error); }
 }
 

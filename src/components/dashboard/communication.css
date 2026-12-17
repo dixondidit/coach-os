@@ -1950,3 +1950,20 @@ figure.comm-video .comm-video-download {
     background: var(--comm-surface);
   }
 }
+
+/* The workout sheet contains a single thread, with the reply controls below its scroll area. */
+.dashboard-shell .communication.comm-sheet .comm-workspace {
+  display: block;
+}
+.dashboard-shell .communication.comm-sheet .comm-client-conversation {
+  padding: 0;
+  border: 0;
+}
+.dashboard-shell .communication.comm-sheet .comm-chat-stream {
+  max-height: 38dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dashboard-shell .communication.comm-sheet .comm-chat-stream > li {
+  flex-shrink: 0;
+}

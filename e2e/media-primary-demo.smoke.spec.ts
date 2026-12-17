@@ -365,7 +365,7 @@ test('signed client delivery projects the current Exercise demo while retaining 
   await page.getByRole('button', { name: 'Print', exact: true }).click();
   await expect(page.locator('#printable-workout img').first()).toHaveAttribute('src', /e2e-current-exercise-delivery/);
 
-  await page.goto(`http://127.0.0.1:4323/dashboard/library?impersonate=${encodeURIComponent(prescriptionClient)}`);
+  await page.goto(`http://127.0.0.1:4323/dashboard/library?view=exercises&impersonate=${encodeURIComponent(prescriptionClient)}`);
   // Search and the details button only work once the Library island has hydrated.
   await page.waitForFunction(() => {
     const island = document.querySelector('astro-island[component-url*="ClientExerciseLibrary"]');
@@ -479,7 +479,7 @@ test('Coach OS uploads and stages a managed Primary Demo, publishes its identity
       await route.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3" />' });
     });
   }
-  await page.goto(`http://127.0.0.1:4323/dashboard/library?impersonate=${encodeURIComponent(clientEmail)}`);
+  await page.goto(`http://127.0.0.1:4323/dashboard/library?view=exercises&impersonate=${encodeURIComponent(clientEmail)}`);
   await page.waitForFunction(() => {
     const input = document.querySelector('input[placeholder="Search exercises..."]');
     const island = input?.closest('astro-island');

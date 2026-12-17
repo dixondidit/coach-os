@@ -7,6 +7,9 @@ import { createContext } from 'react';
  */
 export const WorkoutDateContext = createContext<string | null>(null);
 
+// Scope resumable video uploads to the same client as the full conversation.
+export const WorkoutOwnerContext = createContext<string | undefined>(undefined);
+
 /**
  * The messages page, ready for a video: opened on one exercise's conversation,
  * or on the workout's conversation when the row predates occurrence ids (#524 L12).

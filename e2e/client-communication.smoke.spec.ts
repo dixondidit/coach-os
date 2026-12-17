@@ -164,7 +164,7 @@ test('dashboard conversation round trip keeps private notes private and review d
   await client.getByLabel('Message Coach', { exact: true }).fill('Should the stretch stay on the same side?');
   await client.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(client.getByRole('heading', { name: 'Adductor hold', exact: true })).toBeVisible();
-  const workoutLink = client.getByRole('link', { name: /Sep 9.*workout →/ });
+  const workoutLink = client.getByRole('link', { name: 'Back to Adductor hold' });
   await expect(workoutLink).toBeVisible();
   const workoutHref = new URL((await workoutLink.getAttribute('href'))!, 'http://127.0.0.1:4323');
   expect(workoutHref.pathname).toBe('/dashboard');
@@ -328,7 +328,7 @@ test('client Messages uses mobile master-detail, supports deep links, auto-scrol
 
   // Friendly workout link navigates to /dashboard?date=2026-09-09 (and preserves impersonate in dev/e2e).
   await phone.evaluate(() => window.scrollTo(0, 0));
-  const mobileWorkoutLink = phone.getByRole('link', { name: /Sep 9.*workout →/ });
+  const mobileWorkoutLink = phone.getByRole('link', { name: 'Back to Adductor hold' });
   await expect(mobileWorkoutLink).toBeVisible();
   const mobileWorkoutUrl = new URL((await mobileWorkoutLink.getAttribute('href'))!, 'http://127.0.0.1:4323');
   expect(mobileWorkoutUrl.pathname).toBe('/dashboard');
@@ -431,23 +431,43 @@ test('client Messages uses mobile master-detail, supports deep links, auto-scrol
 
   // Clicking the workout link navigates straight to that workout date (#483).
   await phone.evaluate(() => window.scrollTo(0, 0));
-  await phone.getByRole('link', { name: /Sep 9.*workout →/ }).click();
+  await phone.getByRole('link', { name: 'Back to Adductor hold' }).click();
   await expect(phone).toHaveURL(new RegExp(`/dashboard\\?date=${workoutDate}`));
+  await expect(phone.getByRole('heading', { name: 'Hip stability mobile', exact: true })).toBeVisible();
+
+  expect(new URL(phone.url()).searchParams.get('occurrenceId')).toBe(occurrenceId);
+  const exerciseRow = phone.locator('[data-exercise-occurrence]').filter({ hasText: 'Adductor hold' }).first();
+  await expect(exerciseRow).toBeFocused();
+  const check = exerciseRow.getByRole('link', { name: 'Form check for Adductor hold' });
+  const workoutUrl = phone.url();
+  await check.click();
+  const dialog = phone.getByRole('dialog', { name: 'Form check' });
+  await expect(dialog).toContainText('Coach reply before form check');
+  await expect(phone).toHaveURL(workoutUrl);
+  await dialog.getByRole('textbox').fill('Draft');
+  phone.once('dialog', popup => popup.dismiss());
+  await phone.keyboard.press('Escape');
+  await expect(dialog.getByRole('textbox')).toHaveValue('Draft');
+  await dialog.getByRole('textbox').fill('');
+  await phone.keyboard.press('Escape');
+  await expect(check).toBeFocused();
+
+  const stale = new URL(workoutUrl);
+  stale.searchParams.set('occurrenceId', 'removed-exercise');
+  await phone.goto(stale.href);
+  await expect(phone.getByText('The exercise from your message is no longer on this day.')).toBeVisible();
   await expect(phone.getByRole('heading', { name: 'Hip stability mobile', exact: true })).toBeVisible();
 
   // A row without an occurrence id offers a workout-level form check that opens a composer linked to its workout (#524 L12).
   await phone.goto(`http://127.0.0.1:4323/dashboard?date=${legacyDate}&impersonate=${encodeURIComponent(mobileEmail)}`);
   await expect(phone.getByRole('link', { name: 'Form check for Goblet squat', exact: true })).toHaveCount(0);
   await phone.getByRole('link', { name: 'Workout form check, from Goblet squat', exact: true }).click();
-  await expect(phone).toHaveURL(/\/dashboard\/messages\?/);
-  expect(new URL(phone.url()).searchParams.has('occurrenceId')).toBe(false);
-  await expect(phone.getByRole('note').filter({ hasText: 'Form check:' })).toBeVisible();
-  const contextChip = phone.locator('.comm-ctx-chip');
-  await expect(contextChip).toContainText('Older full body');
-  await contextChip.click();
-  await expect(phone.getByLabel('About', { exact: true })).toHaveValue(legacyDate);
-  await expect(phone.getByLabel('About', { exact: true }).locator('option:checked')).toContainText('Older full body');
-  await expect(phone.getByLabel('Exercise (optional)', { exact: true })).toHaveValue('');
+  const sheet = phone.getByRole('dialog', { name: 'Form check' });
+  await expect(sheet.getByRole('note')).toContainText('Form check:');
+  expect(new URL(phone.url()).searchParams.get('date')).toBe(legacyDate);
+  await expect(sheet.getByRole('textbox')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(phone.getByRole('link', { name: 'Workout form check, from Goblet squat' })).toBeFocused();
   await phoneContext.close();
 
   // 4. Desktop ?conversationId= deep link opens the thread alongside the list and scrolls latest message into view.
@@ -927,15 +947,15 @@ test('post-workout feedback routes into Messages, joins the workout thread, and 
   await expect(client.locator('.comm-messages').getByText('Squats felt crisp and steady.', { exact: true })).toBeVisible();
   await expect(client.locator('.comm-messages').getByText('Also did an extra mobility round.', { exact: true })).toBeVisible();
 
-  // Session recaps: only the latest shows "Go to workout", and "Message Coach" pre-fills recap context.
+  // Session recaps: the current shortcut names today, and "Message Coach" pre-fills recap context.
   await client.goto(`http://127.0.0.1:4323/dashboard/sessions?session=recap-older-489&impersonate=${impersonate}`);
   await expect(client.getByText('Older recap overview.', { exact: true })).toBeVisible();
-  await expect(client.getByRole('link', { name: 'Go to workout', exact: true })).toHaveCount(0);
+  await expect(client.getByRole('link', { name: 'Today’s workout', exact: true })).toBeVisible();
 
   await client.goto(`http://127.0.0.1:4323/dashboard/sessions?session=recap-latest-489&impersonate=${impersonate}`);
   await expect(client.getByText('Latest recap overview.', { exact: true })).toBeVisible();
-  await expect(client.getByRole('link', { name: 'Go to workout', exact: true })).toBeVisible();
-  await client.getByRole('link', { name: 'Message Coach', exact: true }).click();
+  await expect(client.getByRole('link', { name: 'Today’s workout', exact: true })).toBeVisible();
+  await client.getByRole('link', { name: /^Message Coach about Sep 15/ }).click();
   const composer = client.getByRole('textbox', { name: 'Message Coach', exact: true });
   await expect(composer).toBeVisible();
   await expect(composer).toHaveValue('Re: Sep 15, 2026 session recap: ');
@@ -953,7 +973,7 @@ test('post-workout feedback routes into Messages, joins the workout thread, and 
 
   // Re-opening from the recap, typing after the pre-filled context enables Send and delivers the message.
   await client.goto(`http://127.0.0.1:4323/dashboard/sessions?session=recap-latest-489&impersonate=${impersonate}`);
-  await client.getByRole('link', { name: 'Message Coach', exact: true }).click();
+  await client.getByRole('link', { name: /^Message Coach about Sep 15/ }).click();
   await expect(composer).toHaveValue('Re: Sep 15, 2026 session recap: ');
   await expect(composer).toBeFocused();
   await client.keyboard.type('Should I keep doing the hip drill daily?');

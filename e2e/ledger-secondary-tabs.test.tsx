@@ -15,11 +15,12 @@ const SITE_GUIDES = [INSTALL_DASHBOARD_GUIDE, ...SAMPLE_DASHBOARD_GUIDES];
 const COACH_BRANDING = normalizeCoachBranding({ coachName: 'Coach Alex' });
 
 // ClientExerciseLibrary renders ExerciseRow, which imports a CSS module.
+const { default: ClientSettings } = await import('../src/components/dashboard/ClientSettings');
 const { default: ClientExerciseLibrary } = await import('../src/components/dashboard/ClientExerciseLibrary');
 
 const FORBIDDEN_LEGACY_CLASSES = /\b(?:blue-600|blue-700|slate-\d+|text-teal-700)\b/;
 
-test('ClientResources separates Movement guides, coach-curated compact rows, and App & notifications without eager YouTube iframes', () => {
+test('ClientResources keeps guides and coach-curated rows accessible via the legacy URL without eager YouTube iframes', () => {
   const html = renderToStaticMarkup(createElement(DashboardRuntimeProvider, {
     value: { guides: SITE_GUIDES, branding: COACH_BRANDING },
     children: createElement(ClientResources, {
@@ -36,23 +37,23 @@ test('ClientResources separates Movement guides, coach-curated compact rows, and
   assert.equal(textOf(findAll(tree, (el) => el.tag === 'h1')[0]), 'Resources');
   assert.equal(findAll(tree, (el) => el.tag === 'iframe').length, 0, 'YouTube iframes must not mount eagerly on initial load');
 
-  // Top-level sections in order: Movement guides, Watch, Read, Equipment, App & notifications.
+  // Top-level sections in order: Movement guides, Watch, Read, Equipment.
   assert.deepEqual(
     findAll(tree, (el) => el.tag === 'h2').map((el) => textOf(el)),
-    ['Movement guides', 'Watch', 'Read', 'Equipment', 'App & notifications'],
+    ['Movement guides', 'Watch', 'Read', 'Equipment'],
   );
 
   // Movement guides contains anchorable guides only, not Install the app.
-  const movementSection = findAll(tree, (el) => el.tag === 'section' && el.attrs['aria-labelledby'] === 'resources-movement-guides')[0];
+  const movementSection = findAll(tree, (el) => el.tag === 'section' && el.attrs['aria-label'] === 'Movement guides')[0];
   assert.ok(movementSection);
   assert.deepEqual(
     findAll(movementSection, (el) => el.tag === 'a').map((el) => el.attrs.href),
     ['/dashboard/guides/cars', '/dashboard/guides/pails-rails', '/dashboard/guides/squat', '/dashboard/guides/hip-hinge'],
   );
 
-  // App & notifications holds both PushNotificationsCard and Install the app.
-  const appSection = findAll(tree, (el) => el.tag === 'section' && el.attrs['aria-labelledby'] === 'resources-app-notifications')[0];
-  assert.ok(appSection);
+  assert.doesNotMatch(textOf(tree), /Get notified/);
+  const appSection = parseMarkup(renderToStaticMarkup(createElement(ClientSettings, { branding: COACH_BRANDING, logoutUrl: '/logout' })));
+  assert.ok(findAll(appSection, el => el.attrs.href === '/logout').length);
   assert.match(textOf(appSection), /Get notified when Coach Alex writes/);
   const installLinks = findAll(appSection, (el) => el.tag === 'a' && el.attrs.href === '/dashboard/guides/install');
   assert.equal(installLinks.length, 1);
@@ -66,7 +67,7 @@ test('ClientResources separates Movement guides, coach-curated compact rows, and
 
   // Every anchor has accessible text (no icon-only links) and ExternalLink icons are aria-hidden.
   const anchors = findAll(tree, (el) => el.tag === 'a');
-  assert.equal(anchors.length, 8);
+  assert.equal(anchors.length, 9);
   for (const anchor of anchors) {
     assert.ok(textOf(anchor).length > 0, `Link has no accessible text: ${anchor.attrs.href}`);
   }
@@ -86,21 +87,22 @@ test('ClientResources rewrites guide links and omits PushNotificationsCard insid
   const tree = parseMarkup(html);
   const hrefs = findAll(tree, (el) => el.tag === 'a').map((el) => el.attrs.href);
   assert.ok(hrefs.includes('/client-dashboard/alex%40example.test/guides/cars'));
-  assert.ok(hrefs.includes('/client-dashboard/alex%40example.test/guides/install'));
+  assert.ok(hrefs.includes('/client-dashboard/alex%40example.test/settings'));
   assert.doesNotMatch(textOf(tree), /Get notified when Coach Alex writes/);
   assert.doesNotMatch(textOf(tree), /No resources added yet/);
 });
 
-test('ClientResources omits movement guides and uses neutral Coach copy by default', () => {
+test('ClientResources shows an empty state when no guides or resources are available', () => {
   const html = renderToStaticMarkup(createElement(ClientResources, { resources: [] }));
   const tree = parseMarkup(html);
   const headings = findAll(tree, (el) => el.tag === 'h2').map((el) => textOf(el));
-  assert.deepEqual(headings, ['App & notifications']);
-  assert.match(textOf(tree), /Get notified when Coach writes/);
+  assert.deepEqual(headings, []);
+  assert.match(textOf(tree), /No shared files yet/);
 });
 
 test('ClientExerciseLibrary uses Ledger chrome, 16px search, conditional 44px segmented filter, and polite live count', () => {
   const html = renderToStaticMarkup(createElement(ClientExerciseLibrary, {
+    view: 'exercises',
     exercises: [
       { id: 1, stableId: 'ex-1', name: 'Goblet Squat', tags: null, modality: 'Strength', default_demo_url: null },
       { id: 2, stableId: 'ex-2', name: 'Dead Bug', tags: null, modality: 'Core', default_demo_url: null },
@@ -110,7 +112,7 @@ test('ClientExerciseLibrary uses Ledger chrome, 16px search, conditional 44px se
 
   assert.doesNotMatch(html, FORBIDDEN_LEGACY_CLASSES);
   const tree = parseMarkup(html);
-  assert.equal(textOf(findAll(tree, (el) => el.tag === 'h1')[0]), 'Library');
+  assert.equal(textOf(findAll(tree, (el) => el.tag === 'h1')[0]), 'Exercises');
   const group = findAll(tree, (el) => el.attrs.role === 'group' && el.attrs['aria-label'] === 'Filter exercises')[0];
   assert.ok(group);
   const buttons = findAll(group, (el) => el.tag === 'button');
@@ -131,6 +133,7 @@ test('ClientExerciseLibrary uses Ledger chrome, 16px search, conditional 44px se
 
   // When a client only has History exercises (no Coach picks), the filter switch stays hidden.
   const singleBucket = parseMarkup(renderToStaticMarkup(createElement(ClientExerciseLibrary, {
+    view: 'exercises',
     exercises: [
       { id: 1, stableId: 'ex-1', name: 'Goblet Squat', tags: null, modality: 'Strength', default_demo_url: 'https://example.invalid/squat.jpg' },
       { id: 2, stableId: 'ex-2', name: 'Dead Bug', tags: null, modality: 'Core', default_demo_url: null },
@@ -152,4 +155,19 @@ test('ClientInstallGuide renders on Ledger tokens with no legacy blue/slate/teal
   const tree = parseMarkup(html);
   assert.equal(textOf(findAll(tree, (el) => el.tag === 'h1')[0]), 'Install the app');
   assert.ok(findAll(tree, (el) => hasClass(el, 'border-dash-line')).length > 0);
+});
+
+test('the Library index links to exercise search, configured guides and files and shows coach picks only', () => {
+  const html = renderToStaticMarkup(createElement(ClientExerciseLibrary, {
+    guides: SITE_GUIDES,
+    exercises: ['Goblet squat', 'Unassigned exercise'].map((name, id) => ({
+      id, name, stableId: 'exercise-' + id, tags: null, modality: null, default_demo_url: null,
+    })),
+    assignedIds: [0],
+  }));
+  assert.match(html, /library\?view=exercises/);
+  assert.match(html, /resources\?view=guides/);
+  assert.match(html, /resources\?view=files/);
+  assert.match(html, /Goblet squat/);
+  assert.doesNotMatch(html, /Unassigned exercise/);
 });

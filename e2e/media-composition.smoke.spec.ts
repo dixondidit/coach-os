@@ -410,6 +410,7 @@ test('Coach OS stages and publishes ordered mixed Exercise Media as one composit
     displayOrder: item.displayOrder,
     caption: item.caption,
     accessibilityDescription: item.accessibilityDescription,
+    ...(item.mediaType === 'video' ? { containsSpokenInstruction: true } : {}),
     thumbnail: item.thumbnail,
   })));
 
@@ -419,7 +420,7 @@ test('Coach OS stages and publishes ordered mixed Exercise Media as one composit
     if (pageRequest.url().includes(`/api/media/playback/${encodeURIComponent('media-asset:e2e-coach-composition-stream')}`)) playbackRequests.push(pageRequest.url());
     if (pageRequest.url().includes(`/api/media/thumbnail/${encodeURIComponent('media-asset:e2e-coach-composition-stream')}`)) thumbnailRequests.push(pageRequest.url());
   });
-  await page.goto(`http://127.0.0.1:4323/dashboard/library?impersonate=${encodeURIComponent(clientEmail)}`);
+  await page.goto(`http://127.0.0.1:4323/dashboard/library?view=exercises&impersonate=${encodeURIComponent(clientEmail)}`);
   await page.waitForFunction(() => {
     const island = document.querySelector('astro-island:has(input[placeholder="Search exercises..."])');
     return island && !island.hasAttribute('ssr');
@@ -467,7 +468,7 @@ test('Coach OS stages and publishes ordered mixed Exercise Media as one composit
   expect(laterPublication.status()).toBe(200);
   const historicalPayload = await (await request.get(`http://127.0.0.1:4321/test/client-plan?email=${encodeURIComponent(clientEmail)}`)).json() as { data: string };
   expect(JSON.parse(historicalPayload.data)).toEqual(JSON.parse(storedPayload.data));
-  await page.goto(`http://127.0.0.1:4323/dashboard/library?impersonate=${encodeURIComponent(clientEmail)}`);
+  await page.goto(`http://127.0.0.1:4323/dashboard/library?view=exercises&impersonate=${encodeURIComponent(clientEmail)}`);
   await page.waitForFunction(() => {
     const island = document.querySelector('astro-island:has(input[placeholder="Search exercises..."])');
     return island && !island.hasAttribute('ssr');

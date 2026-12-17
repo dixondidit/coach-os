@@ -41,4 +41,4 @@ export const sessionPublicationReceiptSchema = z.object({
 
 export type SessionPublicationReceipt = z.infer<typeof sessionPublicationReceiptSchema>;
 
-export type PublishedSessionRecap = Omit<SessionPublicationPayload, 'clientEmail'> & { publishedAt: number };
+export type PublishedSessionRecap = Omit<SessionPublicationPayload, 'clientEmail'> & { publishedAt: number; unread?: boolean; hasWorkout?: boolean };
