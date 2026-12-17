@@ -410,6 +410,7 @@ test('Coach OS stages and publishes ordered mixed Exercise Media as one composit
     displayOrder: item.displayOrder,
     caption: item.caption,
     accessibilityDescription: item.accessibilityDescription,
+    ...(item.mediaType === 'video' ? { containsSpokenInstruction: true } : {}),
     thumbnail: item.thumbnail,
   })));
 

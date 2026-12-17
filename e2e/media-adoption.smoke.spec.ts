@@ -436,7 +436,7 @@ test('client delivery switches from retained raw evidence to signed identity aft
   const afterCard = page.getByRole('heading', { name: 'E2E Z Generated 45' }).locator('..').locator('..').locator('..');
   await afterCard.getByRole('button', { name: 'Show details' }).click();
   // Both the row's resting still and the open panel are signed.
-  await expect(afterCard.getByRole('button', { name: 'Close details' }).locator('img')).toHaveAttribute('src', /[?&]sig=/);
+  await expect(afterCard.getByRole('button', { name: 'Show details for E2E Z Generated 45', expanded: true }).locator('img')).toHaveAttribute('src', /[?&]sig=/);
   await expect(afterCard.getByRole('region', { name: 'Exercise media for E2E Z Generated 45' }).locator('img')).toHaveAttribute('src', /[?&]sig=/);
   expect((await request.post('http://127.0.0.1:4321/test/reset-media-adoption')).status()).toBe(200);
 });

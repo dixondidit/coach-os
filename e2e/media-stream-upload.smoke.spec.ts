@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { createHmac } from 'node:crypto';
 import { serviceIdentity } from './support/service-identity';
-import { registerClientFixture } from './support/plan-fixture';
+import { registerClientFixture, savePlanFixture } from './support/plan-fixture';
+import { publishedDay } from './support/published-plan';
 
 const serviceHeaders = {
   'CF-Access-Client-Id': serviceIdentity.id,
@@ -530,8 +531,8 @@ test('production publishes only a ready private Stream asset with an Exercise-sp
 
 test('retired historical client playback remains authorized and returns a four-hour explicit view-only Stream embed', async ({ request, page }) => {
   const stableId = 'media-asset:e2e-private-stream-playback';
-  const currentSnapshot = await (await request.get('http://127.0.0.1:4321/api/admin/library/snapshot', { headers: serviceHeaders })).json() as { exercises: Array<{ sourceId: number; canonicalName: string }> };
-  const exerciseName = currentSnapshot.exercises.find((exercise) => exercise.sourceId === 9137)!.canonicalName;
+  const currentSnapshot = await (await request.get('http://127.0.0.1:4321/api/admin/library/snapshot', { headers: serviceHeaders })).json() as { exercises: Array<{ sourceId: number; canonicalName: string; stableId: string }> };
+  const { canonicalName: exerciseName, stableId: exerciseStableId } = currentSnapshot.exercises.find(exercise => exercise.sourceId === 9137)!;
   expect((await request.post('http://127.0.0.1:4321/test/media-asset', {
     data: {
       stableId,
@@ -558,13 +559,27 @@ test('retired historical client playback remains authorized and returns a four-h
   });
   expect(captionUpload.status()).toBe(200);
   await expect(captionUpload.json()).resolves.toMatchObject({ state: { tracks: [{ language: 'en', status: 'ready' }], issues: [] } });
+  // A retired asset can only appear in the Library through an already published prescription.
+  const clientEmail = 'stream-client@example.com';
+  const historical = publishedDay({ sections: [{ title: 'Main', exercises: [{
+    name: exerciseName, exerciseStableId, reps: '8',
+    exerciseMedia: [{
+      exerciseMediaStableId: 'exercise-media:e2e-stream-playback', mediaAssetStableId: stableId,
+      mediaType: 'video', isPrimary: true, displayOrder: 0, caption: null, accessibilityDescription: null,
+      containsSpokenInstruction: true, thumbnail: { mediaAssetStableId: null, timeSeconds: 4.5 },
+    }],
+  }] }] });
+  const saved = await savePlanFixture(request, 'http://127.0.0.1:4324/api/admin/save-plan', {
+    headers: serviceHeaders,
+    data: { email: clientEmail, data: JSON.stringify({ name: 'Stream client', email: clientEmail, joined: '2026-01-01', trainingPlan: [historical] }) },
+  });
+  expect(saved.status(), await saved.text()).toBe(200);
   const retirement = await request.post(`http://127.0.0.1:4321/api/admin/media/assets/${encodeURIComponent(stableId)}/retirements`, {
     headers: serviceHeaders,
     data: { commandKey: 'command:e2e-private-stream-playback-retirement', expectedCatalogueVersion: 1 },
   });
   expect(retirement.status()).toBe(200);
   await expect(retirement.json()).resolves.toMatchObject({ asset: { stableId, lifecycleStatus: 'retired' } });
-  const clientEmail = 'stream-client@example.com';
   expect((await request.post('http://127.0.0.1:4321/test/client-exercise', {
     data: { email: clientEmail, exerciseName },
   })).status()).toBe(200);
