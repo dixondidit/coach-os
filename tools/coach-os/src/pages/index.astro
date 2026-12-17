@@ -1,7 +1,7 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import AttentionSignal from '../components/AttentionSignal';
-import UnreadSignal from '../components/UnreadSignal';
+import TodayInbox from '../components/TodayInbox';
 import ClientVideoArchiveSignal from '../components/ClientVideoArchiveSignal';
 import ProductionSyncControl from '../components/ProductionSyncControl';
 import ProgramPeekHost from '../components/ProgramPeekHost';
@@ -9,11 +9,11 @@ import ClientEditButton from '../components/ClientEditButton';
 import RestoreClientButton from '../components/RestoreClientButton';
 import { currentProductionSyncStatus } from '../lib/productionSyncRunner';
 import { loadTodayDashboard } from '../lib/todayDashboardLoader';
-import { describeAsOf, describeDay, formatLongDate, formatMonthDay, formatShortDate, nextClientAction, relativeTime, workspaceHref, type DayCell, type TodayClient } from '../lib/todayDashboard';
+import { describeAsOf, describeDay, formatLongDate, formatMonthDay, formatShortDate, nextClientAction, programmeDays, relativeTime, workspaceHref, type DayCell, type TodayClient } from '../lib/todayDashboard';
 
 // Today: what is programmed this week, how much of it each client recorded,
 // and what is waiting on the coach. Every read is local; unread client messages
-// (UnreadSignal) and client videos close to Stream deletion without an archive
+// (TodayInbox) and client videos close to Stream deletion without an archive
 // copy (ClientVideoArchiveSignal) arrive after render. A workout dot opens
 // Program Peek (issue #461): the dot is a link to that client's Cockpit on
 // that date, and ProgramPeekHost turns a plain click into the drawer, fetching
@@ -28,6 +28,8 @@ const productionSync = currentProductionSyncStatus();
 const nowMs = now.getTime();
 const clientNames = Object.fromEntries(today.clients.map((client) => [client.email.toLowerCase(), client.name]));
 const recordOf = new Map(today.records.map((record) => [record.email, record]));
+const paused = today.clients.filter(client => client.status === 'paused');
+const roster = [...today.clients.filter(client => client.status === 'active'), ...paused];
 const archived = today.records.filter((record) => record.status === 'archived');
 
 const dayLabel = (day: DayCell) => `${day.weekday} ${formatMonthDay(day.date)}: ${describeDay(day)}`;
@@ -43,13 +45,11 @@ const dotKey = [
     { ...keyDay('rest', { runCount: 1 }), label: 'logged run' },
 ];
 
-const waiting = today.queue.length;
-const lede = waiting === 0 ? 'Nothing is waiting on you.' : waiting === 1 ? 'One thing is waiting on you.' : `${waiting} things are waiting on you.`;
-
 function programme(client: TodayClient): { text: string; detail?: string; tone: 'ok' | 'ends' | 'stale' | 'paused' } {
     if (client.status === 'paused') return { text: 'Paused', tone: 'paused' };
+    const days = programmeDays(client.programme, today.todayKey);
     switch (client.programme.kind) {
-        case 'ahead': return { text: `Through ${formatShortDate(client.programme.through)}`, tone: 'ok' };
+        case 'ahead': return { text: `Through ${formatShortDate(client.programme.through)}`, detail: days === 1 ? '1 day left' : `${days} days left`, tone: days !== null && days <= 2 ? 'ends' : 'ok' };
         case 'ends-today': return { text: 'Ends today', tone: 'ends' };
         case 'stale': return client.programme.last
             ? { text: 'Nothing ahead', detail: `Last ${formatShortDate(client.programme.last)}`, tone: 'stale' }
@@ -63,7 +63,7 @@ function programme(client: TodayClient): { text: string; detail?: string; tone: 
         <header class="today-header">
             <p class="today-eyebrow">Today</p>
             <h1>{formatLongDate(today.todayKey)}</h1>
-            <p class="today-lede">{lede}</p>
+
         </header>
 
         <div class="today-columns">
@@ -72,10 +72,11 @@ function programme(client: TodayClient): { text: string; detail?: string; tone: 
                     <h2 id="today-clients-heading">This week</h2>
                     <div class="today-board-tools">
                         <span class="today-asof">mirror {describeAsOf(productionSync?.lastSucceededAt)}</span>
-                        <ClientEditButton client:load client={null} />
+                        <ClientEditButton client:load client={null} intakes={today.intakes} />
                     </div>
                 </div>
 
+                <TodayInbox client:load clients={roster.map(({ email, name }) => ({ email, name }))} queue={today.queue} />
                 {today.clients.length === 0 ? (
                     <p class="today-empty">No clients yet. Add one with <strong>Add client</strong>, or use <strong>Sync from production</strong> to pull in production data.</p>
                 ) : (
@@ -94,11 +95,15 @@ function programme(client: TodayClient): { text: string; detail?: string; tone: 
                             <span>Next action</span>
                         </div>
 
-                        {today.clients.map((client) => {
+                        {roster.map((client, index) => {
                             const state = programme(client);
                             const record = recordOf.get(client.email);
                             const action = nextClientAction(client, today.weekStart);
                             return (
+                                <>
+                                {index === roster.length - paused.length && <details class="paused-control">
+                                    <summary>Paused ({paused.length})</summary>
+                                </details>}
                                 <article class="today-board-row today-client" data-status={client.status}>
                                     <div class="today-client-identity">
                                         <div class="today-client-heading">
@@ -139,7 +144,7 @@ function programme(client: TodayClient): { text: string; detail?: string; tone: 
                                     </ol>
                                     <p class="today-programme" data-tone={state.tone}>{state.text}{state.detail && <span class="today-programme-detail">{state.detail}</span>}</p>
                                     <div class="today-client-actions">
-                                        <UnreadSignal client:idle email={client.email} />
+                                        <span id={`next-${index}`} style="display: contents"></span>
                                         <div class="today-next">
                                             {action ? <a href={action.href}>{action.label}</a>
                                                 : <span>{client.status === 'paused' ? 'Paused' : 'Plan up to date'}</span>}
@@ -154,6 +159,7 @@ function programme(client: TodayClient): { text: string; detail?: string; tone: 
                                         </details>
                                     </div>
                                 </article>
+                                </>
                             );
                         })}
                     </div>
@@ -184,26 +190,6 @@ function programme(client: TodayClient): { text: string; detail?: string; tone: 
             </section>
 
             <aside class="today-aside">
-                <section class="today-panel" aria-labelledby="today-queue-heading">
-                    <div class="today-panel-head">
-                        <h2 id="today-queue-heading">Waiting on you</h2>
-                    </div>
-                    {today.queue.length === 0 ? (
-                        <p class="today-quiet">All caught up.</p>
-                    ) : (
-                        <ul class="today-queue">
-                            {today.queue.map((item) => (
-                                <li>
-                                    <a href={item.href}>
-                                        <AttentionSignal kind={item.kind} />
-                                        <span class="today-queue-text"><strong>{item.who}</strong>{item.what}</span>
-                                    </a>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </section>
-
                 <ClientVideoArchiveSignal client:idle names={clientNames} />
 
                 <section class="today-panel" aria-labelledby="today-library-heading">

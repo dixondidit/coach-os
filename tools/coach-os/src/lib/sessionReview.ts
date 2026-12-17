@@ -195,6 +195,8 @@ export type ClientSessionPreview = Pick<SessionReview, 'id' | 'clientEmail' | 'd
 };
 
 export type SessionSummary = Pick<SessionReview, 'id' | 'clientEmail' | 'date' | 'title' | 'revision' | 'audio' | 'approvals' | 'updatedAt'> & {
+  publicationState?: SessionPublicationStatus['state'];
+  processingState?: string;
   dictation: Pick<SessionDictation, 'status'>;
   /** True for an unpublished draft that no recording job or upload can still write to. */
   deletable: boolean;

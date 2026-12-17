@@ -8,7 +8,7 @@
  * touches a database or the network, so it is testable with plain values and
  * the page stays fast on an empty install.
  */
-import { coachTimeZone } from './dateKeys';
+import { coachDay, coachTimeZone } from './dateKeys';
 
 /**
  * What a day's dot says: nothing published, published with nothing recorded,
@@ -67,7 +67,7 @@ export type DraftState = {
   dates: string[];
 };
 
-export type SessionSignals = { toReview: number; processing: number; failed: number };
+export type SessionSignals = { tasks?: { id: string; label: string; failed: boolean }[]; toReview: number; processing: number; failed: number };
 
 /** Today at this hash opens the Add Client dialog (ClientEditButton); the new-intake queue item links here. */
 export const ADD_CLIENT_HASH = '#add-client';
@@ -85,7 +85,7 @@ export type TodayClient = {
 
 export type TodayIntake = { id: number; name: string; email: string; createdAt: number | null; goal: string | null };
 
-export type QueueKind = 'session-failed' | 'session-review' | 'follow-ups' | 'draft-unpublished' | 'plan-stale' | 'intake-new';
+export type QueueKind = 'plan-ending' | 'feedback-unread' | 'video-review' | 'session-failed' | 'session-review' | 'follow-ups' | 'draft-unpublished' | 'plan-stale' | 'intake-new';
 
 /** One line in "Waiting on you": who it concerns, what to do, where to do it. */
 export type QueueItem = { kind: QueueKind; who: string; what: string; href: string };
@@ -215,7 +215,7 @@ export function relativeTime(unixSeconds: number | null, nowMs: number): string 
   return `${Math.round(days / 7)} weeks ago`;
 }
 
-type SummaryLike = { id: string; revision: number; approvals: { recap: number | null } };
+type SummaryLike = { id: string; title?: string; date?: string; revision: number; approvals: { recap: number | null } };
 type JobLike = { sessionId: string; state: string; createdAt: number };
 
 const ACTIVE_JOB_STATES = new Set(['queued', 'preparing', 'transcribing', 'drafting']);
@@ -237,8 +237,13 @@ export function deriveSessionSignals(summaries: SummaryLike[], jobs: JobLike[]):
   for (const summary of summaries) {
     const job = latestJob.get(summary.id);
     if (job && ACTIVE_JOB_STATES.has(job.state)) signals.processing += 1;
-    else if (job && (job.state === 'failed' || job.state === 'conflict')) signals.failed += 1;
-    else if (summary.approvals.recap !== summary.revision) signals.toReview += 1;
+    else {
+      const failed = job?.state === 'failed' || job?.state === 'conflict';
+      if (!failed && summary.approvals.recap === summary.revision) continue;
+      if (failed) signals.failed += 1;
+      else signals.toReview += 1;
+      if (summary.date) (signals.tasks ??= []).push({ id: summary.id, label: `${formatMonthDay(summary.date)} · ${summary.title}`, failed });
+    }
   }
   return signals;
 }
@@ -312,42 +317,68 @@ export function workspaceHref(email: string, view?: 'messages' | 'build' | 'sess
  * clients with nothing scheduled, new intakes. Paused clients are expected to
  * have nothing scheduled, so they never go stale.
  */
-export function buildQueue(clients: TodayClient[], intakes: TodayIntake[], nowMs: number, followUps = 0): QueueItem[] {
+export function buildQueue(clients: TodayClient[], intakes: TodayIntake[], nowMs: number,
+  followUps: { client: string; key: string; title: string; deadline: string }[] = [], today = coachDay(new Date(nowMs))): QueueItem[] {
   const items: QueueItem[] = [];
-  for (const client of clients) {
-    if (!client.sessions.failed) continue;
-    const what = client.sessions.failed === 1 ? 'A recording failed to process' : `${client.sessions.failed} recordings failed to process`;
-    items.push({ kind: 'session-failed', who: client.name, what, href: workspaceHref(client.email, 'sessions') });
+  for (const failed of [true, false]) {
+    for (const client of clients) {
+      for (const task of client.sessions.tasks ?? []) {
+        if (task.failed !== failed) continue;
+        items.push({ kind: failed ? 'session-failed' : 'session-review', who: client.name,
+          what: task.label, href: sessionHref(client.email, task.id) + (task.failed ? '' : '&tab=recap') });
+      }
+    }
   }
-  for (const client of clients) {
-    if (!client.sessions.toReview) continue;
-    items.push({ kind: 'session-review', who: client.name, what: `${plural(client.sessions.toReview, 'session')} to review`, href: workspaceHref(client.email, 'sessions') });
+  for (const item of followUps) {
+    items.push({ kind: 'follow-ups', who: item.client, what: `${item.title} · Due ${formatMonthDay(item.deadline)}`,
+      href: `/follow-ups#task-${encodeURIComponent(item.key)}` });
   }
-  if (followUps > 0) items.push({ kind: 'follow-ups', who: 'Clients', what: `${plural(followUps, 'follow-up')} to triage`, href: '/follow-ups' });
   for (const client of clients) {
     if (!client.draft) continue;
     const what = `Unpublished draft for the week of ${formatMonthDay(client.draft.weekStart)}, saved ${relativeTime(client.draft.savedAt, nowMs)}`;
     items.push({ kind: 'draft-unpublished', who: client.name, what, href: workspaceHref(client.email, 'build') });
   }
   for (const client of clients) {
-    if (client.status !== 'active' || client.programme.kind !== 'stale') continue;
+    if (client.status !== 'active') continue;
+    const remaining = programmeDays(client.programme, today);
+    if (remaining !== null && remaining <= 2 && !client.draft) {
+      const date = client.programme.kind === 'ahead' ? client.programme.through : today;
+      items.push({ kind: 'plan-ending', who: client.name, what: remaining ? `Plan ends ${formatShortDate(date)} · ${plural(remaining, 'day')} left` : 'Plan ends today',
+        href: workspaceHref(client.email, 'build', addDays(weekStartOf(date), 7)) });
+    }
+    if (client.programme.kind !== 'stale') continue;
     const what = client.programme.last ? `Nothing scheduled since ${formatShortDate(client.programme.last)}` : 'No workouts scheduled yet';
     items.push({ kind: 'plan-stale', who: client.name, what, href: workspaceHref(client.email, 'build') });
   }
   for (const intake of intakes) {
     const when = relativeTime(intake.createdAt, nowMs);
     const what = intake.goal ? `New intake ${when}: ${truncate(intake.goal, 90)}` : `New intake ${when}`;
-    items.push({ kind: 'intake-new', who: intake.name, what, href: `/${ADD_CLIENT_HASH}` });
+    items.push({ kind: 'intake-new', who: intake.name, what, href: `/${ADD_CLIENT_HASH}-${intake.id}` });
   }
   return items;
+}
+
+export function programmeDays(plan: ProgrammeState, today: string) {
+  if (plan.kind === 'stale') return null;
+  if (plan.kind === 'ends-today') return 0;
+  return Math.round((Date.parse(plan.through) - Date.parse(today)) / 86400000);
+}
+
+function sessionHref(email: string, id: string) {
+  return `${workspaceHref(email, 'sessions')}&session=${encodeURIComponent(id)}`;
 }
 
 // The live unread link takes priority over this action from the local mirror.
 export function nextClientAction(client: TodayClient, weekStart: string) {
   const link = (label: string, view: 'build' | 'sessions', date?: string) => ({ label, href: workspaceHref(client.email, view, date) });
+  const task = client.sessions.tasks?.find(item => item.failed) ?? client.sessions.tasks?.[0];
+  if (task) return { label: task.failed ? 'Open failure' : 'Review recap', href: sessionHref(client.email, task.id) + (task.failed ? '' : '&tab=recap') };
   if (client.sessions.failed || client.sessions.toReview) return link('Review sessions', 'sessions');
   if (client.draft) return link('Open draft', 'build');
   if (client.status === 'paused') return null;
+  const today = client.week.find(day => day.isToday);
+  if (today && client.programme.kind === 'ahead' && programmeDays(client.programme, today.date)! <= 2)
+    return link('Extend plan', 'build', addDays(weekStartOf(client.programme.through), 7));
   if (client.programme.kind === 'ends-today') return link('Build next week', 'build', addDays(weekStart, 7));
   if (client.programme.kind === 'stale') return link('Plan workouts', 'build');
   return null;

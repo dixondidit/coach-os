@@ -72,13 +72,18 @@ async function expectWeek(page: Page, monday: string) {
   const dates = Array.from({ length: 7 }, (_, i) => monthDay(addDays(monday, i)));
   // The label may carry a "· Draft hh:mm" suffix once a draft exists.
   await expect(page.getByText(new RegExp(`^Week of ${monday}`))).toBeVisible();
+  const showRest = page.getByRole('button', { name: 'Show rest days' });
+  if (await showRest.isVisible()) await showRest.click();
   await expect(page.getByTitle('Open this day')).toHaveText(
     ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'].map((day, i) => new RegExp(`^${day}\\s*${dates[i]}`, 'i')),
   );
+  await page.getByTitle('Day — compose').click();
   const tabs = page.locator('button', { has: page.locator('> span.tabular-nums') });
   await expect(tabs).toHaveText(
     ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'].map((day, i) => new RegExp(`^${day}\\s*${dates[i]}$`, 'i')),
   );
+  await page.getByTitle('Week — read and arrange').click();
+  if (await showRest.isVisible()) await showRest.click();
 }
 
 test('on a Tuesday evening in Chicago Build opens on that Monday, and keeps Mondays back across the November change', async ({ page, request }) => {

@@ -7,7 +7,7 @@
  * client recorded on them (issue #461): one query lifts this week's days out
  * of every plan, so no whole plan is parsed here and no workout is sent to the
  * page. Unread client messages live in production and are fetched by the page
- * after it renders (UnreadSignal), never here.
+ * after it renders (TodayInbox), never here.
  */
 import { asc, count, desc, eq, max } from 'drizzle-orm';
 import { join } from 'node:path';
@@ -22,7 +22,7 @@ import { coachDay } from './dateKeys';
 import { formatMiles, formatTotalMiles, type ClientRun } from '../../../../src/lib/clientRuns';
 import { readWeekRuns } from './clientRunsLoader';
 import { readLastPrescribed, readPublishedWeek, readWeekChecks, readWeekLoggedSets, weekFacts } from './dayLedgerLoader';
-import { readQueue, settle, summarize } from './followUpTriage';
+import { readQueue, settle } from './followUpTriage';
 import { matchesMediaCatalogueView, readCachedMediaCatalogue } from './mediaCatalogueCache';
 import { SessionProcessingStore } from './sessionProcessing';
 import { getSessionStore } from './sessionRoute';
@@ -148,7 +148,7 @@ export async function loadTodayDashboard(now = new Date()): Promise<TodayDashboa
   ].filter((item) => item.count > 0);
 
   // Open follow-ups to triage (issue #431), counted as the page would show them after silence settles; reading here writes nothing.
-  const followUps = await attempt('follow-ups', 0, () => summarize(settle(readQueue(resolveFollowUpsDir(process.env, process.cwd())), todayKey).queue).open);
+  const followUps = await attempt('follow-ups', [], () => settle(readQueue(resolveFollowUpsDir(process.env, process.cwd())), todayKey).queue.items.filter(item => item.state === 'open'));
 
   return {
     todayKey,
@@ -158,7 +158,7 @@ export async function loadTodayDashboard(now = new Date()): Promise<TodayDashboa
     recordedWorkKnown: checks !== null && logged !== null,
     records,
     intakes,
-    queue: buildQueue(todayClients, intakes, nowMs, followUps),
+    queue: buildQueue(todayClients, intakes, nowMs, followUps, todayKey),
     library: { exerciseCount, attention },
   };
 }

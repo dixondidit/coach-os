@@ -45,5 +45,7 @@ const requestedDate = Astro.url.searchParams.get('date');
 const initialDate = isDateKey(requestedDate) ? requestedDate : undefined;
 ---
 <Layout title={`Client: ${email}`}>
-  <ClientSpace client:load client={client} mirrorVisits={mirrorVisits} lastSession={lastSession} programmedThrough={programmedThrough} clientEmail={email} clientName={clientName} clientOptions={clientOptions} initialMode={initialMode} initialDate={initialDate} initialSessionId={initialSessionId} />
+  <ClientSpace client:load client={client} mirrorVisits={mirrorVisits} lastSession={lastSession} programmedThrough={programmedThrough} clientEmail={email} clientName={clientName} clientOptions={clientOptions} initialMode={initialMode} initialDate={initialDate} initialSessionId={initialSessionId}
+    initialThread={initialMode === 'messages' ? Astro.url.searchParams.get('conversation') || undefined : undefined}
+    initialMessage={Astro.url.searchParams.get('message') || undefined} />
 </Layout>

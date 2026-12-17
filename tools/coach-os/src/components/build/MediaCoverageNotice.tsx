@@ -28,17 +28,13 @@ export default function MediaCoverageNotice({ sessions, exercises }: { sessions:
         [library, sessions],
     );
 
-    if (coverage.total === 0) return null;
+    if (!coverage.withoutIdentity) return null;
     return (
-        <div
-            aria-label="Media identity coverage"
-            className={`mt-3 rounded-lg border px-4 py-3 text-xs ${coverage.withoutIdentity === 0 ? 'border-green-200 bg-green-50 text-green-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}
-        >
-            <p className="font-bold">
-                {coverage.withoutIdentity === 0
-                    ? `All ${coverage.total} ${coverage.total === 1 ? 'prescription carries' : 'prescriptions carry'} media identity.`
-                    : `${coverage.withIdentity} of ${coverage.total} prescriptions will carry media identity; ${coverage.withoutIdentity} will not.`}
-            </p>
+        <details aria-label="Media identity coverage" className="my-1 text-xs text-amber-700">
+            <summary className="cursor-pointer font-semibold">
+                {coverage.withoutIdentity} media {coverage.withoutIdentity === 1 ? 'warning' : 'warnings'}
+            </summary>
+            <p>{coverage.withIdentity} of {coverage.total} prescriptions have linked media. You can publish without a match.</p>
             {coverage.unresolvedExercises.length > 0 && (
                 <p className="mt-1">
                     <span className="font-semibold">Not in the library</span> (fix the name or add an alias):{' '}
@@ -51,6 +47,6 @@ export default function MediaCoverageNotice({ sessions, exercises }: { sessions:
                     {coverage.exercisesWithoutMedia.map((entry) => `${entry.name}${entry.count > 1 ? ` ×${entry.count}` : ''}`).join(', ')}
                 </p>
             )}
-        </div>
+        </details>
     );
 }

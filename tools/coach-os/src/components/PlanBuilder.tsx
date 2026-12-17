@@ -1,3 +1,5 @@
+import type { reviewPublication } from '../lib/planBuilderPublication';
+import CoachDialog from './CoachDialog';
 import { useState, useMemo, useEffect } from 'react';
 import { Save, Calendar, FileText, Bookmark, StickyNote } from 'lucide-react';
 import MediaFixDrawer from './MediaFixDrawer';
@@ -55,6 +57,8 @@ type Props = {
     publishedWorkouts?: ProgramDay[];
     /** Dates the client's dashboard showed a workout on when the workspace loaded. */
     publishedDates?: string[];
+    draftOriginals?: ProgramDay[];
+    publishedNotes?: string;
     /** Hash of the published plan the workspace loaded; null when the client had none. */
     publishedPlanHash?: string | null;
     /** External request to reveal a workout while preserving the current working week. */
@@ -71,11 +75,12 @@ type Props = {
  * `useWorkoutTemplates`; `useClientResources`; and `LibraryRail` (#506).
  * `ClientSpace` imports it lazily when Build opens.
  */
-export default function PlanBuilder({ clientEmail, initialExercises, clientHistory, initialData, initialAssignedExercises, initialResources, draftSavedAt: initialDraftSavedAt, initialWeekStart, draftDates = [], clientFeedback = [], focusPanel, onPickDate, active = true, libraryChangeCount = 0, onDirtyChange, publishedWorkouts = [], publishedDates = [], publishedPlanHash, focusWorkoutDate = null, recordedHistory = null }: Props) {
+export default function PlanBuilder({ clientEmail, initialExercises, clientHistory, initialData, initialAssignedExercises, initialResources, draftSavedAt: initialDraftSavedAt, initialWeekStart, draftDates = [], clientFeedback = [], focusPanel, onPickDate, active = true, libraryChangeCount = 0, onDirtyChange, publishedWorkouts = [], publishedDates = [], draftOriginals = [], publishedNotes = '', publishedPlanHash, focusWorkoutDate = null, recordedHistory = null }: Props) {
     // Default to today's day index if opening the current week (not a draft week)
     const [activeDayIndex, setActiveDayIndex] = useState(initialWeekStart ? 0 : weekIndexOf(todayKey()));
     const [mediaFixExercise, setMediaFixExercise] = useState<Exercise | null>(null);
     // The density zoom (#67 §6): Week reads-and-arranges, Day composes.
+    const [reviewing, setReviewing] = useState(false);
     const [density, setDensity] = useState<'week' | 'day'>('day');
     // Section clipboard for the Group canvas. Lives here (not in GroupCanvas) so a
     // copied section survives switching days — that's what makes paste cross-day.
@@ -123,6 +128,8 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
     const draft = usePlanDraft({
         clientEmail,
         trainingPlan,
+        draftOriginals,
+        publishedNotes,
         initialCoachNotes: initialData?.coachNotes || '',
         initialDraftSavedAt: initialDraftSavedAt ?? null,
         initialWeekStart,
@@ -204,7 +211,7 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
     const swap = useRowSwap({
         activeSession,
         density,
-        escapeBlocked: mediaFixExercise !== null,
+        escapeBlocked: reviewing || mediaFixExercise !== null,
         onCommit: (day) => commitGroupDay(activeDayIndex, day),
     });
 
@@ -249,53 +256,47 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
             <div className="min-w-0 flex-1 overflow-y-auto border-r border-coach-border p-3 md:p-5">
                 <div className="mx-auto max-w-4xl">
 
-                    {/* Header with Tabs */}
-                    <div className="mb-4 flex flex-col items-start justify-between gap-4 border-b border-coach-border pb-3 md:flex-row md:items-end">
-                        <div className="flex-1">
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                                <h1 className="sr-only">{initialData?.name || clientEmail}</h1>
-                                {/* The client-wide notes rarely change, so they open in a side panel (#341). */}
-                                <button
-                                    type="button"
-                                    onClick={() => setShowCoachNotes(true)}
-                                    aria-haspopup="dialog"
-                                    className="inline-flex items-center gap-1.5 rounded-lg border border-coach-border bg-coach-card px-3 py-1.5 text-xs font-bold text-coach-ink transition-colors hover:border-coach-accent hover:bg-coach-accent-soft hover:text-coach-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus"
-                                >
-                                    <StickyNote size={14} />
-                                    {`Notes from ${brandingFromDocument().coachName}`}
-                                    {draft.coachNotes.trim() && <>
-                                        <span aria-hidden="true" data-testid="coach-notes-marker" className="h-2 w-2 rounded-full bg-coach-accent" />
-                                        <span className="sr-only">(has notes)</span>
-                                    </>}
-                                </button>
-                            </div>
-                            <div className="flex items-center gap-6 mt-4">
-                                <button
-                                    onClick={() => setActiveTab('builder')}
-                                    className={`text-xs font-black uppercase tracking-widest pb-2 border-b-2 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus ${
-                                        activeTab === 'builder' ? 'border-coach-accent text-coach-accent' : 'border-transparent text-coach-muted hover:text-coach-ink'
-                                    }`}
-                                >
-                                    Program Builder
-                                </button>
-                                <button
-                                    onClick={() => setActiveTab('resources')}
-                                    className={`text-xs font-black uppercase tracking-widest pb-2 border-b-2 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus ${
-                                        activeTab === 'resources' ? 'border-coach-accent text-coach-accent' : 'border-transparent text-coach-muted hover:text-coach-ink'
-                                    }`}
-                                >
-                                    Client Resources
-                                </button>
-                            </div>
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-coach-border pb-2">
+                        <div className="flex flex-wrap items-center gap-4">
+                            <button
+                                onClick={() => setActiveTab('builder')}
+                                className={`text-sm font-semibold pb-1 border-b-2 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus ${
+                                    activeTab === 'builder' ? 'border-coach-accent text-coach-accent' : 'border-transparent text-coach-muted hover:text-coach-ink'
+                                }`}
+                            >
+                                Program Builder
+                            </button>
+                            <button
+                                onClick={() => setActiveTab('resources')}
+                                className={`text-sm font-semibold pb-1 border-b-2 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus ${
+                                    activeTab === 'resources' ? 'border-coach-accent text-coach-accent' : 'border-transparent text-coach-muted hover:text-coach-ink'
+                                }`}
+                            >
+                                Client Resources
+                            </button>
                         </div>
-
+                        <h1 className="sr-only">{initialData?.name || clientEmail}</h1>
+                        {/* The client-wide notes rarely change, so they open in a side panel (#341). */}
+                        <button
+                            type="button"
+                            onClick={() => setShowCoachNotes(true)}
+                            aria-haspopup="dialog"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-coach-border bg-coach-card px-3 py-1.5 text-xs font-bold text-coach-ink transition-colors hover:border-coach-accent hover:bg-coach-accent-soft hover:text-coach-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus"
+                        >
+                            <StickyNote size={14} />
+                            {`Notes from ${brandingFromDocument().coachName}`}
+                            {draft.coachNotes.trim() && <>
+                                <span aria-hidden="true" data-testid="coach-notes-marker" className="h-2 w-2 rounded-full bg-coach-accent" />
+                                <span className="sr-only">(has notes)</span>
+                            </>}
+                        </button>
                     </div>
 
                     {activeTab === 'resources' && <ClientResourcesPanel state={resources} />}
 
                     <div hidden={activeTab !== 'builder'}>
                     {/* Week nav: calendar picker + week label */}
-                    <div className="build-week flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div className="build-week flex flex-wrap items-center justify-between gap-2 mb-1">
                         <div className="flex items-center gap-2 text-[10px] font-bold text-coach-muted uppercase tracking-widest bg-coach-card border border-coach-border px-3 py-1 rounded-full">
                             <Calendar size={12} />
                             Week of {weekDates[0]}
@@ -334,14 +335,14 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
                         </div>
                     </div>
 
-                    <DayTabs
+                    {density === 'day' && <DayTabs
                         weekPlan={weekPlan}
                         weekDates={weekDates}
                         feedbackByDate={feedbackByDate}
                         activeDayIndex={activeDayIndex}
                         isDayZoom={density === 'day'}
                         onPickDay={(idx) => { setActiveDayIndex(idx); setDensity('day'); }}
-                    />
+                    />}
 
                     {/* Media identity coverage — informational, blocks nothing (#90) */}
                     <MediaCoverageNotice sessions={draft.draftSessions} exercises={initialExercises} />
@@ -376,15 +377,31 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
                             {draft.isSavingDraft ? 'Saving…' : 'Save Draft'}
                         </button>
                         <button
-                            onClick={() => draft.publish(copy.settleOnPublish())}
+                            onClick={() => setReviewing(true)}
                             disabled={draft.isPublishing}
                             className="bg-coach-accent text-white px-6 py-2 rounded-lg font-bold shadow-sm hover:bg-coach-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus disabled:opacity-50 flex items-center gap-2 transition-all text-sm"
                             title="Publish the plan to the client's dashboard"
                         >
                             <Save size={16} />
-                            {draft.isPublishing ? 'Publishing…' : 'Publish to client'}
+                            {draft.isPublishing ? 'Publishing…' : 'Review changes'}
                         </button>
                     </div>
+
+                    {reviewing && <CoachDialog aria-label="Review changes" onClose={() => setReviewing(false)}>
+                        <div className="space-y-4 p-5">
+                            <h2 className="text-lg font-bold">Review changes · {initialData?.name || clientEmail}</h2>
+                            <PublicationDates changes={draft.review()} />
+                            {draft.notesChanged && <p>Client-facing notes changed.</p>}
+                            <MediaCoverageNotice sessions={draft.draftSessions} exercises={initialExercises} />
+                            <div className="flex flex-wrap justify-end gap-3">
+                                <button type="button" onClick={() => setReviewing(false)}>Keep editing</button>
+                                <button type="button" className="ledger-button" data-primary onClick={() => {
+                                    setReviewing(false);
+                                    void draft.publish(copy.settleOnPublish());
+                                }}>Publish to client</button>
+                            </div>
+                        </div>
+                    </CoachDialog>}
 
                     {/* Zoomed out: the week, read-and-arrange (#67 §6) */}
                     {density === 'week' ? (
@@ -430,21 +447,21 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
                                         aria-label={activeSession.notes ? 'Day note' : 'Add day note'}
                                         aria-expanded={Boolean(activeSession.notes) || dayNoteOpenDate === activeSession.date}
                                     >
-                                        <StickyNote size={16} />
+                                        <StickyNote className="inline" size={14} /> Note
                                     </button>
                                     <button
                                         onClick={templates.save}
-                                        className="p-1.5 text-coach-faint hover:text-coach-accent hover:bg-coach-accent-soft rounded-lg transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus"
+                                        className="text-xs p-1.5 text-coach-muted hover:text-coach-accent hover:bg-coach-accent-soft rounded-lg transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus"
                                         title="Save as Template"
                                     >
-                                        <Bookmark size={16} />
+                                        <Bookmark className="inline" size={14} /> Save template
                                     </button>
                                     <button
                                         onClick={templates.open}
-                                        className="p-1.5 text-coach-faint hover:text-coach-accent hover:bg-coach-accent-soft rounded-lg transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus"
+                                        className="text-xs p-1.5 text-coach-muted hover:text-coach-accent hover:bg-coach-accent-soft rounded-lg transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus"
                                         title="Load Template"
                                     >
-                                        <FileText size={16} />
+                                        <FileText className="inline" size={14} /> Load template
                                     </button>
                                     <div className="w-px h-4 bg-coach-border mx-0.5"></div>
                                     <DayCopyControls
@@ -621,4 +638,19 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
         </div>
         </BuildDragProvider>
     );
+}
+
+function PublicationDates({ changes }: { changes: ReturnType<typeof reviewPublication> }) {
+    if (!changes.length) return <p>No workout dates changed.</p>;
+    const weeks = [...new Set(changes.map(change => weekStartOf(change.date)))];
+    return <div className="space-y-3 text-sm">
+        {weeks.map(week => <section key={week}>
+            <h3 className="font-semibold text-coach-muted">Week of {week}</h3>
+            {changes.filter(change => weekStartOf(change.date) === week).map(change =>
+                <div key={change.date} className="flex justify-between gap-4 border-b border-coach-border py-2">
+                    <span>{change.date} · {change.title}</span>
+                    <strong className={change.kind === 'Removed' ? 'text-red-300' : 'text-coach-accent'}>{change.kind}</strong>
+                </div>)}
+        </section>)}
+    </div>;
 }

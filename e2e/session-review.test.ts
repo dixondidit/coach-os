@@ -57,6 +57,11 @@ test('session review survives close and reopen, while lookup stays client scoped
       assert.equal(persisted.title, 'Hip and ankle review');
       assert.equal(persisted.notes.subjective, 'Client reports stiffness after travel.');
       assert.equal(persisted.audio.session, true);
+      assert.deepEqual(reopened.searchHistory('client@example.com', 'ANKLE'), [created.id]);
+      assert.deepEqual(reopened.searchHistory('client@example.com', 'slow the setup'), [created.id]);
+      assert.deepEqual(reopened.searchHistory('other@example.com', 'slow the setup'), []);
+      assert.deepEqual(reopened.searchHistory('client@example.com', 'after travel'), []);
+      assert.equal(reopened.listSummaries('client@example.com')[0]!.publicationState, 'unpublished');
       assert.deepEqual((await reopened.list('other@example.com')), []);
     } finally { reopened.close(); }
   } finally {

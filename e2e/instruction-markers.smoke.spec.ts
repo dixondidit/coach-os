@@ -1,3 +1,4 @@
+import { reviewAndPublish } from './support/review-and-publish';
 import { expect, test, type Page } from '@playwright/test';
 
 const clientEmail = 'instruction-markers@example.com';
@@ -94,7 +95,7 @@ test('Workshop publication feeds snapshot assignment, client session, and plain-
 
   const [programPublish] = await Promise.all([
     page.waitForResponse((response) => response.url().endsWith('/api/publish')),
-    page.getByRole('button', { name: 'Publish to client' }).click(),
+    reviewAndPublish(page),
   ]);
   expect(programPublish.status(), await programPublish.text()).toBe(200);
   await expect(page.getByText(/Published to client!/)).toBeVisible();

@@ -24,6 +24,7 @@ test('dashboard conversation round trip keeps private notes private and review d
   const brief = await request.post(`${admin}?email=${encodeURIComponent(email)}`, { headers: serviceHeaders, data: { action: 'brief', summary: 'Mobility improving; review the next workout response.', privateNote: 'PRIVATE coaching reminder 9127' } });
   expect(brief.status(), await brief.text()).toBe(200);
   await page.goto(`/builder/${encodeURIComponent(email)}?view=messages`);
+  await page.getByText('How Communication Client is doing', { exact: false }).click();
   await expect(page.getByText('Mobility improving; review the next workout response.', { exact: true }).first()).toBeVisible();
   await page.getByLabel('Message Communication Client', { exact: true }).fill('How did the hip session feel?');
   await expect(page.getByLabel('Also notify by email')).not.toBeChecked();
@@ -115,6 +116,12 @@ test('dashboard conversation round trip keeps private notes private and review d
   await expect(page.locator('.comm-messages').getByText('Felt much easier today.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Mark addressed', exact: true })).toBeVisible();
   await expect(page.locator('.comm-conversation')).toHaveAttribute('aria-busy', 'false');
+
+  const reply = page.locator('.comm-messages li').filter({ hasText: 'Felt much easier today.' });
+  await reply.getByRole('button', { name: 'Follow up', exact: true }).click();
+  const followUp = page.getByRole('dialog', { name: 'New follow-up' });
+  await expect(followUp.getByLabel('Task')).toHaveValue('Felt much easier today.');
+  await followUp.getByRole('button', { name: 'Cancel' }).click();
 
   // Reading the reply clears Unread but leaves it in To review until addressed.
   await expect(coachThread).toHaveCount(0);

@@ -39,6 +39,8 @@ type Props = {
     initialMode?: Mode;
     initialDate?: string;
     initialSessionId?: string;
+    initialThread?: string;
+    initialMessage?: string;
     mirrorVisits: DashboardVisit[];
     lastSession?: { id: string; date: string };
     programmedThrough?: string;
@@ -77,7 +79,7 @@ function Workspace(props: Props) {
     const builderImportRef = useRef<Promise<void> | null>(null);
     const mountedRef = useRef(true);
     const [workoutFocus, setWorkoutFocus] = useState<{ date: string; revision: number; context?: string; label?: string } | null>(() => (props.initialMode === 'build' && props.initialDate ? { date: props.initialDate, revision: 1 } : null));
-    const [messageFocus, setMessageFocus] = useState<{ conversationId: string; messageId?: string; revision: number } | null>(null);
+    const [messageFocus, setMessageFocus] = useState<{ conversationId: string; messageId?: string; revision: number } | null>(props.initialThread ? { conversationId: props.initialThread, messageId: props.initialMessage, revision: -1 } : null);
     const [client, setClient] = useState(props.client);
     const clientName = client?.name || props.clientName;
     const [unread, setUnread] = useState<number | null>(null);
@@ -96,6 +98,10 @@ function Workspace(props: Props) {
         else url.searchParams.set('view', mode);
         if (date) url.searchParams.set('date', date);
         else url.searchParams.delete('date');
+        url.searchParams.delete('conversation');
+        url.searchParams.delete('message');
+        if (mode !== 'sessions') url.searchParams.delete('agenda');
+        if (mode !== 'sessions' || sessionId !== props.initialSessionId) url.searchParams.delete('tab');
         if (mode === 'sessions' && sessionId) url.searchParams.set('session', sessionId);
         else url.searchParams.delete('session');
         window.history.replaceState(window.history.state, '', url);
@@ -261,7 +267,7 @@ function Workspace(props: Props) {
             </div>}
 
             {hasOpenedProgress && <div hidden={mode !== 'progress'} aria-hidden={mode !== 'progress'}>
-                <ClientProgress email={props.clientEmail} clientName={clientName} active={mode === 'progress'} />
+                <ClientProgress openDay={date => { setCockpitFocus({ date }); setCockpitDate(date); openMode('overview'); }} email={props.clientEmail} clientName={clientName} active={mode === 'progress'} />
             </div>}
 
             {hasOpenedMessages && <div hidden={mode !== 'messages'} aria-hidden={mode !== 'messages'}>

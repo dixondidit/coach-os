@@ -45,14 +45,15 @@ function toDraft(client: Client): ClientDraft {
  * or an archive succeeds. Render it only while open: it opens as a native
  * modal, so the page behind it is inert and focus returns to the opener.
  */
-export default function ClientEditDialog({ client, onClose, onDone, profileOnly = false }: {
+export default function ClientEditDialog({ client, intake, onClose, onDone, profileOnly = false }: {
+  intake?: { name: string; email: string; goal: string | null };
   profileOnly?: boolean;
   client: Client | null;
   onClose: () => void;
   onDone: (saved?: Client) => void;
 }) {
   const editingEmail = client?.email ?? null;
-  const [draft, setDraft] = useState<ClientDraft>(() => client ? toDraft(client) : emptyDraft());
+  const [draft, setDraft] = useState<ClientDraft>(() => client ? toDraft(client) : intake ? { ...emptyDraft(), name: intake.name, email: intake.email, summary: intake.goal || '' } : emptyDraft());
   const [status, setStatus] = useState<'idle' | 'saving'>('idle');
   const [error, setError] = useState('');
   const dialogRef = useRef<HTMLDialogElement>(null);

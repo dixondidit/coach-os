@@ -1,4 +1,4 @@
-/* Scoped to Today and the client workspace, including dialogs rendered in body. */
+/* Coach OS surfaces and portaled dialogs share the same colors. */
 html[data-workspace] {
   color-scheme: dark;
   --coach-surface: #000;
@@ -172,7 +172,7 @@ html[data-workspace] {
 }
 @media (max-width: 1180px) {
   .today-workspace .today-aside { display: contents; }
-  .today-aside > :first-child { order: -1; max-height: 30dvh; overflow-y: auto; }
+
 }
 @media (width < 64rem) {
   .client-build .prescription-row { flex-wrap: wrap; gap: 4px; }
@@ -195,4 +195,48 @@ html[data-workspace] {
   .build-actions button:first-of-type { grid-column: 1 / -1; }
   .build-actions button svg { display: none; }
   .build-week > div:first-child { flex-wrap: wrap; border: 0; padding-inline: 0; }
+}
+
+.today-inbox { border-block: 1px solid var(--coach-border); background: #0b1010; }
+.today-inbox h2 button { font-size: 14px; font-weight: 650; padding: 6px 0; }
+.today-inbox button[aria-pressed=true] { outline: 1px solid var(--coach-accent); border-radius: 6px; }
+.today-inbox .today-queue[hidden] { display: none; }
+.today-inbox .today-queue { max-height: 34dvh; overflow-y: auto; }
+.today-inbox .today-queue a { grid-template-columns: minmax(120px, 1fr) minmax(0, 2.5fr) auto; align-items: center; overflow-wrap: anywhere; }
+.today-inbox .today-queue strong { color: white; }
+.today-inbox .today-queue b { color: var(--coach-accent); }
+.today-roster .paused-control { grid-column: 1 / -1; padding: 8px 16px; color: var(--coach-muted); font-size: 13px; }
+.today-roster .paused-control summary { cursor: pointer; }
+.today-roster:has(.paused-control:not([open])) [data-status=paused] { display: none; }
+.triage-card:target { outline: 2px solid var(--coach-accent); scroll-margin: 5rem; }
+@media(max-width: 640px) {
+  .today-inbox .today-queue a { grid-template-columns: 1fr auto; gap: 3px; }
+  .today-inbox .today-queue span { grid-row: 2; grid-column: 1 / -1; }
+}
+
+html[data-workspace] {
+  --color-slate-50: #101313;
+  --color-slate-100: #161a1a;
+  --color-slate-200: #2b3333;
+  --color-slate-300: #454e4e;
+  --color-slate-400: #98a4a4;
+  --color-slate-500: #a5b1b1;
+  --color-slate-600: #bac4c4;
+  --color-slate-700: #d1dada;
+  --color-slate-800: #f0f5f5;
+  --color-slate-900: #fff;
+  :is(.library-editor, .library-tile, .coach-shell-secondary > div) { background: var(--coach-card); }
+  :is(.library-thumbnail, .library-tile__status) { background: #141919; color: var(--coach-muted); }
+  .library-tile__status--draft { background: #251a08; color: #ffd087; }
+  .library-tile__status--guide { background: #0c1b30; color: #9ccaff; }
+  .library-list { gap: 4px; }
+  .library-tile--list { border-radius: 6px; }
+  .library-tile--list .library-thumbnail { border-color: var(--coach-border); }
+  .library-tile--list .library-tile__content { display: grid; gap: 4px; padding: 7px 12px; }
+  .library-tile--list :is(.library-tile__classification, .library-tile__statuses) { margin: 0; }
+  .progress-svg g[role=button] { cursor: pointer; }
+  .progress-svg g[role=button]:is(:hover,:focus-visible) rect { stroke: white; stroke-width: 2; }
+  .comm-context { padding: 9px 0; margin-bottom: 12px; }
+  .comm-context > summary { cursor: pointer; color: var(--coach-muted); }
+  .comm-context[open] > summary { margin-bottom: 10px; }
 }

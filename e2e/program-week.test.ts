@@ -130,7 +130,7 @@ test('a stored legacy session projects to one exercise wearing its sets', () => 
   });
 
   assert.deepEqual(summariseDay(day).blocks[0].rows, [
-    { kind: 'exercise', depth: 0, rounds: 4, name: 'Bench', draft: false, ramp: false, hasDemo: false },
+    { kind: 'exercise', depth: 0, rounds: 4, target: '8', name: 'Bench', draft: false, ramp: false, hasDemo: false },
   ]);
 });
 

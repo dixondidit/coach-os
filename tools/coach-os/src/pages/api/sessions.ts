@@ -1,5 +1,8 @@
 export const prerender = false;
 
+import { coachDay } from '../../lib/dateKeys';
+import { resolveFollowUpsDir } from '../../lib/clientFilesPaths';
+import { readQueue, settle } from '../../lib/followUpTriage';
 import type { APIRoute } from 'astro';
 import { validateClientEmail, validateDate, SessionValidationError } from '../../lib/sessionReview';
 import {
@@ -22,6 +25,21 @@ export const GET: APIRoute = ({ request }) => {
     const url = new URL(request.url);
     const email = validateClientEmail(url.searchParams.get('email'));
     const id = url.searchParams.get('id');
+    if (url.searchParams.get('brief') === '1') {
+      const today = coachDay();
+      const store = getSessionStore();
+      const latest = store.listSummaries(email).find(entry => entry.date <= today);
+      const session = latest && store.get(email, latest.id);
+      const tasks = settle(readQueue(resolveFollowUpsDir(process.env, process.cwd())), today).queue.items
+        .filter(item => item.email.toLowerCase() === email && item.state === 'open')
+        .map(({ key, title, deadline }) => ({ key, title, deadline }));
+      return sessionResponse({
+        latest: session ? { date: session.date, text: session.recap.overview || session.notes.plan || session.title } : null,
+        tasks,
+      });
+    }
+    const query = url.searchParams.get('search')?.trim();
+    if (query) return sessionResponse({ matches: getSessionStore().searchHistory(email, query) });
     if (!id) return sessionResponse({ sessions: listSessionSummaries(email) });
     return sessionResponse(sessionAndPreview(getSessionStore(), email, id));
   } catch (error) { return sessionErrorResponse(error); }

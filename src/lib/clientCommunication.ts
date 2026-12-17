@@ -276,6 +276,23 @@ const legacyFeedbackProjection = `WITH legacy_feedback AS (
   )
 )`;
 
+// One row per actionable conversation. Reading a thread and addressing it are separate actions.
+export async function coachInbox(db: D1Database, email: string) {
+  const rows = await db.prepare(`${legacyFeedbackProjection}
+    SELECT c.id, c.title, SUM(m.created_at > c.coach_read_at) AS unread,
+      CASE WHEN c.addressed_at IS NULL THEN (
+        SELECT v.message_id FROM client_message_videos v JOIN client_messages vm ON vm.id = v.message_id
+        WHERE vm.conversation_id = c.id AND vm.sender = 'client' AND v.status = 'ready'
+        ORDER BY vm.created_at DESC, vm.id DESC LIMIT 1
+      ) END AS video
+    FROM projected_conversations c JOIN projected_messages m ON m.conversation_id = c.id
+    WHERE m.sender = 'client'
+    GROUP BY c.id HAVING unread > 0 OR video IS NOT NULL
+    ORDER BY c.updated_at DESC, c.id DESC`)
+    .bind(email, email).all<{ id: string; title: string; unread: number; video: string | null }>();
+  return rows.results;
+}
+
 /** Count incoming messages without importing legacy feedback or advancing read receipts. */
 export async function unreadCoachMessageCount(db: D1Database, email: string) {
   const row = await db.prepare(`${legacyFeedbackProjection}

@@ -163,14 +163,15 @@ test('Today lists the week board, the queue and the Library, and its Build link 
   await expect(followUps).toHaveAttribute('href', '/follow-ups');
   await expect(nav.locator('.coach-shell-secondary').getByRole('link', { name: /Follow-ups/ })).toHaveCount(0);
 
-  // Waiting on you: the stale client is the one deterministic queue entry.
+  // Waiting on you includes both overdue plans and a plan ending today.
   const queue = page.getByRole('region', { name: 'Waiting on you' });
   await expect(queue.getByRole('heading', { name: 'Waiting on you' })).toBeVisible();
+  await queue.getByRole('button', { name: 'Waiting on you' }).click();
   const staleItem = queue.locator('.today-queue li').filter({ hasText: staleClient.name });
   await expect(staleItem).toHaveCount(1);
   await expect(staleItem).toContainText('Nothing scheduled since Fri, Jul 10');
   await expect(staleItem.getByRole('link')).toHaveAttribute('href', `/builder/${encodeURIComponent(staleClient.email)}?view=build`);
-  await expect(queue.locator('.today-queue li').filter({ hasText: boardClient.name })).toHaveCount(0);
+  await expect(queue.locator('.today-queue li').filter({ hasText: boardClient.name })).toContainText('Plan ends today');
 
   // Library: the exercise count links into the Library.
   const library = page.getByRole('region', { name: 'Library' });

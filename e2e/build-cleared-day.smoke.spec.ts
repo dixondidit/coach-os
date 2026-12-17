@@ -1,3 +1,4 @@
+import { reviewAndPublish } from './support/review-and-publish';
 import { type APIRequestContext, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { expect, test } from './support/react-browser-test';
@@ -57,6 +58,7 @@ async function openWeek(page: Page, email: string) {
   await page.getByRole('button', { name: 'Build', exact: true }).click();
   await expect(page.getByPlaceholder('Search Exercises...')).toBeVisible();
   await page.getByTitle('Week — read and arrange').click();
+  await page.getByRole('button', { name: 'Show rest days' }).click();
 }
 
 /** A Week view column, found by its date header ("09/02"). */
@@ -67,7 +69,7 @@ const column = (page: Page, date: string) => page.getByTitle('Open this day')
 async function publish(page: Page) {
   const [response] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith('/api/publish') && r.request().method() === 'POST'),
-    page.getByRole('button', { name: 'Publish to client' }).click(),
+    reviewAndPublish(page),
   ]);
   expect(response.status(), await response.text()).toBe(200);
   return { sent: response.request().postDataJSON() as { trainingPlan: Array<{ date: string }>; clearedDates: string[] } };

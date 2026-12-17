@@ -1,3 +1,4 @@
+import { reviewAndPublish } from './support/review-and-publish';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -437,7 +438,7 @@ test('P2-10: a published ramp whose rows do not match its rounds offers "fit rou
 
   const [publishResponse] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith('/api/publish') && r.request().method() === 'POST'),
-    page.getByRole('button', { name: 'Publish to client' }).click(),
+    reviewAndPublish(page),
   ]);
   expect(publishResponse.status(), await publishResponse.text()).toBe(200);
   await expect(page.getByText(/Published to client!/)).toBeVisible();
@@ -458,7 +459,7 @@ test('P2-10: publishing a new ramp/round mismatch from Build shows the Worker\'s
 
   const [publishResponse] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith('/api/publish') && r.request().method() === 'POST'),
-    page.getByRole('button', { name: 'Publish to client' }).click(),
+    reviewAndPublish(page),
   ]);
   expect(publishResponse.status()).toBe(400);
   const banner = page.getByText(/^Error: Each round of a ramp needs exactly one row of detail/);
@@ -468,7 +469,7 @@ test('P2-10: publishing a new ramp/round mismatch from Build shows the Worker\'s
   await expect(page.getByText(/Published to client!/)).toHaveCount(0);
   // The banner sits on its own row above the buttons, which stay one line tall (#226).
   const bannerBox = (await banner.boundingBox())!;
-  for (const name of ['Save Draft', 'Publish to client']) {
+  for (const name of ['Save Draft', 'Review changes']) {
     const box = (await page.getByRole('button', { name }).boundingBox())!;
     expect(box.y, `${name} below the banner`).toBeGreaterThanOrEqual(bannerBox.y + bannerBox.height);
     expect(box.height, `${name} on one line`).toBeLessThan(44);
@@ -480,7 +481,7 @@ test('P2-10: publishing a new ramp/round mismatch from Build shows the Worker\'s
   await squat.getByRole('button', { name: /^Fit to 3 rounds/ }).click();
   const [secondResponse] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith('/api/publish') && r.request().method() === 'POST'),
-    page.getByRole('button', { name: 'Publish to client' }).click(),
+    reviewAndPublish(page),
   ]);
   expect(secondResponse.status(), await secondResponse.text()).toBe(200);
   await expect(page.getByText(/Published to client!/)).toBeVisible();
@@ -568,7 +569,7 @@ test.describe('publishing while editing', () => {
     await expect(title).toHaveValue('Audit day');
     expect(await isDirty(page)).toBe(false);
 
-    await page.getByRole('button', { name: 'Publish to client' }).click();
+    await reviewAndPublish(page);
     await expect(page.getByRole('button', { name: 'Publishing…' })).toBeDisabled();
     await hold.arrived();
     await title.fill('Edited while publishing');
@@ -597,7 +598,7 @@ test.describe('publishing while editing', () => {
     await openBuild(page, email);
     const hold = await holdPublish(page);
 
-    await page.getByRole('button', { name: 'Publish to client' }).click();
+    await reviewAndPublish(page);
     await hold.arrived();
     await page.getByPlaceholder('Workout Title...').fill('Edited while publishing');
     hold.release();
@@ -619,7 +620,7 @@ test.describe('publishing while editing', () => {
     const unsaved = page.getByRole('status').filter({ hasText: 'Unsaved changes' });
     await expect(unsaved).toHaveCount(0);
 
-    await page.getByRole('button', { name: 'Publish to client' }).click();
+    await reviewAndPublish(page);
     await hold.arrived();
     await squat.getByLabel('Rounds for E2E Split Squat').fill('5');
     await shot(page, '26-publish-held-rounds-edited');
@@ -648,7 +649,7 @@ test.describe('publishing while editing', () => {
 
     const hold = await holdPublish(page);
 
-    await page.getByRole('button', { name: 'Publish to client' }).click();
+    await reviewAndPublish(page);
     await hold.arrived();
     const title = page.getByPlaceholder('Workout Title...');
     await title.fill('Saved during publish');
@@ -687,7 +688,7 @@ test.describe('publishing while editing', () => {
       await route.fulfill({ response });
     });
 
-    await page.getByRole('button', { name: 'Publish to client' }).click();
+    await reviewAndPublish(page);
     await processed;
     await page.getByPlaceholder('Workout Title...').fill('Saved after server published');
     await saveDraft(page);
@@ -829,7 +830,7 @@ test('#341: Notes from Coach edit in a header side panel, stay guarded, and reac
 
   const [publishResponse] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith('/api/publish') && r.request().method() === 'POST'),
-    page.getByRole('button', { name: 'Publish to client' }).click(),
+    reviewAndPublish(page),
   ]);
   expect(publishResponse.status(), await publishResponse.text()).toBe(200);
   await expect(page.getByText(/Published to client!/)).toBeVisible();
