@@ -1,3 +1,6 @@
+import { BookOpen, ChevronRight, Dumbbell, Folder } from 'lucide-react';
+import { anchorableGuides, type ClientDashboardGuide } from '../../lib/dashboardGuides';
+import { useDashboardRuntime } from '../../lib/dashboardRuntime';
 import { useState, useMemo } from 'react';
 import ExerciseRow from './ExerciseRow';
 import type { AnatomyDemoSpec } from '../../lib/anatomyDemo';
@@ -18,9 +21,14 @@ type Exercise = {
 type Props = {
     exercises: Exercise[];
     assignedIds: number[];
+    view?: string;
+    guides?: readonly ClientDashboardGuide[];
 };
 
-export default function ClientExerciseLibrary({ exercises, assignedIds }: Props) {
+export default function ClientExerciseLibrary({ exercises, assignedIds, view, guides }: Props) {
+    const runtime = useDashboardRuntime();
+    const guideCount = anchorableGuides(guides ?? runtime.guides).length;
+    const browsing = view === 'exercises';
     const [searchTerm, setSearchTerm] = useState('');
     const [activeFilter, setActiveFilter] = useState<'all' | 'assigned' | 'history'>('all');
 
@@ -55,56 +63,80 @@ export default function ClientExerciseLibrary({ exercises, assignedIds }: Props)
         ? `${filteredExercises.length} of ${exercises.length} ${exercises.length === 1 ? 'exercise' : 'exercises'}`
         : `${exercises.length} ${exercises.length === 1 ? 'exercise' : 'exercises'}`;
 
+    const categories = [
+        { name: 'Exercises', hint: countLabel, path: '/dashboard/library?view=exercises', Icon: Dumbbell },
+        ...(guideCount ? [{ name: 'Movement guides', hint: String(guideCount) + (guideCount === 1 ? ' guide' : ' guides'), path: '/dashboard/resources?view=guides', Icon: BookOpen }] : []),
+        { name: 'Shared files', hint: 'Videos, links and documents', path: '/dashboard/resources?view=files', Icon: Folder },
+    ];
+    const picks = exercises.filter(ex => assignedSet.has(ex.id));
+    const shown = browsing ? filteredExercises : picks;
+
     return (
         <div className="mx-auto max-w-2xl px-4 py-5 sm:py-8">
+            {browsing && <a href={runtime.dashboardUrl('/dashboard/library')} className="inline-flex min-h-11 items-center text-sm font-semibold text-dash-accent">‹ Library</a>}
             <header className="mb-4 flex items-baseline justify-between gap-3">
-                <h1 className="text-2xl font-bold tracking-tight text-dash-ink">Library</h1>
-                <p aria-live="polite" aria-atomic="true" className="text-xs font-medium tabular-nums text-dash-muted">
+                <h1 className="text-2xl font-bold tracking-tight text-dash-ink">{browsing ? 'Exercises' : 'Library'}</h1>
+                {browsing && <p aria-live="polite" aria-atomic="true" className="text-xs font-medium tabular-nums text-dash-muted">
                     {countLabel}
-                </p>
+                </p>}
             </header>
 
             {/* Controls */}
-            <div className="sticky top-0 z-20 -mx-4 mb-4 space-y-2.5 border-b border-dash-line bg-dash-ground/95 px-4 pb-3 pt-1.5 backdrop-blur">
-                <div className="relative">
-                    <input
-                        type="search"
-                        aria-label="Search exercises"
-                        placeholder="Search exercises..."
-                        className="min-h-11 w-full rounded-xl border border-dash-line bg-white py-2.5 pl-4 pr-10 text-base text-dash-ink placeholder:text-dash-faint outline-none transition-colors focus:border-dash-accent focus:ring-2 focus:ring-dash-accent/20"
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                    />
-                    <div aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-dash-faint">
-                        <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                        </svg>
+            {!browsing ? <>
+                <nav aria-label="Library categories" className="mb-6 divide-y divide-dash-line overflow-hidden rounded-xl border border-dash-line bg-white">
+                    {categories.map(({ name, hint, path, Icon }) => (
+                        <a key={path} href={runtime.dashboardUrl(path)} className="flex min-h-11 items-center gap-3.5 px-4 py-4 hover:bg-dash-ground">
+                            <span className="rounded-lg bg-dash-accent-tint p-2.5 text-dash-accent"><Icon size={20} aria-hidden="true" /></span>
+                            <span className="flex-1"><strong className="block text-[15px]">{name}</strong>
+                                <span className="text-sm text-dash-muted">{hint}</span>
+                            </span>
+                            <ChevronRight size={18} className="text-dash-muted" aria-hidden="true" />
+                        </a>
+                    ))}
+                </nav>
+                {picks.length > 0 && <h2 className="mb-2.5 text-[11px] font-bold uppercase tracking-wider text-dash-muted">Coach picks</h2>}
+            </> : (
+                <div className="sticky top-0 z-20 -mx-4 mb-4 space-y-2.5 border-b border-dash-line bg-dash-ground/95 px-4 pb-3 pt-1.5 backdrop-blur">
+                    <div className="relative">
+                        <input
+                            type="search"
+                            aria-label="Search exercises"
+                            placeholder="Search exercises..."
+                            className="min-h-11 w-full rounded-xl border border-dash-line bg-white py-2.5 pl-4 pr-10 text-base text-dash-ink placeholder:text-dash-faint outline-none transition-colors focus:border-dash-accent focus:ring-2 focus:ring-dash-accent/20"
+                            value={searchTerm}
+                            onChange={(e) => setSearchTerm(e.target.value)}
+                        />
+                        <div aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-dash-faint">
+                            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                            </svg>
+                        </div>
                     </div>
-                </div>
 
-                {showFilterSwitch && (
-                    <div role="group" aria-label="Filter exercises" className="grid grid-cols-3 rounded-[10px] bg-dash-line-soft p-[3px]">
-                        <FilterButton
-                            active={activeFilter === 'all'}
-                            onClick={() => setActiveFilter('all')}
-                            label="All"
-                        />
-                        <FilterButton
-                            active={activeFilter === 'assigned'}
-                            onClick={() => setActiveFilter('assigned')}
-                            label="Coach picks"
-                        />
-                        <FilterButton
-                            active={activeFilter === 'history'}
-                            onClick={() => setActiveFilter('history')}
-                            label="History"
-                        />
-                    </div>
-                )}
-            </div>
+                    {showFilterSwitch && (
+                        <div role="group" aria-label="Filter exercises" className="grid grid-cols-3 rounded-[10px] bg-dash-line-soft p-[3px]">
+                            <FilterButton
+                                active={activeFilter === 'all'}
+                                onClick={() => setActiveFilter('all')}
+                                label="All"
+                            />
+                            <FilterButton
+                                active={activeFilter === 'assigned'}
+                                onClick={() => setActiveFilter('assigned')}
+                                label="Coach picks"
+                            />
+                            <FilterButton
+                                active={activeFilter === 'history'}
+                                onClick={() => setActiveFilter('history')}
+                                label="History"
+                            />
+                        </div>
+                    )}
+                </div>
+            )}
 
             {/* Exercise List */}
-            {filteredExercises.length === 0 ? (
+            {!browsing && !shown.length ? null : shown.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-dash-control bg-white px-6 py-12 text-center">
                     <p className="text-sm font-medium text-dash-muted">No exercises found.</p>
                     {hasFilters && (
@@ -119,7 +151,7 @@ export default function ClientExerciseLibrary({ exercises, assignedIds }: Props)
                 </div>
             ) : (
                 <div className="divide-y divide-dash-line-soft overflow-hidden rounded-xl border border-dash-line bg-white">
-                    {filteredExercises.map(ex => (
+                    {shown.map(ex => (
                         <ExerciseRow
                             key={ex.id}
                             rowToggle

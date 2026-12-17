@@ -1,3 +1,4 @@
+import { Settings } from 'lucide-react';
 /**
  * The client dashboard's chrome — one wordmark bar and one tab set — shared by
  * the Astro layout and the Coach OS preview so the two cannot drift. Both
@@ -12,13 +13,12 @@ type HeaderProps = {
     homeHref: string;
     /** Who is signed in, shown from the small breakpoint up. */
     identity?: string;
-    /** A real sign-out link, or a disabled stand-in where signing out is impossible. */
-    logout?: { href: string } | { disabled: true; title: string };
+    settingsHref?: string;
     label?: string;
     branding?: Pick<CoachBranding, 'appName'>;
 };
 
-export function DashboardHeader({ homeHref, identity, logout, label = 'Dashboard header', branding }: HeaderProps) {
+export function DashboardHeader({ homeHref, identity, settingsHref = '/dashboard/settings', label = 'Dashboard header', branding }: HeaderProps) {
     const appName = branding?.appName?.trim() || DEFAULT_COACH_BRANDING.appName;
     const resolvedBranding = normalizeCoachBranding(branding);
     return (
@@ -26,9 +26,9 @@ export function DashboardHeader({ homeHref, identity, logout, label = 'Dashboard
             <a href={homeHref} className="text-[15px] font-bold tracking-tight text-dash-ink">{branding ? appName : resolvedBranding.appName}</a>
             <div className="flex items-center gap-4">
                 {identity && <span className="hidden text-[13px] text-dash-muted sm:inline">{identity}</span>}
-                {logout && ('href' in logout
-                    ? <a href={logout.href} data-logout className="inline-flex min-h-11 items-center px-2 -mr-2 text-[13px] font-semibold text-dash-muted hover:text-dash-ink">Logout</a>
-                    : <span aria-disabled="true" title={logout.title} className="inline-flex min-h-11 items-center px-2 -mr-2 text-[13px] font-semibold text-dash-faint">Logout</span>)}
+                <a href={settingsHref} aria-label="Settings" className="-mr-2 inline-flex h-11 w-11 items-center justify-center rounded-lg text-dash-muted hover:text-dash-ink">
+                    <Settings size={20} aria-hidden="true" />
+                </a>
             </div>
         </header>
     );
@@ -52,7 +52,8 @@ type TabsProps = {
 };
 
 export function DashboardTabs({ tabs, currentPath, basePath = '/dashboard', label = 'Dashboard', placement = 'adaptive', badges }: TabsProps) {
-    const isSelected = (tab: DashboardTab) => currentPath === tab.path || (tab.path === '/dashboard' && currentPath === '/dashboard/');
+    const activePath = currentPath === '/dashboard/resources' || currentPath.startsWith('/dashboard/guides/') ? '/dashboard/library' : currentPath;
+    const isSelected = (tab: DashboardTab) => activePath === tab.path || (tab.path === '/dashboard' && currentPath === '/dashboard/');
     const href = (tab: DashboardTab) => tab.path.replace('/dashboard', basePath);
     const badgeLabel = (count: number) => (count > 99 ? '99+' : String(count));
     const topRow = (
@@ -66,19 +67,19 @@ export function DashboardTabs({ tabs, currentPath, basePath = '/dashboard', labe
                             key={tab.path}
                             href={href(tab)}
                             aria-current={selected ? 'page' : undefined}
-                            className={`flex shrink-0 items-center gap-2 border-b-2 px-3 py-3.5 text-[11px] font-bold uppercase tracking-[0.08em] transition-colors ${selected ? 'border-dash-accent text-dash-accent' : 'border-transparent text-dash-muted hover:text-dash-ink'}`}
+                            className={`flex shrink-0 items-center gap-1 border-b-2 px-1.5 py-3.5 md:gap-2 md:px-3 text-[11px] font-bold uppercase tracking-[0.08em] transition-colors ${selected ? 'border-dash-accent text-dash-accent' : 'border-transparent text-dash-muted hover:text-dash-ink'}`}
                         >
                             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.25" d={tab.icon} /></svg>
                             {tab.name}
                             {count > 0 && (
                                 <>
                                     <span
-                                        aria-hidden="true"
+                                        data-tab-count={tab.path} aria-hidden="true"
                                         className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-dash-accent px-1.5 text-[10px] font-bold leading-none tracking-normal text-white tabular-nums"
                                     >
                                         {badgeLabel(count)}
                                     </span>
-                                    <span className="sr-only">{` (${count} unread)`}</span>
+                                    <span data-tab-unread={tab.path} className="sr-only">{` (${count} unread)`}</span>
                                 </>
                             )}
                         </a>
@@ -107,7 +108,7 @@ export function DashboardTabs({ tabs, currentPath, basePath = '/dashboard', labe
                                     <svg className="h-[22px] w-[22px]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d={tab.icon} /></svg>
                                     {count > 0 && (
                                         <span
-                                            aria-hidden="true"
+                                            data-tab-count={tab.path} aria-hidden="true"
                                             className="absolute -top-1.5 left-3.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-dash-accent px-1 text-[10px] font-bold leading-none tracking-normal text-white ring-2 ring-white tabular-nums"
                                         >
                                             {badgeLabel(count)}
@@ -115,7 +116,7 @@ export function DashboardTabs({ tabs, currentPath, basePath = '/dashboard', labe
                                     )}
                                 </span>
                                 {tab.name}
-                                {count > 0 && <span className="sr-only">{` (${count} unread)`}</span>}
+                                {count > 0 && <span data-tab-unread={tab.path} className="sr-only">{` (${count} unread)`}</span>}
                             </a>
                         );
                     })}

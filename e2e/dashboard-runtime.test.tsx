@@ -78,7 +78,7 @@ test('DashboardTabs omits badges when absent or non-positive, and renders cobalt
     badges: { '/dashboard/messages': 2 },
   }));
   assert.equal((withUnread.match(/bg-dash-accent/g) ?? []).length, 2, 'renders cobalt pill on desktop top tab and mobile bottom tab');
-  assert.equal((withUnread.match(/<span class="sr-only"> \(2 unread\)<\/span>/g) ?? []).length, 2);
+  assert.equal((withUnread.match(/<span [^>]*class="sr-only"> \(2 unread\)<\/span>/g) ?? []).length, 2);
   assert.equal((withUnread.match(/aria-hidden="true"[^>]*bg-dash-accent[^>]*>2<\/span>/g) ?? []).length, 2);
 
   const capped = renderToStaticMarkup(createElement(DashboardTabs, {
@@ -87,7 +87,7 @@ test('DashboardTabs omits badges when absent or non-positive, and renders cobalt
     badges: { '/dashboard/messages': 125 },
   }));
   assert.equal((capped.match(/>99\+<\/span>/g) ?? []).length, 2, 'caps visual badge at 99+ on both bars');
-  assert.equal((capped.match(/<span class="sr-only"> \(125 unread\)<\/span>/g) ?? []).length, 2, 'announces exact count to assistive technology');
+  assert.equal((capped.match(/<span [^>]*class="sr-only"> \(125 unread\)<\/span>/g) ?? []).length, 2, 'announces exact count to assistive technology');
 
   const topOnly = renderToStaticMarkup(createElement(DashboardTabs, {
     tabs: clientDashboardTabs,
@@ -95,5 +95,5 @@ test('DashboardTabs omits badges when absent or non-positive, and renders cobalt
     placement: 'top',
     badges: { '/dashboard/messages': 3 },
   }));
-  assert.equal((topOnly.match(/<span class="sr-only"> \(3 unread\)<\/span>/g) ?? []).length, 1);
+  assert.equal((topOnly.match(/<span [^>]*class="sr-only"> \(3 unread\)<\/span>/g) ?? []).length, 1);
 });

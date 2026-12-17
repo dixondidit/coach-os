@@ -356,7 +356,7 @@ test.describe('Anatomy Rig Viewer integration (#632)', () => {
     await expect(printSheet.locator('canvas')).toHaveCount(0);
 
     // Client Exercise Library renders cleanly with zero collapsed WebGL canvases.
-    await page.goto(`${CLIENT_URL}/dashboard/library?impersonate=${encodeURIComponent(email)}`);
+    await page.goto(`${CLIENT_URL}/dashboard/library?view=exercises&impersonate=${encodeURIComponent(email)}`);
     await expect(page.locator('canvas')).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });

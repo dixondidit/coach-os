@@ -23,7 +23,7 @@ function storedRows(endpoint: string) {
   const root = process.cwd();
   // `--json` prints through Wrangler's logger, so a quieter WRANGLER_LOG would swallow the result.
   const output = execFileSync(path.join(root, 'node_modules/.bin/wrangler'), [
-    'd1', 'execute', 'coach-os-db', '--local', '--persist-to', path.join(root, '.e2e-state/d1'), '--json',
+    'd1', 'execute', 'coach-os-db', '--local', '--config', 'wrangler.example.toml', '--persist-to', path.join(root, '.e2e-state/d1'), '--json',
     '--command', `SELECT client_email FROM push_subscriptions WHERE endpoint = '${endpoint.replace(/'/g, "''")}'`,
   ], { cwd: root, env: { ...process.env, WRANGLER_LOG: 'log' }, encoding: 'utf8' });
   return (JSON.parse(output) as Array<{ results: Array<{ client_email: string }> }>)[0].results;
@@ -70,7 +70,7 @@ async function serveVapidKey(context: BrowserContext, publicKey: string) {
 function production(sql: string) {
   const root = process.cwd();
   execFileSync(path.join(root, 'node_modules/.bin/wrangler'), [
-    'd1', 'execute', 'coach-os-db', '--local', '--persist-to', path.join(root, '.e2e-state/d1'), '--command', sql,
+    'd1', 'execute', 'coach-os-db', '--local', '--config', 'wrangler.example.toml', '--persist-to', path.join(root, '.e2e-state/d1'), '--command', sql,
   ], { cwd: root, env: { ...process.env, WRANGLER_LOG: 'error' }, stdio: 'ignore' });
 }
 
@@ -79,7 +79,7 @@ const coachOs = 'http://127.0.0.1:4322';
 const toggle = (page: Page) => page.getByRole('switch', { name: 'Get notified when Coach writes' });
 
 test('an iPhone in Safari is told to install the app first and gets no toggle', async ({ page }) => {
-  await page.goto(`${app}/dashboard/resources`);
+  await page.goto(`${app}/dashboard/settings`);
   const card = page.getByRole('region', { name: 'Get notified when Coach writes' });
   await expect(card.getByText('notifications only work in the installed app')).toBeVisible();
   await expect(card.getByRole('link', { name: 'How to install the app' })).toHaveAttribute('href', '/dashboard/guides/install');
@@ -148,7 +148,7 @@ test('a blocked permission explains where to allow notifications and stores noth
   });
   await serveVapidKey(context, vapid.publicKey);
 
-  await page.goto(`${app}/dashboard/resources`);
+  await page.goto(`${app}/dashboard/settings`);
   await toggle(page).click();
   await expect(page.getByText("Allow them for Coach in your phone's Settings")).toBeVisible();
   await expect(toggle(page)).toBeDisabled();
@@ -157,7 +157,7 @@ test('a blocked permission explains where to allow notifications and stores noth
 
 test('without VAPID keys on the Worker the toggle stays off and says so', async ({ page, context }) => {
   await installedAppWithPush(context, {});
-  await page.goto(`${app}/dashboard/resources`);
+  await page.goto(`${app}/dashboard/settings`);
   await expect(page.getByText("Notifications aren't available right now.")).toBeVisible();
   await expect(toggle(page)).toBeDisabled();
 });
@@ -168,7 +168,7 @@ test('an installed iPhone app without Web Push is told to update iOS', async ({ 
     // iOS before 16.4 has no PushManager, even in the installed app.
     delete (window as { PushManager?: unknown }).PushManager;
   });
-  await page.goto(`${app}/dashboard/resources`);
+  await page.goto(`${app}/dashboard/settings`);
   await expect(page.getByText('Notifications need iOS 16.4 or later.')).toBeVisible();
   await expect(toggle(page)).toHaveCount(0);
 });
@@ -180,23 +180,23 @@ test('with Coach\'s reminders on, the client mutes and unmutes them, and Coach O
   await installedAppWithPush(context, subscription);
   await serveVapidKey(context, vapid.publicKey);
   production(`UPDATE clients SET workout_reminders = 0, reminders_muted = 0 WHERE email = '${signedIn}'`);
-  const remindMe = page.getByRole('switch', { name: 'Remind me' });
+  const remindMe = page.getByRole('switch', { name: 'Workout reminders' });
   const coachSettings = async () => (await request.get(`${coachOs}/api/client-reminders?email=${encodeURIComponent(signedIn)}`)).json();
 
   try {
-    // Coach has reminders off: notifications on, but no "Remind me".
-    await page.goto(`${app}/dashboard/resources`);
+    // Coach has reminders off: notifications on, but no "Workout reminders".
+    await page.goto(`${app}/dashboard/settings`);
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
     await toggle(page).click();
     await expect(toggle(page)).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByText('Notifications are on for this device.')).toBeVisible();
     await expect(remindMe).toHaveCount(0);
 
-    // Coach turns them on: "Remind me" shows, on.
+    // Coach turns them on: "Workout reminders" shows, on.
     production(`UPDATE clients SET workout_reminders = 1 WHERE email = '${signedIn}'`);
     await page.reload();
     await expect(remindMe).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByText('you still get his messages, plan updates and recaps')).toBeVisible();
+    await expect(page.getByText('Turning reminders off keeps messages, plan updates and recaps on.')).toBeVisible();
 
     // Muting saves for the client and leaves this device's notifications on.
     await remindMe.click();

@@ -6,7 +6,7 @@ import DashboardLayout from '../../layouts/DashboardLayout.astro';
 import ClientExerciseLibrary from '../../components/dashboard/ClientExerciseLibrary';
 import UnauthorizedView from '../../components/dashboard/UnauthorizedView.astro';
 import { trackVisit } from '../../utils/tracking';
-import { getWorkerTenantConfig } from '../../lib/workerTenant';
+import { getWorkerTenantConfig, syncWorkerGuides } from '../../lib/workerTenant';
 import type { ProgramDay } from '../../lib/programGroups';
 import { clientLibraryExercises, type ClientLibraryExercise, type ClientLibraryRow } from '../../lib/clientExerciseLibrary';
 import { loadAllActiveAnatomyDemos } from '../../lib/currentAnatomyDemo';
@@ -104,7 +104,9 @@ try {
 <DashboardLayout title="Exercise Library">
     {user && user.email ? (
         <ClientExerciseLibrary 
-            client:load 
+            client:load
+            guides={syncWorkerGuides()}
+            view={Astro.url.searchParams.get('view') || ''}
             exercises={exercises} 
             assignedIds={assignedIds}
         />

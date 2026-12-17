@@ -146,7 +146,7 @@ test('Dashboard renders the selected client inside Coach OS with local navigatio
   await expect(frame.getByRole('heading', { name: /E2E Coach/ })).toHaveCount(0);
   await page.screenshot({ path: 'test-results/playwright/coach-dashboard-entry.png', fullPage: true, style: 'astro-dev-toolbar { display: none; }' });
 
-  for (const name of ['Progress', 'Library', 'Sessions', 'Resources', 'Workout']) {
+  for (const name of ['Progress', 'Library', 'Sessions', 'Workout']) {
     const navigation = frame.getByRole('navigation', { name: 'Client dashboard', exact: true });
     await navigation.getByRole('link', { name, exact: true }).click();
     await expect(navigation.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
@@ -156,7 +156,7 @@ test('Dashboard renders the selected client inside Coach OS with local navigatio
     // The client's Progress, read-only from their own rows (#466).
     if (name === 'Progress') {
       await expect(frame.getByRole('heading', { name: 'Your progress', level: 1 })).toBeVisible();
-      await expect(frame.getByText('1 workout · 1 set', { exact: true })).toBeVisible();
+      await expect(frame.getByText('1 day logged · 1 set', { exact: true })).toBeVisible();
       await expect(frame.getByRole('button', { name: progressLifts[clientEmail] }).first()).toBeVisible();
       await expect(frame.getByText(progressLifts[otherEmail])).toHaveCount(0);
       // An exercise's days load through the preview's proxy when it is opened (#524 L9).
@@ -170,29 +170,35 @@ test('Dashboard renders the selected client inside Coach OS with local navigatio
     }
     if (name === 'Library') {
       await expect(frame.getByRole('heading', { name: 'Library', level: 1, exact: true })).toBeVisible();
+      await frame.getByRole('link', { name: /^Exercises/ }).click();
       await expect(frame.getByRole('searchbox', { name: 'Search exercises' })).toBeVisible();
       await expect(frame.getByRole('group', { name: 'Filter exercises' })).toHaveCount(0);
       await expect(frame.locator('[aria-live="polite"]')).toContainText(/\d+ exercises?/);
     }
     if (name === 'Sessions') {
       await expect(frame.getByText('Preview session recap overview')).toBeVisible();
-      await expect(frame.getByText('Latest', { exact: true })).toBeVisible();
+      await expect(frame.getByRole('article').first()).toContainText('Preview session recap overview');
       await expect(frame.getByText(legacyNotes.dynamic)).toHaveCount(0);
     }
     // Built-in guides appear for every client and open inside the preview.
-    if (name === 'Resources') {
+    if (name === 'Library') {
+      await navigation.getByRole('link', { name: 'Library', exact: true }).click();
+      await frame.getByRole('link', { name: /^Movement guides/ }).click();
       await expect(frame.getByRole('link', { name: /CARs/ })).toHaveAttribute('href', `/client-dashboard/${encodeURIComponent(clientEmail)}/guides/cars`);
       await expect(frame.getByRole('link', { name: /PAILs & RAILs/ })).toHaveAttribute('href', `/client-dashboard/${encodeURIComponent(clientEmail)}/guides/pails-rails`);
       // The preview has no service worker, so it offers no notifications toggle.
       await expect(frame.getByText('Get notified when Coach writes')).toHaveCount(0);
-      // Movement guides, coach-curated groups (empty groups hidden), and App & notifications (#479).
-      await expect(frame.getByRole('heading', { level: 2 })).toHaveText(['Movement guides', 'Watch', 'Read', 'App & notifications']);
+      await frame.getByRole('link', { name: '‹ Library' }).click();
+      await frame.getByRole('link', { name: /^Shared files/ }).click();
+      await expect(frame.getByRole('heading', { level: 2 })).toHaveText(['Watch', 'Read']);
       await expect(frame.getByRole('region', { name: 'Watch', exact: true }).getByRole('link', { name: /Preview watch resource/ })).toBeVisible();
       await expect(frame.getByRole('region', { name: 'Read', exact: true }).getByRole('link', { name: /Preview read resource/ })).toBeVisible();
-      await expect(frame.getByRole('region', { name: 'App & notifications', exact: true }).getByRole('link', { name: /Install the app/ })).toHaveAttribute('href', `/client-dashboard/${encodeURIComponent(clientEmail)}/guides/install`);
       await expect(frame.getByRole('heading', { name: 'Equipment', exact: true })).toHaveCount(0);
       await frame.getByRole('region', { name: 'Watch', exact: true }).scrollIntoViewIfNeeded();
       await page.screenshot({ path: 'test-results/playwright/client-resources-grouped.png', style: 'astro-dev-toolbar { display: none; }' });
+      await frame.getByRole('link', { name: 'Settings', exact: true }).click();
+      await expect(frame.getByRole('switch')).toHaveCount(0);
+      await expect(frame.getByRole('link', { name: /Install the app/ })).toHaveAttribute('href', `/client-dashboard/${encodeURIComponent(clientEmail)}/guides/install`);
     }
   }
   await expect(frame.getByRole('heading', { name: 'Preview E2E Client workout' })).toBeVisible();
@@ -214,7 +220,7 @@ test('Dashboard renders the selected client inside Coach OS with local navigatio
   } finally {
     checksDb.close();
   }
-  await frame.getByRole('link', { name: 'Go to workout', exact: true }).click();
+  await frame.getByRole('link', { name: 'Today’s workout', exact: true }).click();
   await expect(frame.getByRole('heading', { name: 'Preview E2E Client workout' })).toBeVisible();
   const previewDayButtons = frame.locator('.grid-cols-7 button');
   const previewTodayButton = previewDayButtons.nth(previewWeek.findIndex((day) => day.dateKey === today));

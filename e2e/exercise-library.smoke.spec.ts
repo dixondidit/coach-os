@@ -502,7 +502,7 @@ test('Coach OS reviews and publishes one staged Exercise change safely', async (
   };
   expect(mergedSnapshot.vocabulary.find((term) => term.stableId === legsStableId)).toMatchObject({ name: 'Legs', governanceStatus: 'merged' });
   expect(mergedSnapshot.exercises.find((exercise) => exercise.canonicalName === 'E2E Split Squat Published')?.tags.map((term) => term.name)).toContain('Back');
-  await page.goto('http://127.0.0.1:4323/dashboard/library');
+  await page.goto('http://127.0.0.1:4323/dashboard/library?view=exercises');
   await page.getByPlaceholder('Search exercises...').fill('Back');
   await expect(page.getByText('E2E Split Squat Published', { exact: true })).toBeVisible();
   await page.goto('http://127.0.0.1:4322/library');
@@ -1019,7 +1019,7 @@ test('normalized Exercise consumers preserve identity, lifecycle, vocabulary, me
   await page.getByPlaceholder('Search Exercises...').fill('E2E Z Generated 15');
   await expect(page.getByText('E2E Z Generated 15', { exact: true })).toHaveCount(0);
 
-  await page.goto(`http://127.0.0.1:4323/dashboard/library?impersonate=${encodeURIComponent(consumerEmail)}`);
+  await page.goto(`http://127.0.0.1:4323/dashboard/library?view=exercises&impersonate=${encodeURIComponent(consumerEmail)}`);
   await waitForClientLibraryHydration(page);
   await page.getByPlaceholder('Search exercises...').pressSequentially('LEGACY WRONG');
   await expect(page.getByText('No exercises found.')).toBeVisible();

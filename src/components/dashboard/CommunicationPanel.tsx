@@ -71,7 +71,10 @@ type Thread = { id: string; title: string; workout_date: string | null; exercise
 type Workout = { date: string; title: string; exercises: { occurrenceId: string; name: string }[] };
 /** `owner` names the signed-in client on the dashboard, so a shared browser never resumes another account's video. */
 export type MessageTask = { type: 'agenda' | 'follow-up'; conversationId: string; messageId: string; text: string };
-type Props = { onTask?: (task: MessageTask) => void; endpoint: string; owner?: string; coach?: boolean; clientName: string; readOnly?: boolean; branding?: CoachBranding; onDirtyChange?: (dirty: boolean) => void; onOpenWorkout?: (date: string, context: string) => void; focusMessage?: { conversationId: string; messageId?: string; revision: number } | null };
+type Props = {
+  formCheckHref?: string;
+  onFormState?: (state: 'idle' | 'draft' | 'busy') => void;
+  onTask?: (task: MessageTask) => void; endpoint: string; owner?: string; coach?: boolean; clientName: string; readOnly?: boolean; branding?: CoachBranding; onDirtyChange?: (dirty: boolean) => void; onOpenWorkout?: (date: string, context: string) => void; focusMessage?: { conversationId: string; messageId?: string; revision: number } | null };
 const dateLabel = (value: number) => new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const shortDateLabel = (value: number, nowYear: number) => {
   const date = new Date(value);
@@ -118,7 +121,7 @@ export default function CommunicationPanel({ branding, ...props }: Props) {
   );
 }
 
-function CommunicationPanelInner({ onTask, endpoint, owner = '', coach = false, clientName, readOnly: propReadOnly = false, onDirtyChange, onOpenWorkout, focusMessage }: Omit<Props, 'branding'>) {
+function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint, owner = '', coach = false, clientName, readOnly: propReadOnly = false, onDirtyChange, onOpenWorkout, focusMessage }: Omit<Props, 'branding'>) {
   const runtime = useDashboardRuntime();
   const coachName = runtime.branding.coachName;
   const readOnly = runtime.readOnly || propReadOnly;
@@ -180,7 +183,7 @@ function CommunicationPanelInner({ onTask, endpoint, owner = '', coach = false, 
     return () => media.removeEventListener('change', onChange);
   }, [coach]);
   const masterDetail = !coach && isMobile;
-  const showInbox = !masterDetail || mobileView === 'list';
+  const showInbox = !formCheckHref && (!masterDetail || mobileView === 'list');
   const showConversation = !masterDetail || mobileView === 'detail';
   // On a phone the inbox and the thread replace each other, taking the focused
   // button with them. Opening from the inbox focuses the thread's heading; Back
@@ -271,6 +274,9 @@ function CommunicationPanelInner({ onTask, endpoint, owner = '', coach = false, 
   const hasTypedBody = Boolean(body.trim()) && body.trim() !== prefillBody.current.trim();
   const hasDraft = hasTypedBody || staged !== null || (!coach && staging) || hasFailedComposerUpload;
   const dirty = hasDraft || summary !== savedBrief.summary || privateNote !== savedBrief.privateNote;
+  useEffect(() => {
+    onFormState?.(uploading || busy ? 'busy' : dirty || upload ? 'draft' : 'idle');
+  }, [onFormState, uploading, busy, dirty, upload]);
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => {
     // Leaving mid-upload loses the progress: a video resumes when the same file is picked again; a stored reply's images come back with Retry (#604).
@@ -694,7 +700,7 @@ function CommunicationPanelInner({ onTask, endpoint, owner = '', coach = false, 
       if (coach) { notifyDefault.current = data.emailRepliesByDefault === true; setNotify(notifyDefault.current); }
       const brief = { summary: data.brief?.summary || '', privateNote: data.brief?.private_note || '' };
       setSummary(brief.summary); setPrivateNote(brief.privateNote); setSavedBrief(brief);
-      const params = new URL(window.location.href).searchParams;
+      const params = new URL(formCheckHref || window.location.href, window.location.origin).searchParams;
       // "Send a form check" on an exercise opens its conversation, or a new one about it.
       // A row without an occurrence id sends a workout-level form check instead (#524 L12).
       const formOccurrence = coach ? null : params.get('occurrenceId');
@@ -867,8 +873,9 @@ function CommunicationPanelInner({ onTask, endpoint, owner = '', coach = false, 
       if (generation === requestGeneration.current) setBusy(false);
     }
   }
-  function workoutLinkHref(date: string) {
+  function workoutLinkHref(date: string, occurrence?: string | null) {
     const params = new URLSearchParams({ date });
+    if (occurrence) params.set('occurrenceId', occurrence);
     const impersonate = typeof window === 'undefined' ? null : new URL(window.location.href).searchParams.get('impersonate');
     if (impersonate && !runtime.dashboardBase) params.set('impersonate', impersonate);
     return runtime.dashboardUrl(`/dashboard?${params}`);
@@ -1012,7 +1019,10 @@ function CommunicationPanelInner({ onTask, endpoint, owner = '', coach = false, 
       );
       if (anchorEl) {
         const delta = anchorEl.getBoundingClientRect().top - top;
-        if (Math.abs(delta) > 0.5) window.scrollBy(0, delta);
+        if (Math.abs(delta) > 0.5) {
+          if (formCheckHref) messagesListRef.current?.scrollBy(0, delta);
+          else window.scrollBy(0, delta);
+        }
       }
       return;
     }
@@ -1020,7 +1030,8 @@ function CommunicationPanelInner({ onTask, endpoint, owner = '', coach = false, 
     const endEl = messagesEndRef.current;
     if (!endEl) return;
     pendingScrollToBottom.current = false;
-    endEl.scrollIntoView({ block: 'nearest' });
+    if (formCheckHref && messagesListRef.current) messagesListRef.current.scrollTop = messagesListRef.current.scrollHeight;
+    else endEl.scrollIntoView({ block: 'nearest' });
   }, [coach, loading, messages, selected?.id, mobileView, isMobile]);
   // Check back while a video in this thread is still uploading or processing, or images are on their way.
   const threadWaiting = Boolean(selected) && !uploading && messages.some(waitingAttachment);
@@ -1058,6 +1069,9 @@ function CommunicationPanelInner({ onTask, endpoint, owner = '', coach = false, 
   const showClientFilters = !coach && (unreadCount > 0 || filter === 'unread');
   const linkedWorkout = workoutDate ? workouts.find(workout => workout.date === workoutDate) ?? null : null;
   const linkedExercise = linkedWorkout && occurrenceId ? linkedWorkout.exercises.find(exercise => exercise.occurrenceId === occurrenceId) ?? null : null;
+  const returnDate = selected ? selected.workout_date : formCheck ? workoutDate : null;
+  const returnId = selected ? selected.occurrence_id : occurrenceId;
+  const returnName = selected ? selected.exercise_name : linkedExercise?.name;
   const contextChipLabel = workoutDate
     ? `${shortIsoDate(workoutDate, nowYear)}${linkedExercise ? ` · ${linkedExercise.name}` : linkedWorkout ? ` · ${linkedWorkout.title}` : ''}`
     : '';
@@ -1066,7 +1080,7 @@ function CommunicationPanelInner({ onTask, endpoint, owner = '', coach = false, 
     { label: 'Latest client response', text: latestFeedback ? `${dateLabel(latestFeedback.created_at)}${latestFeedback.workout_date ? ` · Workout ${latestFeedback.workout_date}` : ''} — ${latestFeedback.body}` : 'No client response yet. Missing feedback does not indicate how they feel.' },
     { label: 'Upcoming training', text: nextWorkout ? `${nextWorkout.title} · ${nextWorkout.date}` : 'No upcoming workout in the published plan.' },
   ];
-  return <section className={`communication${!coach && masterDetail && showConversation ? ' comm-mobile-detail' : ''}`} aria-label={coach ? `Communication with ${clientName}` : `Messages with ${coachName}`}>
+  return <section className={`communication${formCheckHref ? ' comm-sheet' : !coach && masterDetail && showConversation ? ' comm-mobile-detail' : ''}`} aria-label={coach ? `Communication with ${clientName}` : `Messages with ${coachName}`}>
     {!coach && showInbox && <header className="comm-client-head">
       <h1>Messages</h1>
       <div className="comm-client-head-actions">
@@ -1083,7 +1097,7 @@ function CommunicationPanelInner({ onTask, endpoint, owner = '', coach = false, 
     </details>}
     {readOnly && <p className="comm-muted" role="note">This is a read-only preview. Messaging is disabled.</p>}
     {signedOut && <SignedOutNotice className="mb-4" />}
-    {error && !signedOut && <div role="alert" className="comm-error">{error} {threads.length === 0 && <button onClick={initialize}>Retry</button>}</div>}
+    {error && !signedOut && <div role="alert" className="comm-error">{error} {(formCheckHref ? !selected && !workoutDate : threads.length === 0) && <button onClick={initialize}>Retry</button>}</div>}
     {notice && <p role="status" className="comm-notice">{notice}</p>}
     {coach && !readOnly && markupDrafts.filter(draft => draft.sourceMessageId !== markup?.sourceMessageId).map(draft => <p key={draft.sourceMessageId} role="note" className="comm-markup-draft">
       Unsent mark-up on {draft.title}: {draft.stills} {draft.stills === 1 ? 'still' : 'stills'}. <button type="button" disabled={busy} onClick={() => void resumeMarkup(draft)}>Resume mark-up</button>
@@ -1147,7 +1161,7 @@ function CommunicationPanelInner({ onTask, endpoint, owner = '', coach = false, 
           {listMore && <button type="button" className="comm-load-more" disabled={busy} onClick={() => { void loadList(true).catch(failure => setError(failure.message)); }}>Load more conversations</button>}
         </>}
       </aside>}
-      {showConversation && <div className={`comm-conversation${!coach ? ' comm-client-conversation' : ''}`} aria-busy={busy}>
+      {showConversation && (!formCheckHref || selected || workoutDate) && <div className={`comm-conversation${!coach ? ' comm-client-conversation' : ''}`} aria-busy={busy}>
         {coach ? (() => {
           const headerWorkoutDate = threadDisplayWorkoutDate(selected);
           const headerSetLabel = threadDisplaySetLabel(selected);
@@ -1155,12 +1169,14 @@ function CommunicationPanelInner({ onTask, endpoint, owner = '', coach = false, 
             <div className="comm-heading"><div><h2 ref={threadHeading} tabIndex={-1} aria-live="polite">{selected ? threadDisplayTitle(selected) : 'New message'}</h2>{headerWorkoutDate && <p className="comm-muted"><span>Workout · {headerWorkoutDate}{headerSetLabel ? ` · ${headerSetLabel}` : ''}</span>{onOpenWorkout && <> <button onClick={() => onOpenWorkout(headerWorkoutDate, [...messages].reverse().find(message => message.sender === 'client')?.body || selected?.excerpt || selected?.title || '')}>Open workout</button></>}</p>}</div>{currentThread && <button disabled={busy} onClick={() => act({ action: currentThread.addressed_at ? 'reopen' : 'addressed', conversationId: currentThread.id }, currentThread.addressed_at ? 'Reopened for review.' : 'Marked addressed.')}>{currentThread.addressed_at ? 'Reopen' : 'Mark addressed'}</button>}</div>
           );
         })() : (
-          <div className={masterDetail ? 'comm-mobile-bar comm-chat-bar' : 'comm-chat-bar'}>
+          formCheckHref ? null : <div className={masterDetail ? 'comm-mobile-bar comm-chat-bar' : 'comm-chat-bar'}>
             {masterDetail && <button type="button" className="comm-back comm-back-icon" aria-label="Back to messages" disabled={uploading} onClick={backToList}><BackChevronIcon /></button>}
             <div className="comm-chat-head-text">
               <h2 ref={threadHeading} tabIndex={-1} aria-live="polite">{selected ? selected.exercise_name || selected.title : formCheck ? 'Form check' : 'New message'}</h2>
-              {selected?.workout_date ? (
-                <a className="comm-workout-link" href={workoutLinkHref(selected.workout_date)}>{shortIsoDate(selected.workout_date, nowYear)} workout →</a>
+              {returnDate ? (
+                <a className="comm-workout-link" href={workoutLinkHref(returnDate, returnId)}>
+                  {returnId && returnName ? `Back to ${returnName}` : `${shortIsoDate(returnDate, nowYear)} workout →`}
+                </a>
               ) : !selected ? (
                 <span className="comm-chat-to">To {coachName}</span>
               ) : null}
@@ -1205,7 +1221,7 @@ function CommunicationPanelInner({ onTask, endpoint, owner = '', coach = false, 
         </ol>
         <div ref={messagesEndRef} className="comm-messages-end" aria-hidden="true" />
         <form onSubmit={sendMessage} className={!coach ? 'comm-client-form' : undefined}>
-          {!selected && (coach ? (
+          {!selected && !formCheckHref && (coach ? (
             <div className="comm-context-select"><label>About<select disabled={readOnly} aria-label="About" value={workoutDate} onChange={event => { setWorkoutDate(event.target.value); setOccurrenceId(''); }}><option value="">General message</option>{workouts.map(workout => <option key={workout.date} value={workout.date}>{workout.date} · {workout.title}</option>)}</select></label>{workoutDate && <label>Exercise (optional)<select disabled={readOnly} aria-label="Exercise (optional)" value={occurrenceId} onChange={event => setOccurrenceId(event.target.value)}><option value="">Whole workout</option>{workouts.find(workout => workout.date === workoutDate)?.exercises.map(exercise => <option key={exercise.occurrenceId} value={exercise.occurrenceId}>{exercise.name}</option>)}</select></label>}</div>
           ) : contextOpen ? (
             <div className="comm-context-panel">

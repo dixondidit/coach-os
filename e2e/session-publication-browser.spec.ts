@@ -245,23 +245,22 @@ test('client list, stable detail deep link, and workout latest entry render publ
   await expect(page.getByRole('heading', { name: 'Sessions' })).toBeVisible();
   await expect(page.getByText('A saved overview about balance and control.').first()).toBeVisible();
   // Progress updates left the client Sessions page (#342): only published recaps are listed.
-  await expect(page.getByText('Latest', { exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Earlier', exact: true })).toBeVisible();
-  await expect(page.getByRole('article')).toHaveCount(2); // the two seeded recaps, nothing else
+  await expect(page.getByRole('article')).toHaveCount(2);
+  await expect(page.getByRole('article').last()).toContainText('An older recap.');
   await expect(page.getByRole('link', { name: /Latest session recap/ })).toHaveAttribute('href', `/dashboard/sessions?session=${sessionId}`);
   await page.getByRole('article').first().getByRole('link').click();
   await expect(page.getByRole('heading', { name: 'What we worked on' })).toBeVisible();
   await expect(page.getByText('Stay tall')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Go to workout', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Message Coach', exact: true })).toHaveAttribute('href', '/dashboard/messages?compose=1&recapDate=2026-09-15');
+  await expect(page.getByRole('link', { name: 'Today’s workout', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Message Coach about / })).toHaveAttribute('href', '/dashboard/messages?compose=1&recapDate=2026-09-15');
   await expect(page.getByText('Private narrative title')).not.toBeVisible();
   await page.screenshot({ path: 'test-results/playwright/session-publication-client.png', fullPage: true });
 
-  // Older historical recaps omit "Go to workout" while carrying their recap date into Messages (#489).
+  // Older recaps also name today explicitly while carrying their recap date into Messages (#489).
   await page.goto('/dashboard/sessions?session=older-session');
   await expect(page.getByText('An older recap.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Go to workout', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Message Coach', exact: true })).toHaveAttribute('href', '/dashboard/messages?compose=1&recapDate=2026-08-20');
+  await expect(page.getByRole('link', { name: 'Today’s workout', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Message Coach about / })).toHaveAttribute('href', '/dashboard/messages?compose=1&recapDate=2026-08-20');
 });
 
 for (const response of ['empty', 'failure', 'network'] as const) {

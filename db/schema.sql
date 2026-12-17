@@ -559,6 +559,10 @@ CREATE TABLE IF NOT EXISTS session_recap_publications (
   FOREIGN KEY (session_id, client_email)
     REFERENCES session_recap_sessions(session_id, client_email)
 );
+CREATE TABLE IF NOT EXISTS session_recap_reads (
+  publication_id TEXT PRIMARY KEY NOT NULL REFERENCES session_recap_publications(publication_id) ON DELETE CASCADE,
+  read_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tags (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     stable_id TEXT NOT NULL UNIQUE,

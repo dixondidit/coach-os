@@ -40,7 +40,7 @@ try {
 
 <DashboardLayout title="Resources">
     {user && user.email ? (
-        <ClientResources branding={tenant.branding} guides={guides} client:load resources={resources} />
+        <ClientResources branding={tenant.branding} guides={guides} client:load resources={resources} view={Astro.url.searchParams.get('view') || ''} />
     ) : (
         <UnauthorizedView />
     )}

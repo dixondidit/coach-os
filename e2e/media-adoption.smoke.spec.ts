@@ -169,7 +169,7 @@ test('Coach OS previews every selected Adoption Review item before a shared acce
   expect((await request.post('http://127.0.0.1:4321/test/client-exercise', {
     data: { email: 'adoption-client@example.com', exerciseName: 'E2E Z Generated 45' },
   })).status()).toBe(200);
-  await page.goto('http://127.0.0.1:4323/dashboard/library?impersonate=adoption-client%40example.com');
+  await page.goto('http://127.0.0.1:4323/dashboard/library?view=exercises&impersonate=adoption-client%40example.com');
   await waitForClientLibraryHydration(page);
   const beforeCard = page.getByRole('heading', { name: 'E2E Z Generated 45' }).locator('..').locator('..').locator('..');
   await beforeCard.getByRole('button', { name: 'Show details' }).click();
@@ -210,7 +210,7 @@ test('Coach OS previews every selected Adoption Review item before a shared acce
     data: { email: linkedPlan.email, data: JSON.stringify(linkedPlan) },
   });
   expect(savedPlan.status(), await savedPlan.text()).toBe(200);
-  await page.goto(`http://127.0.0.1:4323/dashboard/library?impersonate=${encodeURIComponent(linkedPlan.email)}`);
+  await page.goto(`http://127.0.0.1:4323/dashboard/library?view=exercises&impersonate=${encodeURIComponent(linkedPlan.email)}`);
   await waitForClientLibraryHydration(page);
   const linkedPlanCard = page.getByRole('heading', { name: 'E2E Z Generated 44' }).locator('..').locator('..').locator('..');
   await linkedPlanCard.getByRole('button', { name: 'Show details' }).click();
@@ -425,13 +425,13 @@ test('Adoption Review manages public/private decisions, durable deferral, and in
 });
 
 test('client delivery switches from retained raw evidence to signed identity after private adoption', async ({ page, request }) => {
-  await page.goto('http://127.0.0.1:4323/dashboard/library?impersonate=adoption-plan%40example.com');
+  await page.goto('http://127.0.0.1:4323/dashboard/library?view=exercises&impersonate=adoption-plan%40example.com');
   await waitForClientLibraryHydration(page);
   const publicCard = page.getByRole('heading', { name: 'E2E Z Generated 44' }).locator('..').locator('..').locator('..');
   await publicCard.getByRole('button', { name: 'Show details' }).click();
   await expect(publicCard.getByRole('link', { name: 'Open external media' })).toHaveAttribute('href', 'https://imagedelivery.net/e2e-account-hash/image-site-logo/public');
 
-  await page.goto('http://127.0.0.1:4323/dashboard/library?impersonate=adoption-client%40example.com');
+  await page.goto('http://127.0.0.1:4323/dashboard/library?view=exercises&impersonate=adoption-client%40example.com');
   await waitForClientLibraryHydration(page);
   const afterCard = page.getByRole('heading', { name: 'E2E Z Generated 45' }).locator('..').locator('..').locator('..');
   await afterCard.getByRole('button', { name: 'Show details' }).click();

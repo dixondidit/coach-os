@@ -182,6 +182,7 @@ export const METRIC_UNITS: Record<TrendMetric, string> = { weightLb: 'lb', reps:
 /** One exercise on one day on one side. */
 export type ExerciseSession = {
     date: string;
+    hasWorkout?: boolean;
     side: MarkSide;
     /** The numbers logged for each set, in round order. Empty when the sets were only ticked. */
     sets: LoggedValues[];

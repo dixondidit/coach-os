@@ -42,17 +42,17 @@ test('a client sends a form-check video from a workout; it resumes after a dropp
   await page.goto(`${app}/dashboard?impersonate=${encodeURIComponent(email)}`);
   const row = page.locator(`[data-exercise-occurrence="${occurrenceId}"]`);
   await expect(row.getByRole('heading', { name: exercise })).toBeVisible();
-  await row.getByRole('link', { name: `Form check for ${exercise}`, exact: true }).click();
-  await expect(page).toHaveURL(/\/dashboard\/messages\?/);
-  const landed = new URL(page.url());
-  expect(Object.fromEntries(landed.searchParams)).toMatchObject({ workoutDate: today, occurrenceId, formCheck: '1', impersonate: email });
-  await expect(page.getByRole('note').filter({ hasText: 'Form check:' })).toContainText('Video up to 2 min (1080p). Add a note if you like.');
-  const ctxChip = page.locator('.comm-ctx-chip');
-  await expect(ctxChip).toContainText(exercise);
-  await ctxChip.click();
-  await expect(page.getByLabel('About', { exact: true })).toHaveValue(today);
-  await expect(page.getByLabel('Exercise (optional)', { exact: true })).toHaveValue(occurrenceId);
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  const formLink = row.getByRole('link', { name: `Form check for ${exercise}`, exact: true });
+  const destination = new URL((await formLink.getAttribute('href'))!, app);
+  expect(Object.fromEntries(destination.searchParams)).toMatchObject({ workoutDate: today, occurrenceId, formCheck: '1', impersonate: email });
+  const originalUrl = page.url();
+  await formLink.click();
+  await expect(page).toHaveURL(originalUrl);
+  const sheet = page.getByRole('dialog', { name: 'Form check' });
+  await expect(sheet).toContainText(exercise);
+  await expect(sheet.getByRole('textbox')).toBeVisible();
+  await page.screenshot({ path: `${shots}/form-check-sheet.png`, scale: 'css', style: 'astro-dev-toolbar { display: none !important; }' });
+  await expect(sheet.getByRole('note')).toContainText('Video up to 2 min (1080p). Add a note if you like.');
   const picker = page.getByLabel('Record or choose a video');
 
   // Over two minutes: refused at staging time, nothing staged, stored, or uploaded.
@@ -60,6 +60,7 @@ test('a client sends a form-check video from a workout; it resumes after a dropp
   await expect(page.getByText('Videos can be up to 2 minutes. Try trimming it in Photos, then send it again.')).toBeVisible();
   await expect(page.getByRole('list', { name: 'Attachments to send' })).toHaveCount(0);
   expect(videoPosts).toHaveLength(0);
+  await expect(sheet.getByRole('button', { name: 'Retry' })).toHaveCount(0);
   await page.screenshot({ path: `${shots}/composer-form-check-callout.png`, fullPage: true });
 
   // A dropped connection on the first chunk: the upload asks Stream where it got to and carries on.

@@ -373,7 +373,7 @@ test('dashboard landmarks, skip link, contrast, week-strip labels, and 44px touc
   const banner = page.getByRole('banner', { name: 'Dashboard header' });
   await expect(banner).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Dashboard header' })).toHaveCount(0);
-  await expectTargetAtLeast44(banner.getByRole('link', { name: 'Logout' }), 'Logout');
+  await expectTargetAtLeast44(banner.getByRole('link', { name: 'Settings' }), 'Settings');
 
   // Week-strip prev/next arrows are >= 44x44 and day labels announce today and workout vs rest day.
   const prevWeek = await expectTargetAtLeast44(page.getByRole('button', { name: 'Previous Week' }), 'Previous Week');
@@ -653,10 +653,12 @@ test('week-strip completion states, spanning-month header, session progress, and
   await expect(splitDetails).toHaveAttribute('aria-expanded', 'false');
   const splitFormCheck = page.getByRole('link', { name: 'Form check for Split Squat', exact: true });
   await expect(splitFormCheck).toBeVisible();
+  await expect(splitFormCheck).toHaveAttribute('href', new RegExp(`workoutDate=${scheduledOtherDate}`));
   await splitFormCheck.click();
-  await expect(page).toHaveURL(new RegExp(`/dashboard/messages\\?.*workoutDate=${scheduledOtherDate}`));
-  await page.goBack();
-  await island();
+  const sheet = page.getByRole('dialog', { name: 'Form check' });
+  await expect(sheet.getByRole('textbox')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(splitFormCheck).toBeFocused();
   await expect(page.getByRole('heading', { name: 'Scheduled workout' })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('date')).toBe(scheduledOtherDate);
   expect(new URL(page.url()).searchParams.get('impersonate')).toBe(email);

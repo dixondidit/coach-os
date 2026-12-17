@@ -7,6 +7,9 @@ test.use({ ...devices['iPhone 12 Pro'], defaultBrowserType: 'chromium' });
 
 test('clients reach the install guide from Resources and switch between phones', async ({ page }) => {
   await page.goto(`${app}/dashboard/resources`);
+  await page.getByRole('link', { name: 'App settings and notifications' }).click();
+  await expect(page.getByRole('link', { name: 'Log out' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/playwright/client-settings.png', scale: 'css', style: 'astro-dev-toolbar { display: none !important; }' });
   await page.getByRole('link', { name: /Install the app/ }).click();
   await expect(page).toHaveURL(/\/dashboard\/guides\/install$/);
   await expect(page.getByRole('heading', { name: 'Install the app' })).toBeVisible();

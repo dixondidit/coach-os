@@ -1,6 +1,7 @@
+import SheetDialog from './SheetDialog';
 import { LogContext } from './workoutContext';
 import { useDashboardRuntime } from '../../lib/dashboardRuntime';
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { lazy, Suspense, useId, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   resolveExerciseVisualTabs,
   type AnatomyDemoSpec,
@@ -22,7 +23,7 @@ import { governedRoundDetails, type RoundDetail } from '../../lib/programGroups'
 import type { GuideLinkedPrescription } from '../../lib/exerciseGuideDelivery';
 import InstructionMarkers from '../InstructionMarkers';
 import { BookOpen, Check, ChevronDown, Pencil, Play, Video } from 'lucide-react';
-import { WorkoutDateContext, formCheckPath } from './workoutDateContext';
+import { WorkoutDateContext, WorkoutOwnerContext, formCheckPath } from './workoutDateContext';
 import { formatLastTimeShort, formatLoggedSet, formatPlannedSet, isEmptyValues } from '../../lib/loggedSets';
 import LogSheet, { slotLabel, type RowLog } from './LogSheet';
 
@@ -258,11 +259,26 @@ export function LogIconButton({ ref, label, logged, editing = logged, onClick }:
   );
 }
 
-/** Start a form check without opening the exercise demo. */
+const FormCheckConversation = lazy(() => import('./CommunicationPanel'));
+
+/** Keep the workout mounted. Modified clicks still open the full Messages page. */
 export function FormCheckLink({ formCheck, exerciseName }: { formCheck: FormCheck; exerciseName: string }) {
-  return (
+  const owner = useContext(WorkoutOwnerContext);
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<'busy' | 'draft' | 'idle'>('idle');
+  const opener = useRef<HTMLAnchorElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const canDismiss = () => status !== 'busy' && (status !== 'draft' || window.confirm('Discard this unsent message?'));
+  return <>
     <a
       href={formCheck.href}
+      ref={opener}
+      onClick={event => {
+        if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        setOpen(true);
+      }}
       aria-label={formCheck.workoutLevel ? `Workout form check, from ${exerciseName}` : `Form check for ${exerciseName}`}
       title={formCheck.workoutLevel ? 'Workout form check' : 'Send form check'}
       className="inline-flex min-h-11 shrink-0 items-center gap-1.5 text-[13px] font-semibold text-dash-muted hover:text-dash-accent"
@@ -270,7 +286,21 @@ export function FormCheckLink({ formCheck, exerciseName }: { formCheck: FormChec
       <Video size={15} strokeWidth={2} aria-hidden="true" />
       Form check
     </a>
-  );
+    {open && <SheetDialog open dialogRef={dialog} labelledBy={title} initialFocus="container" returnFocusTo={opener}
+      canDismiss={canDismiss} onClose={() => { setOpen(false); setStatus('idle'); }}>
+      <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-white pb-2">
+        <div>
+          <h2 id={title} className="font-bold text-dash-ink">Form check</h2>
+          <p className="text-sm text-dash-muted">{exerciseName}</p>
+        </div>
+        <button type="button" disabled={status === 'busy'} className="min-h-11 min-w-11 font-semibold text-dash-accent disabled:opacity-50"
+          onClick={() => { if (canDismiss()) dialog.current?.close(); }}>Done</button>
+      </div>
+      <Suspense fallback={<p role="status">Opening conversation…</p>}>
+        <FormCheckConversation endpoint="/api/communication" clientName="You" owner={owner} formCheckHref={formCheck.href} onFormState={setStatus} />
+      </Suspense>
+    </SheetDialog>}
+  </>;
 }
 
 /**
@@ -438,7 +468,7 @@ export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLea
   const ref = useRef<HTMLButtonElement>(null);
   const near = useNearViewport(ref);
   const [src, setSrc] = useState<string | null>(still?.source === 'url' ? still.url : null);
-  const [failed, setFailed] = useState(false);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   // One name per exercise; aria-expanded carries open or closed.
   const label = `Show details for ${name}`;
   const stretchClass = stretchRow ? "after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-dash-accent" : '';
@@ -473,11 +503,11 @@ export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLea
     );
   }
 
-  const showing = Boolean(src) && !failed;
+  const showing = src && loadedSrc === src;
   return (
     <button ref={ref} type="button" onClick={onToggle} aria-label={label} aria-expanded={isExpanded} className={`${stretchRow ? 'static' : 'relative overflow-hidden'} h-16 w-[52px] shrink-0 rounded-lg bg-dash-ground transition-colors hover:bg-dash-line-soft ${stretchClass}`}>
       <span className="relative block h-full w-full overflow-hidden rounded-lg">
-        {src && <img src={src} alt="" onError={() => setFailed(true)} className={`absolute inset-0 h-full w-full object-cover ${failed ? 'opacity-0' : ''}`} />}
+        {src && <img src={src} alt="" onLoad={() => setLoadedSrc(src)} className={`absolute inset-0 h-full w-full object-cover ${showing ? '' : 'opacity-0'}`} />}
         {hasAnatomy && !isExpanded && (
           <span aria-hidden="true" className="absolute left-1 top-1 rounded bg-black/85 px-1 py-0.5 font-mono text-[8px] font-black leading-none text-white">
             3D
@@ -490,7 +520,7 @@ export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLea
               ? showing
                 ? <CornerBadge><Play size={9} fill="currentColor" /></CornerBadge>
                 : <span className="flex h-full w-full items-center justify-center text-dash-faint"><Play size={11} fill="currentColor" /></span>
-              : null}
+              : !showing && !hasAnatomy && <span className="flex h-full items-center justify-center text-dash-faint"><ChevronDown size={18} /></span>}
         </span>
       </span>
     </button>

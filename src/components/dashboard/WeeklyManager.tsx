@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, MessageSquare, StickyNot
 import { useLocalDayKey } from '../../lib/useLocalDayKey';
 import { getWeekKeys, getReadableDate, formatDateKey, addWeeks, formatWeekMonthRange, parseDateKey, withDateParam } from '../../utils/date';
 import ExerciseRow from './ExerciseRow';
-import { WorkoutDateContext } from './workoutDateContext';
+import { WorkoutDateContext, WorkoutOwnerContext } from './workoutDateContext';
 import FeedbackModal from './FeedbackModal';
 import PrintManager from './PrintManager';
 import SheetDialog from './SheetDialog';
@@ -704,6 +704,10 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, paused = false, coach
     // selectedDate controls which specific day's content is shown
     const [selectedDate, setSelectedDate] = useState<string>("");
 
+    const [entry, setEntry] = useState<URLSearchParams | null>(null);
+    const [missingExercise, setMissingExercise] = useState(false);
+    const pendingOccurrence = useRef<string | null>(null);
+
     // Feedback Modal State
     const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
     const feedbackButton = useRef<HTMLButtonElement>(null);
@@ -815,6 +819,7 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, paused = false, coach
             initialDate = parseDateKey(fallback) ?? initialDate;
             if (requested && fallback && fallback !== initialKey) syncDateUrl(fallback);
         }
+        if (requested && query === formatDateKey(initialDate)) setEntry(new URLSearchParams(window.location.search));
         setSelectedDate(formatDateKey(initialDate));
         setViewDate(initialDate);
         setCalendarReady(true);
@@ -823,7 +828,9 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, paused = false, coach
     // Sync selected date to ?date=YYYY-MM-DD in place (preserving ?impersonate= and hash); never in readOnly previews.
     const syncDateUrl = (dateKey: string) => {
         if (readOnly || typeof window === 'undefined') return;
-        window.history.replaceState(window.history.state, '', withDateParam(window.location.href, dateKey));
+        const next = new URL(withDateParam(window.location.href, dateKey), window.location.origin);
+        for (const key of ['occurrenceId', 'recap', 'history']) next.searchParams.delete(key);
+        window.history.replaceState(window.history.state, '', next);
     };
 
     // Keep the week shown and both neighbours loaded, so stepping a week is instant and the rest-day bridge reads whole weeks.
@@ -838,6 +845,7 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, paused = false, coach
     const handleNextWeek = () => setViewDate(d => addWeeks(d, 1));
     const selectDate = (dateKey: string) => {
         if (dateKey === selectedDate) return;
+        setEntry(null);
         setSelectedDate(dateKey);
         syncDateUrl(dateKey);
     };
@@ -846,10 +854,7 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, paused = false, coach
         if (!parsed) return;
         focusDayHeading.current = true;
         setViewDate(parsed);
-        if (dateKey !== selectedDate) {
-            setSelectedDate(dateKey);
-            syncDateUrl(dateKey);
-        }
+        selectDate(dateKey);
     };
     const jumpToToday = () => jumpToDate(todayKey);
 
@@ -925,13 +930,35 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, paused = false, coach
     const completedSections = sections.filter((section, index) => slotsBySection[index].length > 0 && roundsDoneBySection[index].size >= section.rounds).length;
     const sessionStarted = completedSections > 0 || slotsLeft.length < allSlots.length;
 
-    // A day opens on its first section not yet done.
+    // An explicit return from Messages wins over the first unfinished section.
+    const source = entry?.get('date') === selectedDate ? entry : null;
+    const targetOccurrence = source?.get('occurrenceId');
+    const recap = source?.get('recap');
+    const history = source?.get('history');
+    const backLink = recap ? new URLSearchParams({ session: recap }) : history ? new URLSearchParams({ exercise: history }) : null;
+    if (backLink && source?.has('impersonate')) backLink.set('impersonate', source.get('impersonate')!);
+
     useEffect(() => {
         const firstOpen = sections.findIndex((_, index) => roundsDone(index).size < sections[index].rounds);
-        setOpenSection(Math.max(0, firstOpen));
+        const target = targetOccurrence ? slotsBySection.findIndex(slots => slots.some(slot => slot.occurrence === targetOccurrence)) : -1;
+        pendingOccurrence.current = target >= 0 ? targetOccurrence ?? null : null;
+        setMissingExercise(Boolean(targetOccurrence && dayLoaded && target < 0));
+        setOpenSection(target >= 0 ? target : Math.max(0, firstOpen));
         setLastSave(undefined);
         setBulk(null);
-    }, [selectedDate, sections.length]);
+    }, [selectedDate, sections.length, targetOccurrence, dayLoaded]);
+
+    useEffect(() => {
+        const occurrence = pendingOccurrence.current;
+        if (!occurrence) return;
+        const rows = sectionList.current?.querySelectorAll<HTMLElement>('[data-exercise-occurrence]');
+        const row = Array.from(rows ?? []).find(element => element.dataset.exerciseOccurrence === occurrence);
+        if (!row) return;
+        pendingOccurrence.current = null;
+        row.tabIndex = -1;
+        row.focus({ preventScroll: true });
+        row.scrollIntoView({ block: 'center' });
+    }, [openSection, selectedDate, sections.length, targetOccurrence, dayLoaded]);
 
     // A "done" tap that finishes a section opens the next one; a row's own tick never moves the client on.
     // When `autoRestTimer` is on, a finishing tap that completes a round with rounds remaining starts the block's rest (#485).
@@ -1048,6 +1075,15 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, paused = false, coach
             </div>
 
             <div className="px-4 pt-4">
+                {backLink && (
+                    <a className="mb-2 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-dash-accent"
+                        href={runtime.dashboardUrl(`/dashboard/${recap ? 'sessions' : 'progress'}?${backLink}`)}>
+                        <ChevronLeft size={16} aria-hidden="true" />{recap ? 'Back to recap' : 'Back to exercise history'}
+                    </a>
+                )}
+                {missingExercise && <p role="status" className="mb-3 rounded-lg bg-dash-accent-tint p-3 text-sm text-dash-ink">
+                    The exercise from your message is no longer on this day.
+                </p>}
                 {/* Session header */}
                 <header className="mb-3.5 flex items-end justify-between gap-2.5">
                     <div className="min-w-0">
@@ -1090,45 +1126,47 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, paused = false, coach
 
                 {todaysRuns.length > 0 && <LoggedRunsSection runs={todaysRuns} showTitle={Boolean(todaysSession) || todaysRuns.length > 1} />}
                 {todaysSession ? (
-                    <WorkoutDateContext.Provider value={readOnly ? null : todaysSession.date}>
-                    <RestTimerContext.Provider value={restTimerController}>
-                    <LogContext.Provider value={dayLog}>
-                    {progressMissing && <ProgressMissing signedOut={planWeeks.signedOut} retrying={planWeeks.retrying} onRetry={() => void planWeeks.retryProgress()} />}
-                    <SaveNotice status={completion.status} />
-                    <SaveNotice status={logged.status} what="logged" />
-                    <div ref={sectionList} className="space-y-2">
-                        {sections.map((section, index) => (
-                            <CompletionContext.Provider key={section.key} value={{ isChecked, setMarks: (marks, checked, finishing) => setMarks(index, marks, checked, finishing), locked: progressMissing }}>
-                                <WorkoutSection
-                                    section={section}
-                                    open={index === openSection}
-                                    done={roundsDoneBySection[index]}
-                                    onOpen={() => showSection(index)}
-                                    onClose={() => showSection(-1, index)}
-                                    onToggleRound={(round) => toggleRound(index, round)}
-                                    onRoundDone={(round) => markRoundDone(index, round)}
-                                    writtenOut={roundsWrittenOut}
-                                />
-                            </CompletionContext.Provider>
-                        ))}
-                        {!isFuture && !progressMissing && allSlots.length > 0 && (
-                            <WholeWorkout left={slotsLeft.length} undoCount={bulk?.length ?? null} onDone={markWorkoutDone} onUndo={undoWorkoutDone} onClear={clearAllTicks} />
-                        )}
-                        <button
-                            ref={feedbackButton}
-                            type="button"
-                            onClick={() => setIsFeedbackOpen(true)}
-                            className={workoutDone
-                                ? 'mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-dash-accent bg-dash-accent px-4 text-sm font-bold text-white transition-colors hover:bg-dash-accent-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-dash-accent'
-                                : 'mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-dash-control text-sm font-semibold text-dash-muted transition-colors hover:border-dash-ink hover:text-dash-ink'}
-                        >
-                            <MessageSquare size={16} />
-                            {workoutDone ? `How did this workout go? Tell ${coachName}` : 'Log feedback on this session'}
-                        </button>
-                    </div>
-                    </LogContext.Provider>
-                    </RestTimerContext.Provider>
-                    </WorkoutDateContext.Provider>
+                    <WorkoutOwnerContext.Provider value={owner}>
+                        <WorkoutDateContext.Provider value={readOnly ? null : todaysSession.date}>
+                        <RestTimerContext.Provider value={restTimerController}>
+                        <LogContext.Provider value={dayLog}>
+                        {progressMissing && <ProgressMissing signedOut={planWeeks.signedOut} retrying={planWeeks.retrying} onRetry={() => void planWeeks.retryProgress()} />}
+                        <SaveNotice status={completion.status} />
+                        <SaveNotice status={logged.status} what="logged" />
+                        <div ref={sectionList} className="space-y-2">
+                            {sections.map((section, index) => (
+                                <CompletionContext.Provider key={section.key} value={{ isChecked, setMarks: (marks, checked, finishing) => setMarks(index, marks, checked, finishing), locked: progressMissing }}>
+                                    <WorkoutSection
+                                        section={section}
+                                        open={index === openSection}
+                                        done={roundsDoneBySection[index]}
+                                        onOpen={() => showSection(index)}
+                                        onClose={() => showSection(-1, index)}
+                                        onToggleRound={(round) => toggleRound(index, round)}
+                                        onRoundDone={(round) => markRoundDone(index, round)}
+                                        writtenOut={roundsWrittenOut}
+                                    />
+                                </CompletionContext.Provider>
+                            ))}
+                            {!isFuture && !progressMissing && allSlots.length > 0 && (
+                                <WholeWorkout left={slotsLeft.length} undoCount={bulk?.length ?? null} onDone={markWorkoutDone} onUndo={undoWorkoutDone} onClear={clearAllTicks} />
+                            )}
+                            <button
+                                ref={feedbackButton}
+                                type="button"
+                                onClick={() => setIsFeedbackOpen(true)}
+                                className={workoutDone
+                                    ? 'mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-dash-accent bg-dash-accent px-4 text-sm font-bold text-white transition-colors hover:bg-dash-accent-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-dash-accent'
+                                    : 'mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-dash-control text-sm font-semibold text-dash-muted transition-colors hover:border-dash-ink hover:text-dash-ink'}
+                            >
+                                <MessageSquare size={16} />
+                                {workoutDone ? `How did this workout go? Tell ${coachName}` : 'Log feedback on this session'}
+                            </button>
+                        </div>
+                        </LogContext.Provider>
+                        </RestTimerContext.Provider>
+                        </WorkoutDateContext.Provider>
+                    </WorkoutOwnerContext.Provider>
                 ) : !dayLoaded ? (
                     <WeekLoading failed={dayFailed} signedOut={planWeeks.signedOut} onRetry={() => void ensureWeeks(selectedDate)} />
                 ) : (

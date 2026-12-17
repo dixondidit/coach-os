@@ -97,7 +97,7 @@ function PushNotificationsToggle({ installGuideHref, className = '', headingLeve
                 <div className="min-w-0 flex-1">
                     <Heading id="push-notifications-title" className="text-[15px] font-semibold leading-snug text-dash-ink">Get notified when {branding.coachName} writes</Heading>
                     <p id="push-notifications-detail" className="mt-1 text-sm leading-relaxed text-dash-muted">
-                        Your phone shows a notification when {branding.coachName} sends you a message, updates your plan or posts a session recap. It never shows what the message says.
+                        This device shows a notification when {branding.coachName} sends you a message, updates your plan or posts a session recap. It never shows what the message says.
                     </p>
                 </div>
                 {support === 'ready' && (
@@ -130,7 +130,7 @@ type Reminders = { offered: boolean; muted: boolean };
  * still notify while it is off.
  */
 function ReminderToggle({ headingLevel = 3 }: { headingLevel?: 3 | 4 }) {
-    const { apiFetch, branding } = useDashboardRuntime();
+    const { apiFetch } = useDashboardRuntime();
     const [reminders, setReminders] = useState<Reminders | null>(null);
     const [busy, setBusy] = useState(false);
     const [failure, setFailure] = useState<'error' | 'signed-out' | null>(null);
@@ -168,11 +168,12 @@ function ReminderToggle({ headingLevel = 3 }: { headingLevel?: 3 | 4 }) {
     const Heading = headingLevel === 4 ? 'h4' : 'h3';
     return (
         <div className="mt-4 border-t border-dash-line-soft pt-4">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-dash-muted">All devices</p>
             <div className="flex items-start gap-3.5">
                 <div className="min-w-0 flex-1">
-                    <Heading id="workout-reminders-title" className="text-[15px] font-semibold text-dash-ink">Remind me</Heading>
+                    <Heading id="workout-reminders-title" className="text-[15px] font-semibold text-dash-ink">Workout reminders</Heading>
                     <p id="workout-reminders-detail" className="mt-1 text-sm leading-relaxed text-dash-muted">
-                        A notification, at most one a day, when {branding.coachName} has a workout or a habit set for you. Turn it off and you still get his messages, plan updates and recaps.
+                        Get at most one reminder a day for a planned workout or habit. Turning reminders off keeps messages, plan updates and recaps on.
                     </p>
                 </div>
                 <button

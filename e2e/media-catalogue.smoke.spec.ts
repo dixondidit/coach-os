@@ -760,7 +760,7 @@ test('client delivery and dashboard surfaces exclude Media Catalogue-only inform
   const deliveryBody = await delivery.text();
   for (const value of internalValues) expect(deliveryBody).not.toContain(value);
 
-  await page.goto(`http://127.0.0.1:4323/dashboard/library?impersonate=${encodeURIComponent(clientEmail)}`);
+  await page.goto(`http://127.0.0.1:4323/dashboard/library?view=exercises&impersonate=${encodeURIComponent(clientEmail)}`);
   await expect(page.getByText(exerciseName, { exact: true })).toBeVisible();
   const dashboard = await page.locator('body').innerText();
   for (const value of internalValues) expect(dashboard).not.toContain(value);

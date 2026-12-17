@@ -594,7 +594,7 @@ test('retired historical client playback remains authorized and returns a four-h
     if (browserRequest.url().includes(`/api/media/thumbnail/${encodeURIComponent(stableId)}`)) thumbnailRequests += 1;
   });
   await page.route('https://customer-e2e.cloudflarestream.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>E2E Stream player</title>' }));
-  await page.goto(`http://127.0.0.1:4323/dashboard/library?impersonate=${encodeURIComponent(clientEmail)}`);
+  await page.goto(`http://127.0.0.1:4323/dashboard/library?view=exercises&impersonate=${encodeURIComponent(clientEmail)}`);
   await page.waitForFunction(() => {
     const input = document.querySelector('input[placeholder="Search exercises..."]');
     const island = input?.closest('astro-island');

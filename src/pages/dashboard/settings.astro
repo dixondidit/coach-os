@@ -1,0 +1,19 @@
+---
+export const prerender = false;
+import { env } from 'cloudflare:workers';
+import { CF_ACCESS_TEAM_DOMAIN } from 'astro:env/server';
+import DashboardLayout from '../../layouts/DashboardLayout.astro';
+import ClientSettings from '../../components/dashboard/ClientSettings';
+import { getWorkerTenantConfig } from '../../lib/workerTenant';
+import { trackVisit } from '../../utils/tracking';
+
+const { user } = Astro.locals;
+if (!user?.email) return Astro.redirect('/');
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+const tenant = getWorkerTenantConfig();
+if (env.DB && !user.impersonating) Astro.locals.cfContext.waitUntil(trackVisit(env.DB, user.email, Astro.url.pathname, tenant.coachEmail));
+const logoutUrl = CF_ACCESS_TEAM_DOMAIN ? CF_ACCESS_TEAM_DOMAIN + '/cdn-cgi/access/logout' : '#';
+---
+<DashboardLayout title="Settings">
+    <ClientSettings client:load branding={tenant.branding} logoutUrl={user.impersonating ? undefined : logoutUrl} />
+</DashboardLayout>

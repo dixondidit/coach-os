@@ -6,7 +6,6 @@ import { DashboardHeader, DashboardTabs } from '../components/dashboard/Dashboar
 import { unreadClientMessageCount } from '../lib/clientCommunication';
 import { unreadSessionRecapCount } from '../lib/sessionPublicationRoute';
 import { logEvent } from '../lib/logEvent';
-import { CF_ACCESS_TEAM_DOMAIN } from 'astro:env/server';
 
 import { isCoachAdmin } from '../lib/tenantConfig';
 import { getWorkerBranding, getWorkerTenantConfig, syncWorkerGuides } from '../lib/workerTenant';
@@ -24,10 +23,6 @@ if (!user) {
 const tenant = getWorkerTenantConfig();
 const { branding } = tenant;
 const guides = syncWorkerGuides();
-
-const logoutUrl = CF_ACCESS_TEAM_DOMAIN
-    ? `${CF_ACCESS_TEAM_DOMAIN}/cdn-cgi/access/logout`
-    : '#';
 
 const currentPath = Astro.url.pathname;
 
@@ -91,7 +86,7 @@ const tabBadges = Object.keys(badges).length > 0 ? badges : undefined;
 		>
 			Skip to main content
 		</a>
-		<DashboardHeader homeHref={branding.publicHomeUrl} identity={user.email} logout={{ href: logoutUrl }} branding={branding} />
+		<DashboardHeader homeHref={branding.publicHomeUrl} identity={user.email} branding={branding} />
 		<DashboardTabs tabs={tabs} currentPath={currentPath} placement={stickyNav ? 'adaptive' : 'top'} badges={tabBadges} />
 		<div id="app-update-banner" role="status" hidden class="border-b border-dash-line bg-dash-accent-tint">
 			<div class="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-2.5 text-[14px] text-dash-ink">

@@ -4,6 +4,7 @@ type SheetDialogProps = {
     open: boolean;
     labelledBy: string;
     onClose: () => void;
+    canDismiss?: () => boolean;
     dialogRef: RefObject<HTMLDialogElement | null>;
     /**
      * Where focus moves right after showModal():
@@ -29,6 +30,7 @@ export default function SheetDialog({
     open,
     labelledBy,
     onClose,
+    canDismiss,
     dialogRef,
     initialFocus = 'auto',
     returnFocusTo,
@@ -72,6 +74,7 @@ export default function SheetDialog({
             ref={dialogRef}
             aria-labelledby={labelledBy}
             onClose={handleClosed}
+            onCancel={event => { if (canDismiss && !canDismiss()) event.preventDefault(); }}
             onPointerDown={(event) => {
                 pressedBackdrop.current = event.target === event.currentTarget;
             }}
@@ -81,7 +84,7 @@ export default function SheetDialog({
             onClick={(event) => {
                 const hitBackdrop = pressedBackdrop.current && event.target === event.currentTarget;
                 pressedBackdrop.current = false;
-                if (hitBackdrop) event.currentTarget.close();
+                if (hitBackdrop && (!canDismiss || canDismiss())) event.currentTarget.close();
             }}
             className={`fixed inset-0 mx-auto mb-0 mt-auto max-h-[90dvh] w-full max-w-md overflow-hidden rounded-t-[18px] rounded-b-none border-0 bg-white p-0 text-left text-dash-ink shadow-[0_-6px_24px_rgba(21,33,59,0.18)] outline-none backdrop:bg-black/45 sm:my-auto sm:w-[calc(100%-2rem)] sm:rounded-[18px] sm:shadow-[0_18px_44px_rgba(21,33,59,0.22)] ${className}`.trim()}
         >

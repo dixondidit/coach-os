@@ -153,7 +153,7 @@ test('the page says nothing negative for a new client, a client who only ticks, 
   assert.match(empty, /Your first workout goes here/);
 
   const ticksOnly = text(renderToStaticMarkup(<ClientProgressView summary={summaryOf(['2026-11-02', '2026-11-20'].map((date) => tick(date)), [])} />));
-  assert.match(ticksOnly, /2 workouts · 2 sets since Nov 2/);
+  assert.match(ticksOnly, /2 days logged · 2 sets since Nov 2/);
   assert.match(ticksOnly, /Want to see your lifts add up\?/);
 
   const sparse = text(renderToStaticMarkup(<ClientProgressView summary={summaryOf([tick('2026-11-04')], [log('2026-11-16', 'Seated Row', { weightLb: 150, reps: 10 }), log('2026-11-23', 'Seated Row', { weightLb: 180, reps: 8 })])} />));
