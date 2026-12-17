@@ -16,7 +16,7 @@ import type { InstructionMarkerSnapshot } from '../../../../src/lib/instructionM
  *
  * "Granularity reduces as we zoom out": the Week view is read-and-arrange, not
  * compose. It needs two pure things — a *compact* projection of a day (block
- * titles, exercise names, round-pills, and nothing else) and the cross-day
+ * titles, exercise names and targets) and the cross-day
  * choreography that stamps a dated shape onto other dates. Detail editing stays
  * in the Day view, so nothing here reaches inside a prescription.
  *
@@ -33,7 +33,7 @@ import type { InstructionMarkerSnapshot } from '../../../../src/lib/instructionM
  */
 export type WeekRow =
     | { kind: 'bracket'; depth: number; rounds: number; nested: boolean; markers?: InstructionMarkerSnapshot[] }
-    | { kind: 'exercise'; depth: number; rounds: number; name: string; draft: boolean; ramp: boolean; hasDemo: boolean; hasAnatomy?: boolean; groupMarkers?: InstructionMarkerSnapshot[]; markers?: InstructionMarkerSnapshot[] };
+    | { kind: 'exercise'; depth: number; rounds: number; target?: string; name: string; draft: boolean; ramp: boolean; hasDemo: boolean; hasAnatomy?: boolean; groupMarkers?: InstructionMarkerSnapshot[]; markers?: InstructionMarkerSnapshot[] };
 
 export type WeekBlock = { title: string; rows: WeekRow[]; markers?: InstructionMarkerSnapshot[] };
 
@@ -57,7 +57,10 @@ function rowsFor(
     collapsedGroupMarkers: InstructionMarkerSnapshot[] = [],
 ): WeekRow[] {
     if (isPrescription(node)) {
+        const first = node.perRound[0];
+        const target = node.uniform && (first?.reps || first?.duration);
         return [{
+            ...(target ? { target } : {}),
             kind: 'exercise', depth, rounds: inheritedRounds, name: node.name,
             draft: Boolean(node.draft), ramp: !node.uniform, hasDemo: hasDemo(node),
             ...(node.anatomyDemo?.motionId ? { hasAnatomy: true } : {}),

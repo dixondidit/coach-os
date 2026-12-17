@@ -59,7 +59,7 @@ test('Coach OS shell skip link focuses #coach-main and More menu closes on Escap
   const summary = more.locator('summary');
   await summary.click();
   await expect(more).toHaveAttribute('open', '');
-  const historyLink = more.getByRole('link', { name: 'History', exact: true });
+  const historyLink = more.getByRole('link', { name: 'Library history', exact: true });
   await expect(historyLink).toBeVisible();
   await historyLink.focus();
   await page.keyboard.press('Escape');

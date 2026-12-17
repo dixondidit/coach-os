@@ -1,3 +1,19 @@
+import type { ProgramDay } from './programGroups';
+import { publishSessions } from './planBuilderDraft';
+
+// Compare only the dates this publication touches, using the same normalization as the request.
+export function reviewPublication(sessions: ProgramDay[], originals: ProgramDay[]) {
+    const dates = new Set(sessions.map(day => day.date));
+    const before = new Map(publishSessions(originals.filter(day => dates.has(day.date))).map(day => [day.date, day]));
+    const after = new Map(publishSessions(sessions).map(day => [day.date, day]));
+    return [...dates].sort().flatMap(date => {
+        const old = before.get(date);
+        const next = after.get(date);
+        if (JSON.stringify(old) === JSON.stringify(next)) return [];
+        return [{ date, title: next?.title || old?.title, kind: !next ? 'Removed' : old ? 'Edited' : 'Added' }];
+    });
+}
+
 /**
  * What a successful Build publication may settle in the editor.
  *

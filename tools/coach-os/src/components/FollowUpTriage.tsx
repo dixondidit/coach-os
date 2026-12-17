@@ -99,7 +99,7 @@ function TriageCard({ item, today, onUpdate }: { item: TriageViewItem; today: st
   const empty = draft.trim().length === 0;
 
   return (
-    <article className="triage-card" aria-label={`${item.client}: ${item.title}`}>
+    <article className="triage-card" id={`task-${item.key}`} aria-label={`${item.client}: ${item.title}`}>
       <div className="triage-row"><span className="triage-who">{item.client}</span><span className="triage-tag" data-kind={item.kind}>{tag}</span></div>
       <p className="triage-title">{item.title}</p>
       <p className="triage-src">{item.link ? <a href={item.link}>{item.source}</a> : item.source}</p>

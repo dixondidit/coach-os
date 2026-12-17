@@ -46,7 +46,7 @@ function RowLine({ row }: { row: WeekRow }) {
                 {row.ramp && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-violet-400" title="ramps by round" />}
                 {row.hasAnatomy && <span className="shrink-0 rounded bg-coach-accent-soft px-1 text-[8px] font-extrabold uppercase text-coach-accent" title="3D anatomy">3D</span>}
                 {!row.hasDemo && <AlertTriangle size={9} className="shrink-0 text-amber-400" aria-label="no demo" />}
-                <span className="shrink-0 font-mono text-[10px] tabular-nums text-coach-faint">×{row.rounds}</span>
+                <span className="shrink-0 text-xs tabular-nums text-coach-muted">{row.target ? `${row.rounds} × ${row.target}` : `×${row.rounds}`}</span>
             </div>
             <InstructionMarkers markers={row.groupMarkers} density="compact" maxVisible={2} ariaLabel="Group instructions" />
             <InstructionMarkers markers={row.markers} density="compact" maxVisible={2} ariaLabel="Exercise instructions" />
@@ -97,8 +97,8 @@ function DayColumn({ summary, label, isToday, isActive, isCarried, carriedLabel,
                 title="Open this day"
             >
                 <div className="flex items-baseline justify-between gap-1">
-                    <span className="text-[10px] font-black uppercase tracking-widest">{label}</span>
-                    <span className={`text-[9px] font-bold tabular-nums ${isToday ? 'text-coach-accent-soft' : 'text-coach-faint'}`}>
+                    <span className="text-xs font-semibold">{label}</span>
+                    <span className={`text-xs font-medium tabular-nums ${isToday ? 'text-coach-accent-soft' : 'text-coach-faint'}`}>
                         {summary.date.slice(5).replace('-', '/')}
                     </span>
                 </div>
@@ -126,7 +126,7 @@ function DayColumn({ summary, label, isToday, isActive, isCarried, carriedLabel,
 
             {/* Footer — balance signal + cross-day arrange. */}
             <div className="flex items-center gap-0.5 border-t border-coach-border/60 px-1 py-1">
-                <span className="mr-auto pl-1 text-[9px] font-bold tabular-nums text-coach-faint">
+                <span className="mr-auto pl-1 text-xs font-medium tabular-nums text-coach-faint">
                     {summary.isEmpty ? '—' : `${summary.exerciseCount}ex${summary.groupCount ? ` · ${summary.groupCount}gr` : ''}`}
                 </span>
                 {carrying && !isCarried && (
@@ -162,7 +162,9 @@ export default function WeekCanvas({ days, todayDate, activeDate, onOpenDay, onA
      * toolbar's paste-calendar, which is what handles staging future dates.
      */
     const [carried, setCarried] = useState<string | null>(null);
+    const [showRest, setShowRest] = useState(false);
     const summaries = days.map(summariseDay);
+    const canCollapse = summaries.some(day => day.isEmpty) && summaries.some(day => !day.isEmpty);
     const carriedSummary = carried ? summaries.find((s) => s.date === carried) ?? null : null;
 
     const arrange = (next: ProgramDay[], keepCarried = false) => {
@@ -184,9 +186,13 @@ export default function WeekCanvas({ days, todayDate, activeDate, onOpenDay, onA
                 </div>
             )}
 
-            <div className="overflow-x-auto">
-                <div className="grid min-w-[52rem] grid-cols-7 gap-2">
-                    {summaries.map((summary, i) => (
+            {!carried && canCollapse &&
+                <button className="ledger-button" type="button" aria-expanded={showRest} onClick={() => setShowRest(!showRest)}>
+                    {showRest ? 'Hide rest days' : 'Show rest days'}
+                </button>}
+            <div>
+                <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))]">
+                    {summaries.map((summary, i) => (summary.isEmpty && !showRest && !carried && canCollapse) ? null : (
                         <DayColumn
                             key={summary.date}
                             summary={summary}

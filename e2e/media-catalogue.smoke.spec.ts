@@ -606,6 +606,8 @@ test('Coach OS exposes cleanup views, read-only provider facts, attachment usage
   const unattachedCard = page.getByRole('article', { name: 'E2E Browser Unattached Video Media Asset' });
   const attachedCard = page.getByRole('article', { name: 'E2E Browser Attached Video Media Asset' });
   await expect(unattachedCard).toBeVisible();
+  await expect(unattachedCard.getByText('Provider ID', { exact: true })).toBeHidden();
+  await unattachedCard.getByText('Provider details', { exact: true }).click();
   await expect(unattachedCard).toContainText('Provider facts · read-only');
   await expect(unattachedCard).toContainText('Provider ID');
   await expect(unattachedCard).toContainText('e2e-browser-unattached');
@@ -685,6 +687,7 @@ test('Coach OS refreshes stale edits, retries, and restores earlier Media Asset 
     }],
   });
 
+  await retryCard.getByText('Manage asset', { exact: true }).click();
   await retryCard.getByRole('button', { name: 'Retire' }).click();
   const retirementDialog = page.getByRole('dialog', { name: 'Retire E2E Browser History Retry' });
   await retirementDialog.getByRole('button', { name: 'Confirm retirement' }).click();

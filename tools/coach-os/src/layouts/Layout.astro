@@ -26,7 +26,7 @@ const primaryLinks = [
 const secondaryLinks = [
 	{ href: '/instruction-vocabulary', label: 'Vocabulary' },
 	{ href: '/media', label: 'Media' },
-	{ href: '/publications', label: 'History' },
+	{ href: '/publications', label: 'Library history' },
 	{ href: '/intake', label: 'Intake' },
 	{ href: '/runs/import', label: 'Garmin import' },
 ];
@@ -37,7 +37,7 @@ const secondaryCurrent = secondaryLinks.some((link) => isCurrent(link.href));
 <!doctype html>
 <html
 	lang="en"
-	data-workspace={(pathname === '/' || pathname.startsWith('/builder/')) || undefined}
+	data-workspace
 	data-coach-branding={JSON.stringify(branding)}
 	data-coach-guides={JSON.stringify(guides)}
 	data-coach-timezone={defaultTimeZone}

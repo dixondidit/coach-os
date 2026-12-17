@@ -225,7 +225,8 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
         </section>
 
         <div className="cockpit-rail">
-          <SessionAgendaCard email={email} date={initialDate} active={active} onDirtyChange={onDirtyChange} onStored={onAgendaStored}>
+          <SessionBrief email={email} active={active} week={week} />
+          <SessionAgendaCard email={email} date={initialDate} workoutDate={selected} active={active} onDirtyChange={onDirtyChange} onStored={onAgendaStored}>
             <LiveSessionPane email={email} clientName={clientName} active={active} onShowOnCallChange={onShowOnCallChange} libraryDay={libraryDay} agendaSeed={agendaSeed} />
           </SessionAgendaCard>
           {lastSession && <a className="last-session" href={`?view=sessions&session=${encodeURIComponent(lastSession.id)}`}
@@ -255,4 +256,47 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
       )}
     </div>
   );
+}
+
+type Brief = {
+  latest: { date: string; text: string } | null;
+  tasks: { key: string; title: string; deadline: string }[];
+};
+
+function SessionBrief({ email, active, week }: { email: string; active: boolean; week: DayLedgerPayload['week'] }) {
+  const [open, setOpen] = useState(false);
+  const [brief, setBrief] = useState<Brief | null>();
+  const [questions, setQuestions] = useState<{ id: string; title: string }[] | null>();
+  useEffect(() => {
+    if (!open || !active) return;
+    const controller = new AbortController();
+    async function read(url: string) {
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) throw new Error();
+      return response.json();
+    }
+    setBrief(undefined);
+    setQuestions(undefined);
+    read('/api/sessions?' + new URLSearchParams({ email, brief: '1' })).catch(() => null)
+      .then(data => { if (!controller.signal.aborted) setBrief(data); });
+    read(`/api/client-dashboard/${encodeURIComponent(email)}/activity?summary=inbox`).catch(() => null)
+      .then(data => { if (!controller.signal.aborted) setQuestions(data?.threads ?? null); });
+    return () => controller.abort();
+  }, [active, open, email]);
+
+  return <details className="cockpit-card p-3 text-sm" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer font-semibold text-coach-accent">Session brief</summary>
+    <div className="mt-3 grid gap-2">
+      {week.length > 0 && <p>Week of {formatMonthDay(week[0]!.date)} · {week.filter(day => day.state === 'recorded').length} fully recorded · {week.filter(day => day.state === 'some').length} partial</p>}
+      {brief === undefined ? 'Loading session…' : brief === null ? 'Session brief unavailable.' : <>
+        {brief.latest && <div><strong>Last session · {formatMonthDay(brief.latest.date)}</strong>
+          <p className="line-clamp-4 whitespace-pre-line text-coach-muted">{brief.latest.text}</p></div>}
+        {brief.tasks.map(task => <a key={task.key} className="text-coach-accent" href={`/follow-ups#task-${encodeURIComponent(task.key)}`}>
+          Due {formatMonthDay(task.deadline)} · {task.title} ↗</a>)}
+        {!brief.tasks.length && <p>No open follow-ups.</p>}
+      </>}
+      {questions === null ? 'Inbox unavailable.' : questions?.map(thread =>
+        <a key={thread.id} className="text-coach-accent" href={`?view=messages&conversation=${encodeURIComponent(thread.id)}`}>Review · {thread.title} ↗</a>)}
+    </div>
+  </details>;
 }

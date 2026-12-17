@@ -3,7 +3,7 @@ import test from 'node:test';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { isLibraryServiceIdentity } from '../src/lib/libraryServiceAuth';
 import { communicationPost } from '../src/lib/communicationRoute';
-import { conversationForWorkout, decodeCommunicationCursor, encodeCommunicationCursor, readCommunication, unreadClientMessageCount, unreadCoachMessageCount, updateConversationState } from '../src/lib/clientCommunication';
+import { coachInbox, conversationForWorkout, decodeCommunicationCursor, encodeCommunicationCursor, readCommunication, unreadClientMessageCount, unreadCoachMessageCount, updateConversationState } from '../src/lib/clientCommunication';
 import { feedbackAlert } from '../src/lib/coachAlerts';
 import { communicationGet } from '../src/lib/communicationRoute';
 
@@ -312,6 +312,17 @@ test('Cockpit counts only unread client messages, including legacy feedback, wit
     ('old', 'thread', 'client', 'Read', 1000),
     ('new', 'thread', 'client', 'Unread', 2500),
     ('reply', 'thread', 'coach', 'Outgoing', 3000)`);
+  db.sqlite.prepare(`INSERT INTO client_message_videos (message_id, stream_uid, client_email, status, size_bytes, upload_expires_at, created_at, scheduled_deletion_at)
+    VALUES ('old','test',?,'ready',100,1000,1000,9999999999999)`).run(email);
+  db.sqlite.exec('PRAGMA query_only = ON');
+  const threads = await coachInbox(db, email);
+  assert.equal(threads.length, 2);
+  assert.deepEqual({ ...threads.find(t => t.id === 'thread') }, { id: 'thread', title: 'Test', unread: 1, video: 'old' });
+  assert.deepEqual(await coachInbox(db, 'other@example.com'), []);
+  db.sqlite.exec('PRAGMA query_only = OFF');
+  db.sqlite.exec("UPDATE client_conversations SET addressed_at = 4000, coach_read_at = 4000 WHERE id = 'thread'");
+  assert.equal((await coachInbox(db, email)).length, 1);
+  db.sqlite.exec("UPDATE client_conversations SET addressed_at = NULL, coach_read_at = 1000 WHERE id = 'thread'");
   db.sqlite.exec('PRAGMA query_only = ON');
   assert.equal(await unreadCoachMessageCount(db, email), 2);
   assert.equal(await unreadCoachMessageCount(db, 'other@example.com'), 0);

@@ -91,22 +91,22 @@ test('the queue orders failures, reviews, follow-ups, drafts, stale plans, then 
   const now = Date.parse('2026-10-15T12:00:00');
   const queue = buildQueue([
     client({ name: 'Anna', email: 'anna@example.com', programme: { kind: 'stale', last: '2026-10-14' } }),
-    client({ name: 'Bob', email: 'bob@example.com', sessions: { toReview: 2, processing: 1, failed: 0 } }),
+    client({ name: 'Bob', email: 'bob@example.com', sessions: { toReview: 1, processing: 1, failed: 0, tasks: [{ id: 'two', label: 'Dec 1 · Review', failed: false }] } }),
     client({ name: 'Pat', email: 'pat@example.com', status: 'paused', programme: { kind: 'stale', last: null } }),
-    client({ name: 'Peter', email: 'peter@example.com', draft: { weekStart: '2026-10-12', savedAt: now / 1000 - 2 * 3600, sessionCount: 3, dates: [] }, sessions: { toReview: 0, processing: 0, failed: 1 } }),
-  ], [{ id: 9, name: 'Jane', email: 'jane@example.com', createdAt: now / 1000 - 3 * 86400, goal: 'Run a 10k' }], now, 3);
+    client({ name: 'Peter', email: 'peter@example.com', draft: { weekStart: '2026-10-12', savedAt: now / 1000 - 2 * 3600, sessionCount: 3, dates: [] }, sessions: { toReview: 0, processing: 0, failed: 1, tasks: [{ id: 'one', label: 'Dec 1 · Failed', failed: true }] } }),
+  ], [{ id: 9, name: 'Jane', email: 'jane@example.com', createdAt: now / 1000 - 3 * 86400, goal: 'Run a 10k' }], now, [{ client: 'Bob', key: 'k1', title: 'Send plan', deadline: '2026-10-15' }]);
   const followUps = queue.splice(2, 1)[0]!;
-  assert.deepEqual([followUps.kind, followUps.what, followUps.href], ['follow-ups', '3 follow-ups to triage', '/follow-ups']);
+  assert.deepEqual([followUps.kind, followUps.what, followUps.href], ['follow-ups', 'Send plan · Due Oct 15', '/follow-ups#task-k1']);
   assert.deepEqual(queue.map((item) => [item.kind, item.who]), [
     ['session-failed', 'Peter'], ['session-review', 'Bob'], ['draft-unpublished', 'Peter'], ['plan-stale', 'Anna'], ['intake-new', 'Jane'],
   ]);
-  assert.equal(queue[0]!.href, '/builder/peter%40example.com?view=sessions');
-  assert.equal(queue[1]!.what, '2 sessions to review');
+  assert.equal(queue[0]!.href, '/builder/peter%40example.com?view=sessions&session=one');
+  assert.equal(queue[1]!.what, 'Dec 1 · Review');
   assert.equal(queue[2]!.what, 'Unpublished draft for the week of Oct 12, saved 2h ago');
   assert.equal(queue[2]!.href, '/builder/peter%40example.com?view=build');
   assert.equal(queue[3]!.what, 'Nothing scheduled since Wed, Oct 14');
   assert.equal(queue[4]!.what, 'New intake 3 days ago: Run a 10k');
-  assert.equal(queue[4]!.href, '/#add-client');
+  assert.equal(queue[4]!.href, '/#add-client-9');
 });
 
 test('relative time reads naturally at each scale', () => {
@@ -131,4 +131,14 @@ test('the roster gives review priority over drafts and prompts for programming o
   assert.equal(next({ ...ends, draft })?.label, 'Open draft');
   assert.deepEqual(next({ ...ends, draft, sessions: { failed: 0, processing: 0, toReview: 1 } }),
     { label: 'Review sessions', href: '/builder/anna%40example.com?view=sessions' });
+});
+
+test('Today links to the failed session and warns two calendar days ahead, excluding paused plans', () => {
+  const now = new Date(2026, 9, 15, 10).getTime();
+  const plan = client({ programme: { kind: 'ahead', through: '2026-10-17' } });
+  const queue = buildQueue([plan, { ...plan, status: 'paused' }], [], now, [], '2026-10-15');
+  assert.equal(queue.length, 1);
+  assert.match(queue[0]!.what, /2 days/);
+  const sessions = deriveSessionSignals([{ id: 'first', title: 'Run', date: '2026-10-14', revision: 1, approvals: { recap: null } }], [{ sessionId: 'first', state: 'failed', createdAt: 1 }]);
+  assert.match(buildQueue([{ ...plan, sessions }], [], now)[0]!.href, /session=first/);
 });

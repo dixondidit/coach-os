@@ -934,6 +934,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
   const [consentWatchRevision, setConsentWatchRevision] = useState<number | null>(null);
   const [pendingRemoteRevokes, setPendingRemoteRevokes] = useState<Array<{ sessionId: string; revision: number; sessionOnly?: boolean }>>([]);
   const [revoking, setRevoking] = useState(false);
+  const [closeoutId, setCloseoutId] = useState<string | null>(null);
   const [recordingNote, setRecordingNote] = useState<string | null>(null);
   const [failedRecoveries, setFailedRecoveries] = useState<Array<{ meta: StoredLiveRecording; message: string }>>([]);
   const [recovering, setRecovering] = useState(false);
@@ -1178,6 +1179,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
       }
       const outcome = await uploadLiveSessionAudio({ meta: finalized.meta, file: finalized.file });
       if (outcome.status === 'uploaded') {
+        setCloseoutId(outcome.sessionId);
         setRecordingNote('Audio archived — recap draft queued in Sessions.');
         setFailedRecoveries((prev) => prev.filter((item) => item.meta.liveSessionId !== finalized.meta.liveSessionId));
       } else if (outcome.status === 'skipped' || outcome.status === 'discarded-revoked') {
@@ -1338,6 +1340,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
     phaseRef.current = 'ending';
     setPhase('ending');
     setError(null);
+    setCloseoutId(null);
     const finalizePromise = finalizeAndUploadRecording();
     // The host preset may not allow kicking; leaving still ends the coach side.
     try { await meeting?.participants.kickAll(); } catch { /* keep going */ }
@@ -1412,7 +1415,8 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
           </RealtimeKitProvider>
         ) : (
           <>
-            {phase === 'ended' && unclosed.length === 0 && <p className="live-note" role="status">Session ended.</p>}
+            {phase === 'ended' && unclosed.length === 0 && <p className="live-note" role="status">Session ended. {closeoutId &&
+              <a className="text-coach-accent" href={`?view=sessions&session=${encodeURIComponent(closeoutId)}&tab=closeout`}>Open closeout →</a>}</p>}
             {recordingNote && <p className="live-note" role="status">{recordingNote}</p>}
             {pendingRemoteRevokes.length > 0 && (
               <div className="live-recovery" role="alert">

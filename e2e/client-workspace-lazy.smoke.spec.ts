@@ -85,7 +85,7 @@ test('phone Build can add and replace a prescription without the desktop rail', 
   await picker.getByRole('button', { name: 'Replace with Test lunge' }).click();
   await expect(page.getByRole('button', { name: 'Swap Test lunge' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Swap Test squat' })).toHaveCount(0);
-  for (const name of ['Save Draft', 'Publish to client']) {
+  for (const name of ['Save Draft', 'Review changes']) {
     const box = await page.getByRole('button', { name, exact: true }).boundingBox();
     expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true);
   }

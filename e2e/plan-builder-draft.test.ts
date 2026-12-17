@@ -1,4 +1,5 @@
 // The pure draft, copy and template rules extracted from PlanBuilder (#506).
+import { reviewPublication } from '../tools/coach-os/src/lib/planBuilderPublication';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { prescriptionLeaves } from '../src/lib/programGroups';
@@ -157,4 +158,11 @@ test('a Rail exercise becomes a uniform ten-rep prescription carrying its identi
   assert.equal(pulled.exerciseStableId, 'exercise:goblet');
   assert.deepEqual(pulled.perRound, [{ reps: '10', load: '', rpe: '' }]);
   assert.equal(pulled.uniform, true);
+});
+
+test('publication review groups actual edits, removed dates and future additions without showing untouched days', () => {
+  const original = [day('2026-12-01'), day('2026-12-02'), day('2026-12-03'), day('2026-12-04')];
+  const edited = [day('2026-12-08'), day('2026-12-01', 'New title'), empty('2026-12-02'), day('2026-12-04')];
+  assert.deepEqual(reviewPublication(edited, original).map(change => [change.date, change.kind]),
+    [['2026-12-01', 'Edited'], ['2026-12-02', 'Removed'], ['2026-12-08', 'Added']]);
 });

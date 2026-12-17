@@ -1,4 +1,4 @@
-import { unreadCoachMessageCount } from './clientCommunication';
+import { coachInbox, unreadCoachMessageCount } from './clientCommunication';
 import type { D1Database } from '@cloudflare/workers-types';
 import { logEvent } from './logEvent';
 import { communicationErrorResponse, communicationGet } from './communicationRoute';
@@ -101,6 +101,9 @@ export async function clientDashboardGet(options: ClientDashboardRouteOptions): 
     if (exerciseKey) {
       const exercise = target.archived ? null : await loadClientExerciseProgress(options.db, email, target.clientData?.trainingPlan ?? [], exerciseKey, options.now, options.defaultTimeZone);
       return exercise ? json({ clientEmail: email, exercise }) : json({ error: 'Exercise not found' }, { status: 404 });
+    }
+    if (resource === 'activity' && options.url.searchParams.get('summary') === 'inbox') {
+      return json({ clientEmail: email, threads: await coachInbox(options.db, email) });
     }
     if (resource === 'activity' && options.url.searchParams.get('summary') === '1') {
       const [visit, unread] = await Promise.all([

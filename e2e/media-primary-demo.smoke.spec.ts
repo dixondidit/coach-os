@@ -1,3 +1,4 @@
+import { reviewAndPublish } from './support/review-and-publish';
 import { registerClientFixture, savePlanFixture } from './support/plan-fixture';
 import { expect, test } from '@playwright/test';
 import { serviceIdentity } from './support/service-identity';
@@ -459,7 +460,7 @@ test('Coach OS uploads and stages a managed Primary Demo, publishes its identity
   await libraryResult.getByTitle('Add to workout').click();
   const [planPublication] = await Promise.all([
     page.waitForResponse((response) => response.url().endsWith('/api/publish') && response.request().method() === 'POST'),
-    page.getByRole('button', { name: 'Publish to client' }).click(),
+    reviewAndPublish(page),
   ]);
   expect(planPublication.status(), await planPublication.text()).toBe(200);
   const storedPlanPayload = await (await request.get(`http://127.0.0.1:4321/test/client-plan?email=${encodeURIComponent(clientEmail)}`)).json() as { data: string };

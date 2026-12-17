@@ -1,3 +1,4 @@
+import { reviewAndPublish } from './support/review-and-publish';
 import { mkdirSync } from 'node:fs';
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
@@ -158,9 +159,15 @@ test('Build wraps two existing sibling Groups in a new parent Group', async ({ p
   await expect(page.getByRole('region', { name: 'Main Work section' }).getByLabel('Group rounds').nth(0)).toHaveValue('3');
   await expect(page.getByText(/selected$/)).toHaveCount(0);
 
+  await page.getByRole('button', { name: 'Review changes', exact: true }).click();
+  const review = page.getByRole('dialog', { name: 'Review changes' });
+  await expect(review).toContainText(`${draftWeekStart} · Nested Groups`);
+  await review.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(review).toHaveCount(0);
+
   const [publishResponse] = await Promise.all([
     page.waitForResponse((response) => response.url().endsWith('/api/publish') && response.request().method() === 'POST'),
-    page.getByRole('button', { name: 'Publish to client' }).click(),
+    reviewAndPublish(page),
   ]);
   expect(publishResponse.status(), await publishResponse.text()).toBe(200);
 

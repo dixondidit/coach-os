@@ -1,3 +1,4 @@
+import { reviewAndPublish } from './support/review-and-publish';
 import { expect, test } from '@playwright/test';
 import { duplicateEvidenceFingerprint, type QualityExercise } from '../src/lib/libraryQuality';
 import { serviceIdentity } from './support/service-identity';
@@ -392,7 +393,7 @@ test('Coach OS stages and publishes ordered mixed Exercise Media as one composit
   const libraryResult = page.locator('div.group').filter({ hasText: exerciseName }).first();
   await libraryResult.getByTitle('Add to workout').click();
   const planPublication = page.waitForResponse((response) => response.url().endsWith('/api/publish') && response.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Publish to client' }).click();
+  await reviewAndPublish(page);
   expect((await planPublication).status()).toBe(200);
   const storedPayload = await (await request.get(`http://127.0.0.1:4321/test/client-plan?email=${encodeURIComponent(clientEmail)}`)).json() as { data: string };
   const stored = JSON.parse(storedPayload.data) as { trainingPlan: ProgramDay[] };
@@ -496,7 +497,7 @@ test('Coach OS stages and publishes ordered mixed Exercise Media as one composit
   await page.getByPlaceholder('Search Exercises...').fill(exerciseName);
   await page.locator('div.group').filter({ hasText: exerciseName }).first().getByTitle('Add to workout').click();
   const futurePlanPublication = page.waitForResponse((response) => response.url().endsWith('/api/publish') && response.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Publish to client' }).click();
+  await reviewAndPublish(page);
   expect((await futurePlanPublication).status()).toBe(200);
   const futurePayload = await (await request.get(`http://127.0.0.1:4321/test/client-plan?email=${encodeURIComponent(futureClient)}`)).json() as { data: string };
   expect(futurePayload.data).toContain('Updated cue for future prescriptions');

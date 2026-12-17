@@ -28,7 +28,13 @@ export function getSessionProcessingStore(): SessionProcessingStore {
 }
 
 export function listSessionSummaries(clientEmail: string) {
-  return getSessionStore().listSummaries(clientEmail, getSessionProcessingStore().activeSessionIds(clientEmail));
+  const processing = getSessionProcessingStore();
+  const latest = new Map<string, string>();
+  for (const job of processing.list(clientEmail)) {
+    if (!latest.has(job.sessionId)) latest.set(job.sessionId, job.state);
+  }
+  return getSessionStore().listSummaries(clientEmail, processing.activeSessionIds(clientEmail))
+    .map(item => ({ ...item, processingState: latest.get(item.id) }));
 }
 
 /** Same rule as SessionSummary.deletable, for one session. */

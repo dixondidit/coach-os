@@ -158,7 +158,36 @@ export default function SessionReviewWorkspace({ clientEmail, clientName, onDirt
   const [session, setSession] = useState<SessionReview | null>(null);
   const [draft, setDraft] = useState<SessionDraft | null>(null);
   const [savedSignature, setSavedSignature] = useState('');
-  const [tab, setTab] = useState<Tab>('notes');
+  const [tab, setTab] = useState<Tab>(() => {
+    const target = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('tab');
+    return initialSessionId && (target === 'closeout' || target === 'recap') ? target : 'notes';
+  });
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [historyFilter, setHistoryFilter] = useState('All');
+  const [matches, setMatches] = useState<string[] | null>(null);
+  const [searchError, setSearchError] = useState(false);
+  const term = historyQuery.trim();
+  useEffect(() => {
+    setMatches(null);
+    setSearchError(false);
+    if (!term || !active) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch('/api/sessions?' + new URLSearchParams({ email: clientEmail, search: term }), { signal: controller.signal });
+        if (!response.ok) throw new Error();
+        const body = await response.json();
+        if (!controller.signal.aborted) setMatches(body.matches);
+      } catch { if (!controller.signal.aborted) setSearchError(true); }
+    }, 250);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [clientEmail, term, active, sessions]);
+  const listed = sessions.filter(item => {
+    const state = item.processingState;
+    const failed = state === 'failed' || state === 'conflict';
+    const review = (!state || state === 'completed') && item.approvals.recap !== item.revision;
+    return (!term || matches?.includes(item.id)) && (historyFilter === 'All' || (historyFilter === 'Failed' ? failed : review));
+  });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [intakeBusy, setIntakeBusy] = useState(false);
@@ -190,6 +219,7 @@ export default function SessionReviewWorkspace({ clientEmail, clientName, onDirt
   /** Promises waiting on a decision in the open session's closeout, for the tab's count. */
   const [closeoutWaiting, setCloseoutWaiting] = useState(0);
   /** Closed agendas with no recording, each a closeout of its own (issue #465). */
+  const requestedAgenda = useRef(typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('agenda'));
   const [agendaOnly, setAgendaOnly] = useState<SessionAgenda[]>([]);
   /** The agenda-only closeout on screen instead of a session, if any. */
   const [openAgenda, setOpenAgenda] = useState<SessionAgenda | null>(null);
@@ -300,6 +330,7 @@ export default function SessionReviewWorkspace({ clientEmail, clientName, onDirt
     setSavedSignature(signature(nextDraft));
     setSessions((items) => {
       const summary: SessionSummary = {
+        ...items.find(item => item.id === next.id),
         id: next.id, clientEmail: next.clientEmail, date: next.date, title: next.title,
         revision: next.revision, audio: next.audio, approvals: next.approvals,
         dictation: { status: next.dictation.status }, updatedAt: next.updatedAt,
@@ -373,6 +404,15 @@ export default function SessionReviewWorkspace({ clientEmail, clientName, onDirt
       .catch(() => { if (!controller.signal.aborted) setAgendaOnly([]); });
     return () => controller.abort();
   }, [clientEmail, active, agendaSaves, sessions.length, agendaLinks, loadEpoch]);
+
+  useEffect(() => {
+    if (!active || loading || !requestedAgenda.current) return;
+    const target = agendaOnly.find(item => item.agendaId === requestedAgenda.current);
+    if (target) {
+      requestedAgenda.current = null;
+      setOpenAgenda(target);
+    }
+  }, [agendaOnly, active, loading]);
 
   // The closeout's count of promises waiting on the coach, for the tab label. While the tab is open, the panel reports it.
   useEffect(() => { setCloseoutWaiting(0); }, [clientEmail, session?.id]);
@@ -638,11 +678,27 @@ export default function SessionReviewWorkspace({ clientEmail, clientName, onDirt
       <aside className="self-start overflow-hidden rounded-xl border border-coach-border bg-coach-card lg:sticky lg:top-4">
         <div className="border-b border-coach-border px-4 py-3"><h2 className="text-sm font-bold text-coach-ink">Session history</h2><p className="text-xs text-coach-muted">{sessions.length} {sessions.length === 1 ? 'session' : 'sessions'}</p></div>
         <div className="max-h-[72vh] overflow-y-auto p-2">
-          {sessions.map((item) => <button key={item.id} type="button" disabled={busy || publicationBusy || metadataBusy || loading || intakeBusy} onClick={() => void selectSession(item.id)} aria-current={session?.id === item.id && !openAgenda ? 'true' : undefined} className={`mb-1 w-full rounded-lg px-3 py-2.5 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus disabled:cursor-not-allowed disabled:opacity-60 ${session?.id === item.id && !openAgenda ? 'bg-coach-accent-soft ring-1 ring-coach-accent/30' : 'hover:bg-coach-surface'}`}>
+          <input className="w-full rounded border border-coach-border bg-coach-surface p-2 text-sm" type="search" aria-label="Search session history" placeholder="Search titles and transcripts" value={historyQuery} onChange={event => setHistoryQuery(event.target.value)} />
+          <div className="flex flex-wrap gap-1 py-2">{['All', 'Needs review', 'Failed'].map(label =>
+            <button type="button" key={label} aria-pressed={label === historyFilter} onClick={() => setHistoryFilter(label)}
+              className="rounded px-1.5 py-1 text-xs aria-pressed:bg-coach-accent-soft aria-pressed:text-coach-accent">{label}</button>)}</div>
+          {searchError ? <p role="alert">Search unavailable.</p> : term && !matches ? <p role="status">Searching…</p> :
+            sessions.length > 0 && !listed.length && <p className="text-sm text-coach-muted">No matching sessions.</p>}
+          {listed.map((item) => <button key={item.id} type="button" disabled={busy || publicationBusy || metadataBusy || loading || intakeBusy} onClick={async () => {
+            if (term && !item.title.toLowerCase().includes(term.toLowerCase())) {
+              if (item.id !== session?.id && !confirmDiscard()) return;
+              setOpenAgenda(null);
+              if (item.id !== session?.id) await loadSession(item.id);
+              setSearch(term);
+              setTab('transcript');
+            } else void selectSession(item.id);
+          }} aria-current={session?.id === item.id && !openAgenda ? 'true' : undefined} className={`mb-1 w-full rounded-lg px-3 py-2.5 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus disabled:cursor-not-allowed disabled:opacity-60 ${session?.id === item.id && !openAgenda ? 'bg-coach-accent-soft ring-1 ring-coach-accent/30' : 'hover:bg-coach-surface'}`}>
             <span className="block text-sm font-semibold text-coach-ink">{item.title}</span><span className="mt-0.5 block text-xs text-coach-muted">{formatDate(item.date)}</span>
+            <span className="block text-xs text-coach-muted">{item.audio.session ? 'Recorded' : 'No audio'} · {item.processingState || 'No processing job'}</span>
+            <span className="block text-xs text-coach-muted">Recap · {item.id === session?.id && publication ? publication.state : item.publicationState || 'unpublished'}</span>
           </button>)}
           {!loading && sessions.length === 0 && <p className="px-3 py-8 text-center text-sm text-coach-muted">No sessions yet.</p>}
-          {agendaOnly.length > 0 && <div className="mt-2 border-t border-coach-border pt-2">
+          {!term && historyFilter === 'All' && agendaOnly.length > 0 && <div className="mt-2 border-t border-coach-border pt-2">
             <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wide text-coach-muted">Agenda only, no recording</p>
             {agendaOnly.map((agenda) => <button key={agenda.agendaId} type="button" disabled={busy || publicationBusy || metadataBusy || loading || intakeBusy} onClick={() => selectAgenda(agenda)} aria-current={openAgenda?.agendaId === agenda.agendaId ? 'true' : undefined} className={`mb-1 w-full rounded-lg px-3 py-2.5 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus disabled:cursor-not-allowed disabled:opacity-60 ${openAgenda?.agendaId === agenda.agendaId ? 'bg-coach-accent-soft ring-1 ring-coach-accent/30' : 'hover:bg-coach-surface'}`}>
               <span className="block text-sm font-semibold text-coach-ink">Closeout</span><span className="mt-0.5 block text-xs text-coach-muted">{formatDate(agenda.scheduledDate)}{agenda.items.length > 0 && ` · ${agenda.items.filter((item) => item.checked).length} of ${agenda.items.length} ticked`}</span>

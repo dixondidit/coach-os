@@ -201,6 +201,18 @@ export class SessionStore {
     return rows.map((row) => this.hydrate(row));
   }
 
+  // Only matching IDs leave the private store. Avoid sending transcripts for the whole client history.
+  searchHistory(clientEmail: string, query: string) {
+    const rows = this.db.prepare(`
+      SELECT id FROM sessions WHERE client_email = ? AND (
+        instr(lower(json_extract(content_json, '$.title')), lower(?)) > 0 OR
+        EXISTS (SELECT 1 FROM json_each(content_json, '$.segments') AS segment
+          WHERE instr(lower(json_extract(segment.value, '$.text')), lower(?)) > 0)
+      )
+    `).all(validateClientEmail(clientEmail), query, query) as { id: string }[];
+    return rows.map(row => row.id);
+  }
+
   /**
    * `activeSessionIds` are sessions a recording job or upload may still write to
    * (see SessionProcessingStore.activeSessionIds); they are not deletable.
@@ -213,6 +225,9 @@ export class SessionStore {
         json_extract(content_json, '$.title') AS title,
         json_extract(content_json, '$.dictation.status') AS dictation_status,
         recap_approval, transcript_approval, updated_at,
+        (SELECT p.state FROM session_publication_attempts p WHERE p.session_id = sessions.id AND p.client_email = sessions.client_email
+          AND (p.revision = sessions.revision OR p.state IN ('publishing','unknown'))
+          ORDER BY p.revision DESC LIMIT 1) AS publication_state,
         EXISTS(SELECT 1 FROM session_assets a WHERE a.session_id = sessions.id AND a.client_email = sessions.client_email AND a.kind = 'session') AS has_session_audio,
         EXISTS(SELECT 1 FROM session_assets a WHERE a.session_id = sessions.id AND a.client_email = sessions.client_email AND a.kind = 'dictation') AS has_dictation_audio,
         EXISTS(SELECT 1 FROM session_publication_attempts p WHERE p.session_id = sessions.id) AS has_publication_attempt
@@ -222,7 +237,7 @@ export class SessionStore {
       id: string; client_email: string; revision: number; date: string; title: string;
       dictation_status: SessionReview['dictation']['status']; recap_approval: number | null;
       transcript_approval: number | null; updated_at: number; has_session_audio: number; has_dictation_audio: number;
-      has_publication_attempt: number;
+      publication_state: SessionPublicationStatus['state'] | null; has_publication_attempt: number;
     }>;
     return rows.map((row) => ({
       id: row.id,
@@ -230,6 +245,7 @@ export class SessionStore {
       date: row.date,
       title: row.title,
       revision: row.revision,
+      publicationState: row.publication_state ?? 'unpublished',
       audio: { session: Boolean(row.has_session_audio), dictation: Boolean(row.has_dictation_audio) },
       approvals: { recap: row.recap_approval, transcript: row.transcript_approval },
       updatedAt: row.updated_at,

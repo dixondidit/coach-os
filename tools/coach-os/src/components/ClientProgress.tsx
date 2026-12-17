@@ -93,13 +93,13 @@ const dayWords = (day: GridWeek['days'][number]): string => {
 };
 
 /** Seven weekday rows, one column per week, on the graphs' own horizontal scale. */
-function WeekGrid({ weeks, width, scale }: { weeks: GridWeek[]; width: number; scale: TimeScale }) {
+function WeekGrid({ weeks, width, scale, openDay }: { openDay: Props['openDay']; weeks: GridWeek[]; width: number; scale: TimeScale }) {
   const row = 15;
   const top = 18;
   const height = top + row * 7 + 18;
   const labelEvery = scale.weekWidth >= 58 ? 1 : 2;
   return (
-    <svg className="progress-svg" width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Days with work recorded over ${weeks.length} weeks. The table of weeks below lists them.`}>
+    <svg className="progress-svg" width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="group" aria-label={`Days with work recorded over ${weeks.length} weeks. The table of weeks below lists them.`}>
       {WEEKDAYS.map((letter, index) => <text key={index} className="progress-axis" x={GUTTER.left - 8} y={top + index * row + 11} textAnchor="end">{letter}</text>)}
       {weeks.map((week, column) => {
         const x = scale.edge(week.weekStart);
@@ -107,7 +107,13 @@ function WeekGrid({ weeks, width, scale }: { weeks: GridWeek[]; width: number; s
           <g key={week.weekStart}>
             {column % labelEvery === 0 && <text className="progress-tick" x={x + 1} y={11}>{formatMonthDay(week.weekStart)}</text>}
             {week.days.map((day, index) => (
-              <g key={day.date}>
+              <g key={day.date} {...(day.sets && !day.future ? {
+                role: 'button', tabIndex: 0, 'aria-label': `Open workout · ${dayWords(day)}`,
+                onClick: () => openDay(day.date),
+                onKeyDown: (event: React.KeyboardEvent) => {
+                  if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openDay(day.date); }
+                }
+              } : {})}>
                 <rect className="progress-cell" data-bucket={day.future ? 'future' : dayBucket(day.sets)} x={x + 1} y={top + index * row + 1} width={Math.max(scale.weekWidth - 2, 1)} height={row - 2} rx={3}><title>{dayWords(day)}</title></rect>
                 {day.loggedSets > 0 && <circle className="progress-cell-logged" cx={x + scale.weekWidth - 7} cy={top + index * row + row / 2} r={1.8} />}
               </g>
@@ -203,7 +209,7 @@ function TrendGraph({ series, width, scale, weeks, sessionDates, showDates }: Gr
 }
 
 /** Every logged set of the exercise, newest day first: the graphs' values as text. */
-function SetTable({ exercise }: { exercise: ExerciseProgress }) {
+function SetTable({ exercise, openDay }: { openDay: Props['openDay']; exercise: ExerciseProgress }) {
   const dates = [...new Set(exercise.sessions.map((session) => session.date))].reverse();
   const sides = (['left', 'right', ''] as const).filter((side) => exercise.sessions.some((session) => session.side === side));
   const cell = (date: string, side: MarkSide) => {
@@ -214,20 +220,20 @@ function SetTable({ exercise }: { exercise: ExerciseProgress }) {
   return (
     <table className="progress-table">
       <thead><tr><th scope="col">Date</th>{sides.map((side) => <th key={side} scope="col">{side ? SIDES[side].label : 'Sets'}</th>)}</tr></thead>
-      <tbody>{dates.map((date) => <tr key={date}><th scope="row">{formatShortDate(date)}</th>{sides.map((side) => <td key={side}>{cell(date, side)}</td>)}</tr>)}</tbody>
+      <tbody>{dates.map((date) => <tr key={date}><th scope="row"><button className="progress-link" onClick={() => openDay(date)}>{formatShortDate(date)} ↗</button></th>{sides.map((side) => <td key={side}>{cell(date, side)}</td>)}</tr>)}</tbody>
     </table>
   );
 }
 
 /** The week grid as rows of text, newest first: the sets recorded on each day, for anyone who cannot read the cells. */
-function WeekTable({ weeks }: { weeks: GridWeek[] }) {
+function WeekTable({ weeks, openDay }: { openDay: Props['openDay']; weeks: GridWeek[] }) {
   return (
     <table className="progress-table">
       <thead><tr><th scope="col">Week of</th>{WEEKDAY_NAMES.map((name) => <th key={name} scope="col">{name}</th>)}<th scope="col">Days</th><th scope="col">With numbers</th></tr></thead>
       <tbody>{[...weeks].reverse().map((week) => (
         <tr key={week.weekStart}>
           <th scope="row">{formatMonthDay(week.weekStart)}</th>
-          {week.days.map((day) => <td key={day.date} title={dayWords(day)}>{day.sets || ''}</td>)}
+          {week.days.map((day) => <td key={day.date} title={dayWords(day)}> {day.sets > 0 && <button className="progress-link" aria-label={dayWords(day)} onClick={() => openDay(day.date)}>{day.sets}</button>}</td>)}
           <td>{week.activeDays || ''}</td>
           <td>{week.days.reduce((sum, day) => sum + day.loggedSets, 0) || ''}</td>
         </tr>
@@ -248,9 +254,9 @@ function GridKey() {
   );
 }
 
-type Props = { email: string; clientName: string; active: boolean };
+type Props = { email: string; clientName: string; active: boolean; openDay: (date: string) => void };
 
-export default function ClientProgress({ email, clientName, active }: Props) {
+export default function ClientProgress({ email, clientName, active, openDay }: Props) {
   const { payload, error, retry } = useClientProgress(email, active);
   const [weekCount, setWeekCount] = useState<8 | 12>(12);
   const [picked, setPicked] = useState<string | null>(null);
@@ -285,9 +291,9 @@ export default function ClientProgress({ email, clientName, active }: Props) {
         <div className="progress-card">
           <section className="progress-section" aria-labelledby="progress-work-heading">
             <h2 id="progress-work-heading">Work recorded <small>{describeActivity(view)}</small></h2>
-            <div ref={bodyRef}>{scale && <WeekGrid weeks={view.weeks} width={width} scale={scale} />}</div>
+            <div ref={bodyRef}>{scale && <WeekGrid openDay={openDay} weeks={view.weeks} width={width} scale={scale} />}</div>
             <GridKey />
-            <details className="progress-details"><summary>Sets recorded each day, as a table</summary><WeekTable weeks={view.weeks} /></details>
+            <details className="progress-details"><summary>Sets recorded each day, as a table</summary><WeekTable openDay={openDay} weeks={view.weeks} /></details>
           </section>
 
           <section className="progress-section" aria-labelledby="progress-exercise-heading">
@@ -306,19 +312,27 @@ export default function ClientProgress({ email, clientName, active }: Props) {
                     </select>
                   )}
                 </div>
-                {scale && metrics.map((metric, index) => (
+                {exercise.loggedDays === 1 && <div className="my-3 rounded border border-coach-border p-3">
+                  <strong>{exercise.name} · First entry in this range</strong>
+                  {exercise.sessions.filter(item => item.sets.length).map(item =>
+                    <div key={item.date + item.side} className="flex flex-wrap justify-between gap-2">
+                      <span>{item.side && SIDES[item.side].label + ' · '}{item.sets.map(formatLoggedSet).join(', ')}</span>
+                      <button className="progress-link" onClick={() => openDay(item.date)}>{formatShortDate(item.date)} · Open workout ↗</button>
+                    </div>)}
+                </div>}
+                {exercise.loggedDays > 1 && scale && metrics.map((metric, index) => (
                   <figure key={metric} className="progress-graph">
                     <figcaption>{METRICS[metric].label} <small>{METRICS[metric].note}</small></figcaption>
                     <TrendGraph series={series.filter((one) => one.metric === metric)} width={width} scale={scale} weeks={view.weeks} sessionDates={view.sessionDates} showDates={index === metrics.length - 1} />
                   </figure>
                 ))}
-                <ul className="progress-key" aria-label="Key">
+                {exercise.loggedDays > 1 && <ul className="progress-key" aria-label="Key">
                   {exercise.sides.length > 1 && exercise.sides.map((side) => <li key={side}><i className="progress-dot" data-side={side || 'both'} />{SIDES[side].label}</li>)}
                   {hasOtherSets && <li><i className="progress-dot" data-kind="set" />other sets that day</li>}
                   {hasGap && <li><i className="progress-dot" data-kind="gap" />done, no numbers logged</li>}
                   {view.sessionDates.length > 0 && <li><i className="progress-dot" data-kind="session" />live session</li>}
-                </ul>
-                <details className="progress-details" open><summary>Every set, as a table</summary><SetTable exercise={exercise} /></details>
+                </ul>}
+                <details className="progress-details" open={exercise.loggedDays > 1}><summary>Every set, as a table</summary><SetTable openDay={openDay} exercise={exercise} /></details>
               </>
             )}
           </section>

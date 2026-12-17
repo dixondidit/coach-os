@@ -48,6 +48,12 @@ export default function ExerciseLibraryTile({ exercise, selected, bulkSelected, 
             <span className="library-tile__name">{displayName}</span>
           </button>
         </div>
+        {layout === 'list' && <div className="flex flex-wrap gap-x-3 text-xs text-coach-muted">
+          <span>{exercise.historicalPrescriptionCount} prescriptions</span>
+          <span>{exercise.directAssignmentCount} direct</span>
+          {exercise.anatomyDemo?.motionId ? <span>3D demo</span> : exercise.primaryDemo ?
+            <span className="capitalize">{exercise.primaryDemo.mediaType}</span> : <span className="text-amber-600">Missing demo</span>}
+        </div>}
         {classification.length > 0 && (
           <p className="library-tile__classification">
             {classification.join(' · ')}{extraCount > 0 ? ` · +${extraCount}` : ''}

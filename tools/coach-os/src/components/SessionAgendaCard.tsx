@@ -21,14 +21,14 @@ import { useSessionAgendas } from './useSessionAgendas';
  * screen. `onDirtyChange` hears true only while an edit is unsaved or failed;
  * `onStored` is called each time a write is stored.
  */
-type Props = { children?: ReactNode; email: string; date?: string; active: boolean; onDirtyChange?: (dirty: boolean) => void; onStored?: () => void };
+type Props = { children?: ReactNode; email: string; date?: string; workoutDate?: string; active: boolean; onDirtyChange?: (dirty: boolean) => void; onStored?: () => void };
 
 /** The store's limit on a live note. */
 const NOTE_LIMIT = 20_000;
 
 const clock = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
-export default function SessionAgendaCard({ email, date, active, onDirtyChange, onStored, children }: Props) {
+export default function SessionAgendaCard({ email, date, workoutDate, active, onDirtyChange, onStored, children }: Props) {
   const agendas = useSessionAgendas(email, date, active, onDirtyChange, onStored);
   const { selected, live } = agendas;
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -121,6 +121,9 @@ export default function SessionAgendaCard({ email, date, active, onDirtyChange, 
               : <span className="agenda-date" data-only>{formatShortDate(agenda.scheduledDate)}</span>}
           </span>
         </div>
+        {workoutDate && workoutDate !== agenda.scheduledDate && <p className="cockpit-quiet">
+          Agenda for {formatShortDate(agenda.scheduledDate)} · Viewing the {formatShortDate(workoutDate)} workout
+        </p>}
         {agenda.items.length > 0 && (
           <ol className="agenda-items" aria-label={`Agenda bullets, ${ticked} of ${agenda.items.length} ticked`}>
             {agenda.items.map((item, index) => (
@@ -166,7 +169,9 @@ export default function SessionAgendaCard({ email, date, active, onDirtyChange, 
           </p>
           {closed ? (
             <p className="agenda-actions">
-              {agenda.status === 'closed' ? 'Closed.' : 'Cancelled.'} <button type="button" className="agenda-link" disabled={busy} onClick={() => void act(() => live.change({ status: 'active' }))}>Reopen</button>
+              {agenda.status === 'closed' ? <>Closed. <a className="agenda-link" href={agenda.linkedSessionId
+                ? `?view=sessions&session=${encodeURIComponent(agenda.linkedSessionId)}&tab=closeout`
+                : `?view=sessions&agenda=${encodeURIComponent(agenda.agendaId)}`}>Open closeout →</a></> : 'Cancelled.'} <button type="button" className="agenda-link" disabled={busy} onClick={() => void act(() => live.change({ status: 'active' }))}>Reopen</button>
             </p>
           ) : moveTo === null ? (
             <p className="agenda-actions">

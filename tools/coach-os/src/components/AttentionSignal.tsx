@@ -1,4 +1,4 @@
-import { AlertTriangle, ArchiveX, CalendarClock, CircleAlert, ListChecks, MessageSquare, NotebookPen, PencilLine, UserPlus } from 'lucide-react';
+import { Video, AlertTriangle, ArchiveX, CalendarClock, CircleAlert, ListChecks, MessageSquare, NotebookPen, PencilLine, UserPlus } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 /**
@@ -9,7 +9,7 @@ import type { LucideIcon } from 'lucide-react';
  * this map rather than being coined per surface. This component is the single
  * place that identity lives; every surface renders a signal through it.
  */
-export type SignalKind = 'media-gap' | 'feedback-unread' | 'plan-stale' | 'intake-new' | 'draft-unpublished' | 'session-review' | 'session-failed' | 'video-unarchived' | 'follow-ups';
+export type SignalKind = 'video-review' | 'plan-ending' | 'media-gap' | 'feedback-unread' | 'plan-stale' | 'intake-new' | 'draft-unpublished' | 'session-review' | 'session-failed' | 'video-unarchived' | 'follow-ups';
 
 type SignalDef = {
     label: string;
@@ -19,6 +19,8 @@ type SignalDef = {
 };
 
 const SIGNALS: Record<SignalKind, SignalDef> = {
+    'video-review': { label: 'video', Icon: Video, tone: 'text-teal-700 bg-teal-50 border-teal-200' },
+    'plan-ending': { label: 'plan ending', Icon: CalendarClock, tone: 'text-amber-700 bg-amber-50 border-amber-200' },
     'media-gap': { label: 'media gap', Icon: AlertTriangle, tone: 'text-amber-700 bg-amber-50 border-amber-200' },
     'feedback-unread': { label: 'unread', Icon: MessageSquare, tone: 'text-blue-700 bg-blue-50 border-blue-200' },
     'plan-stale': { label: 'stale', Icon: CalendarClock, tone: 'text-orange-700 bg-orange-50 border-orange-200' },

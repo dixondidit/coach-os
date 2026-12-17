@@ -223,16 +223,21 @@ export default function MediaCatalogue({ initialPage }: Props) {
       </details>
 
       {catalogue.assets.length ? (
-        <MediaAssetPicker assets={catalogue.assets} usageWarnings={{ sizeBytes: sizeWarningMb * 1024 * 1024, durationSeconds: durationWarningMinutes * 60 }} actions={(asset) => asset.managementStatus === 'managed' ? <div className="mt-4 flex flex-wrap gap-2">
+        <MediaAssetPicker onPreview={browserOnline ? setPreviewingAsset : undefined} assets={catalogue.assets} usageWarnings={{ sizeBytes: sizeWarningMb * 1024 * 1024, durationSeconds: durationWarningMinutes * 60 }} actions={(asset) => asset.managementStatus === 'managed' ? <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" disabled={!mutationsOnline} onClick={() => void beginEditing(asset)} className="rounded border border-coach-border bg-coach-card px-3 py-2 text-sm font-semibold text-coach-ink transition-colors hover:bg-coach-accent-soft hover:text-coach-accent disabled:opacity-40">Manage information</button>
-          {asset.lifecycleStatus === 'active' && <button type="button" disabled={!mutationsOnline} onClick={() => setLifecycleAction({ asset, mode: 'retire' })} className="rounded border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-900 disabled:opacity-40">Retire</button>}
-          <button type="button" disabled={!mutationsOnline} onClick={() => setLifecycleAction({ asset, mode: 'replace' })} className="rounded border border-coach-accent px-3 py-2 text-sm font-semibold text-coach-accent transition-colors hover:bg-coach-accent-soft disabled:opacity-40">Replace binary</button>
-          <button type="button" disabled={!mutationsOnline} onClick={() => setLifecycleAction({ asset, mode: 'delete' })} className="rounded border border-red-300 px-3 py-2 text-sm font-semibold text-red-800 disabled:opacity-40">Permanently delete</button>
           {asset.mediaType !== 'video' && <button type="button" disabled={!browserOnline} onClick={() => setPreviewingAsset(asset)} className="rounded border border-coach-border bg-coach-card px-3 py-2 text-sm font-semibold text-coach-ink transition-colors hover:bg-coach-accent-soft hover:text-coach-accent disabled:opacity-40">Preview image</button>}
           {asset.provider === 'cloudflare-stream' && asset.mediaType === 'video' && <button type="button" disabled={!browserOnline} onClick={() => setPreviewingAsset(asset)} className="rounded border border-coach-border bg-coach-card px-3 py-2 text-sm font-semibold text-coach-ink transition-colors hover:bg-coach-accent-soft hover:text-coach-accent disabled:opacity-40">Preview video</button>}
           {asset.provider === 'cloudflare-stream' && asset.mediaType === 'video' && <button type="button" disabled={!mutationsOnline} onClick={() => setCaptionAsset(asset)} className="rounded border border-coach-accent px-3 py-2 text-sm font-semibold text-coach-accent transition-colors hover:bg-coach-accent-soft disabled:opacity-40">Manage Caption Tracks</button>}
           {captionBatch.reviewControl(asset)}
           {walkthrough.reviewControl(asset)}
+          <details className="w-full">
+            <summary className="cursor-pointer text-xs text-coach-muted">Manage asset</summary>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {asset.lifecycleStatus === 'active' && <button type="button" disabled={!mutationsOnline} onClick={() => setLifecycleAction({ asset, mode: 'retire' })} className="rounded border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-900 disabled:opacity-40">Retire</button>}
+              <button type="button" disabled={!mutationsOnline} onClick={() => setLifecycleAction({ asset, mode: 'replace' })} className="rounded border border-coach-accent px-3 py-2 text-sm font-semibold text-coach-accent transition-colors hover:bg-coach-accent-soft disabled:opacity-40">Replace binary</button>
+              <button type="button" disabled={!mutationsOnline} onClick={() => setLifecycleAction({ asset, mode: 'delete' })} className="rounded border border-red-300 px-3 py-2 text-sm font-semibold text-red-800 disabled:opacity-40">Permanently delete</button>
+            </div>
+          </details>
         </div> : null} />
       ) : (
         <div className="rounded-xl border border-dashed border-coach-border bg-coach-card p-10 text-center text-coach-muted">

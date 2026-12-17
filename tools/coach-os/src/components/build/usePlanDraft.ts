@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { ProgramDay } from '../../lib/programGroups';
-import { clearedPublishedDates, settlePublication, type PublicationCapture } from '../../lib/planBuilderPublication';
+import { reviewPublication, clearedPublishedDates, settlePublication, type PublicationCapture } from '../../lib/planBuilderPublication';
 import {
     datesWithContent as datesWithContentOf,
     destinationDays as destinationDaysOf,
@@ -20,6 +20,8 @@ type Options = {
     /** The plan the workspace loaded: the saved draft when there is one, else what is published. */
     trainingPlan: ProgramDay[];
     initialCoachNotes: string;
+    draftOriginals: ProgramDay[];
+    publishedNotes: string;
     initialDraftSavedAt: number | null;
     initialWeekStart: string | null | undefined;
     /** Dates the saved draft holds a session for. */
@@ -48,6 +50,8 @@ export function usePlanDraft({
     clientEmail,
     trainingPlan,
     initialCoachNotes,
+    draftOriginals,
+    publishedNotes,
     initialDraftSavedAt,
     initialWeekStart,
     draftDates,
@@ -57,6 +61,7 @@ export function usePlanDraft({
     setMessage,
 }: Options) {
     const [isPublishing, setIsPublishing] = useState(false);
+    const [lastNotes, setLastNotes] = useState(publishedNotes);
     const [coachNotes, setCoachNotes] = useState(initialCoachNotes);
 
     // Sessions this editor has published since load. The workspace is loaded
@@ -223,6 +228,7 @@ export function usePlanDraft({
             const result = await response.json();
             if (response.ok) {
                 basePlanHashRef.current = result.planHash;
+                setLastNotes(coachNotes);
                 const coverage = result.mediaCoverage as { total: number; withIdentity: number } | null;
                 const removed = Array.isArray(result.removedDates) ? result.removedDates.length : 0;
                 const removedNote = removed ? ` Removed ${removed} cleared day${removed === 1 ? '' : 's'} from the client's dashboard.` : '';
@@ -302,6 +308,13 @@ export function usePlanDraft({
         setStagedSessionsByDate,
         stagedSessionCount,
         draftSessions,
+        review: () => {
+            const baseline = new Map(trainingPlan.map(day => [day.date, day]));
+            for (const date of draftDates) baseline.delete(date);
+            for (const day of [...draftOriginals, ...Object.values(publishedSessionsByDate)]) baseline.set(day.date, day);
+            return reviewPublication(draftSessions, [...baseline.values()]);
+        },
+        notesChanged: coachNotes !== lastNotes,
         destinationDays,
         datesWithContent,
         coachNotes,

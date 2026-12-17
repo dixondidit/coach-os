@@ -381,7 +381,7 @@ function Row({ p, rounds, rest, sideOrder, groupPath, groupMarkers, path, paired
                         title={`View history for ${p.name}`}
                         aria-label={`View history for ${p.name}`}
                     >
-                        <History size={13} />
+                        <History className="inline" size={13} /> <span className="hidden text-xs xl:inline">History</span>
                     </button>
                 )}
                 {ctx.editable && ctx.onEdit && ctx.onSwapRow && (
@@ -394,7 +394,7 @@ function Row({ p, rounds, rest, sideOrder, groupPath, groupMarkers, path, paired
                         className={`shrink-0 rounded p-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus ${isSwapTarget ? 'bg-coach-accent text-white' : 'text-coach-faint hover:bg-coach-accent-soft hover:text-coach-accent'}`}
                     >
                         <ArrowLeftRight size={13} className="hidden lg:block" />
-                        <span className="text-xs font-bold text-coach-accent lg:hidden">Swap</span>
+                        <span className="text-xs font-bold text-coach-accent">Swap</span>
                     </button>
                 )}
                 <MoveButtons path={path} ctx={ctx} />

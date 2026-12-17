@@ -125,7 +125,7 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
     const [lifecycleStagePending, setLifecycleStagePending] = useState<Set<string>>(() => new Set());
     const [lifecycleStageErrors, setLifecycleStageErrors] = useState<Record<string, string>>({});
     const [editorExerciseId, setEditorExerciseId] = useState<string | null>(() => initialExercises.find((exercise) => exercise.isDraft)?.stableId || null);
-    const [layout, setLayout] = useState<'gallery' | 'list'>('gallery');
+    const [layout, setLayout] = useState<'gallery' | 'list'>('list');
     const [reviewOpen, setReviewOpen] = useState(() => initialStagedChanges.some((change) => change.baselineVersion !== baselineVersion));
     const editorRef = React.useRef<HTMLElement | null>(null);
     const [bulkTagId, setBulkTagId] = useState('');
