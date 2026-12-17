@@ -9,7 +9,7 @@ export const GET: APIRoute = async ({ request }) => {
   try {
     const email = validateClientEmail(new URL(request.url).searchParams.get('email'));
     requireActiveSessionClient(email);
-    return sessionResponse({ recording: getSessionStore().getRecordingPreference(email) });
+    return sessionResponse({ recording: getSessionStore().getRecordingPreference(email), history: getSessionStore().recordingHistory(email) });
   } catch (error) { return sessionErrorResponse(error); }
 };
 
@@ -26,6 +26,6 @@ export const PUT: APIRoute = async ({ request }) => {
       throw new SessionValidationError('expectedRevision must be a nonnegative integer');
     }
     requireActiveSessionClient(email);
-    return sessionResponse({ recording: getSessionStore().setRecordingPreference(email, body.enabled, body.expectedRevision as number) });
+    return sessionResponse({ recording: getSessionStore().setRecordingPreference(email, body.enabled, body.expectedRevision as number), history: getSessionStore().recordingHistory(email) });
   } catch (error) { return sessionErrorResponse(error); }
 };

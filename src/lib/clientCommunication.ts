@@ -276,6 +276,16 @@ const legacyFeedbackProjection = `WITH legacy_feedback AS (
   )
 )`;
 
+/** Count incoming messages without importing legacy feedback or advancing read receipts. */
+export async function unreadCoachMessageCount(db: D1Database, email: string) {
+  const row = await db.prepare(`${legacyFeedbackProjection}
+    SELECT COUNT(*) AS unread FROM projected_messages m
+    JOIN projected_conversations c ON c.id = m.conversation_id
+    WHERE m.sender = 'client' AND m.created_at > c.coach_read_at`)
+    .bind(email, email).first<{ unread: number }>();
+  return Number(row?.unread ?? 0);
+}
+
 export async function readCommunication(db: D1Database, email: string, role: 'coach' | 'client', options: { conversationId?: string; cursor?: PageCursor; filter?: 'all' | 'unread' | 'review'; readOnly?: boolean } = {}) {
   // Preview GETs project legacy feedback into the result without migrating it.
   // Ordinary reads retain the existing lazy, idempotent import behavior.

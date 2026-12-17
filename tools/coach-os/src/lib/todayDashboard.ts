@@ -76,6 +76,7 @@ export type TodayClient = {
   email: string;
   name: string;
   status: 'active' | 'paused';
+  lastVisitAt?: number | null;
   week: DayCell[];
   programme: ProgrammeState;
   draft: DraftState | null;
@@ -341,11 +342,15 @@ export function buildQueue(clients: TodayClient[], intakes: TodayIntake[], nowMs
   return items;
 }
 
-/** Sum of unread client messages in a coach communication payload; zero for anything unexpected. */
-export function countUnread(payload: unknown): number {
-  const conversations = (payload as { conversations?: unknown } | null)?.conversations;
-  if (!Array.isArray(conversations)) return 0;
-  return conversations.reduce<number>((sum, conversation) => sum + (Number((conversation as { unread?: unknown })?.unread) || 0), 0);
+// The live unread link takes priority over this action from the local mirror.
+export function nextClientAction(client: TodayClient, weekStart: string) {
+  const link = (label: string, view: 'build' | 'sessions', date?: string) => ({ label, href: workspaceHref(client.email, view, date) });
+  if (client.sessions.failed || client.sessions.toReview) return link('Review sessions', 'sessions');
+  if (client.draft) return link('Open draft', 'build');
+  if (client.status === 'paused') return null;
+  if (client.programme.kind === 'ends-today') return link('Build next week', 'build', addDays(weekStart, 7));
+  if (client.programme.kind === 'stale') return link('Plan workouts', 'build');
+  return null;
 }
 
 export type AtRiskVideo = { messageId: string; who: string; what: string; href: string; daysLeft: number };

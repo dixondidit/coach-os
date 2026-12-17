@@ -32,3 +32,61 @@ test('the Cockpit defers workspace and Communication data and reuses the mounted
   await expect(page.getByPlaceholder('Search Exercises...')).toBeVisible();
   expect(workspaceRequests).toBe(1);
 });
+
+test('Cockpit confirms recording consent and preserves the selected day through client preview', async ({ page }) => {
+  let recording = { enabled: false, revision: 4, updatedAt: Date.now() };
+  let changes = 0;
+  await page.route('**/api/session-recording-settings*', async route => {
+    if (route.request().method() === 'PUT') {
+      expect(route.request().postDataJSON()).toEqual({ email: 'e2e-client@example.com', enabled: true, expectedRevision: 4 });
+      recording = { enabled: true, revision: 5, updatedAt: Date.now() };
+      changes++;
+    }
+    await route.fulfill({ json: { recording, history: [{ ...recording, source: recording.enabled ? 'settings' : 'live' }] } });
+  });
+  await page.goto('/builder/e2e-client%40example.com?date=2026-12-17');
+  await page.getByRole('button', { name: 'Recording off', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Recording & recaps' });
+  await expect(settings).toContainText('Changed during a live session');
+  const enable = settings.getByRole('button', { name: 'Enable recording & recaps' });
+  await expect(enable).toBeDisabled();
+  await settings.getByRole('checkbox').check();
+  expect(changes).toBe(0);
+  await enable.click();
+  await expect(settings.getByRole('button', { name: 'Turn off recording & recaps' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Client preview', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Recording on', exact: true })).toBeVisible();
+  await expect(page.locator('iframe[title*="client dashboard"]')).toHaveAttribute('src', /\?date=2026-12-17$/);
+  await page.getByRole('button', { name: /Return to .* in Cockpit/ }).click();
+  await expect(page.getByRole('button', { name: 'Cockpit', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => new URL(page.url()).searchParams.get('date')).toBe('2026-12-17');
+  expect(changes).toBe(1);
+});
+
+test('phone Build can add and replace a prescription without the desktop rail', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/api/client-workspace?*', route => route.fulfill({ json: {
+    clientEmail: 'e2e-client@example.com',
+    initialData: { name: 'Example Client', trainingPlan: [] },
+    initialExercises: ['Test squat', 'Test lunge'].map((name, id) => ({
+      id: id + 1, name, stableId: null, aliases: [], tagTerms: [], modalityTerms: [], default_demo_url: null,
+    })),
+    clientHistory: [], initialAssignedExercises: [], initialResources: [], publishedWorkouts: [],
+  } }));
+  await page.goto('/builder/e2e-client%40example.com?view=build&date=2026-12-17');
+  await page.getByRole('button', { name: 'Add exercise', exact: true }).click();
+  const picker = page.getByRole('dialog');
+  await picker.getByRole('searchbox').fill('squat');
+  await picker.getByRole('button', { name: 'Test squat', exact: true }).click();
+  await picker.getByRole('button', { name: 'Add Test squat' }).click();
+  await page.getByRole('button', { name: 'Swap Test squat' }).click();
+  await picker.getByRole('button', { name: 'Test lunge', exact: true }).click();
+  await picker.getByRole('button', { name: 'Replace with Test lunge' }).click();
+  await expect(page.getByRole('button', { name: 'Swap Test lunge' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Swap Test squat' })).toHaveCount(0);
+  for (const name of ['Save Draft', 'Publish to client']) {
+    const box = await page.getByRole('button', { name, exact: true }).boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true);
+  }
+});

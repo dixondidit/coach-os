@@ -51,13 +51,6 @@ export type FeedbackRecord = {
     createdAt: number | null;
 };
 
-export type ActivityRecord = {
-    id: number;
-    clientEmail: string;
-    path: string;
-    createdAt: number | null;
-};
-
 /** The one status line under Build's week header. */
 export type BuildMessage = { text: string; type: 'success' | 'error' };
 

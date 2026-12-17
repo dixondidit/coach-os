@@ -3,8 +3,7 @@
  *
  * A visit is a row `trackVisit` writes when the client loads a server-rendered
  * dashboard page; the coach's own account is never recorded. There is no
- * heartbeat, so "Active now" means a page load in the last ten minutes, not
- * that the client is still looking. Visit times are unix seconds.
+ * heartbeat. Recent page loads are highlighted only on live reads.
  */
 
 export const ACTIVE_WINDOW_MS = 10 * 60 * 1000;
@@ -35,14 +34,11 @@ export function relativeTime(atMs: number, nowMs: number, timeZone?: string): st
     return `on ${new Date(atMs).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }), timeZone })}`;
 }
 
-/**
- * The words under the client's name. Only a live read can say "Active now":
- * the mirror is as old as the last sync, so it never claims the client is here.
- */
+/** Highlight a recent live read without inferring presence from a page load. */
 export function describeLastVisit(latestSeconds: number | null, nowMs: number, source: VisitSource, timeZone?: string): LastVisit {
     if (latestSeconds === null || !Number.isFinite(latestSeconds)) return { kind: 'none', label: 'No visits yet' };
     const at = latestSeconds * 1000;
-    if (source === 'live' && nowMs - at < ACTIVE_WINDOW_MS) return { kind: 'active', label: 'Active now', at };
+    if (source === 'live' && nowMs - at < ACTIVE_WINDOW_MS) return { kind: 'active', label: `Visited ${relativeTime(at, nowMs, timeZone)}`, at };
     return { kind: 'visited', label: `Visited ${relativeTime(at, nowMs, timeZone)}`, at };
 }
 

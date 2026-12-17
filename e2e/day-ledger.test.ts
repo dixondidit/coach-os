@@ -59,6 +59,8 @@ test('recorded states: every slot, some slots, a logged set without a tick, a cl
   assert.equal(dayFacts(upper, [], [logged(TODAY, 'row|1|', 'Row', {})]).state, 'prescribed');
   const ledger = buildLedgerDay(upper, [], [logged(TODAY, 'row|1|', 'Row', { weightLb: 20, reps: 8 })], OK, TODAY);
   assert.equal(ledger.state, 'some');
+  assert.equal(ledger.ticks, '0 of 2 checked');
+  assert.equal(ledger.logged, 'sets logged on 1 exercise');
   assert.deepEqual(exercises(ledger.nodes).map((exercise) => [exercise.name, exercise.recorded, exercise.did]), [['Row', 'all', '20 × 8'], ['Press', 'none', '']]);
 });
 

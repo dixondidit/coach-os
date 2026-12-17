@@ -17,7 +17,7 @@ if (!user?.email) return Astro.redirect('/');
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 const tenant = getWorkerTenantConfig();
 const db = env.DB;
-if (db) Astro.locals.cfContext.waitUntil(trackVisit(db, user.email, Astro.url.pathname, tenant.coachEmail));
+if (db && !user.impersonating) Astro.locals.cfContext.waitUntil(trackVisit(db, user.email, Astro.url.pathname, tenant.coachEmail));
 
 let summary: ClientProgressSummary | null = null;
 let loadFailed = false;

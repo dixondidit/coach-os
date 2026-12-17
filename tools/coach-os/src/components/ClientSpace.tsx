@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState, type ComponentType } from 'react';
-import { LayoutGrid, MessageSquare, Hammer, NotebookPen, Eye, TrendingUp } from 'lucide-react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import ClientSettings, { type BuildPanel } from './ClientSettings';
+import DashboardVisits from './DashboardVisits';
+import { RecordingProvider } from './RecordingSettings';
+import type { Client } from '../lib/clientRecord';
+import type { DashboardVisit } from '../lib/dashboardVisits';
 import ClientCockpit from './ClientCockpit';
 import ClientMessages from './ClientMessages';
 import ClientProgress from './ClientProgress';
 import ClientDashboardPreview from './ClientDashboardPreview';
 import { canLeaveClientWorkspace } from '../lib/clientWorkspaceNavigation';
-import type { RecordedHistoryPayload } from '../lib/recordedHistory';
 
 /**
  * Client Space — one canvas that switches modes from a persistent mode strip
@@ -25,45 +28,43 @@ import type { RecordedHistoryPayload } from '../lib/recordedHistory';
 
 type Mode = 'overview' | 'progress' | 'messages' | 'sessions' | 'dashboard' | 'build';
 
-// Mirrors the props builder/[email].astro already assembles. The whole object is
-// forwarded to PlanBuilder; Overview reads the subset it needs.
-type WorkspaceData = {
+type Builder = typeof import('./PlanBuilder').default;
+type Sessions = typeof import('./SessionReviewWorkspace').default;
+type WorkspaceData = ComponentProps<Builder>;
+type Props = {
     clientEmail: string;
-    initialExercises: any[];
-    clientHistory: any[];
-    initialData: { name?: string; trainingPlan?: any[] } | null;
-    initialAssignedExercises: number[];
-    initialResources: any[];
-    draftSavedAt?: number | null;
-    initialWeekStart?: string | null;
-    draftDates?: string[];
-    clientFeedback?: any[];
-    initialActivity?: any[];
-    libraryChangeCount?: number;
-    publishedWorkouts: any[];
-    publishedDates?: string[];
-    publishedPlanHash?: string | null;
-    recordedHistory?: RecordedHistoryPayload | null;
+    clientName: string;
+    client?: Client;
+    clientOptions: Array<{ email: string; name: string }>;
+    initialMode?: Mode;
+    initialDate?: string;
+    initialSessionId?: string;
+    mirrorVisits: DashboardVisit[];
+    lastSession?: { id: string; date: string };
+    programmedThrough?: string;
 };
-type Props = { clientEmail: string; clientName: string; clientOptions: Array<{ email: string; name: string }>; initialMode?: Mode; initialDate?: string; initialSessionId?: string };
 
-const SEGMENTS: { mode: Mode; label: string; Icon: typeof LayoutGrid }[] = [
-    { mode: 'overview', label: 'Cockpit', Icon: LayoutGrid },
-    { mode: 'progress', label: 'Progress', Icon: TrendingUp },
-    { mode: 'messages', label: 'Messages', Icon: MessageSquare },
-    { mode: 'sessions', label: 'Sessions', Icon: NotebookPen },
-    { mode: 'dashboard', label: 'Dashboard', Icon: Eye },
-    { mode: 'build', label: 'Build', Icon: Hammer },
+const SEGMENTS: { mode: Mode; label: string }[] = [
+    { mode: 'overview', label: 'Cockpit' },
+    { mode: 'progress', label: 'Progress' },
+    { mode: 'messages', label: 'Messages' },
+    { mode: 'sessions', label: 'Sessions' },
+    { mode: 'dashboard', label: 'Client preview' },
+    { mode: 'build', label: 'Build' },
 ];
 
 export default function ClientSpace(props: Props) {
+    return <RecordingProvider key={props.clientEmail} email={props.clientEmail}><Workspace {...props} /></RecordingProvider>;
+}
+
+function Workspace(props: Props) {
     const [mode, setMode] = useState<Mode>(props.initialMode || 'overview');
     const [hasOpenedCockpit, setHasOpenedCockpit] = useState(!props.initialMode || props.initialMode === 'overview');
     const [hasOpenedProgress, setHasOpenedProgress] = useState(props.initialMode === 'progress');
     const [hasOpenedMessages, setHasOpenedMessages] = useState(props.initialMode === 'messages');
     const [hasOpenedDashboard, setHasOpenedDashboard] = useState(props.initialMode === 'dashboard');
     const [hasOpenedSessions, setHasOpenedSessions] = useState(props.initialMode === 'sessions');
-    const [SessionsComponent, setSessionsComponent] = useState<ComponentType<{ clientEmail: string; clientName: string; onDirtyChange?: (dirty: boolean) => void; initialSessionId?: string; active?: boolean; agendaSaves?: number }> | null>(null);
+    const [SessionsComponent, setSessionsComponent] = useState<Sessions | null>(null);
     const [sessionsError, setSessionsError] = useState<string | null>(null);
     const sessionsImportRef = useRef<Promise<void> | null>(null);
     const [hasOpenedBuilder, setHasOpenedBuilder] = useState(props.initialMode === 'build');
@@ -71,15 +72,34 @@ export default function ClientSpace(props: Props) {
     const [workspaceError, setWorkspaceError] = useState<string | null>(null);
     const workspaceRequestRef = useRef<Promise<void> | null>(null);
     const workspaceAbortRef = useRef<AbortController | null>(null);
-    const [BuilderComponent, setBuilderComponent] = useState<ComponentType<any> | null>(null);
+    const [BuilderComponent, setBuilderComponent] = useState<Builder | null>(null);
     const [builderImportError, setBuilderImportError] = useState<string | null>(null);
     const builderImportRef = useRef<Promise<void> | null>(null);
     const mountedRef = useRef(true);
     const [workoutFocus, setWorkoutFocus] = useState<{ date: string; revision: number; context?: string; label?: string } | null>(() => (props.initialMode === 'build' && props.initialDate ? { date: props.initialDate, revision: 1 } : null));
     const [messageFocus, setMessageFocus] = useState<{ conversationId: string; messageId?: string; revision: number } | null>(null);
-    const clientName = workspace?.initialData?.name || props.clientName;
-    // The day the coach has picked in the Cockpit (or arrived on); undefined until they pick one.
-    const cockpitDateRef = useRef(props.initialDate);
+    const [client, setClient] = useState(props.client);
+    const clientName = client?.name || props.clientName;
+    const [unread, setUnread] = useState<number | null>(null);
+    const [focusPanel, setFocusPanel] = useState<{ target: BuildPanel }>();
+    const [sessionFocus, setSessionFocus] = useState<{ id: string }>();
+    const [sessionId, setSessionId] = useState(props.initialSessionId);
+    const [cockpitDate, setCockpitDate] = useState(props.initialDate);
+    const [buildDate, setBuildDate] = useState(props.initialDate);
+    const [lastDate, setLastDate] = useState(props.initialDate);
+    const [previewDate, setPreviewDate] = useState(props.initialDate);
+    const [cockpitFocus, setCockpitFocus] = useState<{ date: string }>();
+    const date = mode === 'overview' ? cockpitDate : mode === 'build' ? buildDate : lastDate;
+    useEffect(() => {
+        const url = new URL(window.location.href);
+        if (mode === 'overview') url.searchParams.delete('view');
+        else url.searchParams.set('view', mode);
+        if (date) url.searchParams.set('date', date);
+        else url.searchParams.delete('date');
+        if (mode === 'sessions' && sessionId) url.searchParams.set('session', sessionId);
+        else url.searchParams.delete('session');
+        window.history.replaceState(window.history.state, '', url);
+    }, [mode, date, sessionId]);
     const builderDirtyRef = useRef(false);
     const communicationDirtyRef = useRef(false);
     const sessionsDirtyRef = useRef(false);
@@ -166,8 +186,12 @@ export default function ClientSpace(props: Props) {
         if (hasOpenedBuilder) { void loadWorkspace(); void loadBuilderModule(); }
     }, [hasOpenedBuilder]);
     const openMode = (nextMode: Mode) => {
+        setLastDate(date);
         if (nextMode === 'build') { setHasOpenedBuilder(true); void loadWorkspace(); void loadBuilderModule(); }
-        if (nextMode === 'dashboard') setHasOpenedDashboard(true);
+        if (nextMode === 'dashboard') {
+            setHasOpenedDashboard(true);
+            setPreviewDate(date);
+        }
         if (nextMode === 'sessions') setHasOpenedSessions(true);
         if (nextMode === 'overview') setHasOpenedCockpit(true);
         if (nextMode === 'progress') setHasOpenedProgress(true);
@@ -192,33 +216,29 @@ export default function ClientSpace(props: Props) {
     };
 
     return (
-        <div ref={rootRef} className="min-h-screen bg-coach-surface text-coach-ink">
-            {/* Mode strip — persistent, swaps the canvas */}
-            <div ref={stripRef} className="sticky top-0 z-20 border-b border-coach-border bg-coach-card/95 backdrop-blur">
-                <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-2">
-                    <label className="flex min-w-0 items-center gap-2 text-xs font-bold uppercase tracking-wide text-coach-muted">
-                        Client
-                        <select aria-label="Switch client workspace" value={props.clientEmail} onChange={(event) => switchClient(event.target.value)} className="max-w-[16rem] truncate rounded-md border border-coach-border bg-coach-card px-3 py-1.5 text-sm font-semibold normal-case tracking-normal text-coach-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus">
-                            {props.clientOptions.map((client) => <option key={client.email} value={client.email}>{client.name} — {client.email}</option>)}
-                        </select>
-                    </label>
-                    <div className="ml-auto flex flex-wrap items-center gap-1 rounded-lg border border-coach-border bg-coach-surface p-1">
-                        {SEGMENTS.map(({ mode: m, label, Icon }) => (
-                            <button
-                                key={m}
-                                // The first time Build opens it lands on the day picked in the Cockpit; after that it stays where the coach left it.
-                                onClick={() => (m === 'build' && !hasOpenedBuilder ? openBuild(cockpitDateRef.current) : openMode(m))}
-                                aria-pressed={mode === m}
-                                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus ${
-                                    mode === m ? 'bg-coach-accent-soft text-coach-accent' : 'text-coach-muted hover:text-coach-ink'
-                                }`}
-                            >
-                                <Icon size={14} />
-                                {label}
-                            </button>
-                        ))}
-                    </div>
+        <div ref={rootRef} className="workspace-shell min-h-screen bg-coach-surface text-coach-ink">
+            <div ref={stripRef} className="workspace-strip">
+                <div className="workspace-identity">
+                    <select aria-label="Switch client workspace" value={props.clientEmail} onChange={event => switchClient(event.target.value)}>
+                        {props.clientOptions.map(option => <option key={option.email} value={option.email}>
+                            {option.email === props.clientEmail ? clientName : `${option.name} · ${option.email}`}
+                        </option>)}
+                    </select>
+                    <DashboardVisits clientEmail={props.clientEmail} clientName={clientName} mirrorVisits={props.mirrorVisits}
+                        messagesOpen={mode === 'messages'} onUnread={setUnread} />
+                    <ClientSettings email={props.clientEmail} clientName={clientName} client={client} onSave={setClient}
+                        onBuild={target => { setFocusPanel({ target }); openMode('build'); }}
+                        onMessages={() => openMode('messages')} />
                 </div>
+                <nav className="workspace-modes" aria-label="Client workspace">
+                    {SEGMENTS.map(({ mode: next, label }) => (
+                        <button key={next} aria-label={label} aria-description={next === 'messages' && unread ? `${unread} unread` : undefined} aria-pressed={mode === next}
+                            onClick={() => next === 'build' && !hasOpenedBuilder ? openBuild(cockpitDate) : openMode(next)}>
+                            {label}
+                            {next === 'messages' && mode !== 'messages' && !!unread && <span aria-hidden="true">{unread}</span>}
+                        </button>
+                    ))}
+                </nav>
             </div>
 
             {hasOpenedCockpit && <div hidden={mode !== 'overview'} aria-hidden={mode !== 'overview'}>
@@ -227,7 +247,11 @@ export default function ClientSpace(props: Props) {
                     email={props.clientEmail}
                     initialDate={props.initialDate}
                     active={mode === 'overview'}
-                    onPickDate={(date) => { cockpitDateRef.current = date; }}
+                    onPickDate={setCockpitDate}
+                    focusDay={cockpitFocus}
+                    programmedThrough={props.programmedThrough}
+                    lastSession={props.lastSession}
+                    onSession={id => { setSessionFocus({ id }); openMode('sessions'); }}
                     onDirtyChange={(dirty) => { cockpitDirtyRef.current = dirty; }}
                     onAgendaStored={() => setAgendaSaves((count) => count + 1)}
                     onOpenBuild={openBuild}
@@ -254,18 +278,22 @@ export default function ClientSpace(props: Props) {
             {hasOpenedSessions && <div hidden={mode !== 'sessions'} aria-hidden={mode !== 'sessions'}>
                 {!SessionsComponent && !sessionsError && <div role="status" className="mx-auto mt-12 max-w-lg rounded-xl border border-coach-border bg-coach-card p-8 text-center text-coach-muted">Loading session reviews…</div>}
                 {sessionsError && <div role="alert" className="mx-auto mt-12 max-w-lg rounded-xl border border-red-200 bg-coach-card p-8 text-center"><p className="text-red-700">{sessionsError}</p><button type="button" onClick={() => void loadSessionsModule()} className="mt-4 rounded-lg bg-coach-accent px-4 py-2 font-semibold text-white hover:bg-coach-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus">Retry</button></div>}
-                {SessionsComponent && <SessionsComponent clientEmail={props.clientEmail} clientName={clientName} initialSessionId={props.initialSessionId} active={mode === 'sessions'} agendaSaves={agendaSaves} onDirtyChange={dirty => { sessionsDirtyRef.current = dirty; }} />}
+                {SessionsComponent && <SessionsComponent clientEmail={props.clientEmail} clientName={clientName} initialSessionId={sessionFocus?.id ?? props.initialSessionId} focusSession={sessionFocus} onSessionChange={setSessionId} active={mode === 'sessions'} agendaSaves={agendaSaves} onDirtyChange={dirty => { sessionsDirtyRef.current = dirty; }} />}
             </div>}
 
             {hasOpenedDashboard && <div hidden={mode !== 'dashboard'} aria-hidden={mode !== 'dashboard'}>
-                <ClientDashboardPreview clientEmail={props.clientEmail} clientName={clientName} />
+                <ClientDashboardPreview date={previewDate} clientEmail={props.clientEmail} clientName={clientName}
+                    onReturn={day => {
+                        if (day) setCockpitFocus({ date: day });
+                        openMode('overview');
+                    }} />
             </div>}
 
             {hasOpenedBuilder && <div hidden={mode !== 'build'} aria-hidden={mode !== 'build'}>
                 {workoutFocus?.context !== undefined && <aside className="mx-auto my-3 max-w-6xl rounded-xl border border-coach-border bg-coach-card px-4 py-3 text-sm"><div className="flex items-center justify-between"><strong>{workoutFocus.label} · {workoutFocus.date}</strong><button onClick={() => setWorkoutFocus(null)} className="text-xs font-semibold text-coach-accent underline hover:text-coach-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus">Dismiss context</button></div><p className="mt-1 whitespace-pre-wrap text-coach-muted">{workoutFocus.context}</p></aside>}
                 {(!workspace || !BuilderComponent) && !workspaceError && !builderImportError && <div role="status" className="mx-auto mt-12 max-w-lg rounded-xl border border-coach-border bg-coach-card p-8 text-center text-coach-muted">Loading client workspace…</div>}
                 {(workspaceError || builderImportError) && <div role="alert" className="mx-auto mt-12 max-w-lg rounded-xl border border-red-200 bg-coach-card p-8 text-center"><p className="text-red-700">{workspaceError || builderImportError}</p><button type="button" onClick={() => { void loadWorkspace(); void loadBuilderModule(); }} className="mt-4 rounded-lg bg-coach-accent px-4 py-2 font-semibold text-white hover:bg-coach-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus">Retry</button></div>}
-                {workspace && BuilderComponent && <BuilderComponent {...(workspace as any)} focusWorkoutDate={workoutFocus} onDirtyChange={(dirty: boolean) => { builderDirtyRef.current = dirty; }} />}
+                {workspace && BuilderComponent && <BuilderComponent {...workspace} active={mode === 'build'} focusPanel={focusPanel} onPickDate={setBuildDate} focusWorkoutDate={workoutFocus} onDirtyChange={(dirty: boolean) => { builderDirtyRef.current = dirty; }} />}
             </div>}
         </div>
     );

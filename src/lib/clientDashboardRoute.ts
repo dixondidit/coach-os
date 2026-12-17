@@ -1,3 +1,4 @@
+import { unreadCoachMessageCount } from './clientCommunication';
 import type { D1Database } from '@cloudflare/workers-types';
 import { logEvent } from './logEvent';
 import { communicationErrorResponse, communicationGet } from './communicationRoute';
@@ -101,7 +102,14 @@ export async function clientDashboardGet(options: ClientDashboardRouteOptions): 
       const exercise = target.archived ? null : await loadClientExerciseProgress(options.db, email, target.clientData?.trainingPlan ?? [], exerciseKey, options.now, options.defaultTimeZone);
       return exercise ? json({ clientEmail: email, exercise }) : json({ error: 'Exercise not found' }, { status: 404 });
     }
-    // When the client last loaded a dashboard page, for the indicator under their name in Build (issue #343).
+    if (resource === 'activity' && options.url.searchParams.get('summary') === '1') {
+      const [visit, unread] = await Promise.all([
+        options.db.prepare('SELECT max(created_at) AS latest FROM client_activity WHERE lower(client_email) = lower(?)')
+          .bind(email).first<{ latest: number | null }>(),
+        lookup<number | null>('unread-messages', null, () => unreadCoachMessageCount(options.db, email)),
+      ]);
+      return json({ clientEmail: email, latestVisitAt: visit?.latest ?? null, visits: [], unread: unread.value });
+    }
     if (resource === 'activity') return json({ clientEmail: email, ...(await loadClientActivity(options.db, email)) });
     if (resource === 'communication') {
       try {

@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { formatMonthDay } from '../lib/todayDashboard';
 import { Monitor, RotateCw, Smartphone } from 'lucide-react';
 
-export default function ClientDashboardPreview({ clientEmail, clientName }: { clientEmail: string; clientName: string }) {
+export default function ClientDashboardPreview({ clientEmail, clientName, date, onReturn }: { date?: string; onReturn: (date?: string) => void; clientEmail: string; clientName: string }) {
   const [size, setSize] = useState<'desktop' | 'mobile'>('desktop');
   const [revision, setRevision] = useState(0);
   return <section className="mx-auto max-w-6xl px-4 py-5" aria-label={`Dashboard preview for ${clientName}`}>
@@ -13,8 +14,11 @@ export default function ClientDashboardPreview({ clientEmail, clientName }: { cl
         <button type="button" onClick={() => setRevision(value => value + 1)} className="inline-flex items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-600"><RotateCw size={16} /> Refresh</button>
       </div>
     </div>
+    <button className="mb-3 text-sm font-semibold text-coach-accent" onClick={() => onReturn(date)}>
+      {date ? `Return to ${formatMonthDay(date)} in Cockpit` : 'Return to Cockpit'}
+    </button>
     <div className="mx-auto overflow-hidden rounded-xl border border-gray-300 bg-white shadow-sm transition-[max-width]" style={{ maxWidth: size === 'mobile' ? 390 : '100%' }}>
-      <iframe key={`${clientEmail}:${revision}`} src={`/client-dashboard/${encodeURIComponent(clientEmail)}`} title={`${clientName}'s client dashboard`} className="block w-full border-0" style={{ height: 'max(360px, calc(100dvh - 230px))' }} sandbox="allow-same-origin allow-scripts allow-popups allow-modals allow-downloads" />
+      <iframe key={`${clientEmail}:${revision}`} src={`/client-dashboard/${encodeURIComponent(clientEmail)}${date ? `?date=${date}` : ''}`} title={`${clientName}'s client dashboard`} className="block w-full border-0" style={{ height: 'max(360px, calc(100dvh - 230px))' }} sandbox="allow-same-origin allow-scripts allow-popups allow-modals allow-downloads" />
     </div>
   </section>;
 }

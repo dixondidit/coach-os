@@ -207,6 +207,18 @@ test('activity returns the client\'s latest visit and every visit, read-only and
   assert.ok(queries.every(query => !/\b(INSERT|UPDATE|DELETE)\b/i.test(query.sql)));
 });
 
+test('activity summary reads just the latest visit and the unread count, without writes', async () => {
+  const { db, queries } = dbFor();
+  const summary = url('client@example.com', 'activity');
+  summary.searchParams.set('summary', '1');
+  const response = await clientDashboardGet({ db, identity: service, serviceSub: service.sub, url: summary });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { clientEmail: 'Client@Example.com', latestVisitAt: null, visits: [], unread: 0 });
+  assert.ok(queries.some(query => query.sql.includes('max(created_at) AS latest')));
+  assert.ok(queries.some(query => query.sql.includes('COUNT(*) AS unread')));
+  assert.ok(queries.every(query => !/INSERT|UPDATE |DELETE |SELECT id, path/i.test(query.sql)));
+});
+
 test('activity is refused to browser identities and reads no visits for them', async () => {
   const { db, queries } = dbFor();
   const response = await clientDashboardGet({ db, identity: { sub: 'coach-user', email: 'coach@example.com' }, serviceSub: service.sub, url: url('client@example.com', 'activity') });

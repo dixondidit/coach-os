@@ -74,6 +74,8 @@ test('preferences default off independently of existing sessions and persist acr
   const reenabled = store.setRecordingPreference(alice, true, 2);
   assert.throws(() => store.assertRecordingEnabled(alice, 1), SessionConflictError);
   assert.deepEqual(store.assertRecordingEnabled(alice, 3), reenabled);
+  assert.deepEqual(store.recordingHistory(alice), [reenabled, disabled, enabled].map(pref => ({ ...pref, source: 'settings' })));
+  assert.deepEqual(store.recordingHistory(bob), []);
   store.close();
 });
 

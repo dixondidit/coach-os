@@ -1,3 +1,4 @@
+import { useRecording } from './RecordingSettings';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   RealtimeKitProvider,
@@ -211,7 +212,8 @@ type StageProps = {
   canRetryRemoteRevoke: boolean;
   onCoachAudioTrack: (track: MediaStreamTrack | null) => void;
   onClientAudioTrack: (track: MediaStreamTrack | null) => void;
-  onRevokeRecording: () => void;
+  canDiscard: boolean;
+  onRevokeRecording: (sessionOnly: boolean) => void;
   onRetryRemoteRevoke: () => void;
   recordingNote: string | null;
   /** Hears each frame grabbed from the client's video. */
@@ -239,6 +241,7 @@ function Stage({
   canRetryRemoteRevoke,
   onCoachAudioTrack,
   onClientAudioTrack,
+  canDiscard,
   onRevokeRecording,
   onRetryRemoteRevoke,
   recordingNote,
@@ -808,11 +811,14 @@ function Stage({
         <button type="button" className="ledger-button" data-small aria-pressed={videoOn} onClick={() => toggle('video')}>{videoOn ? 'Camera on' : 'Camera off'}</button>
         <button type="button" className="ledger-button" data-small onClick={() => setFit(fit === 'contain' ? 'cover' : 'contain')}>{fit === 'contain' ? 'Fill frame' : 'Fit frame'}</button>
         <button type="button" className="ledger-button" data-small onClick={() => onExpand(!expanded)}>{expanded ? 'Collapse' : 'Expand'}</button>
-        {recordingActive && (
-          <button type="button" className="ledger-button" data-small data-danger disabled={revoking} onClick={onRevokeRecording}>
-            {revoking ? 'Discarding…' : 'Stop & discard recording'}
+        {canDiscard && <>
+          <button type="button" className="ledger-button" data-small disabled={revoking} onClick={() => onRevokeRecording(true)}>
+            Discard this recording only
           </button>
-        )}
+          <button type="button" className="ledger-button" data-small data-danger disabled={revoking} onClick={() => onRevokeRecording(false)}>
+            Discard and turn off future recording
+          </button>
+        </>}
         {!recordingActive && canRetryRemoteRevoke && (
           <button type="button" className="ledger-button" data-small data-danger disabled={revoking} onClick={onRetryRemoteRevoke}>
             {revoking ? 'Retrying…' : 'Retry Cloudflare revoke'}
@@ -923,10 +929,10 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
   sessionRef.current = session;
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [consentPref, setConsentPref] = useState<RecordingPref | null>(null);
+  const { refresh: refreshRecording, pref, ready } = useRecording();
   const [recordingActive, setRecordingActive] = useState(false);
   const [consentWatchRevision, setConsentWatchRevision] = useState<number | null>(null);
-  const [pendingRemoteRevokes, setPendingRemoteRevokes] = useState<Array<{ sessionId: string; revision: number }>>([]);
+  const [pendingRemoteRevokes, setPendingRemoteRevokes] = useState<Array<{ sessionId: string; revision: number; sessionOnly?: boolean }>>([]);
   const [revoking, setRevoking] = useState(false);
   const [recordingNote, setRecordingNote] = useState<string | null>(null);
   const [failedRecoveries, setFailedRecoveries] = useState<Array<{ meta: StoredLiveRecording; message: string }>>([]);
@@ -980,22 +986,6 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
       }
     };
   }, []);
-
-  // Re-read when the Cockpit is shown again: the setting may have changed in Sessions.
-  useEffect(() => {
-    if (!active) return;
-    const controller = new AbortController();
-    fetch(`/api/session-recording-settings?email=${encodeURIComponent(email)}`, { signal: controller.signal, headers: { Accept: 'application/json' } })
-      .then(async (response) => {
-        if (!response.ok) return;
-        const data = await response.json() as { recording?: { enabled?: boolean; revision?: number } };
-        if (typeof data.recording?.enabled === 'boolean' && typeof data.recording?.revision === 'number') {
-          setConsentPref({ enabled: data.recording.enabled, revision: data.recording.revision });
-        }
-      })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [email, active]);
 
   // Recover any audio chunks persisted to IndexedDB before a refresh or crash.
   const runRecovery = useCallback(async () => {
@@ -1057,6 +1047,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
     recorderRef.current = null;
     setRecordingActive(false);
     setConsentWatchRevision(null);
+    setRecordingNote(note);
     if (activeRec) {
       finalizingIdsRef.current.add(activeRec.recorder.liveSessionId);
       try {
@@ -1065,7 +1056,6 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
         finalizingIdsRef.current.delete(activeRec.recorder.liveSessionId);
       }
     }
-    setRecordingNote(note);
   }, []);
 
   // Watch for mid-call consent revocation from Sessions tab (BroadcastChannel) or periodic polling.
@@ -1079,6 +1069,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
     const onExternalRevocation = () => {
       if (revokedTriggered) return;
       revokedTriggered = true;
+      refreshRecording();
       void discardActiveRecorder('Recording stopped and discarded because consent changed.');
       if (session?.id) {
         const targetSessionId = session.id;
@@ -1115,7 +1106,6 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
         if (cancelled || typeof data.recording?.enabled !== 'boolean' || typeof data.recording?.revision !== 'number') return;
         // Ignore stale older revisions from delayed in-flight responses.
         if (data.recording.revision < expectedRevision) return;
-        setConsentPref({ enabled: data.recording.enabled, revision: data.recording.revision });
         if (!data.recording.enabled || data.recording.revision > expectedRevision) {
           onExternalRevocation();
         }
@@ -1132,7 +1122,6 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
           if (typeof msg.enabled === 'boolean' && typeof msg.revision === 'number') {
             // Ignore stale older revisions from delayed responses to an earlier call.
             if (msg.revision < expectedRevision) return;
-            setConsentPref({ enabled: msg.enabled, revision: msg.revision });
             if (!msg.enabled || msg.revision > expectedRevision) {
               onExternalRevocation();
             }
@@ -1151,7 +1140,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
       document.removeEventListener('visibilitychange', onVisible);
       try { channel?.close(); } catch { /* ignore */ }
     };
-  }, [phase, consentWatchRevision, email, normalizedEmail, discardActiveRecorder, session?.id]);
+  }, [phase, consentWatchRevision, email, normalizedEmail, discardActiveRecorder, session?.id, refreshRecording]);
 
   // Closing the tab leaves the room; IndexedDB chunks stay persisted so reload recovers them.
   useEffect(() => {
@@ -1206,7 +1195,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
     }
   }, []);
 
-  const submitRemoteRevoke = useCallback(async (targetSessionId: string, expectedRevision: number) => {
+  const submitRemoteRevoke = useCallback(async (targetSessionId: string, expectedRevision: number, sessionOnly = false) => {
     setRevoking(true);
     setError(null);
     let remoteConfirmed = false;
@@ -1214,12 +1203,12 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
       const response = await fetch(`/api/live-sessions/${encodeURIComponent(targetSessionId)}/revoke`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, expectedRevision }),
+        body: JSON.stringify({ email, expectedRevision, sessionOnly }),
       });
       const payload = await response.json().catch(() => null) as { error?: string; recording?: RecordingPref; remoteRevoked?: boolean } | null;
       remoteConfirmed = payload?.remoteRevoked === true;
       if (payload?.recording) {
-        setConsentPref((prev) => (!prev || payload.recording!.revision >= prev.revision ? payload.recording! : prev));
+        refreshRecording();
         try {
           if (typeof BroadcastChannel !== 'undefined') {
             const ch = new BroadcastChannel(LIVE_CONSENT_BROADCAST_CHANNEL);
@@ -1232,41 +1221,41 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
         if (remoteConfirmed) {
           setPendingRemoteRevokes((prev) => prev.filter((item) => item.sessionId !== targetSessionId));
         } else {
-          setPendingRemoteRevokes((prev) => prev.some((item) => item.sessionId === targetSessionId) ? prev : [...prev, { sessionId: targetSessionId, revision: expectedRevision }]);
+          setPendingRemoteRevokes((prev) => prev.some((item) => item.sessionId === targetSessionId) ? prev : [...prev, { sessionId: targetSessionId, revision: expectedRevision, sessionOnly }]);
         }
         throw new Error(payload?.error || `Revoking recording consent failed (${response.status})`);
       }
       if (!remoteConfirmed) {
-        setPendingRemoteRevokes((prev) => prev.some((item) => item.sessionId === targetSessionId) ? prev : [...prev, { sessionId: targetSessionId, revision: expectedRevision }]);
-        setError('Local recording was discarded and consent is now Off, but Cloudflare could not be updated mid-call; retry below or any transcript will be ignored.');
+        setPendingRemoteRevokes((prev) => prev.some((item) => item.sessionId === targetSessionId) ? prev : [...prev, { sessionId: targetSessionId, revision: expectedRevision, sessionOnly }]);
+        setError('Local recording discarded. Cloudflare did not confirm the stop. Retry below. This transcript will be ignored.');
       } else {
         setPendingRemoteRevokes((prev) => prev.filter((item) => item.sessionId !== targetSessionId));
-        setRecordingNote('Recording stopped, discarded, and Cloudflare transcription disabled.');
+        setRecordingNote(sessionOnly ? 'Recording discarded. Future recording preference unchanged.' : 'Recording discarded. Future recording is off.');
       }
     } catch (err) {
       if (!remoteConfirmed) {
-        setPendingRemoteRevokes((prev) => prev.some((item) => item.sessionId === targetSessionId) ? prev : [...prev, { sessionId: targetSessionId, revision: expectedRevision }]);
+        setPendingRemoteRevokes((prev) => prev.some((item) => item.sessionId === targetSessionId) ? prev : [...prev, { sessionId: targetSessionId, revision: expectedRevision, sessionOnly }]);
       }
       const label = remoteConfirmed ? 'Local recording was discarded and Cloudflare transcription disabled, but saving consent failed' : 'Local recording was discarded, but revoking failed';
       setError(err instanceof Error ? `${label}: ${err.message}` : `${label}.`);
     } finally {
       setRevoking(false);
     }
-  }, [email, normalizedEmail]);
+  }, [email, normalizedEmail, refreshRecording]);
 
-  const handleRevokeRecording = useCallback(async () => {
-    const activeRec = recorderRef.current;
-    const activeSessionId = session?.id;
-    if (!activeRec || !activeSessionId || revoking) return;
-    // Stop capture and wipe IndexedDB chunks immediately before waiting on the network.
-    await discardActiveRecorder('Recording stopped and discarded.');
-    await submitRemoteRevoke(activeSessionId, activeRec.revision);
-  }, [discardActiveRecorder, revoking, session?.id, submitRemoteRevoke]);
+  const handleRevokeRecording = useCallback(async (sessionOnly: boolean) => {
+    if (consentWatchRevision === null || !session?.id || revoking) return;
+    // Stop capture immediately. Block ingestion even if the local recorder failed to start.
+    await Promise.all([
+      discardActiveRecorder('Recording stopped and discarded.'),
+      submitRemoteRevoke(session.id, consentWatchRevision, sessionOnly),
+    ]);
+  }, [consentWatchRevision, discardActiveRecorder, revoking, session?.id, submitRemoteRevoke]);
 
   const handleRetryRemoteRevoke = useCallback(async () => {
     const target = pendingRemoteRevokes[0];
     if (!target || revoking) return;
-    await submitRemoteRevoke(target.sessionId, target.revision);
+    await submitRemoteRevoke(target.sessionId, target.revision, target.sessionOnly);
   }, [pendingRemoteRevokes, revoking, submitRemoteRevoke]);
 
   const start = async () => {
@@ -1280,7 +1269,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
       started = await postJson<LiveSessionStartResponse>('/api/live-sessions', { email });
       setSession(started.session);
       if (started.recording) {
-        setConsentPref({ enabled: started.recording.enabled, revision: started.recording.revision });
+        refreshRecording();
       }
       client = await initMeeting({ authToken: started.token, defaults: { audio: true, video: true } });
       if (!client) throw new Error('The call could not be set up');
@@ -1385,7 +1374,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
 
   // In a call, reflect active local capture; otherwise what the next Start will use.
   const inCall = (phase === 'live' || phase === 'ending') && meeting;
-  const showConsent = inCall ? recordingActive : (consentPref?.enabled ?? null);
+  const showConsent = inCall ? recordingActive : ready ? pref?.enabled : null;
   const classes = `cockpit-card live-pane${expanded && inCall ? ' live-expanded' : ''}`;
 
   return (
@@ -1393,7 +1382,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
       <div className="cockpit-section">
         <h2>
           Live session
-          <small>Recording: {showConsent === null ? '…' : showConsent ? 'On' : 'Off'}</small>
+          <small>Recording: {showConsent == null ? 'Unknown' : showConsent ? 'On' : 'Off'}</small>
         </h2>
         {inCall ? (
           <RealtimeKitProvider value={meeting}>
@@ -1411,7 +1400,8 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
               canRetryRemoteRevoke={pendingRemoteRevokes.length > 0}
               onCoachAudioTrack={handleCoachTrack}
               onClientAudioTrack={handleClientTrack}
-              onRevokeRecording={() => void handleRevokeRecording()}
+              canDiscard={consentWatchRevision !== null}
+              onRevokeRecording={sessionOnly => void handleRevokeRecording(sessionOnly)}
               onRetryRemoteRevoke={() => void handleRetryRemoteRevoke()}
               recordingNote={recordingNote}
               onGrab={onGrab}

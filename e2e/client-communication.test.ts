@@ -3,7 +3,7 @@ import test from 'node:test';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { isLibraryServiceIdentity } from '../src/lib/libraryServiceAuth';
 import { communicationPost } from '../src/lib/communicationRoute';
-import { conversationForWorkout, decodeCommunicationCursor, encodeCommunicationCursor, readCommunication, unreadClientMessageCount, updateConversationState } from '../src/lib/clientCommunication';
+import { conversationForWorkout, decodeCommunicationCursor, encodeCommunicationCursor, readCommunication, unreadClientMessageCount, unreadCoachMessageCount, updateConversationState } from '../src/lib/clientCommunication';
 import { feedbackAlert } from '../src/lib/coachAlerts';
 import { communicationGet } from '../src/lib/communicationRoute';
 
@@ -300,6 +300,24 @@ test('conversations still load for the coach before the Client File Note table e
   assert.ok('message' in sent && sent.message);
   const detail = await communicationGet(db, 'client@example.com', 'coach', new URL(`https://worker.test/?conversationId=${encodeURIComponent(sent.message.conversation_id)}`)) as { messages: unknown[] };
   assert.equal(detail.messages.length, 1);
+});
+
+test('Cockpit counts only unread client messages, including legacy feedback, without importing or marking them read', async () => {
+  const db = fixture();
+  const email = 'client@example.com';
+  db.sqlite.prepare('INSERT INTO feedback (id, user_email, message, workout_date, created_at) VALUES (1, ?, ?, ?, ?)').run(email, 'Older note', '2026-09-09', 1_700_000_000);
+  db.sqlite.prepare(`INSERT INTO client_conversations (id, client_email, title, coach_read_at, updated_at)
+    VALUES ('thread', ?, 'Test', 1000, 3000)`).run(email);
+  db.sqlite.exec(`INSERT INTO client_messages (id, conversation_id, sender, body, created_at) VALUES
+    ('old', 'thread', 'client', 'Read', 1000),
+    ('new', 'thread', 'client', 'Unread', 2500),
+    ('reply', 'thread', 'coach', 'Outgoing', 3000)`);
+  db.sqlite.exec('PRAGMA query_only = ON');
+  assert.equal(await unreadCoachMessageCount(db, email), 2);
+  assert.equal(await unreadCoachMessageCount(db, 'other@example.com'), 0);
+  db.sqlite.exec('PRAGMA query_only = OFF');
+  await readCommunication(db, email, 'coach');
+  assert.equal(await unreadCoachMessageCount(db, email), 2);
 });
 
 test('unreadClientMessageCount counts unread coach replies across threads, stays strictly read-only, and drops after read (#488)', async () => {

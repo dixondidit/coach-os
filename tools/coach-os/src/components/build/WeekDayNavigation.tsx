@@ -23,7 +23,7 @@ export function WeekNavigator({ datesWithContent, onPreviousWeek, onNextWeek, on
     return (
         <div className="relative">
             <div className="flex bg-coach-card rounded-lg border border-coach-border p-1">
-                <button onClick={onPreviousWeek} className="p-1 hover:bg-coach-surface rounded text-coach-muted hover:text-coach-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus"><ChevronLeft size={20}/></button>
+                <button aria-label="Previous week" onClick={onPreviousWeek} className="p-1 hover:bg-coach-surface rounded text-coach-muted hover:text-coach-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus"><ChevronLeft size={20}/></button>
                 <button
                     onClick={() => {
                         setCalendarMonth(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
@@ -34,7 +34,7 @@ export function WeekNavigator({ datesWithContent, onPreviousWeek, onNextWeek, on
                     <Calendar size={12} />
                     Today
                 </button>
-                <button onClick={onNextWeek} className="p-1 hover:bg-coach-surface rounded text-coach-muted hover:text-coach-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus"><ChevronRight size={20}/></button>
+                <button aria-label="Next week" onClick={onNextWeek} className="p-1 hover:bg-coach-surface rounded text-coach-muted hover:text-coach-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus"><ChevronRight size={20}/></button>
             </div>
 
             {showCalendar && (
@@ -131,7 +131,7 @@ export function DayTabs({ weekPlan, weekDates, feedbackByDate, activeDayIndex, i
     onPickDay: (index: number) => void;
 }) {
     return (
-        <div className="flex justify-between bg-coach-card p-1 rounded-xl border border-coach-border overflow-x-auto no-scrollbar">
+        <div className="grid grid-cols-7 bg-coach-card p-1 rounded-xl border border-coach-border overflow-x-auto no-scrollbar">
             {BUILD_DAYS.map((day, idx) => {
                 const hasContent = sessionHasContent(weekPlan[idx]);
                 const dayDate = weekDates[idx];
@@ -143,7 +143,8 @@ export function DayTabs({ weekPlan, weekDates, feedbackByDate, activeDayIndex, i
                         key={day}
                         // Picking a day is the zoom-in gesture from the week.
                         onClick={() => onPickDay(idx)}
-                        className={`px-3 py-2 rounded-lg transition-all shrink-0 relative flex flex-col items-center gap-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus ${
+                        aria-pressed={isCurrent}
+                        className={`min-w-0 py-2 rounded-lg transition-all relative flex flex-col items-center gap-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus ${
                             isCurrent
                                 ? 'bg-coach-accent text-white shadow-sm'
                                 : 'text-coach-muted hover:bg-coach-surface hover:text-coach-ink'

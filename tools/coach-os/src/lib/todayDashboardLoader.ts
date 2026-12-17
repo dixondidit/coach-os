@@ -9,11 +9,11 @@
  * page. Unread client messages live in production and are fetched by the page
  * after it renders (UnreadSignal), never here.
  */
-import { asc, count, desc, eq } from 'drizzle-orm';
+import { asc, count, desc, eq, max } from 'drizzle-orm';
 import { join } from 'node:path';
 import { db } from '../db';
 import {
-  clients, exercises, exerciseWorkState, intakeSubmissions, libraryBaselines,
+  clientActivity, clients, exercises, exerciseWorkState, intakeSubmissions, libraryBaselines,
   libraryChangeFields, libraryDraftExercises, libraryPublicationRecovery, localDrafts,
 } from '../db/schema';
 import { normalizeClientStatus, type Client } from './clientRecord';
@@ -73,7 +73,7 @@ export async function loadTodayDashboard(now = new Date()): Promise<TodayDashboa
   const nowMs = now.getTime();
 
   const weekEnd = addDays(weekStart, 6);
-  const [records, published, lastPrescribed, checks, logged, weekRuns, drafts, intakeRows] = await Promise.all([
+  const [records, published, lastPrescribed, checks, logged, weekRuns, drafts, intakeRows, visits] = await Promise.all([
     attempt('clients', [], async (): Promise<Client[]> => (await db.select().from(clients).orderBy(asc(clients.displayOrder), asc(clients.name)))
       .map((row) => ({ ...row, status: normalizeClientStatus(row.status) }))),
     attempt('this week', [], () => readPublishedWeek(weekStart, weekEnd)),
@@ -83,8 +83,11 @@ export async function loadTodayDashboard(now = new Date()): Promise<TodayDashboa
     attempt('logged runs', [] as ClientRun[], () => readWeekRuns(weekStart, weekEnd)),
     attempt('drafts', [], () => db.select().from(localDrafts)),
     attempt('intakes', [], () => db.select().from(intakeSubmissions).orderBy(desc(intakeSubmissions.createdAt)).limit(20)),
+    attempt('dashboard visits', null, () => db.select({ email: clientActivity.clientEmail, at: max(clientActivity.createdAt) })
+      .from(clientActivity).groupBy(clientActivity.clientEmail).all()),
   ]);
 
+  const lastVisit = new Map(visits?.map(row => [row.email.toLowerCase(), row.at]));
   const todayClients: TodayClient[] = records.filter((row) => row.status !== 'archived').map((row) => {
     const email = row.email.toLowerCase();
     const days = published.filter((entry) => entry.email === email).map((entry) => entry.day);
@@ -101,6 +104,7 @@ export async function loadTodayDashboard(now = new Date()): Promise<TodayDashboa
     return {
       email: row.email,
       name: row.name,
+      lastVisitAt: visits ? lastVisit.get(email) ?? null : undefined,
       status: row.status === 'paused' ? 'paused' : 'active',
       week: buildWeek(todayKey, facts, new Set(draft?.dates ?? []), todayKey, runsByDate),
       programme: describeProgramme(todayKey, last),

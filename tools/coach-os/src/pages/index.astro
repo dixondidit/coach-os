@@ -9,7 +9,7 @@ import ClientEditButton from '../components/ClientEditButton';
 import RestoreClientButton from '../components/RestoreClientButton';
 import { currentProductionSyncStatus } from '../lib/productionSyncRunner';
 import { loadTodayDashboard } from '../lib/todayDashboardLoader';
-import { describeAsOf, describeDay, formatLongDate, formatMonthDay, formatShortDate, relativeTime, workspaceHref, type DayCell, type TodayClient } from '../lib/todayDashboard';
+import { describeAsOf, describeDay, formatLongDate, formatMonthDay, formatShortDate, nextClientAction, relativeTime, workspaceHref, type DayCell, type TodayClient } from '../lib/todayDashboard';
 
 // Today: what is programmed this week, how much of it each client recorded,
 // and what is waiting on the coach. Every read is local; unread client messages
@@ -79,7 +79,7 @@ function programme(client: TodayClient): { text: string; detail?: string; tone: 
                 {today.clients.length === 0 ? (
                     <p class="today-empty">No clients yet. Add one with <strong>Add client</strong>, or use <strong>Sync from production</strong> to pull in production data.</p>
                 ) : (
-                    <div>
+                    <div class="today-roster">
                         <div class="today-board-row today-board-labels" aria-hidden="true">
                             <span>Client</span>
                             <ol class="today-week today-week-labels">
@@ -91,12 +91,13 @@ function programme(client: TodayClient): { text: string; detail?: string; tone: 
                                 ))}
                             </ol>
                             <span>Programmed</span>
-                            <span></span>
+                            <span>Next action</span>
                         </div>
 
                         {today.clients.map((client) => {
                             const state = programme(client);
                             const record = recordOf.get(client.email);
+                            const action = nextClientAction(client, today.weekStart);
                             return (
                                 <article class="today-board-row today-client" data-status={client.status}>
                                     <div class="today-client-identity">
@@ -104,12 +105,14 @@ function programme(client: TodayClient): { text: string; detail?: string; tone: 
                                             <a class="today-client-name" href={workspaceHref(client.email)}>{client.name}</a>
                                             {record && <ClientEditButton client:load client={record} />}
                                         </div>
+                                        {client.lastVisitAt !== undefined && <span class="today-visit">
+                                            {client.lastVisitAt ? `Visited ${relativeTime(client.lastVisitAt, nowMs)}` : 'No visits at last sync'}
+                                        </span>}
                                         <div class="today-client-signals">
                                             {client.draft && <AttentionSignal kind="draft-unpublished" label={`draft · saved ${relativeTime(client.draft.savedAt, nowMs)}`} />}
                                             {client.sessions.toReview > 0 && <AttentionSignal kind="session-review" count={client.sessions.toReview} />}
                                             {client.sessions.processing > 0 && <span class="today-chip">{client.sessions.processing === 1 ? 'recording processing' : `${client.sessions.processing} recordings processing`}</span>}
                                             {client.sessions.failed > 0 && <AttentionSignal kind="session-failed" />}
-                                            <UnreadSignal client:idle email={client.email} />
                                         </div>
                                     </div>
                                     <ol class="today-week" aria-label={`${client.name}, this week`}>
@@ -136,9 +139,19 @@ function programme(client: TodayClient): { text: string; detail?: string; tone: 
                                     </ol>
                                     <p class="today-programme" data-tone={state.tone}>{state.text}{state.detail && <span class="today-programme-detail">{state.detail}</span>}</p>
                                     <div class="today-client-actions">
-                                        <a href={workspaceHref(client.email, 'build')}>Build</a>
-                                        <a href={workspaceHref(client.email, 'messages')}>Messages</a>
-                                        <a href={workspaceHref(client.email, 'sessions')}>Sessions</a>
+                                        <UnreadSignal client:idle email={client.email} />
+                                        <div class="today-next">
+                                            {action ? <a href={action.href}>{action.label}</a>
+                                                : <span>{client.status === 'paused' ? 'Paused' : 'Plan up to date'}</span>}
+                                        </div>
+                                        <details>
+                                            <summary aria-label={`More actions for ${client.name}`}>•••</summary>
+                                            <div>
+                                                <a href={workspaceHref(client.email, 'build')}>Build</a>
+                                                <a href={workspaceHref(client.email, 'messages')}>Messages</a>
+                                                <a href={workspaceHref(client.email, 'sessions')}>Sessions</a>
+                                            </div>
+                                        </details>
                                     </div>
                                 </article>
                             );

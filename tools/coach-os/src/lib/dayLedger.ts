@@ -367,7 +367,9 @@ export function buildLedgerDay(day: ProgramDay, checks: WorkoutCheckRow[], logge
         upcoming: day.date > today && state === 'prescribed',
         nodes: (day.nodes ?? []).map((node, index) => walk(node, [index], true)),
         removed,
-        ticks: availability.checks === 'ok' ? ticksText(completion, saved) : unavailableText('ticks', availability.checks),
+        ticks: availability.checks !== 'ok' ? unavailableText('ticks', availability.checks)
+            : !completion.started && loggedExercises > 0 && completion.exercises.total > 0 ? `0 of ${completion.exercises.total} checked`
+            : ticksText(completion, saved),
         logged: availability.loggedSets !== 'ok' ? unavailableText('logged sets', availability.loggedSets)
             : loggedExercises === 0 ? 'no sets recorded'
             : `sets logged on ${plural(loggedExercises, 'exercise', 'exercises')}`,

@@ -32,7 +32,7 @@ export async function clientDashboardProxy(path: string | undefined, requestUrl:
     const target = new URL('/api/admin/client-dashboard', configured);
     target.searchParams.set('email', parsed.email);
     target.searchParams.set('resource', parsed.resource);
-    for (const key of ['conversationId', 'cursor', 'filter', 'posterTimeSeconds', 'timeSeconds', 'variant', 'autoplay', 'from', 'to', 'exercise']) {
+    for (const key of ['conversationId', 'cursor', 'filter', 'posterTimeSeconds', 'timeSeconds', 'variant', 'autoplay', 'from', 'to', 'exercise', 'summary']) {
       const value = requestUrl.searchParams.get(key);
       if (value !== null) target.searchParams.set(key, value);
     }

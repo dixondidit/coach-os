@@ -131,11 +131,15 @@ test('Today lists the week board, the queue and the Library, and its Build link 
   await expect(boardRow.locator('li.today-day[data-state=rest]').first().locator('span[role=img]')).toHaveCount(1);
   await expect(boardRow.locator('.today-programme')).toHaveText('Ends today');
   await expect(boardRow.locator('.today-programme')).toHaveAttribute('data-tone', 'ends');
+  await expect(boardRow.getByRole('link', { name: 'Build next week' })).toBeVisible();
+  const moreActions = boardRow.getByLabel(`More actions for ${boardClient.name}`);
+  await moreActions.click();
   await expect(boardRow.getByRole('link', { name: 'Build', exact: true })).toHaveAttribute('href', `/builder/${encodeURIComponent(boardClient.email)}?view=build`);
   await expect(boardRow.getByRole('link', { name: 'Messages', exact: true })).toHaveAttribute('href', `/builder/${encodeURIComponent(boardClient.email)}?view=messages`);
   await expect(boardRow.getByRole('link', { name: boardClient.name, exact: true })).toHaveAttribute('href', `/builder/${encodeURIComponent(boardClient.email)}`);
   await expect(boardRow.getByRole('link', { name: 'Sessions', exact: true })).toHaveAttribute('href', `/builder/${encodeURIComponent(boardClient.email)}?view=sessions`);
 
+  await moreActions.click();
   const staleRow = board.locator('article.today-client').filter({ has: page.getByRole('link', { name: staleClient.name, exact: true }) });
   await expect(staleRow.locator('li.today-day[data-prescribed]')).toHaveCount(0);
   await expect(staleRow.locator('.today-programme')).toHaveAttribute('data-tone', 'stale');
@@ -254,14 +258,16 @@ test('Today lists the week board, the queue and the Library, and its Build link 
   await expect(page.locator('.client-cockpit .cockpit-fresh')).toBeVisible();
   expect(communicationRequests).toBe(0);
   await page.goto('/');
+  await moreActions.click();
   await boardRow.getByRole('link', { name: 'Messages', exact: true }).click();
   await expect(page).toHaveURL(/\?view=messages$/);
   await expect(page.getByRole('button', { name: 'Messages', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.goto('/');
 
   // Build opens the Program Builder directly, not Communication.
-  await boardRow.getByRole('link', { name: 'Build', exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/builder/${encodeURIComponent(boardClient.email)}\\?view=build$`));
+  await boardRow.getByRole('link', { name: 'Build next week', exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('view')).toBe('build');
+  await expect.poll(() => new URL(page.url()).searchParams.get('date')).toBe(addDays(weekStart, 7));
   await page.waitForFunction(() => {
     const island = document.querySelector('astro-island:has(button[aria-pressed])');
     return island && !island.hasAttribute('ssr');

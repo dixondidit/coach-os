@@ -18,7 +18,7 @@ import WorkoutCompletionCard from './WorkoutCompletionCard';
  * mounted on bare `/builder/<email>`. The program leads: a week strip, and the
  * picked day's ledger read live from production with the local mirror as a
  * labelled fallback. A rail leads with the Session Agenda and its live note
- * (issue #463), then the live video session pane (#580), then excerpts of the client file, the last four weeks of
+ * (issue #463), with the live video controls between them. Then come the last session link, the client file, the last four weeks of
  * recorded work (#464) and recent completion. In a half-width window the
  * agenda stays beside the program and the rest drops under it.
  *
@@ -28,12 +28,16 @@ import WorkoutCompletionCard from './WorkoutCompletionCard';
 export type ClientCockpitProps = {
   email: string;
   clientName: string;
+  lastSession?: { id: string; date: string };
+  onSession: (id: string) => void;
+  programmedThrough?: string;
   /** The day to open on, from `?date=`; today when absent. */
   initialDate?: string;
   /** True while the Cockpit is the mode on screen. Coming back to it reads the week again, so a day just published in Build shows. */
   active: boolean;
   /** Told each day the coach picks, so the mode strip's Build can open on it. */
   onPickDate: (date: string) => void;
+  focusDay?: { date: string };
   /** Hears true while a Session Agenda edit is unsaved or its save failed, and false once it is stored. */
   onDirtyChange?: (dirty: boolean) => void;
   /** Called each time a Session Agenda write is stored. */
@@ -119,7 +123,7 @@ function ClientFileCard({ email }: { email: string }) {
   );
 }
 
-export default function ClientCockpit({ email, clientName, initialDate, active, onPickDate, onOpenBuild, onOpenProgress, onOpenVideo, onDirtyChange, onAgendaStored }: ClientCockpitProps) {
+export default function ClientCockpit({ email, clientName, initialDate, active, lastSession, onSession, programmedThrough, focusDay, onPickDate, onOpenBuild, onOpenProgress, onOpenVideo, onDirtyChange, onAgendaStored }: ClientCockpitProps) {
   // No picked day means today, which only the server's answer names.
   const [picked, setPicked] = useState(initialDate);
   // One read per week: moving between its days asks production for nothing more.
@@ -148,6 +152,7 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
   const [runDialog, setRunDialog] = useState<{ open: boolean; run: ClientRun | null }>({ open: false, run: null });
 
   const selected = picked ?? payload?.date;
+  useEffect(() => { if (focusDay) setDate(focusDay.date); }, [focusDay]);
   // While another week loads, the answer on hand is for the week just left.
   const cell = payload?.week.find((day) => day.date === selected);
   const week = cell ? payload!.week : [];
@@ -163,24 +168,18 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
     setAgendaSeed((kept) => ({ ...kept, ...loaded }));
   }, [payload]);
   const shownWeekStart = selected ? weekStartOf(selected) : undefined;
+  const dayActions = (
+    <div className="cockpit-actions">
+      <button type="button" className="ledger-button" onClick={() => setRunDialog({ open: true, run: null })}>+ Log run</button>
+      <button type="button" className="ledger-button" data-primary onClick={() => onOpenBuild(selected)}>
+        {selected ? `Edit ${formatMonthDay(selected)} in Build` : 'Edit in Build'}
+      </button>
+    </div>
+  );
 
   return (
     <div className="client-cockpit">
-      <header className="cockpit-head">
-        <div>
-          <h1>{clientName}</h1>
-          {payload && <Freshness payload={payload} readAt={readAt} />}
-        </div>
-        <div className="cockpit-actions">
-          <button type="button" className="ledger-button" onClick={() => setRunDialog({ open: true, run: null })}>
-            + Log run
-          </button>
-          <button type="button" className="ledger-button" data-primary onClick={() => onOpenBuild(selected)}>
-            {selected ? `Edit ${formatMonthDay(selected)} in Build` : 'Edit in Build'}
-          </button>
-        </div>
-      </header>
-
+      <h1 className="sr-only">{clientName}</h1>
       <div className="cockpit-grid">
         <section className="cockpit-card" aria-label="Program">
           {payload && selected && shownWeekStart && (
@@ -207,8 +206,9 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
               </ol>
               <div className="cockpit-dayhead">
                 <h2>{day?.heading ?? formatShortDate(selected)}</h2>
-                {day && <LedgerStatus day={day} />}
+                {dayActions}
               </div>
+              {day && <LedgerStatus day={day} />}
               {dayRuns.length > 0 && <DayRunsCard runs={dayRuns} onEdit={(run) => setRunDialog({ open: true, run })} />}
               {day ? <DayLedgerView day={day} onShowOnCall={showOnCall ?? undefined} onOpenVideo={onOpenVideo} />
                 : dayRuns.length > 0 ? (cell?.draft ? <p className="ledger-empty">This day also has an unpublished draft. Open Build to see it.</p> : null)
@@ -216,12 +216,26 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
             </>
           )}
           {!cell && loading && <p className="ledger-empty" role="status">Loading the program…</p>}
+          {!cell && !loading && <div className="p-3">{dayActions}</div>}
           {error && <div className="ledger-empty" role="alert"><p>{error}</p><button type="button" className="ledger-button" data-small onClick={retry}>Try again</button></div>}
+          <footer className="cockpit-foot">
+            {programmedThrough && <span>Plan through <strong>{formatShortDate(programmedThrough)}</strong> · last sync</span>}
+            {payload && <Freshness payload={payload} readAt={readAt} />}
+          </footer>
         </section>
 
         <div className="cockpit-rail">
-          <SessionAgendaCard email={email} date={initialDate} active={active} onDirtyChange={onDirtyChange} onStored={onAgendaStored} />
-          <LiveSessionPane email={email} clientName={clientName} active={active} onShowOnCallChange={onShowOnCallChange} libraryDay={libraryDay} agendaSeed={agendaSeed} />
+          <SessionAgendaCard email={email} date={initialDate} active={active} onDirtyChange={onDirtyChange} onStored={onAgendaStored}>
+            <LiveSessionPane email={email} clientName={clientName} active={active} onShowOnCallChange={onShowOnCallChange} libraryDay={libraryDay} agendaSeed={agendaSeed} />
+          </SessionAgendaCard>
+          {lastSession && <a className="last-session" href={`?view=sessions&session=${encodeURIComponent(lastSession.id)}`}
+            onClick={event => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              onSession(lastSession.id);
+            }}>
+            Last session <strong>{formatMonthDay(lastSession.date)} ↗</strong>
+          </a>}
           <div className="cockpit-rail-rest">
             <ClientFileCard email={email} />
             <RecentRhythmCard email={email} active={active} onOpenProgress={onOpenProgress} />
