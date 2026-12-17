@@ -153,8 +153,7 @@ test('the workout and Progress controls take a 44 px tap at 375 px', async ({ pa
   const circuit = page.getByRole('region', { name: 'Strength circuit' });
   await expectTappable(page, {
     'Circuit toggle': circuit.locator('[data-section-header]'),
-    'Circuit round 1': circuit.getByRole('group', { name: 'Rounds' }).getByRole('button').first(),
-    'Circuit round 3': circuit.getByRole('group', { name: 'Rounds' }).getByRole('button').last(),
+    'Mark round done': circuit.getByRole('button', { name: 'Mark Round 1 done' }),
   });
   await page.screenshot({ path: 'test-results/playwright/touch-targets-workout-375.png', fullPage: true });
 
@@ -217,6 +216,7 @@ test('the Today board dots, agenda shortcuts and closeout actions take a 44 px t
 
   // Today: the week dots of each client's row, three published days side by side. A paused client's dots are greyed with a filter.
   await page.goto('/');
+  await page.locator('.paused-control summary').click();
   for (const name of ['Tess Touch', 'Pia Paused']) {
     const dots = page.getByRole('list', { name: `${name}, this week` }).locator('a.today-dot');
     await expect(dots).toHaveCount(3);

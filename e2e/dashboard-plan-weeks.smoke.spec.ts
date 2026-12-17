@@ -144,7 +144,7 @@ test('a first page without saved progress keeps the workout readable, pauses tic
     await expect(notice).toContainText("Your saved ticks and logged numbers couldn't load");
     await expect(page.getByRole('button', { name: `${dayLabel(monday(-5))}, workout scheduled, progress couldn't load`, exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Goblet Squat done' })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Set 1, in progress' })).toBeDisabled();
+    await expect(page.getByRole('img', { name: 'Set 1, in progress' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Set 1 done' })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Mark whole workout done' })).toHaveCount(0);
 

@@ -578,7 +578,7 @@ test('one traversal reaches every exit: composed media, published history, and t
   // Rounds are said twice now: the section header's round tracker ticks the
   // hoisted block's rounds, and the block badge names its shape and rounds.
   // Nesting is a second badge rather than a flattened one.
-  await expect(main.getByRole('button', { name: 'Round 3', exact: true })).toBeVisible();
+  await expect(main.getByRole('img', { name: 'Round 3', exact: true })).toBeVisible();
   await expect(main.getByText('Superset · 3 rounds', { exact: true })).toBeVisible();
   await expect(main.getByText('Superset · 2 rounds inside each round', { exact: true })).toBeVisible();
   // A ramp opens into a per-round table; RPE shows because it was authored.

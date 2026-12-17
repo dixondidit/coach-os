@@ -1,3 +1,4 @@
+import { LogContext } from './workoutContext';
 import { useDashboardRuntime } from '../../lib/dashboardRuntime';
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
@@ -16,13 +17,13 @@ import {
   type PrescriptionStill,
 } from '../../lib/prescriptionMedia';
 import { signClientMedia, stillRequest, type ClientMediaRequest, type SignedDelivery } from '../../lib/clientMediaSigning';
-import type { MarkSide } from '../../lib/completionMarks';
+import { markKey, type MarkSide, type Slot } from '../../lib/completionMarks';
 import { governedRoundDetails, type RoundDetail } from '../../lib/programGroups';
 import type { GuideLinkedPrescription } from '../../lib/exerciseGuideDelivery';
 import InstructionMarkers from '../InstructionMarkers';
 import { BookOpen, Check, ChevronDown, Pencil, Play, Video } from 'lucide-react';
 import { WorkoutDateContext, formCheckPath } from './workoutDateContext';
-import { formatLastTimeShort, formatLoggedSet, formatPlannedSet } from '../../lib/loggedSets';
+import { formatLastTimeShort, formatLoggedSet, formatPlannedSet, isEmptyValues } from '../../lib/loggedSets';
 import LogSheet, { slotLabel, type RowLog } from './LogSheet';
 
 export type { RowLog } from './LogSheet';
@@ -108,6 +109,10 @@ export default function ExerciseRow({ prescription, framed = false, rowToggle = 
   const lastHint = log ? formatLastTimeShort(log.lastTime) : null;
   const closeLog = () => { setLogging(false); logButton.current?.focus(); };
 
+  const activeIndex = log?.slots.findIndex((slot) => slot.round === (logRound ?? currentRound ?? 1) && slot.side === (currentSide ?? '')) ?? -1;
+  const activeLogged = activeIndex < 0 ? logged : Boolean(log?.values[activeIndex]);
+  const next = useContext(LogContext)?.nextSlot;
+  const isNext = next && log && next.occurrence === log.slots[0]?.occurrence && next.side === (currentSide ?? '');
   const hasSecondaryStrip = Boolean(log?.canLog || formCheck || lastHint);
   const showTable = Boolean((log && logged) || !prescription.uniform);
 
@@ -129,6 +134,7 @@ export default function ExerciseRow({ prescription, framed = false, rowToggle = 
           </button>
         )}
         <div className="min-w-0 flex-1">
+          {isNext && <p className="mb-1 text-xs font-semibold text-dash-accent">{next.rounds > 1 ? `Next in round ${next.round}` : 'Up next'}</p>}
           <h3 className={`text-base font-semibold leading-snug ${check?.checked ? 'text-dash-faint' : 'text-dash-ink'}`}>{prescription.name}</h3>
           <InstructionMarkers
             markers={prescription.markers}
@@ -155,22 +161,25 @@ export default function ExerciseRow({ prescription, framed = false, rowToggle = 
           )
           : <span className="w-[52px] shrink-0" aria-hidden="true" />}
       </div>
+      {check && prescription.notes && !isExpanded && (
+        <p className="line-clamp-2 break-words pl-[42px] pr-4 text-[13px] text-dash-muted">{prescription.notes}</p>
+      )}
       {hasSecondaryStrip && (
-        <div className={`flex items-center justify-between gap-2 pb-2 pr-2.5 ${check ? 'pl-[42px]' : 'pl-4'}`}>
-          <div className="flex min-w-0 items-center gap-1.5">
-            {log?.canLog && (
-              <LogIconButton
-                ref={logButton}
-                label={`Log ${prescription.name}`}
-                logged={logged}
-                onClick={() => setLogging(true)}
-              />
-            )}
-            {lastHint && <span className="min-w-0 truncate font-mono text-xs tabular-nums text-dash-muted">{lastHint}</span>}
-          </div>
+        <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 pb-2 pr-2.5 ${check ? 'pl-[42px]' : 'pl-4'}`}>
+          {log?.canLog && (
+            <LogIconButton
+              ref={logButton}
+              label={`Log ${prescription.name}`}
+              logged={logged}
+              editing={activeLogged}
+              onClick={() => setLogging(true)}
+            />
+          )}
+          {lastHint && <span className="order-last font-mono text-xs tabular-nums text-dash-muted">{lastHint}</span>}
           {formCheck && <FormCheckLink formCheck={formCheck} exerciseName={prescription.name} />}
         </div>
       )}
+      {log?.canLog && log.slots[0] && <LogConfirmation slot={log.slots[0]} />}
       {showTable && (
         <div className={`pb-2.5 pr-3 ${check ? 'pl-[42px]' : 'pl-4'}`}>
           {log && logged ? (
@@ -215,62 +224,51 @@ export default function ExerciseRow({ prescription, framed = false, rowToggle = 
   );
 }
 
-/**
- * Compact icon trigger for logging sets (ADR 0046). Carries a 44px tap target
- * and fills with cobalt tint once numbers are recorded; the legend at the
- * bottom of the workout names the symbol once for the whole page.
- */
-export function LogIconButton({ ref, label, logged, onClick }: {
+/** Only the most recent edit can be undone. In written-out rounds show it on the exact set. */
+export function LogConfirmation({ slot, exact = false }: { slot: Slot; exact?: boolean }) {
+  const day = useContext(LogContext);
+  const save = day?.lastSave;
+  if (!save || save.entry.occurrence !== slot.occurrence || (exact && markKey(save.entry) !== markKey(slot))) return null;
+  const { entry, count, undo } = save;
+  const verb = day?.savePending ? 'entered' : 'saved';
+  const summary = count > 1 ? `${count} sets updated`
+    : `Set ${entry.round}${entry.side ? ' ' + entry.side : ''} ${isEmptyValues(entry) ? 'cleared' : verb + ' · ' + formatLoggedSet(entry)}`;
+  return (
+    <div className="flex items-center justify-between gap-2 bg-dash-accent-tint/60 pl-[42px] pr-3 text-[13px]">
+      <span role="status" className="font-semibold text-dash-ink">{summary}</span>
+      <button type="button" onClick={undo} className="min-h-11 min-w-11 font-bold text-dash-accent">Undo</button>
+    </div>
+  );
+}
+
+export function LogIconButton({ ref, label, logged, editing = logged, onClick }: {
   ref?: RefObject<HTMLButtonElement | null>;
   label: string;
   logged: boolean;
+  editing?: boolean;
   onClick: () => void;
 }) {
   return (
-    <button
-      ref={ref}
-      type="button"
-      aria-label={label}
-      aria-haspopup="dialog"
-      data-logged={logged ? 'true' : 'false'}
-      title={logged ? 'Edit logged sets' : 'Log sets'}
-      onClick={onClick}
-      className="group -my-2 -ml-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-    >
-      <span
-        aria-hidden="true"
-        className={`inline-flex h-7 w-7 items-center justify-center rounded-full border-[1.5px] transition-colors ${
-          logged
-            ? 'border-dash-accent bg-dash-accent-tint text-dash-accent group-hover:bg-dash-accent group-hover:text-white'
-            : 'border-dash-control-edge bg-white text-dash-ink group-hover:border-dash-ink'
-        }`}
-      >
-        <Pencil size={13} strokeWidth={2.25} />
-      </span>
+    <button ref={ref} type="button" aria-label={label} aria-haspopup="dialog"
+      data-logged={logged ? 'true' : 'false'} onClick={onClick}
+      className="inline-flex min-h-11 min-w-11 shrink-0 items-center gap-1.5 text-[13px] font-semibold text-dash-accent hover:underline">
+      <Pencil size={14} strokeWidth={2.25} aria-hidden="true" />
+      {editing ? 'Edit set' : 'Log set'}
     </button>
   );
 }
 
-/**
- * Quiet, accessible icon link directly to this exercise's form-check
- * conversation (#486). Carries a 44px tap target so clients can film a set in
- * one tap without expanding details or autoplaying the demo video (ADR 0039).
- * The legend at the bottom of the workout explains the symbol once.
- */
+/** Start a form check without opening the exercise demo. */
 export function FormCheckLink({ formCheck, exerciseName }: { formCheck: FormCheck; exerciseName: string }) {
   return (
     <a
       href={formCheck.href}
       aria-label={formCheck.workoutLevel ? `Workout form check, from ${exerciseName}` : `Form check for ${exerciseName}`}
       title={formCheck.workoutLevel ? 'Workout form check' : 'Send form check'}
-      className="group -my-2 -mr-1.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-dash-muted transition-colors hover:text-dash-accent"
+      className="inline-flex min-h-11 shrink-0 items-center gap-1.5 text-[13px] font-semibold text-dash-muted hover:text-dash-accent"
     >
-      <span
-        aria-hidden="true"
-        className="inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors group-hover:bg-dash-ground"
-      >
-        <Video size={15} strokeWidth={2} />
-      </span>
+      <Video size={15} strokeWidth={2} aria-hidden="true" />
+      Form check
     </a>
   );
 }
@@ -481,11 +479,11 @@ export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLea
       <span className="relative block h-full w-full overflow-hidden rounded-lg">
         {src && <img src={src} alt="" onError={() => setFailed(true)} className={`absolute inset-0 h-full w-full object-cover ${failed ? 'opacity-0' : ''}`} />}
         {hasAnatomy && !isExpanded && (
-          <span aria-hidden="true" className="absolute left-1 top-1 rounded bg-dash-ink/85 px-1 py-0.5 font-mono text-[8px] font-black leading-none text-white">
+          <span aria-hidden="true" className="absolute left-1 top-1 rounded bg-black/85 px-1 py-0.5 font-mono text-[8px] font-black leading-none text-white">
             3D
           </span>
         )}
-        <span aria-hidden="true" className={`absolute inset-0 ${isExpanded ? 'bg-dash-ink/20' : ''}`}>
+        <span aria-hidden="true" className={`absolute inset-0 ${isExpanded ? 'bg-black/20' : ''}`}>
           {isExpanded
             ? <CornerBadge><ChevronDown size={11} className="rotate-180" /></CornerBadge>
             : playable && !anatomyLeads
@@ -501,7 +499,7 @@ export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLea
 
 /** The small disc in the still's bottom-right corner that carries its glyph. */
 function CornerBadge({ children }: { children: ReactNode }) {
-  return <span className="absolute bottom-1 right-1 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-dash-ink/60 text-white">{children}</span>;
+  return <span className="absolute bottom-1 right-1 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-black/60 text-white">{children}</span>;
 }
 
 /** True once the element has come within a screen of the viewport, and stays true. */

@@ -75,19 +75,19 @@ test('client sees explicit bilateral order, show-only ticks under impersonation,
   // Finishing a side moves to the other; finishing both ticks the round in the header.
   await warmUp.getByRole('button', { name: 'Right side done' }).click();
   await expect(warmUp.getByRole('button', { name: 'Left', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(warmUp.getByRole('button', { name: 'Round 1, in progress' })).toBeVisible();
+  await expect(warmUp.getByRole('img', { name: 'Round 1, in progress' })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: 'test-results/playwright/workout-side-switch-mobile.png', fullPage: true });
   await page.setViewportSize({ width: 1280, height: 720 });
   await warmUp.getByRole('button', { name: 'Left side done' }).click();
-  await expect(warmUp.getByRole('button', { name: 'Round 1, done' })).toBeVisible();
-  await expect(warmUp.getByRole('button', { name: 'Round 2, in progress' })).toBeVisible();
+  await expect(warmUp.getByRole('img', { name: 'Round 1, done' })).toBeVisible();
+  await expect(warmUp.getByRole('img', { name: 'Round 2, in progress' })).toBeVisible();
   // Impersonating a client shows their saved ticks but never writes (ADR 0045):
   // nothing was queued, and a reload starts over.
-  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('twd:completion-marks:pending')))).toEqual([]);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('coach-os:completion-marks:pending')))).toEqual([]);
   await page.reload();
   await expect(page.getByRole('region', { name: 'Warm-up' }).getByRole('button', { name: 'Right', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('region', { name: 'Warm-up' }).getByRole('button', { name: 'Round 1, in progress' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Warm-up' }).getByRole('img', { name: 'Round 1, in progress' })).toBeVisible();
   // The next section is collapsed to a row until opened.
   await page.getByRole('button', { name: /^Strength/ }).click();
   await expect(page.getByRole('columnheader', { name: 'Set', exact: true }).last()).toBeVisible();
@@ -95,7 +95,7 @@ test('client sees explicit bilateral order, show-only ticks under impersonation,
   await expect(page.getByText('5 sets total', { exact: true }).last()).toBeVisible();
   // A straight-set block hoists its sets into the header, so the tracker says "Set".
   const strength = page.getByRole('region', { name: 'Strength' });
-  await expect(strength.getByRole('button', { name: 'Set 1, in progress' })).toBeVisible();
+  await expect(strength.getByRole('img', { name: 'Set 1, in progress' })).toBeVisible();
   // A superset of ramps: the tracker says "Round", the block names itself and its order,
   // and the tracked round is lit in every ramp table at once.
   await page.getByRole('button', { name: /^Set C/ }).click();
@@ -103,11 +103,11 @@ test('client sees explicit bilateral order, show-only ticks under impersonation,
   await expect(setC.getByText('Superset · 3 rounds', { exact: true })).toBeVisible();
   await expect(setC.getByText('Back to back · each round changes')).toBeVisible();
   await expect(setC.getByRole('columnheader', { name: 'Round', exact: true })).toHaveCount(2);
-  await expect(setC.getByRole('button', { name: 'Round 1, in progress' })).toBeVisible();
+  await expect(setC.getByRole('img', { name: 'Round 1, in progress' })).toBeVisible();
   await expect(setC.locator('tr[data-round-state="current"]')).toHaveCount(2);
   await expect(setC.locator('tr[data-round-state="current"]').first()).toContainText('100#');
   await setC.getByRole('button', { name: 'Round 1 done' }).click();
-  await expect(setC.getByRole('button', { name: 'Round 2, in progress' })).toBeVisible();
+  await expect(setC.getByRole('img', { name: 'Round 2, in progress' })).toBeVisible();
   await expect(setC.locator('tr[data-round-state="current"]').first()).toContainText('120#');
   await expect(setC.locator('tr[data-round-state="done"]')).toHaveCount(2);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -134,7 +134,7 @@ test('client sees explicit bilateral order, show-only ticks under impersonation,
   await chain.getByRole('button', { name: 'Right side done' }).click();
   await expect(chain.getByRole('status')).toHaveText('Both sides done.');
   await chain.getByRole('button', { name: 'Round 1 done' }).click();
-  await expect(chain.getByRole('button', { name: 'Round 2, in progress' })).toBeVisible();
+  await expect(chain.getByRole('img', { name: 'Round 2, in progress' })).toBeVisible();
   await expect(chain.getByRole('button', { name: 'Left', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(chain.getByRole('button', { name: 'Left side done' })).toBeVisible();
   await page.getByRole('button', { name: 'Print', exact: true }).click();
@@ -177,14 +177,14 @@ test('a signed-in client\'s exercise, round and side ticks are saved and survive
     const savedTick = () => page.waitForResponse((response) => response.url().includes('/api/feedback/workout-checks') && response.request().method() === 'POST');
     const reloadClean = async () => {
       // Every tick reached the server, so what comes back after a reload is the saved state, not this device's queue.
-      await expect.poll(() => page.evaluate(() => localStorage.getItem('twd:completion-marks:pending:coach@example.com'))).toBeNull();
+      await expect.poll(() => page.evaluate(() => localStorage.getItem('coach-os:completion-marks:pending:coach@example.com'))).toBeNull();
       await page.reload();
       await island();
     };
     await page.goto('http://127.0.0.1:4323/dashboard');
     await island();
     const pair = page.getByRole('region', { name: 'Pair' });
-    await expect(pair.getByRole('button', { name: 'Round 1, in progress' })).toBeVisible();
+    await expect(pair.getByRole('img', { name: 'Round 1, in progress' })).toBeVisible();
 
     // One exercise ticked inside round 1.
     let response = savedTick();
@@ -203,15 +203,15 @@ test('a signed-in client\'s exercise, round and side ticks are saved and survive
     response = savedTick();
     await pair.getByRole('button', { name: 'Bench Press done' }).click();
     expect((await response).status()).toBe(200);
-    await expect(pair.getByRole('button', { name: 'Round 1, done' })).toBeVisible();
-    await expect(pair.getByRole('button', { name: 'Round 2, in progress' })).toBeVisible();
+    await expect(pair.getByRole('img', { name: 'Round 1, done' })).toBeVisible();
+    await expect(pair.getByRole('img', { name: 'Round 2, in progress' })).toBeVisible();
     await expect(pair.getByRole('button', { name: 'Goblet Squat done' })).toHaveAttribute('aria-pressed', 'false');
 
     // An untick is saved too.
     response = savedTick();
-    await pair.getByRole('button', { name: 'Round 1, done' }).click();
+    await pair.getByRole('button', { name: 'Undo round 1' }).click();
     expect((await response).status()).toBe(200);
-    await expect(pair.getByRole('button', { name: 'Round 1, in progress' })).toBeVisible();
+    await expect(pair.getByRole('img', { name: 'Round 1, in progress' })).toBeVisible();
     response = savedTick();
     await pair.getByRole('button', { name: 'Round 1 done' }).click();
     expect((await response).status()).toBe(200);
@@ -226,8 +226,8 @@ test('a signed-in client\'s exercise, round and side ticks are saved and survive
 
     await reloadClean();
     // The day reopens on its first unfinished section, with round 1 still done.
-    await expect(pair.getByRole('button', { name: 'Round 1, done' })).toBeVisible();
-    await expect(pair.getByRole('button', { name: 'Round 2, in progress' })).toBeVisible();
+    await expect(pair.getByRole('img', { name: 'Round 1, done' })).toBeVisible();
+    await expect(pair.getByRole('img', { name: 'Round 2, in progress' })).toBeVisible();
     await page.getByRole('button', { name: /^Single leg/ }).click();
     await expect(single.getByRole('button', { name: 'Right', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(single.getByRole('button', { name: 'Left', exact: true })).toHaveAttribute('aria-pressed', 'false');
@@ -238,8 +238,8 @@ test('a signed-in client\'s exercise, round and side ticks are saved and survive
     await page.locator('.grid-cols-7 button:not([aria-current])').first().click();
     await expect(page.getByRole('region', { name: 'Pair' })).toHaveCount(0);
     await page.getByRole('button', { name: todayLabel!, exact: true }).click();
-    await expect(pair.getByRole('button', { name: 'Round 1, done' })).toBeVisible();
-    await expect(pair.getByRole('button', { name: 'Round 2, in progress' })).toBeVisible();
+    await expect(pair.getByRole('img', { name: 'Round 1, done' })).toBeVisible();
+    await expect(pair.getByRole('img', { name: 'Round 2, in progress' })).toBeVisible();
 
     // A save that fails waits for its retry rather than resending on every render.
     let attempts = 0;
@@ -285,7 +285,7 @@ test('a signed-in client\'s exercise, round and side ticks are saved and survive
     expect((await response).status()).toBe(200);
     await reloadClean();
     // Undo took back only the tap: the ticks made one by one are still there.
-    await expect(pair.getByRole('button', { name: 'Round 1, done' })).toBeVisible();
+    await expect(pair.getByRole('img', { name: 'Round 1, done' })).toBeVisible();
     await expect(pair.getByRole('button', { name: 'Goblet Squat done' })).toHaveAttribute('aria-pressed', 'true');
     await expect(pair.getByRole('button', { name: 'Bench Press done' })).toHaveAttribute('aria-pressed', 'false');
 
@@ -303,7 +303,7 @@ test('a signed-in client\'s exercise, round and side ticks are saved and survive
     await page.getByRole('button', { name: 'Clear all ticks' }).click();
     expect((await response).status()).toBe(200);
     await reloadClean();
-    await expect(pair.getByRole('button', { name: 'Round 1, in progress' })).toBeVisible();
+    await expect(pair.getByRole('img', { name: 'Round 1, in progress' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Mark whole workout done' })).toBeVisible();
   } finally {
     const restored = await savePlanFixture(request, planUrl, { headers: admin, data: { email, data: JSON.stringify(base) } });
@@ -382,7 +382,7 @@ test('dashboard landmarks, skip link, contrast, week-strip labels, and 44px touc
   const todayButton = page.locator('button[aria-current="date"]');
   await expect(todayButton).toHaveAttribute('aria-label', /, today, workout scheduled$/);
   const restDayButton = page.locator('.grid-cols-7 button:not([aria-current])').first();
-  await expect(restDayButton).toHaveAttribute('aria-label', /, rest day$/);
+  await expect(restDayButton).toHaveAttribute('aria-label', /, nothing scheduled$/);
   const todayBox = (await todayButton.boundingBox())!;
   expectNoOverlap(prevWeek, todayBox, 'Previous Week vs day button');
 
@@ -408,21 +408,14 @@ test('dashboard landmarks, skip link, contrast, week-strip labels, and 44px touc
   await expect(prep.getByText('Keep ribs down and pause at full span.')).toBeVisible();
   await page.screenshot({ path: 'test-results/playwright/workout-a11y-prep-375.png', fullPage: true });
 
-  // Open 5-round section: all 5 RoundTracker buttons are >= 44x44, non-overlapping, and fit 375px without horizontal overflow.
+  // Progress is read-only. The separate completion action is still a 44px target.
   await collapsedStrength.click();
   const strength = page.getByRole('region', { name: 'Strength' });
-  const strengthHeader = (await strength.locator('[data-section-header="1"]').boundingBox())!;
   const roundsGroup = strength.getByRole('group', { name: 'Rounds' });
-  const roundBoxes = [];
-  for (let round = 1; round <= 5; round += 1) {
-    const roundBtn = roundsGroup.getByRole('button', { name: new RegExp(`^Round ${round}(?:,|$)`) });
-    const box = await expectTargetAtLeast44(roundBtn, `Round ${round} circle`);
-    expectNoOverlap(strengthHeader, box, `Strength header vs Round ${round}`);
-    roundBoxes.push(box);
-  }
-  for (let i = 0; i < roundBoxes.length - 1; i += 1) {
-    expectNoOverlap(roundBoxes[i], roundBoxes[i + 1], `Round ${i + 1} vs Round ${i + 2}`);
-  }
+  await expect(roundsGroup.getByRole('img')).toHaveCount(5);
+  await expect(roundsGroup.getByRole('button')).toHaveCount(0);
+  await expect(roundsGroup).toHaveText('Round 1 of 5');
+  await expectTargetAtLeast44(strength.getByRole('button', { name: 'Mark Round 1 done' }), 'Finish round');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   await page.screenshot({ path: 'test-results/playwright/workout-a11y-rounds-375.png', fullPage: true });
 });
@@ -601,7 +594,7 @@ test('week-strip completion states, spanning-month header, session progress, and
   await expect(indicator(todayButton).locator('.bg-dash-accent')).toHaveCount(0);
   await expect(scheduledButton).toHaveAttribute('aria-label', /, workout scheduled$/);
   await expect(indicator(scheduledButton).locator('.bg-dash-ink')).toHaveCount(1);
-  await expect(restButton).toHaveAttribute('aria-label', /, rest day$/);
+  await expect(restButton).toHaveAttribute('aria-label', /, nothing scheduled$/);
   await expect(indicator(restButton).locator('> *')).toHaveCount(0);
 
   // "Today" pill is hidden while today is selected in the current week.
@@ -781,7 +774,12 @@ test('rest-day bridge shows up-next and unfinished catch-up cards, jumps across 
   });
   expect(saved.status(), await saved.text()).toBe(200);
 
-  // Seed 1 of 2 sections ticked on recentUnfinishedDate so it reads as unfinished.
+  // A published next step sits below the upcoming workout. Other recap text stays in Sessions.
+  const recap = {
+    publicationId: '51f6bd42-2495-4650-82fc-ccb8e7dc9d32', sessionId: 'rest-day-recap', revision: 1,
+    date: recentUnfinishedDate, clientEmail: email, overview: 'Recap overview', topics: [],
+    recap: { takeaways: 'Longer session details', feedback: '', nextSteps: '- **Pause** at the bottom.\n- Second cue.' },
+  };
   const d1 = openD1();
   try {
     d1.prepare('DELETE FROM workout_checks WHERE client_email = ?').run(email);
@@ -789,6 +787,9 @@ test('rest-day bridge shows up-next and unfinished catch-up cards, jumps across 
     d1.prepare(
       "INSERT INTO workout_checks (client_email, workout_date, occurrence_key, round, side, checked, exercise_name, changed_at) VALUES (?, ?, ?, 1, '', 1, ?, ?)",
     ).run(email, recentUnfinishedDate, 'occ:rb:prep', 'Hip CARs', changedAt);
+    d1.prepare('INSERT OR IGNORE INTO session_recap_sessions (session_id, client_email) VALUES (?, ?)').run(recap.sessionId, email);
+    d1.prepare('INSERT OR REPLACE INTO session_recap_publications (publication_id, revision, session_id, client_email, payload, published_at) VALUES (?, 1, ?, ?, ?, ?)')
+      .run(recap.publicationId, recap.sessionId, email, JSON.stringify(recap), Date.now());
   } finally {
     d1.close();
   }
@@ -798,25 +799,34 @@ test('rest-day bridge shows up-next and unfinished catch-up cards, jumps across 
     return node && !node.hasAttribute('ssr');
   });
 
-  // 1. Today is a rest day: calm copy, Up next (Tomorrow), and Unfinished catch-up card both appear.
+  // 1. Today has no session. Show the next workout first and offer to resume the partially completed workout.
   await page.goto(`http://127.0.0.1:4323/dashboard?impersonate=${encodeURIComponent(email)}`);
   await island();
-  await expect(page.getByRole('heading', { name: 'Rest day', level: 1 })).toBeVisible();
-  await expect(page.getByText('Take it easy today. Focus on hydration and mobility.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Nothing scheduled', level: 1 })).toBeVisible();
+  await expect(page.getByText(/Take it easy today/)).toHaveCount(0);
 
   const upNext = page.getByRole('region', { name: 'Up next' });
   await expect(upNext).toBeVisible();
   await expect(upNext.getByText(/^Up next · Tomorrow · /)).toBeVisible();
   await expect(upNext.getByRole('heading', { name: 'Tomorrow Upper', level: 2 })).toBeVisible();
   await expect(upNext.getByText('1 section · 2 exercises', { exact: true })).toBeVisible();
-  const previewNextBtn = upNext.getByRole('button', { name: /^Preview .+ workout$/ });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(upNext).toHaveCSS('background-color', 'rgb(18, 19, 24)');
+  await expect(upNext.getByRole('heading')).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(upNext).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  const previewNextBtn = upNext.getByRole('button', { name: 'Preview workout' });
   await expect(previewNextBtn).toBeVisible();
   expect((await previewNextBtn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
-  const catchUp = page.getByRole('region', { name: /^Unfinished from / });
+  const note = page.getByRole('complementary', { name: 'Coach note' });
+  await expect(note).toContainText('Pause at the bottom.');
+  await expect(note).not.toContainText('Second cue');
+  await expect(note.getByRole('link', { name: 'Read full recap' })).toHaveAttribute('href', /sessions\?session=rest-day-recap&impersonate=/);
+  const catchUp = page.getByRole('region', { name: 'In progress' });
   await expect(catchUp).toBeVisible();
   await expect(catchUp.getByRole('heading', { name: 'Early Week Lower', level: 2 })).toBeVisible();
-  await expect(catchUp.getByText('1 of 2 sections done · 3 exercises', { exact: true })).toBeVisible();
+  await expect(catchUp.getByText(/^1 of 2 sections done · .* next$/)).toBeVisible();
   const resumeBtn = catchUp.getByRole('button', { name: 'Resume' });
   await expect(resumeBtn).toBeVisible();
   expect((await resumeBtn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -836,13 +846,12 @@ test('rest-day bridge shows up-next and unfinished catch-up cards, jumps across 
   await page.goto(`http://127.0.0.1:4323/dashboard?impersonate=${encodeURIComponent(email)}&date=${futureEmptyDate}`);
   await island();
   await expect(page.getByRole('heading', { name: 'Nothing scheduled', level: 1 })).toBeVisible();
-  await expect(page.getByText('Nothing is scheduled for this day yet. Check back closer to the date.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: /^Unfinished from / })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'In progress' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Resume' })).toHaveCount(0);
 
   const futureUpNext = page.getByRole('region', { name: 'Up next' });
   await expect(futureUpNext.getByRole('heading', { name: 'Next Week Full Body', level: 2 })).toBeVisible();
-  await futureUpNext.getByRole('button', { name: /^Preview .+ workout$/ }).click();
+  await futureUpNext.getByRole('button', { name: 'Preview workout' }).click();
   await expect(page.getByRole('heading', { name: 'Next Week Full Body', level: 1 })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('date')).toBe(nextWeekDate);
   await expect(page.locator('button[aria-current="date"]')).toHaveAttribute('aria-label', /, workout scheduled$/);
@@ -851,9 +860,9 @@ test('rest-day bridge shows up-next and unfinished catch-up cards, jumps across 
   // The Today pill hides once today is shown, so keyboard focus moves to the day heading.
   await page.getByRole('button', { name: 'Today', exact: true }).focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: 'Rest day', level: 1 })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Rest day', level: 1 })).toBeFocused();
-  await page.getByRole('region', { name: /^Unfinished from / }).getByRole('button', { name: 'Resume' }).focus();
+  await expect(page.getByRole('heading', { name: 'Nothing scheduled', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Nothing scheduled', level: 1 })).toBeFocused();
+  await page.getByRole('region', { name: 'In progress' }).getByRole('button', { name: 'Resume' }).focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Early Week Lower', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Early Week Lower', level: 1 })).toBeFocused();
@@ -863,8 +872,29 @@ test('rest-day bridge shows up-next and unfinished catch-up cards, jumps across 
   await expect(page.getByText('All 2 sections done · 3 exercises', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Today', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Rest day', level: 1 })).toBeVisible();
-  await expect(page.getByRole('region', { name: /^Unfinished from / })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Nothing scheduled', level: 1 })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'In progress' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Up next' }).getByRole('heading', { name: 'Tomorrow Upper', level: 2 })).toBeVisible();
   await page.screenshot({ path: 'test-results/playwright/rest-day-bridge-caught-up-mobile.png', fullPage: true });
+
+  // Without ticks this is history, and a paused plan offers no training prompts.
+  const registry = openD1();
+  try {
+    registry.prepare('DELETE FROM workout_checks WHERE client_email = ?').run(email);
+    await page.reload();
+    await island();
+    await expect(page.getByRole('region', { name: 'Previous workout' }).getByRole('button', { name: /^View / })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Resume workout' })).toHaveCount(0);
+    registry.prepare("INSERT INTO clients (email, name, status) VALUES (?, ?, 'paused') ON CONFLICT(email) DO UPDATE SET status = 'paused'").run(email, data.name);
+    await page.reload();
+    await island();
+    await expect(page.getByRole('heading', { name: 'Plan paused' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'View past workouts' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Message coach' })).toBeVisible();
+    await expect(upNext).toHaveCount(0);
+    await expect(note).toHaveCount(0);
+  } finally {
+    registry.prepare("UPDATE clients SET status = 'active' WHERE email = ?").run(email);
+    registry.close();
+  }
 });

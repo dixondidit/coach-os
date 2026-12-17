@@ -1,5 +1,5 @@
 import { Fragment, useContext, useId, useState, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, MessageSquare, Pencil, StickyNote, Video } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, MessageSquare, StickyNote } from 'lucide-react';
 import { useLocalDayKey } from '../../lib/useLocalDayKey';
 import { getWeekKeys, getReadableDate, formatDateKey, addWeeks, formatWeekMonthRange, parseDateKey, withDateParam } from '../../utils/date';
 import ExerciseRow from './ExerciseRow';
@@ -12,8 +12,8 @@ import { BOTH_SIDES_FOLLOW, countPrescriptions, groupRamps, groupSequence, group
 import { allMarked, dayProgressStatus, groupSlots, markKey, occurrenceKeyOf, sectionSlots, type CompletionMark, type DayProgressStatus, type MarkSide, type Slot } from '../../lib/completionMarks';
 import { nextScheduledWorkout, recentUnfinishedWorkout, type NextScheduledWorkout, type RecentUnfinishedWorkout } from '../../lib/restDayBridge';
 import { useCompletionMarks, type SaveStatus } from './useCompletionMarks';
-import { useLoggedSets } from './useLoggedSets';
-import type { LoggedSetRecord } from '../../lib/loggedSets';
+import { useLoggedSets, type LoggedSetEntry } from './useLoggedSets';
+import { EMPTY_VALUES, type LoggedSetRecord } from '../../lib/loggedSets';
 import { formatDuration, formatMiles, formatPacePerMile, formatRunHeartRate, type ClientRun } from '../../lib/clientRuns';
 import { CompletionContext, LogContext, RestTimerContext, rowLog, type DayLog } from './workoutContext';
 import RoundsWrittenOut from './RoundsWrittenOut';
@@ -22,7 +22,7 @@ import { roundRest, writesOutRounds } from '../../lib/roundsWrittenOut';
 import { adjustRestTimer, parseRestDuration, startRestTimer, type RestTimerState } from '../../lib/restTimer';
 import { readStorageWithLegacy, storageKey as buildStorageKey, type CoachBranding } from '../../lib/coachBranding';
 import { DashboardIslandProvider, useDashboardRuntime } from '../../lib/dashboardRuntime';
-import { addDays, isDateKey, type PlanWindow } from '../../lib/planWeeks';
+import { addDays, isDateKey, weekStart, type PlanWindow } from '../../lib/planWeeks';
 import { usePlanWeeks } from './usePlanWeeks';
 import SignedOutNotice from './SignedOutNotice';
 
@@ -35,6 +35,8 @@ type WeeklyManagerProps = {
     clientName: string;
     notesHtml?: string;
     plan: DailySession[];
+    paused?: boolean;
+    coachNote?: { date: string; sessionId: string; text: string } | null;
     /**
      * The date ranges `plan` covers, when it is only part of the plan (issue
      * #503): other weeks are fetched as the client reaches them. Absent, `plan`
@@ -65,7 +67,7 @@ type WeeklyManagerProps = {
  * A session is an accordion of its top-level nodes: the open section shows its
  * exercises as rows, and its neighbours collapse to a status ring and a count,
  * so a phone shows a whole section without scrolling past the ones around it.
- * Rounds are ticked in the section header, and a side-ordered group draws one
+ * The header shows round progress, and a side-ordered group draws one
  * list with a Left/Right switch rather than two columns, and each exercise row
  * carries its own tick. Every tick is a Completion Mark (ADR 0045): one per
  * exercise, per round, per side, saved for the coach and kept across a reload;
@@ -83,7 +85,7 @@ const DAY_STATUS_LABEL: Record<DayProgressStatus, string> = {
     done: 'workout done',
     'in-progress': 'workout in progress',
     scheduled: 'workout scheduled',
-    rest: 'rest day',
+    rest: 'nothing scheduled',
 };
 
 /**
@@ -200,11 +202,7 @@ function StatusRing({ state }: { state: 'todo' | 'current' | 'done' }) {
     return <span aria-hidden="true" className="h-[22px] w-[22px] shrink-0 rounded-full border-[1.5px] border-dash-control-edge" />;
 }
 
-/**
- * The round tracker in a section header. A round is a tappable circle: the one
- * in progress is cobalt, a ticked one is ink. A single-round section gets one
- * "Done" pill instead, because "Round 1" of one round says nothing.
- */
+/** Progress is read-only. Undo is a separate action, never a tap on a round number. */
 function RoundTracker({ rounds, done, onToggle, label = 'Round' }: { rounds: number; done: ReadonlySet<number>; onToggle: (round: number) => void; label?: RoundLabel }) {
     const { locked } = useContext(CompletionContext);
     const current = firstUndone(rounds, done);
@@ -225,28 +223,27 @@ function RoundTracker({ rounds, done, onToggle, label = 'Round' }: { rounds: num
             </button>
         );
     }
+    const lastDone = done.size ? Math.max(...done) : null;
     return (
-        <div role="group" aria-label="Rounds" className="-my-[7px] -mr-[7px] flex flex-wrap items-center">
-            <span className="mr-0.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-dash-muted">{label}</span>
-            {Array.from({ length: rounds }, (_, index) => index + 1).map((round) => {
-                const isDone = done.has(round);
-                const isCurrent = !isDone && round === current;
-                return (
-                    <button
-                        key={round}
-                        type="button"
-                        aria-pressed={isDone}
-                        aria-label={`${label} ${round}${isDone ? ', done' : isCurrent ? ', in progress' : ''}`}
-                        onClick={() => onToggle(round)}
-                        disabled={locked}
-                        className="group flex h-11 w-11 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                        <span className={`flex h-[30px] w-[30px] items-center justify-center rounded-full text-[13px] transition-colors ${isDone ? 'bg-dash-ink font-bold text-white' : isCurrent ? 'bg-dash-accent font-bold text-white' : 'border-[1.5px] border-dash-control-edge bg-white font-semibold text-dash-muted group-hover:border-dash-ink'}`}>
-                            {isDone ? <Check size={14} strokeWidth={3} /> : round}
-                        </span>
-                    </button>
-                );
-            })}
+        <div className="flex min-w-28 flex-1 flex-wrap items-center justify-end gap-x-3">
+            {lastDone && (
+                <button type="button" disabled={locked} onClick={() => onToggle(lastDone)}
+                    className="-my-1.5 min-h-11 text-xs font-semibold text-dash-muted hover:text-dash-ink disabled:opacity-40">
+                    Undo {label.toLowerCase()} {lastDone}
+                </button>
+            )}
+            <div role="group" aria-label="Rounds" className="min-w-24 text-right">
+                <span className="text-xs font-semibold text-dash-accent">
+                    {current > rounds ? `${rounds} of ${rounds} done` : `${label} ${current} of ${rounds}`}
+                </span>
+                <div className="mt-1 flex gap-0.5">
+                    {Array.from({ length: rounds }, (_, index) => index + 1).map((round) => (
+                        <span key={round} role="img"
+                            aria-label={`${label} ${round}${done.has(round) ? ', done' : round === current ? ', in progress' : ''}`}
+                            className={`h-1 flex-1 rounded-sm ${done.has(round) ? 'bg-dash-ink' : round === current ? 'bg-dash-accent' : 'bg-dash-line'}`} />
+                    ))}
+                </div>
+            </div>
         </div>
     );
 }
@@ -311,7 +308,7 @@ function GroupNotes({ html }: { html: string }) {
  * round counter is already above, so a side-ordered group inside is one pass
  * of both sides per round (ADR 0044) rather than counting its own.
  */
-type Track = { round: number; rounds: number; side: MarkSide; counted: boolean; activeRound?: number };
+type Track = { round: number; rounds: number; side: MarkSide; counted: boolean };
 
 const UNCOUNTED: Track = { round: 1, rounds: 1, side: '', counted: false };
 
@@ -325,7 +322,7 @@ function TickedRow({ prescription, path, track, roundLabel, currentRound, rounds
     const checked = completion.isChecked(mark);
     const slots = day ? day.slots.filter((slot) => slot.occurrence === mark.occurrence) : [];
     const log = day && slots.length ? rowLog(day, prescription, slots, completion) : undefined;
-    return <ExerciseRow prescription={prescription} roundLabel={roundLabel} currentRound={currentRound} logRound={currentRound ?? track.activeRound} currentSide={track.side || undefined} rounds={rounds} check={{ checked, onToggle: () => completion.setMarks([mark], !checked), disabled: completion.locked }} log={log} />;
+    return <ExerciseRow prescription={prescription} roundLabel={roundLabel} currentRound={currentRound} logRound={track.round} currentSide={track.side || undefined} rounds={rounds} check={{ checked, onToggle: () => completion.setMarks([mark], !checked), disabled: completion.locked }} log={log} />;
 }
 
 /**
@@ -469,10 +466,16 @@ function TrackedBlock({ group, path, rounds, label, body }: {
         const transition = autoStartTransition(rounds, done, slotsOf, (slot) => marked.has(markKey(slot)) || isChecked(slot), label);
         if (transition) restTimer.start(seconds, transition);
     };
-    const track: Track = { round: Math.min(current, rounds), rounds, side: '', counted: true, activeRound: current <= rounds ? current : undefined };
+    const track: Track = { round: Math.min(current, rounds), rounds, side: '', counted: true };
     return (
         <CompletionContext.Provider value={{ isChecked, setMarks: setBlockMarks, locked }}>
             {body(current, track, <RoundTracker rounds={rounds} done={done} onToggle={toggle} label={label} />)}
+            {current <= rounds && (
+                <button type="button" onClick={() => setBlockMarks(slotsOf(current), true, true)} disabled={locked}
+                    className="mx-4 mb-3 min-h-11 rounded-lg border border-dash-control-edge px-4 text-sm font-semibold text-dash-ink disabled:opacity-40">
+                    Mark {label} {current} done
+                </button>
+            )}
         </CompletionContext.Provider>
     );
 }
@@ -550,7 +553,7 @@ function SideOrderBlock({ group, path, depth, rounds, pass, showRoundLabel = fal
         if (nextRound !== undefined) restTimer.start(seconds, `R${current} → R${nextRound}`);
     };
     const shownRound = current ?? roundNumbers[roundNumbers.length - 1];
-    const track: Track = { round: shownRound, rounds: pass ? pass.rounds : rounds, side: markSideOf(side), counted: true, activeRound: pass ? pass.activeRound : current };
+    const track: Track = { round: shownRound, rounds: pass ? pass.rounds : rounds, side: markSideOf(side), counted: true };
 
     return (
         <div className="pb-4">
@@ -638,8 +641,8 @@ export function WorkoutSection({ section, open, done, onOpen, onClose, onToggleR
     }
 
     const depth = rounds > 1 ? 1 : 0;
-    // Rows tick the round the header is on; once all are done, the last one.
-    const track: Track = rounds > 1 ? { round: Math.min(current, rounds), rounds, side: '', counted: true, activeRound: current <= rounds ? current : undefined } : UNCOUNTED;
+    // Ticks and logs target the same set, including the last one when the block is complete.
+    const track: Track = rounds > 1 ? { round: Math.min(current, rounds), rounds, side: '', counted: true } : UNCOUNTED;
     return (
         <section aria-label={title} className="overflow-hidden rounded-xl border border-dash-line bg-white">
             <div className={`flex items-center justify-between gap-x-3 border-b border-dash-line px-4 py-3 ${rounds > 1 ? 'flex-wrap gap-y-3.5' : ''}`}>
@@ -675,7 +678,7 @@ export function WorkoutSection({ section, open, done, onOpen, onClose, onToggleR
                 <div className="px-4 pb-4 pt-1">
                     {isDone
                         ? <p role="status" className="text-center text-sm font-semibold text-dash-muted">All {rounds} {label.toLowerCase()}s done.</p>
-                        : <button type="button" onClick={() => onRoundDone(current)} disabled={locked} className="h-11 w-full rounded-[10px] bg-dash-ink text-sm font-bold text-white transition-colors hover:bg-dash-accent-deep disabled:cursor-not-allowed disabled:opacity-40">{label} {current} done</button>}
+                        : <button type="button" onClick={() => onRoundDone(current)} disabled={locked} className="h-11 w-full rounded-[10px] border border-dash-control-edge text-sm font-semibold text-dash-ink hover:bg-dash-ground disabled:cursor-not-allowed disabled:opacity-40">Mark {label} {current} done</button>}
                 </div>
             )}
         </section>
@@ -690,7 +693,7 @@ export default function WeeklyManager({ branding, ...props }: WeeklyManagerProps
     );
 }
 
-function WeeklyManagerInner({ clientName, notesHtml, plan, loaded, readOnly: propReadOnly = false, checks, loggedSets, runs = [], progressFailed = false, roundsWrittenOut = false, autoRestTimer = false, owner }: Omit<WeeklyManagerProps, 'branding'>) {
+function WeeklyManagerInner({ clientName, notesHtml, plan, paused = false, coachNote, loaded, readOnly: propReadOnly = false, checks, loggedSets, runs = [], progressFailed = false, roundsWrittenOut = false, autoRestTimer = false, owner }: Omit<WeeklyManagerProps, 'branding'>) {
     const runtime = useDashboardRuntime();
     const coachName = runtime.branding.coachName;
     const readOnly = runtime.readOnly || propReadOnly;
@@ -783,6 +786,7 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, loaded, readOnly: pro
     }, [loggedRuns]);
     // What the last "Mark whole workout done" tap ticked, so Undo can untick exactly that.
     const [bulk, setBulk] = useState<Slot[] | null>(null);
+    const [lastSave, setLastSave] = useState<DayLog['lastSave']>();
 
     // Every "today" below reads this one key, which moves at local midnight and on resume (#524 L2).
     const todayKey = useLocalDayKey();
@@ -859,7 +863,7 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, loaded, readOnly: pro
     // A day in a week still being fetched is neither a workout nor a rest day
     // yet; today or a past rest day also waits for the six days the bridge
     // looks back over (a future one shows no catch-up card).
-    const lookback = selectedDate && selectedDate <= todayKey ? addDays(selectedDate, -6) : selectedDate;
+    const lookback = !paused && selectedDate && selectedDate <= todayKey ? addDays(selectedDate, -6) : selectedDate;
     const dayLoaded = !selectedDate || Boolean(todaysSession) || (planWeeks.isLoaded(selectedDate) && planWeeks.isLoaded(lookback));
     const dayFailed = !dayLoaded && (planWeeks.hasFailed(selectedDate) || planWeeks.hasFailed(lookback));
     const sections = useMemo(() => (todaysSession ? sectionsOf(todaysSession) : []), [todaysSession]);
@@ -869,17 +873,17 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, loaded, readOnly: pro
     const isFuture = selectedDate > todayKey;
 
     const nextWorkout = useMemo(
-        () => (todaysSession || !selectedDate || !dayLoaded ? null : nextScheduledWorkout(days, selectedDate, todayKey)),
-        [days, selectedDate, todayKey, todaysSession, dayLoaded],
+        () => (paused || todaysSession || !selectedDate || !dayLoaded ? null : nextScheduledWorkout(days, selectedDate, todayKey)),
+        [paused, days, selectedDate, todayKey, todaysSession, dayLoaded],
     );
     // Saved marks or sets the page could not read (issue #517): the day still
     // draws, but ticking and logging wait until a retry brings them.
     const progressMissing = Boolean(selectedDate) && planWeeks.progressMissing(selectedDate);
     const unfinishedWorkout = useMemo(
-        () => (todaysSession || !selectedDate || !dayLoaded || isFuture || planWeeks.progressMissing(selectedDate) || planWeeks.progressMissing(lookback)
+        () => (paused || todaysSession || !selectedDate || !dayLoaded || isFuture || planWeeks.progressMissing(selectedDate) || planWeeks.progressMissing(lookback)
             ? null
             : recentUnfinishedWorkout(days, selectedDate, completion.isChecked, todayKey)),
-        [days, selectedDate, lookback, todayKey, todaysSession, dayLoaded, isFuture, completion.isChecked, planWeeks.progressMissing],
+        [paused, days, selectedDate, lookback, todayKey, todaysSession, dayLoaded, isFuture, completion.isChecked, planWeeks.progressMissing],
     );
 
     const isChecked = (mark: CompletionMark) => completion.isChecked(selectedDate, mark);
@@ -894,7 +898,23 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, loaded, readOnly: pro
         valuesFor: (mark) => logged.valuesFor(selectedDate, mark),
         records: logged.records(),
         canLog: writable && !progressMissing,
-        setValues: (entries) => logged.setValues(selectedDate, entries),
+        nextSlot: slotsLeft.length < allSlots.length ? slotsLeft[0] : undefined,
+        lastSave,
+        savePending: logged.status !== 'idle',
+        setValues: (entries, addedTicks) => {
+            if (!entries.length) return;
+            const before = entries.map((entry) => ({ ...entry, ...(logged.valuesFor(selectedDate, entry) ?? EMPTY_VALUES) }));
+            logged.setValues(selectedDate, entries);
+            setLastSave({
+                entry: entries[0],
+                count: entries.length,
+                undo: () => {
+                    logged.setValues(selectedDate, before);
+                    if (addedTicks.length) completion.setMarks(selectedDate, addedTicks, false);
+                    setLastSave(undefined);
+                },
+            });
+        },
     };
     const roundSlots = (index: number, round: number) => slotsBySection[index].filter((slot) => slot.sectionRound === round);
     const roundsDone = (index: number) => new Set(
@@ -909,6 +929,7 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, loaded, readOnly: pro
     useEffect(() => {
         const firstOpen = sections.findIndex((_, index) => roundsDone(index).size < sections[index].rounds);
         setOpenSection(Math.max(0, firstOpen));
+        setLastSave(undefined);
         setBulk(null);
     }, [selectedDate, sections.length]);
 
@@ -916,6 +937,7 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, loaded, readOnly: pro
     // When `autoRestTimer` is on, a finishing tap that completes a round with rounds remaining starts the block's rest (#485).
     const setMarks = (index: number, marks: CompletionMark[], checked: boolean, finishing = false) => {
         if (progressMissing) return;
+        setLastSave(undefined);
         setBulk(null);
         completion.setMarks(selectedDate, marks, checked);
         if (!finishing || !checked) return;
@@ -943,6 +965,7 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, loaded, readOnly: pro
     // Only what is left is ticked, so sets ticked one by one keep their own time for the coach.
     const markWorkoutDone = () => {
         completion.setMarks(selectedDate, slotsLeft, true);
+        setLastSave(undefined);
         setBulk(slotsLeft);
         setOpenSection(-1);
     };
@@ -951,9 +974,11 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, loaded, readOnly: pro
         if (!bulk) return;
         completion.setMarks(selectedDate, bulk, false);
         setOpenSection(bulk[0]?.section ?? 0);
+        setLastSave(undefined);
         setBulk(null);
     };
     const clearAllTicks = () => {
+        setLastSave(undefined);
         completion.setMarks(selectedDate, allSlots.filter(isChecked), false);
         setOpenSection(0);
     };
@@ -1026,8 +1051,10 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, loaded, readOnly: pro
                 {/* Session header */}
                 <header className="mb-3.5 flex items-end justify-between gap-2.5">
                     <div className="min-w-0">
-                        <p className="sr-only">{getReadableDate(selectedDate || todayKey)}</p>
-                        <h1 ref={dayHeading} tabIndex={-1} className="truncate text-[22px] font-bold tracking-tight text-dash-ink sm:text-2xl">{todaysSession ? todaysSession.title : !dayLoaded ? (dayFailed ? "Couldn't load" : 'Loading…') : todaysRuns.length > 0 ? (todaysRuns.length === 1 ? (todaysRuns[0].title || 'Logged run') : 'Logged runs') : isFuture ? 'Nothing scheduled' : 'Rest day'}</h1>
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-dash-muted">
+                            {selectedDate === todayKey && 'Today · '}{getReadableDate(selectedDate || todayKey)}
+                        </p>
+                        <h1 ref={dayHeading} tabIndex={-1} className="truncate text-[22px] font-bold tracking-tight text-dash-ink sm:text-2xl">{todaysSession ? todaysSession.title : !dayLoaded ? (dayFailed ? "Couldn't load" : 'Loading…') : todaysRuns.length > 0 ? (todaysRuns.length === 1 ? (todaysRuns[0].title || 'Logged run') : 'Logged runs') : paused ? 'Plan paused' : 'Nothing scheduled'}</h1>
                         {todaysSession && (
                             <p className="mt-0.5 text-[13px] text-dash-muted">
                                 {formatSessionSubtitle(sessionStarted ? trackableSectionCount : sections.length, completedSections, exerciseCount, sessionStarted)}
@@ -1084,9 +1111,6 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, loaded, readOnly: pro
                                 />
                             </CompletionContext.Provider>
                         ))}
-                        {allSlots.length > 0 && (dayLog.canLog || !readOnly) && (
-                            <RowSymbolLegend showLog={dayLog.canLog} showFormCheck={!readOnly} />
-                        )}
                         {!isFuture && !progressMissing && allSlots.length > 0 && (
                             <WholeWorkout left={slotsLeft.length} undoCount={bulk?.length ?? null} onDone={markWorkoutDone} onUndo={undoWorkoutDone} onClear={clearAllTicks} />
                         )}
@@ -1110,6 +1134,9 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, loaded, readOnly: pro
                 ) : (
                     <RestDayView
                         isFuture={isFuture}
+                        selectedDate={selectedDate}
+                        paused={paused}
+                        coachNote={coachNote}
                         todayKey={todayKey}
                         nextWorkout={nextWorkout}
                         unfinishedWorkout={unfinishedWorkout}
@@ -1313,29 +1340,6 @@ function DayNote({ notesHtml, notesText, isToday }: { notesHtml?: string; notesT
     );
 }
 
-/** Single quiet legend explaining the row icons once at the bottom of the workout. */
-function RowSymbolLegend({ showLog, showFormCheck }: { showLog: boolean; showFormCheck: boolean }) {
-    if (!showLog && !showFormCheck) return null;
-    return (
-        <p aria-label="Icon guide" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-2 text-[11px] font-medium text-dash-muted">
-            {showLog && (
-                <span className="inline-flex items-center gap-1.5">
-                    <span aria-hidden="true" className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-dash-control-edge bg-white text-dash-ink">
-                        <Pencil size={10} strokeWidth={2.25} />
-                    </span>
-                    Log sets
-                </span>
-            )}
-            {showFormCheck && (
-                <span className="inline-flex items-center gap-1.5">
-                    <Video size={13} strokeWidth={2} aria-hidden="true" className="text-dash-muted" />
-                    Form check
-                </span>
-            )}
-        </p>
-    );
-}
-
 /**
  * Said only when a tick, or a logged number, has not reached the coach yet; a
  * saved one needs no word. Ticks and Logged Sets are sent separately, so each
@@ -1359,7 +1363,8 @@ function saveMessage(status: Exclude<SaveStatus, 'idle'>, what: 'ticks' | 'logge
     return message;
 }
 
-export type RestDayViewProps = {
+export type RestDayViewProps = Pick<WeeklyManagerProps, 'paused' | 'coachNote'> & {
+    selectedDate: string;
     isFuture: boolean;
     todayKey: string;
     nextWorkout: NextScheduledWorkout | null;
@@ -1441,73 +1446,87 @@ function LoggedRunsSection({ runs, showTitle = true }: { runs: ClientRun[]; show
     );
 }
 
-export function RestDayView({ isFuture, todayKey, nextWorkout, unfinishedWorkout, hasRuns = false, onJumpToDate }: RestDayViewProps) {
-    const calmCopy = isFuture
-        ? 'Nothing is scheduled for this day yet. Check back closer to the date.'
-        : 'Take it easy today. Focus on hydration and mobility.';
-    const showUnfinished = !isFuture && unfinishedWorkout !== null;
-
-    if (!nextWorkout && !showUnfinished) {
-        if (hasRuns) return null;
+export function RestDayView({ isFuture, todayKey, selectedDate, paused, coachNote, nextWorkout, unfinishedWorkout, hasRuns = false, onJumpToDate }: RestDayViewProps) {
+    const { dashboardUrl, dashboardBase } = useDashboardRuntime();
+    const href = (path: string) => {
+        const impersonate = !dashboardBase && typeof window !== 'undefined' && new URL(window.location.href).searchParams.get('impersonate');
+        if (!impersonate) return dashboardUrl(path);
+        const url = new URL(path, window.location.origin);
+        url.searchParams.set('impersonate', impersonate);
+        return url.pathname + url.search;
+    };
+    const secondary = 'inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-dash-accent hover:underline';
+    const primary = 'mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-[10px] bg-dash-accent px-4 text-sm font-bold text-white hover:bg-dash-accent-deep sm:w-auto';
+    const eyebrow = 'text-[11px] font-semibold uppercase tracking-[0.08em] text-dash-muted';
+    const message = <a className={secondary} href={href('/dashboard/messages?compose=1')}><MessageSquare size={16} aria-hidden="true" />Message coach</a>;
+    if (paused) {
         return (
-            <div className="rounded-xl border border-dashed border-dash-control px-6 py-12 text-center">
-                <p className="text-sm text-dash-muted">{calmCopy}</p>
+            <div className="space-y-3">
+                <section className="rounded-xl border border-dash-line bg-white px-4 pt-4 pb-1">
+                    <p className="text-sm text-dash-muted">Your workouts are on hold. You can still view your history and message your coach.</p>
+                    {message}
+                </section>
+                <a className={secondary} href={href('/dashboard/progress')}>View past workouts <ChevronRight size={16} aria-hidden="true" /></a>
             </div>
         );
     }
 
-    const nextDateLabel = nextWorkout
-        ? nextWorkout.relativeLabel !== nextWorkout.readableDate
-            ? `${nextWorkout.relativeLabel} · ${nextWorkout.readableDate}`
-            : nextWorkout.readableDate
-        : '';
-    const nextActionLabel = nextWorkout
-        ? nextWorkout.date > todayKey
-            ? `Preview ${nextWorkout.weekday}'s workout`
-            : nextWorkout.date === todayKey
-                ? "Open today's workout"
-                : `Open ${nextWorkout.weekday}'s workout`
-        : '';
-
+    const previous = isFuture ? null : unfinishedWorkout;
+    const note = coachNote && coachNote.date <= selectedDate && coachNote.date <= todayKey ? coachNote : null;
+    const nextDateLabel = nextWorkout && (nextWorkout.relativeLabel !== nextWorkout.readableDate
+        ? `${nextWorkout.relativeLabel} · ${nextWorkout.readableDate}`
+        : nextWorkout.readableDate);
     return (
         <div className="space-y-3">
-            {!hasRuns && <p className="text-sm text-dash-muted">{calmCopy}</p>}
-            {nextWorkout && (
+            {nextWorkout ? (
                 <section aria-label="Up next" className="rounded-xl border border-dash-line bg-white p-4">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-dash-muted">
-                        Up next · {nextDateLabel}
-                    </p>
+                    <p className={eyebrow}>Up next · {nextDateLabel}</p>
                     <h2 className="mt-1.5 text-[17px] font-bold text-dash-ink">{nextWorkout.title || 'Scheduled workout'}</h2>
                     <p className="mt-0.5 text-[13px] text-dash-muted">
                         {plural(nextWorkout.sectionCount, 'section')} · {plural(nextWorkout.exerciseCount, 'exercise')}
                     </p>
-                    <button
-                        type="button"
-                        onClick={() => onJumpToDate(nextWorkout.date)}
-                        className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-[10px] bg-dash-ink px-4 text-sm font-bold text-white transition-colors hover:bg-dash-accent-deep sm:w-auto"
-                    >
-                        {nextActionLabel} <span aria-hidden="true">→</span>
+                    {nextWorkout.exerciseNames.length > 0 && (
+                        <p className="mt-2 text-sm text-dash-ink">
+                            {nextWorkout.exerciseNames.join(', ')}{nextWorkout.exerciseCount > 2 && ` + ${nextWorkout.exerciseCount - 2}`}
+                        </p>
+                    )}
+                    <button type="button" onClick={() => onJumpToDate(nextWorkout.date)} className={primary}>
+                        {nextWorkout.date > todayKey ? 'Preview workout' : nextWorkout.date === todayKey ? "Open today's workout" : 'Open workout'}
+                        <ChevronRight size={16} aria-hidden="true" />
+                    </button>
+                </section>
+            ) : !hasRuns && (
+                <section className="rounded-xl border border-dash-line bg-white p-4">
+                    <h2 className="font-bold text-dash-ink">No more workouts this week</h2>
+                    <p className="mt-1 text-sm text-dash-muted">Check next week or ask your coach about the plan.</p>
+                    <button type="button" onClick={() => onJumpToDate(addDays(weekStart(selectedDate), 7))} className={primary}>
+                        View next week <ChevronRight size={16} aria-hidden="true" />
                     </button>
                 </section>
             )}
-            {showUnfinished && (
-                <section aria-label={`Unfinished from ${unfinishedWorkout.dayLabel}`} className="rounded-xl border border-dashed border-dash-control bg-white p-4">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-dash-muted">
-                        Unfinished from {unfinishedWorkout.dayLabel}
-                    </p>
-                    <h2 className="mt-1.5 text-[16px] font-bold text-dash-ink">{unfinishedWorkout.title || 'Previous workout'}</h2>
-                    <p className="mt-0.5 text-[13px] text-dash-muted">
-                        {unfinishedWorkout.sectionsDone} of {plural(unfinishedWorkout.sectionsTotal, 'section')} done · {plural(unfinishedWorkout.exerciseCount, 'exercise')}
-                    </p>
-                    <button
-                        type="button"
-                        onClick={() => onJumpToDate(unfinishedWorkout.date)}
-                        className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-[10px] border border-dash-control-edge bg-white px-4 text-sm font-bold text-dash-ink transition-colors hover:border-dash-ink hover:bg-dash-ground sm:w-auto"
-                    >
-                        Resume <span aria-hidden="true">→</span>
+            {note && (
+                <aside aria-label="Coach note" className="rounded-xl border border-dash-line bg-white px-4 pt-3 pb-1">
+                    <p className={eyebrow}>From your {getReadableDate(note.date)} recap</p>
+                    <p className="mt-1.5 line-clamp-3 break-words text-[15px] font-medium text-dash-ink">{note.text}</p>
+                    <a className={secondary} href={href(`/dashboard/sessions?session=${encodeURIComponent(note.sessionId)}`)}>Read full recap</a>
+                </aside>
+            )}
+            {previous && (
+                <section aria-label={previous.started ? 'In progress' : 'Previous workout'} className="border-t border-dash-line pt-3">
+                    <p className={eyebrow}>{previous.started ? 'In progress' : 'Previous workout'} · {previous.readableDate}</p>
+                    <h2 className="mt-1 text-base font-bold text-dash-ink">{previous.title || 'Previous workout'}</h2>
+                    {previous.started && (
+                        <p className="mt-0.5 text-[13px] text-dash-muted">
+                            {previous.sectionsDone > 0 && `${previous.sectionsDone} of ${plural(previous.sectionsTotal, 'section')} done · `}
+                            {previous.nextExercise} next
+                        </p>
+                    )}
+                    <button type="button" onClick={() => onJumpToDate(previous.date)} className={secondary}>
+                        {previous.started ? 'Resume workout' : `View ${previous.weekday}’s workout`} <ChevronRight size={16} aria-hidden="true" />
                     </button>
                 </section>
             )}
+            {!nextWorkout && !hasRuns && message}
         </div>
     );
 }

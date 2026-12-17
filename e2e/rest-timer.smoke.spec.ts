@@ -208,7 +208,7 @@ test('manual rest chip taps, wall-clock accuracy across screen lock, nudges, and
 
     // With autoRestTimer OFF, tapping "Round 1 done" does NOT auto-start the timer.
     let response = savedTick(page);
-    await superset.getByRole('button', { name: 'Round 1 done', exact: true }).click();
+    await superset.getByRole('button', { name: 'Mark Round 1 done', exact: true }).click();
     expect((await response).status()).toBe(200);
     await expect(page.getByRole('region', { name: 'Rest timer' })).toHaveCount(0);
 
@@ -307,7 +307,7 @@ test('manual rest chip taps, wall-clock accuracy across screen lock, nudges, and
     await island(page);
     const autoSuperset = page.getByRole('region', { name: 'Superset', exact: true });
     response = savedTick(page);
-    await autoSuperset.getByRole('button', { name: 'Round 1 done', exact: true }).click();
+    await autoSuperset.getByRole('button', { name: 'Mark Round 1 done', exact: true }).click();
     expect((await response).status()).toBe(200);
     await expect(bar).toBeVisible();
     await expect(bar).toContainText('Rest · R1 → R2');
@@ -322,14 +322,14 @@ test('manual rest chip taps, wall-clock accuracy across screen lock, nudges, and
     await expect(bar).toHaveCount(0);
 
     response = savedTick(page);
-    await autoSuperset.getByRole('button', { name: 'Round 2 done', exact: true }).click();
+    await autoSuperset.getByRole('button', { name: 'Mark Round 2 done', exact: true }).click();
     expect((await response).status()).toBe(200);
     await expect(bar).toContainText('Rest · R2 → R3');
     await bar.getByRole('button', { name: 'Skip rest timer' }).click();
 
     // Final round (Round 3 of 3) finishes the section and does NOT start a rest timer.
     response = savedTick(page);
-    await autoSuperset.getByRole('button', { name: 'Round 3 done', exact: true }).click();
+    await autoSuperset.getByRole('button', { name: 'Mark Round 3 done', exact: true }).click();
     expect((await response).status()).toBe(200);
     await expect(bar).toHaveCount(0);
 
@@ -370,7 +370,7 @@ test('manual rest chip taps, wall-clock accuracy across screen lock, nudges, and
     await page.getByRole('button', { name: /^Outer Rest Only/ }).click();
     const outerOnly = page.getByRole('region', { name: 'Outer Rest Only', exact: true });
     response = savedTick(page);
-    await outerOnly.getByRole('button', { name: 'Round 1 done', exact: true }).click();
+    await outerOnly.getByRole('button', { name: 'Mark Round 1 done', exact: true }).click();
     expect((await response).status()).toBe(200);
     await expect(bar).toHaveCount(0);
 
@@ -433,6 +433,6 @@ test('Coach OS Edit Client toggle saves auto-start rest timer, and ClientDashboa
   await expect(superset).toBeVisible();
   await expect(superset.getByText('rest 90s')).toBeVisible();
   await expect(superset.getByRole('button', { name: /Start rest timer/ })).toHaveCount(0);
-  await superset.getByRole('button', { name: 'Round 1 done', exact: true }).click();
+  await superset.getByRole('button', { name: 'Mark Round 1 done', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Rest timer' })).toHaveCount(0);
 });

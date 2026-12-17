@@ -180,17 +180,25 @@ export async function getSessionPublicationReceipt(db: D1Database, email: string
   return row ? receipt(row) : null;
 }
 
-export async function getPublishedSessionRecaps(db: D1Database, email: string): Promise<PublishedSessionRecap[]> {
+export async function getPublishedSessionRecaps(db: D1Database, email: string, latestOnly = false): Promise<PublishedSessionRecap[]> {
   const result = await db.prepare(`SELECT p.publication_id, p.session_id, p.client_email, p.revision, p.payload, p.published_at
     FROM session_recap_publications p
     WHERE p.client_email = ?
       AND p.revision = (SELECT MAX(latest.revision) FROM session_recap_publications latest WHERE latest.session_id = p.session_id)
-    ORDER BY json_extract(p.payload, '$.date') DESC, p.published_at DESC, p.session_id ASC`).bind(email).all<PublicationRow>();
+    ORDER BY json_extract(p.payload, '$.date') DESC, p.published_at DESC, p.session_id ASC${latestOnly ? ' LIMIT 1' : ''}`).bind(email).all<PublicationRow>();
   return result.results.map((row) => {
     const payload = sessionPublicationPayloadSchema.parse(JSON.parse(row.payload));
     const { clientEmail: _privateScope, ...visible } = payload;
     return { ...visible, publishedAt: row.published_at };
   });
+}
+
+/** Only the first client-facing next step from the newest recap belongs on the workout page. */
+export async function latestCoachNote(db: D1Database, email: string) {
+  const [latest] = await getPublishedSessionRecaps(db, email.trim().toLowerCase(), true);
+  const step = latest?.recap.nextSteps.split('\n', 1)[0].replace(/^[-*] /, '').replace(/\*\*([^*]+)\*\*|\*([^*]+)\*/g, '$1$2').trim();
+  if (!step) return null;
+  return { sessionId: latest.sessionId, date: latest.date, text: step.length > 240 ? step.slice(0, 239).trimEnd() + '…' : step };
 }
 
 /**

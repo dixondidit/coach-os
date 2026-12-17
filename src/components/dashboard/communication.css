@@ -558,7 +558,7 @@ figure.comm-video .comm-video-download {
 .comm-markup-draft {
   padding: 10px 12px;
   border: 1px solid #e0c97a;
-  background: #fff9e6;
+  background: var(--dash-surface, #fff9e6);
   border-radius: 6px;
   margin: 0 0 12px;
 }
@@ -572,7 +572,7 @@ figure.comm-video .comm-video-download {
   height: 100dvh;
   max-width: none;
   max-height: none;
-  background: #f6f8f8;
+  background: var(--dash-surface, #f6f8f8);
   color: var(--comm-ink);
   overflow: hidden;
 }
@@ -1242,7 +1242,7 @@ figure.comm-video .comm-video-download {
   --comm-muted: var(--color-dash-muted);
   --comm-time: var(--color-dash-faint);
   --comm-excerpt: var(--color-dash-muted);
-  --comm-surface: #ffffff;
+  --comm-surface: var(--dash-surface, #ffffff);
   --comm-hover: var(--color-dash-ground);
   --comm-border: var(--color-dash-line);
   --comm-control-border: var(--color-dash-control-edge);
@@ -1257,13 +1257,13 @@ figure.comm-video .comm-video-download {
   --comm-active-bar: var(--color-dash-accent);
   --comm-accent-tint: var(--color-dash-accent-tint);
   --comm-pressed-bg: var(--color-dash-accent-tint);
-  --comm-pressed-ink: var(--color-dash-accent-deep);
+  --comm-pressed-ink: var(--dash-link, var(--color-dash-accent-deep));
   --comm-pressed-border: var(--color-dash-accent);
-  --comm-summary-ink: var(--color-dash-accent);
+  --comm-summary-ink: var(--dash-link, var(--color-dash-accent));
   --comm-coach-bar: var(--color-dash-accent);
   --comm-form-check-bg: var(--color-dash-accent-tint);
   --comm-form-check-border: color-mix(in srgb, var(--color-dash-accent) 25%, transparent);
-  --comm-notice-ink: var(--color-dash-accent-deep);
+  --comm-notice-ink: var(--dash-link, var(--color-dash-accent-deep));
   --comm-error-border: #fecaca;
   --comm-error-bg: #fef2f2;
   --comm-image-loading: var(--color-dash-line-soft);
@@ -1376,7 +1376,7 @@ figure.comm-video .comm-video-download {
 }
 .dashboard-shell .communication .comm-client-seg button[aria-pressed="true"],
 .dashboard-shell .communication .comm-client-seg button[aria-pressed="true"]:hover:not(:disabled) {
-  background: #ffffff;
+  background: var(--comm-surface);
   color: var(--comm-ink);
   font-weight: 700;
   border-color: transparent;
@@ -1471,7 +1471,7 @@ figure.comm-video .comm-video-download {
   font-variant-numeric: tabular-nums;
 }
 .dashboard-shell .communication .comm-thread-unread .comm-row-date {
-  color: var(--comm-accent);
+  color: var(--dash-link, var(--comm-accent));
   font-weight: 700;
 }
 .dashboard-shell .communication .comm-row-sub {
@@ -1533,13 +1533,13 @@ figure.comm-video .comm-video-download {
   padding: 0;
   border-color: transparent;
   background: transparent;
-  color: var(--comm-accent);
+  color: var(--dash-link, var(--comm-accent));
   border-radius: 10px;
   flex-shrink: 0;
 }
 .dashboard-shell .communication button.comm-back-icon:hover:not(:disabled) {
   background: var(--comm-accent-tint);
-  color: var(--comm-accent-deep);
+  color: var(--dash-link, var(--comm-accent-deep));
 }
 .dashboard-shell .communication .comm-chat-head-text {
   min-width: 0;
@@ -1562,12 +1562,12 @@ figure.comm-video .comm-video-download {
   align-items: center;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--comm-accent);
+  color: var(--dash-link, var(--comm-accent));
   text-decoration: none;
   padding: 2px 0;
 }
 .dashboard-shell .communication .comm-workout-link:hover {
-  color: var(--comm-accent-deep);
+  color: var(--dash-link, var(--comm-accent-deep));
   text-decoration: underline;
 }
 .dashboard-shell .communication a:focus-visible {
@@ -1655,13 +1655,13 @@ figure.comm-video .comm-video-download {
   padding: 6px 14px 6px 8px;
   border: 0;
   border-radius: 12px;
-  background: var(--comm-ink);
+  background: var(--dash-solid, var(--comm-ink));
   color: #ffffff;
   font-size: 13px;
   font-weight: 600;
 }
 .dashboard-shell .communication button.comm-video-pill:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--comm-ink) 88%, #000000);
+  background: color-mix(in srgb, var(--dash-solid, var(--comm-ink)) 88%, #000000);
 }
 .dashboard-shell .communication .comm-video-play-dot {
   width: 26px;
@@ -1708,7 +1708,7 @@ figure.comm-video .comm-video-download {
 }
 .dashboard-shell .communication button.comm-ctx-toggle:hover:not(:disabled) {
   border-color: var(--comm-accent);
-  color: var(--comm-accent-deep);
+  color: var(--dash-link, var(--comm-accent-deep));
   background: var(--comm-accent-tint);
 }
 .dashboard-shell .communication .comm-ctx-chip-row {
@@ -1724,7 +1724,7 @@ figure.comm-video .comm-video-download {
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--comm-accent) 30%, transparent);
   background: var(--comm-accent-tint);
-  color: var(--comm-accent-deep);
+  color: var(--dash-link, var(--comm-accent-deep));
   font-size: 13px;
   font-weight: 600;
   overflow: hidden;
@@ -1819,11 +1819,11 @@ figure.comm-video .comm-video-download {
 }
 .dashboard-shell .communication .comm-attach.comm-attach-icon:hover:not(.comm-attach-disabled) {
   background: var(--comm-accent-tint);
-  color: var(--comm-accent);
+  color: var(--dash-link, var(--comm-accent));
 }
 .dashboard-shell .communication .comm-attach.comm-attach-icon.comm-attach-prominent {
   border: 1px solid color-mix(in srgb, var(--comm-accent) 35%, transparent);
-  color: var(--comm-accent);
+  color: var(--dash-link, var(--comm-accent));
   background: var(--comm-accent-tint);
 }
 .dashboard-shell .communication .comm-attach-disabled,
@@ -1862,7 +1862,7 @@ figure.comm-video .comm-video-download {
 }
 .dashboard-shell .communication .comm-form-check {
   font-size: 13px;
-  color: var(--comm-accent-deep);
+  color: var(--dash-link, var(--comm-accent-deep));
 }
 .dashboard-shell .communication .comm-upload {
   background: var(--color-dash-ground);

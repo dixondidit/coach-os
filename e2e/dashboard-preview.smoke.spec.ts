@@ -227,7 +227,7 @@ test('Dashboard renders the selected client inside Coach OS with local navigatio
   await expect(previewDoneButton.locator('> span[aria-hidden="true"] .bg-dash-ink svg')).toHaveCount(1);
   await expect(previewScheduledButton).toHaveAttribute('aria-label', /, workout scheduled$/);
   await expect(previewScheduledButton.locator('> span[aria-hidden="true"] .bg-dash-ink')).toHaveCount(1);
-  await expect(previewRestButton).toHaveAttribute('aria-label', /, rest day$/);
+  await expect(previewRestButton).toHaveAttribute('aria-label', /, nothing scheduled$/);
   await expect(previewRestButton.locator('> span[aria-hidden="true"] > *')).toHaveCount(0);
   const previewUrlBeforeDateClick = page.frames()[1].url();
   await previewDoneButton.click();

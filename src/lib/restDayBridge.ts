@@ -1,5 +1,5 @@
 import { sectionSlots, type CompletionMark } from './completionMarks';
-import { countPrescriptions, type ProgramDay } from './programGroups';
+import { countPrescriptions, prescriptionLeaves, type ProgramDay } from './programGroups';
 import { getReadableDate, parseDateKey } from '../utils/date';
 
 const MS_PER_DAY = 86_400_000;
@@ -35,6 +35,7 @@ export type NextScheduledWorkout = {
     date: string;
     title: string;
     sectionCount: number;
+    exerciseNames: string[];
     exerciseCount: number;
     /** Calendar days after `afterDate` (>= 1). */
     daysAway: number;
@@ -87,6 +88,7 @@ export function nextScheduledWorkout(
         date: day.date,
         title: day.title,
         sectionCount: nodes.length,
+        exerciseNames: prescriptionLeaves(day).slice(0, 2).map(({ prescription }) => prescription.name),
         exerciseCount: nodes.reduce((total, node) => total + countPrescriptions(node), 0),
         daysAway,
         weekday: getWeekdayName(day.date),
@@ -105,6 +107,7 @@ export type RecentUnfinishedWorkout = {
     daysAgo: number;
     /** Whether at least one slot on this day has been ticked. */
     started: boolean;
+    nextExercise: string;
     /** Full English weekday name, e.g. `"Monday"`. */
     weekday: string;
     /** Readable date string, e.g. `"Monday, Nov 30"`. */
@@ -142,11 +145,16 @@ export function recentUnfinishedWorkout(
         if (totalSlots === 0) continue;
 
         let tickedSlots = 0;
+        let nextExercise = '';
         let sectionsDone = 0;
         for (const slots of trackableSections) {
             let sectionTicked = 0;
             for (const slot of slots) {
                 if (isChecked(day.date, slot)) sectionTicked += 1;
+                else if (!nextExercise) {
+                    const round = slot.rounds > 1 ? `Round ${slot.round} of ${slot.rounds} · ` : '';
+                    nextExercise = `${round}${slot.name}${slot.side ? ' (' + slot.side + ')' : ''}`;
+                }
             }
             tickedSlots += sectionTicked;
             if (sectionTicked === slots.length) sectionsDone += 1;
@@ -170,6 +178,7 @@ export function recentUnfinishedWorkout(
             exerciseCount: nodes.reduce((total, node) => total + countPrescriptions(node), 0),
             daysAgo: beforeDay - dayNumber,
             started: tickedSlots > 0,
+            nextExercise,
             weekday,
             readableDate,
             dayLabel,

@@ -33,7 +33,10 @@ export type DayLog = {
     /** Every non-empty Logged Set the page knows, for "last time". */
     records: LoggedSetRecord[];
     canLog: boolean;
-    setValues: (entries: LoggedSetEntry[]) => void;
+    setValues: (entries: LoggedSetEntry[], addedTicks: CompletionMark[]) => void;
+    lastSave?: { entry: LoggedSetEntry; count: number; undo: () => void };
+    nextSlot?: Slot;
+    savePending?: boolean;
 };
 
 export const LogContext = createContext<DayLog | null>(null);
@@ -81,14 +84,13 @@ export function rowLog(day: DayLog, prescription: Prescription, slots: Slot[], {
     return {
         slots,
         values: slots.map((slot) => day.valuesFor(slot)),
-        checked: slots.map(isChecked),
         details: slots.map((slot) => slotDetail(prescription, slot)),
         lastTime: lastTimeFor(day.records, { exerciseStableId: prescription.exerciseStableId, name: prescription.name }, day.date),
         canLog: day.canLog,
         onSave: (entries) => {
             const writes = logSaveWrites(prescription, entries, isChecked);
-            day.setValues(writes.sets);
             if (writes.tick.length) setMarks(writes.tick, true);
+            day.setValues(writes.sets, writes.tick);
         },
     };
 }

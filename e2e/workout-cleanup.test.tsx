@@ -113,7 +113,7 @@ test('per-day notes survive copy, swap, templates, publish, reuse/undo, and draf
   if (prepared.ok) assert.equal(prepared.day.notes, 'Keep hinge crisp.');
 });
 
-test('ExerciseRow drops "reps" on bare counts, keeps time-denominated holds, and uses icon buttons for Log and Form check', () => {
+test('ExerciseRow drops "reps" on bare counts, keeps time-denominated holds, and labels logging and form check actions', () => {
   const row = move('Seated Cable Row', '6-10', '170 lb');
   const hold = move('Plank', '', '', '45s');
   const dayLog: DayLog = {
@@ -148,14 +148,14 @@ test('ExerciseRow drops "reps" on bare counts, keeps time-denominated holds, and
     }),
   );
 
-  // No repeated "reps" word, no text "Log" / "Form check" labels on the row; accessible labels stay intact.
+  // No repeated "reps" word, visible action labels with exercise-specific accessible names.
   assert.doesNotMatch(html, /6-10\s*reps/);
   assert.match(html, />6-10</);
   assert.match(html, /aria-label="Log Seated Cable Row"/);
   assert.match(html, /data-logged="false"/);
   assert.match(html, /aria-label="Form check for Seated Cable Row"/);
-  assert.doesNotMatch(html, />Log</);
-  assert.doesNotMatch(html, />Form check</);
+  assert.match(html, />Log set</);
+  assert.match(html, />Form check</);
 
   const holdHtml = renderToStaticMarkup(createElement(ExerciseRow, { prescription: hold }));
   assert.match(holdHtml, />45s</);

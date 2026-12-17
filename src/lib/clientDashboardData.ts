@@ -14,7 +14,7 @@ type DashboardLibraryExercise = {
 };
 
 export type ClientDashboardProfile = { name?: string; email?: string; coachNotes?: string; trainingPlan?: ProgramDay[] };
-export type ClientDashboardTarget = { exists: boolean; archived: boolean; email: string; clientData: ClientDashboardProfile | null };
+export type ClientDashboardTarget = { exists: boolean; paused?: boolean; archived: boolean; email: string; clientData: ClientDashboardProfile | null };
 
 /**
  * Who the dashboard is showing, and their plan, from D1 alone (the legacy
@@ -31,12 +31,14 @@ export async function resolveClientDashboardTarget(db: D1Database, email: string
   ]);
   if (profile?.status === 'archived') return { exists: true, archived: true, email: profile.email || key, clientData: null };
 
+  const paused = profile?.status === 'paused';
   if (row?.data) {
     const clientData = JSON.parse(row.data) as ClientDashboardProfile;
     if (profile?.name) clientData.name = profile.name;
-    return { exists: true, archived: false, email: profile?.email || row.email || key, clientData };
+    return { exists: true, archived: false, paused, email: profile?.email || row.email || key, clientData };
   }
 
+  if (paused) return { exists: true, archived: false, paused, email: profile.email || key, clientData: { name: profile.name, trainingPlan: [] } };
   return { exists: Boolean(profile), archived: false, email: profile?.email || key, clientData: null };
 }
 

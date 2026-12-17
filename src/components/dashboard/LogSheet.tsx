@@ -27,8 +27,6 @@ export type RowLog = {
     slots: Slot[];
     /** Logged values per slot, aligned with `slots`; null where nothing is logged. */
     values: Array<LoggedValues | null>;
-    /** Completion state per slot, aligned with `slots`. */
-    checked?: boolean[];
     /** The prescribed round detail per slot, aligned with `slots`. */
     details: Array<RoundDetail | undefined>;
     lastTime: LastTime | null;
@@ -86,7 +84,7 @@ const allSame = (values: LoggedValues[]) => values.every((value) => sameValues(v
 export function roundScopeIndices(slots: Slot[], currentRound?: number, currentSide?: MarkSide): number[] {
     if (slots.length <= 1 || currentRound === undefined || !Number.isInteger(currentRound)) return [];
     const maxRound = slots.reduce((max, slot) => Math.max(max, slot.round), 0);
-    if (maxRound <= 1 || currentRound < 1 || currentRound > maxRound) return [];
+    if (currentRound < 1 || currentRound > maxRound) return [];
     const hasSided = slots.some((slot) => slot.side !== '');
     const activeSide = hasSided && currentSide ? currentSide : '';
     const indices: number[] = [];
@@ -114,12 +112,12 @@ export function frozenScopeIndices(slots: Slot[], scope: FrozenScope): number[] 
     return freezeScope(slots).slots === scope.slots ? roundScopeIndices(slots, scope.round, scope.side) : null;
 }
 
-/** One value for every slot when they agree (or there is only one), else one line each. */
+/** Prefer an active set. Outside a round, split differing values into individual rows. */
 function stateFrom(values: LoggedValues[], showWeight: boolean, showLevel: boolean, roundDraft?: Draft): SheetState {
     const rows = values.map(draftOf);
     const whole = values.length <= 1 || allSame(values);
     const first = rows[0] ?? draftOf(EMPTY_VALUES);
-    return { mode: whole ? 'whole' : 'split', whole: first, round: roundDraft ?? first, rows, showWeight, showLevel };
+    return { mode: roundDraft ? 'round' : whole ? 'whole' : 'split', whole: first, round: roundDraft ?? first, rows, showWeight, showLevel };
 }
 
 /**
@@ -168,8 +166,8 @@ export function sheetFromLastTime(last: LastTime, slotCount: number, current: Sh
         : values[0] ?? EMPTY_VALUES;
     const showWeight = current.showWeight || values.some((value) => value.weightLb !== null);
     const showLevel = current.showLevel || values.some((value) => value.level !== null);
-    const next = stateFrom(values, showWeight, showLevel, draftOf(roundValue));
-    return current.mode === 'round' ? { ...next, mode: 'round' } : next;
+    if (current.mode === 'round') return { ...current, showWeight, showLevel, round: draftOf(roundValue) };
+    return stateFrom(values, showWeight, showLevel);
 }
 
 /** What saving the sheet writes in whole or split mode: one value per slot. */
@@ -179,7 +177,7 @@ export function sheetValues(state: SheetState, fields: LogFields, slotCount: num
 
 /** What saving the sheet writes: only the current round's slot(s) in round mode, or every slot otherwise. */
 export function sheetEntries(state: SheetState, fields: LogFields, slots: Slot[], roundIndices: number[] = []): Array<{ slot: Slot; values: LoggedValues }> {
-    if (state.mode === 'round' && roundIndices.length > 0) {
+    if (state.mode === 'round') {
         const value = valuesOf(state.round, fields, state.showWeight, state.showLevel);
         return roundIndices.map((index) => ({ slot: slots[index], values: value }));
     }
@@ -218,18 +216,7 @@ type Props = {
     onClose: () => void;
 };
 
-/**
- * The bottom sheet a client logs an exercise from (mock 1A, #486). It opens on
- * the prescription's numbers, or on what was logged already, defaulting to one
- * value for every set (ADR 0046). On a multi-round exercise in the standard
- * Ledger view a 3-way segmented control offers "All N sets" | "Round N only" |
- * "Each set", so a client mid-workout can log and tick just the current round
- * without touching future sets. Last time's sets sit at the top with "Use
- * these" (mock 2C). Saving ticks every set in scope that got a number; saving
- * empty clears only the sets in scope and leaves ticks alone. The round and
- * side are those current when the sheet opened (`FrozenScope`); if the row's
- * slots change under it, Save waits until the client starts again.
- */
+/** The active set is frozen on open. Writing other sets requires choosing a wider scope. */
 export default function LogSheet({ exerciseName, log, roundLabel = 'Set', currentRound, currentSide, onClose }: Props) {
     const titleId = useId();
     const dialog = useRef<HTMLDialogElement>(null);
@@ -252,16 +239,13 @@ export default function LogSheet({ exerciseName, log, roundLabel = 'Set', curren
     const ticking = entries.filter(({ values }) => !isEmptyValues(values)).length;
     const hasLogged = log.values.some((value) => value !== null);
     const hasRoundLogged = roundIndices.some((index) => log.values[index] !== null);
-    const roundAlreadyTicked = hasSingleScope && roundIndices.every((index) => Boolean(log.checked?.[index]));
-
-    const hasSided = log.slots.some((slot) => slot.side !== '');
-    const scopedSide = hasSided && scope.side ? scope.side : '';
-    const roundScopeLabel = scopedSide
-        ? `Round ${scope.round} ${scopedSide === 'left' ? 'L' : 'R'} only`
-        : `Round ${scope.round} only`;
-    const roundTargetLabel = scopedSide
-        ? `Round ${scope.round} ${scopedSide}`
-        : `Round ${scope.round}`;
+    const scopedSlot = log.slots[roundIndices[0]];
+    const roundTargetLabel = scopedSlot ? slotWords(scopedSlot, 'Set') : '';
+    const roundScopeLabel = scopedSlot ? `Set ${slotLabel(scopedSlot)} only` : '';
+    const last = log.lastTime;
+    const lastSet = last && scopedSlot
+        ? last.sets.length === count ? last.sets[roundIndices[0]] : topSet(last.sets)
+        : null;
 
     const finishClose = () => {
         if (closed.current) return;
@@ -286,28 +270,31 @@ export default function LogSheet({ exerciseName, log, roundLabel = 'Set', curren
     const selectWhole = () => setState((current) => ({
         ...current,
         mode: 'whole',
-        whole: current.mode === 'split' ? (current.rows[0] ?? current.whole) : current.whole,
+        whole: current.mode === 'round' ? current.round : current.mode === 'split' ? (current.rows[0] ?? current.whole) : current.whole,
     }));
     const selectRound = () => setState((current) => ({ ...current, mode: 'round' }));
     const selectSplit = () => setState((current) => ({
         ...current,
         mode: 'split',
-        rows: current.mode === 'whole' ? log.slots.map(() => ({ ...current.whole })) : current.rows,
+        rows: current.mode === 'whole' ? log.slots.map(() => ({ ...current.whole }))
+            : current.mode === 'round' ? current.rows.map((row, index) => roundIndices.includes(index) ? current.round : row)
+            : current.rows,
     }));
 
     const isRoundMode = state.mode === 'round' && hasSingleScope;
     const activeDraft = isRoundMode ? state.round : state.whole;
     const setActiveDraft = isRoundMode ? setRound : setWhole;
-    const submitLabel = isRoundMode
-        ? ticking === 0
-            ? 'Save'
-            : roundAlreadyTicked
-                ? `Save ${roundTargetLabel}`
-                : `Save and tick ${roundTargetLabel}`
-        : ticking
-            ? `Save and tick ${plural(ticking, 'set')}`
-            : 'Save';
     const showClear = isRoundMode ? hasRoundLogged : hasLogged;
+    const clearLabel = isRoundMode ? `Clear ${roundTargetLabel.toLowerCase()} only` : 'Clear logged numbers';
+    const submitLabel = !ticking ? (showClear ? clearLabel : 'Save')
+        : isRoundMode ? `Save ${roundTargetLabel.toLowerCase()} only`
+        : state.mode === 'whole' && count > 1 ? `Save all ${count} sets`
+        : `Save and tick ${plural(ticking, 'set')}`;
+    const scopeHint = isRoundMode
+        ? 'Other sets stay unchanged.'
+        : state.mode === 'whole' && count > 1 && ticking
+            ? `Marks all ${count} sets of ${exerciseName} done.`
+            : '';
     const clearEntries = () => saveEntries(
         isRoundMode
             ? roundIndices.map((index) => ({ slot: log.slots[index], values: { ...EMPTY_VALUES } }))
@@ -319,7 +306,7 @@ export default function LogSheet({ exerciseName, log, roundLabel = 'Set', curren
             <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                     <h2 id={titleId} className="text-base font-bold text-dash-ink">{exerciseName}</h2>
-                    <p className="mt-0.5 text-[13px] text-dash-muted">Prescribed <span className="font-mono tabular-nums">{prescribedLine(log.details)}</span></p>
+                    <p className="mt-0.5 text-[13px] text-dash-muted">{isRoundMode && `${roundLabel} ${scopedSlot.round} of ${scopedSlot.rounds} · `}Plan <span className="font-mono tabular-nums">{isRoundMode ? formatPlannedSet(log.details[roundIndices[0]]) : prescribedLine(log.details)}</span></p>
                 </div>
                 <button type="button" onClick={requestClose} className="-mr-2 -mt-1 flex h-11 min-w-11 shrink-0 items-center justify-center px-2 text-sm font-semibold text-dash-muted hover:text-dash-ink">Cancel</button>
             </div>
@@ -327,35 +314,35 @@ export default function LogSheet({ exerciseName, log, roundLabel = 'Set', curren
             {stale ? (
                 <div role="alert" className="mt-3">
                     <p className="text-sm text-dash-muted">This workout changed while the sheet was open. Start again to log to it as it is now.</p>
-                    <button type="button" onClick={startAgain} className="mt-2 h-11 w-full rounded-[10px] bg-dash-ink text-sm font-bold text-white transition-colors hover:bg-dash-accent-deep">Start again</button>
+                    <button type="button" onClick={startAgain} className="mt-2 h-11 w-full rounded-[10px] bg-dash-accent text-sm font-bold text-white transition-colors hover:bg-dash-accent-deep">Start again</button>
                 </div>
             ) : (
                 <>
-                    {log.lastTime && (
-                        <div className="mt-3 flex items-center justify-between gap-3 rounded-[10px] bg-dash-ground px-3 py-2">
-                            <div className="min-w-0 text-xs text-dash-muted">
-                                Last time, {shortDate(log.lastTime.date)}
-                                <p className="mt-0.5 font-mono text-[13px] font-semibold tabular-nums text-dash-ink">{log.lastTime.sets.map(formatLoggedSet).join(', ')}</p>
-                            </div>
-                            <button type="button" onClick={() => setState((current) => sheetFromLastTime(log.lastTime!, count, current, roundIndices))} className="min-h-11 shrink-0 rounded-full border-[1.5px] border-dash-control-edge bg-white px-3.5 text-xs font-bold text-dash-ink transition-colors hover:border-dash-ink">Use these</button>
-                        </div>
-                    )}
-
                     {count > 1 && (
                         <div
                             role="group"
                             aria-label="Log scope"
                             className={`mt-3 grid gap-1 rounded-[10px] bg-dash-line-soft p-1 ${hasSingleScope ? 'grid-cols-3' : 'grid-cols-2'}`}
                         >
-                            <ScopeButton active={state.mode === 'whole'} onClick={selectWhole}>All {count} sets</ScopeButton>
                             {hasSingleScope && (
                                 <ScopeButton active={isRoundMode} onClick={selectRound}>{roundScopeLabel}</ScopeButton>
                             )}
+                            <ScopeButton active={state.mode === 'whole'} onClick={selectWhole}>All {count} sets</ScopeButton>
                             <ScopeButton active={state.mode === 'split'} onClick={selectSplit}>Each set</ScopeButton>
                         </div>
                     )}
 
-                    <div className="mt-3">
+                    {last && (
+                        <div className="mt-3 flex items-center justify-between gap-3 rounded-[10px] bg-dash-ground px-3 py-2">
+                            <div className="min-w-0 text-xs text-dash-muted">
+                                Last time, {shortDate(last.date)}
+                                <p className="mt-0.5 font-mono text-[13px] font-semibold tabular-nums text-dash-ink">{isRoundMode && lastSet ? formatLoggedSet(lastSet) : last.sets.map(formatLoggedSet).join(', ')}</p>
+                            </div>
+                            <button type="button" onClick={() => setState((current) => sheetFromLastTime(last, count, current, roundIndices))} className="min-h-11 shrink-0 rounded-full border-[1.5px] border-dash-control-edge bg-white px-3.5 text-xs font-bold text-dash-ink transition-colors hover:border-dash-ink">{isRoundMode ? 'Use last set' : 'Use these'}</button>
+                        </div>
+                    )}
+
+                    <div className="mt-3 overflow-x-auto">
                         {state.mode !== 'split' ? (
                             <>
                                 {state.showLevel && <Stepper label="Level" accessible="Level" step={1} inputMode="numeric" value={activeDraft.level} onChange={(value) => setActiveDraft('level', value)} />}
@@ -409,12 +396,13 @@ export default function LogSheet({ exerciseName, log, roundLabel = 'Set', curren
                         </div>
                     )}
 
-                    <button type="button" onClick={() => saveEntries(entries)} className="mt-2 h-11 w-full rounded-[10px] bg-dash-ink text-sm font-bold text-white transition-colors hover:bg-dash-accent-deep">
+                    <button type="button" onClick={() => saveEntries(entries)} disabled={!ticking && !showClear} className="mt-2 min-h-11 w-full rounded-[10px] bg-dash-accent text-sm font-bold text-white transition-colors hover:bg-dash-accent-deep disabled:opacity-50">
                         {submitLabel}
                     </button>
-                    {showClear && (
+                    {scopeHint && <p className="mt-2 text-center text-xs text-dash-muted">{scopeHint}</p>}
+                    {showClear && ticking > 0 && (
                         <button type="button" onClick={clearEntries} className="mt-1 h-11 w-full text-sm font-semibold text-dash-muted hover:text-dash-ink">
-                            {isRoundMode ? `Clear ${roundTargetLabel}` : 'Clear logged numbers'}
+                            {clearLabel}
                         </button>
                     )}
                 </>
