@@ -123,7 +123,7 @@ export type DemoMedia =
 
 /**
  * A Prescription's leading showable demo using smart coexistence precedence:
- * 3D anatomy leads unless primary media has spoken instruction (#632).
+ * Spoken coaching leads unless the exercise specifies anatomy first.
  * External links have no signed copy and fall back to 3D anatomy when present.
  */
 export function demoMedia(prescription: Pick<Prescription, 'exerciseMedia' | 'anatomyDemo'>): DemoMedia | null {
