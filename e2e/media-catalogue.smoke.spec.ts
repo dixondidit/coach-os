@@ -507,14 +507,18 @@ test('Coach OS browses and retains a clearly labeled Media Catalogue cache', asy
   await expect(page.getByRole('heading', { name: 'Media Catalogue' })).toBeVisible();
   await expect(page.getByText('Live catalogue')).toBeVisible();
   await expect(page.getByText(/Last refreshed/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Refresh catalogue' })).toHaveCSS('background-color', 'rgb(7, 105, 95)');
-  await expect(page.getByRole('button', { name: 'All assets' })).toHaveCSS('background-color', 'rgb(7, 105, 95)');
+  const allAssets = page.getByRole('button', { name: 'All assets', exact: true });
+  await expect(allAssets).toHaveAttribute('aria-pressed', 'true');
+  for (const button of [page.getByRole('button', { name: 'Refresh catalogue', exact: true }), allAssets]) {
+    await expect(button).toHaveCSS('background-color', 'rgb(119, 229, 197)');
+    await expect(button).toHaveCSS('color', 'rgb(0, 0, 0)');
+  }
   await page.screenshot({ path: 'test-results/playwright/media-catalogue.png' });
 
-  const assetCards = page.getByRole('article', { name: /Media Asset/ });
+  const assetTitles = page.getByRole('article', { name: /Media Asset/ }).getByRole('heading', { level: 3 });
   // Both pages hold two cards, so a card count cannot tell page 2 from page 1.
   // Each turn waits for the catalogue response the click issues; the component
-  // rewrites the URL only after that response is applied, and the card text is
+  // rewrites the URL only after that response is applied, and the titles are
   // polled rather than read once so a not-yet-rendered page cannot be sampled.
   async function turnPage(name: 'Next page' | 'Previous page', targetPage: number) {
     const [response] = await Promise.all([
@@ -529,14 +533,14 @@ test('Coach OS browses and retains a clearly labeled Media Catalogue cache', asy
     expect(response.status(), `${name} catalogue request`).toBe(200);
   }
 
-  const firstPageAssets = await assetCards.allTextContents();
+  const firstPageAssets = await assetTitles.allTextContents();
   expect(firstPageAssets).toHaveLength(2);
   await turnPage('Next page', 2);
   await expect(page).toHaveURL(/[?&]page=2/);
-  await expect.poll(() => assetCards.allTextContents()).not.toEqual(firstPageAssets);
+  await expect.poll(() => assetTitles.allTextContents()).not.toEqual(firstPageAssets);
   await turnPage('Previous page', 1);
   await expect(page).not.toHaveURL(/[?&]page=\d/);
-  await expect.poll(() => assetCards.allTextContents()).toEqual(firstPageAssets);
+  await expect.poll(() => assetTitles.allTextContents()).toEqual(firstPageAssets);
 
   await page.getByLabel('Search Media Catalogue').fill('coach');
   await Promise.all([
@@ -545,6 +549,7 @@ test('Coach OS browses and retains a clearly labeled Media Catalogue cache', asy
   ]);
 
   const image = page.getByRole('article', { name: 'coach-squat.png Media Asset' });
+  await image.getByText('Provider details', { exact: true }).click();
   await expect(image).toContainText('Cloudflare Images');
   await expect(image).toContainText('Dimensions—');
   await expect(image).toContainText('Size—');
@@ -553,6 +558,7 @@ test('Coach OS browses and retains a clearly labeled Media Catalogue cache', asy
   await expect(image).toContainText('Discovered');
 
   const video = page.getByRole('article', { name: 'coach-row.mp4 Media Asset' });
+  await video.getByText('Provider details', { exact: true }).click();
   await expect(video).toContainText('Cloudflare Stream');
   await expect(video).toContainText('42.5 sec');
   await expect(video).toContainText('4 MB');
@@ -573,50 +579,45 @@ test('Coach OS browses and retains a clearly labeled Media Catalogue cache', asy
   await expect(page.getByRole('article', { name: 'coach-row.mp4 Media Asset' })).toBeVisible();
 });
 
-test('Coach OS exposes cleanup views, read-only provider facts, attachment usage, and advisory usage warnings', async ({ request, page }) => {
-  const unattachedId = 'media-asset:e2e-browser-unattached';
-  const attachedId = 'media-asset:e2e-browser-attached';
+test('Coach OS exposes cleanup views, read-only provider facts, attachment usage, and advisory usage warnings', async ({ request, page }, { retry }) => {
+  // Playwright retries share the same disposable catalogue.
+  const unattachedId = `e2e-browser-unattached-${retry}`;
+  const attachedId = `e2e-browser-attached-${retry}`;
+  const unattachedTitle = `E2E Browser Unattached Video ${retry}`;
+  const attachedTitle = `E2E Browser Attached Video ${retry}`;
   for (const fixture of [
-    {
-      stableId: unattachedId,
-      provider: 'cloudflare-stream',
-      providerAssetId: 'e2e-browser-unattached',
-      mediaType: 'video',
-      title: 'E2E Browser Unattached Video',
-      durationSeconds: 90,
-      contentFingerprint: 'sha256:e2e-browser-duplicate',
-      providerDiscoverable: true,
-    },
-    {
-      stableId: attachedId,
-      provider: 'cloudflare-stream',
-      providerAssetId: 'e2e-browser-attached',
-      mediaType: 'video',
-      title: 'E2E Browser Attached Video',
-      durationSeconds: 90,
-      contentFingerprint: 'sha256:e2e-browser-duplicate',
-      providerDiscoverable: true,
-      attachExerciseName: 'E2E Z Generated 47',
-    },
+    { providerAssetId: unattachedId, title: unattachedTitle },
+    { providerAssetId: attachedId, title: attachedTitle, attachExerciseName: 'E2E Z Generated 47' },
   ]) {
-    expect((await request.post('http://127.0.0.1:4321/test/media-asset', { data: fixture })).status()).toBe(200);
+    const response = await request.post('http://127.0.0.1:4321/test/media-asset', { data: {
+      ...fixture,
+      stableId: `media-asset:${fixture.providerAssetId}`,
+      provider: 'cloudflare-stream',
+      mediaType: 'video',
+      durationSeconds: 90,
+      contentFingerprint: `sha256:e2e-browser-duplicate-${retry}`,
+      providerDiscoverable: true,
+    } });
+    expect(response.status(), await response.text()).toBe(200);
   }
 
   await page.goto('/media?pageSize=48');
-  const unattachedCard = page.getByRole('article', { name: 'E2E Browser Unattached Video Media Asset' });
-  const attachedCard = page.getByRole('article', { name: 'E2E Browser Attached Video Media Asset' });
+  const unattachedCard = page.getByRole('article', { name: `${unattachedTitle} Media Asset`, exact: true });
+  const attachedCard = page.getByRole('article', { name: `${attachedTitle} Media Asset`, exact: true });
   await expect(unattachedCard).toBeVisible();
   await expect(unattachedCard.getByText('Provider ID', { exact: true })).toBeHidden();
   await unattachedCard.getByText('Provider details', { exact: true }).click();
   await expect(unattachedCard).toContainText('Provider facts · read-only');
   await expect(unattachedCard).toContainText('Provider ID');
-  await expect(unattachedCard).toContainText('e2e-browser-unattached');
+  await expect(unattachedCard).toContainText(unattachedId);
   await expect(unattachedCard).toContainText('Uploaded');
   await expect(unattachedCard).toContainText('Provider modified');
   await expect(unattachedCard).toContainText('Used by 0 Exercises');
   await expect(attachedCard).toContainText('Used by 1 Exercise');
 
-  await page.getByRole('button', { name: 'Unattached' }).click();
+  const filter = page.getByRole('button', { name: 'Unattached', exact: true });
+  await filter.click();
+  await expect(filter).toHaveAttribute('aria-pressed', 'true');
   await expect(unattachedCard).toBeVisible();
   await expect(attachedCard).not.toBeVisible();
 

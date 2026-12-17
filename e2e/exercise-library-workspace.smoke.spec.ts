@@ -24,7 +24,8 @@ test.describe('Exercise Library browser workspace', () => {
     const browser = page.getByRole('region', { name: 'Exercise browser' });
     const editor = page.getByRole('complementary', { name: 'Selected exercise editor' });
     const addButton = page.getByRole('button', { name: 'Add Exercise' });
-    await expect(addButton).toHaveCSS('background-color', 'rgb(7, 105, 95)');
+    await expect(addButton).toHaveCSS('background-color', 'rgb(119, 229, 197)');
+    await expect(addButton).toHaveCSS('color', 'rgb(0, 0, 0)');
     await expect(addButton).not.toHaveClass(/\bbg-blue-700\b/);
 
     await page.getByLabel('Search exercises').fill('E2E Z Generated');
@@ -63,7 +64,6 @@ test.describe('Exercise Library browser workspace', () => {
     const editor = page.getByRole('complementary', { name: 'Selected exercise editor' });
     const layout = page.getByRole('group', { name: 'Library layout' });
 
-    await layout.getByRole('button', { name: 'List' }).click();
     await expect(layout.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
     await expect(browser.locator('.library-list')).toBeVisible();
     await layout.getByRole('button', { name: 'Gallery' }).click();

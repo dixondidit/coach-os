@@ -230,7 +230,7 @@ html[data-workspace] {
   .library-tile__status--draft { background: #251a08; color: #ffd087; }
   .library-tile__status--guide { background: #0c1b30; color: #9ccaff; }
   .library-list { gap: 4px; }
-  .library-tile--list { grid-template-columns: 84px minmax(0,1fr); border-radius: 6px; }
+  .library-tile--list { border-radius: 6px; }
   .library-tile--list .library-thumbnail { border-color: var(--coach-border); }
   .library-tile--list .library-tile__content { display: grid; gap: 4px; padding: 7px 12px; }
   .library-tile--list :is(.library-tile__classification, .library-tile__statuses) { margin: 0; }
