@@ -5,7 +5,6 @@ import { savePlanFixture } from './support/plan-fixture';
 import { expect, test } from '@playwright/test';
 import { serviceIdentity } from './support/service-identity';
 
-const email = 'e2e-communication@example.com';
 const serviceHeaders = { 'CF-Access-Client-Id': serviceIdentity.id, 'CF-Access-Client-Secret': serviceIdentity.secret };
 const admin = 'http://127.0.0.1:4324/api/admin/communication';
 
@@ -17,6 +16,8 @@ function openD1() {
 }
 
 test('dashboard conversation round trip keeps private notes private and review distinct from read', async ({ page, request, browser }) => {
+  // Retries share the seeded database, so each attempt needs its own inbox.
+  const email = `e2e-communication-${crypto.randomUUID()}@example.com`;
   const plan = { name: 'Communication Client', email, joined: '2026-01-01', trainingPlan: [{ date: '2026-09-09', title: 'Hip stability', nodes: [{ kind: 'group', title: 'Warm-up', rounds: 2, children: [{ kind: 'prescription', occurrenceId: 'occurrence:comm-hold', name: 'Adductor hold', uniform: true, perRound: [{ reps: '', duration: '30s', load: '', rpe: '' }], notes: '' }] }] }] };
   const saved = await savePlanFixture(request, 'http://127.0.0.1:4324/api/admin/save-plan', { headers: serviceHeaders, data: { email, data: JSON.stringify(plan) } });
   expect(saved.status(), await saved.text()).toBe(200);
@@ -28,6 +29,8 @@ test('dashboard conversation round trip keeps private notes private and review d
   await expect(page.getByLabel('Also notify by email')).not.toBeChecked();
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(page.getByText('Message sent to the dashboard.', { exact: true })).toBeVisible();
+  // The send notice precedes the thread and inbox refresh. Finish those reads before switching roles.
+  await expect(page.locator('.comm-conversation')).toHaveAttribute('aria-busy', 'false');
 
   const clientContext = await browser.newContext();
   const client = await clientContext.newPage();
@@ -35,6 +38,7 @@ test('dashboard conversation round trip keeps private notes private and review d
   await client.getByRole('button', { name: /How did the hip session feel/ }).click();
   await expect(client.getByText('How did the hip session feel?', { exact: true }).last()).toBeVisible();
   await expect(client.getByText('PRIVATE coaching reminder 9127')).toHaveCount(0);
+  await expect(client.locator('.comm-conversation')).toHaveAttribute('aria-busy', 'false');
   // Read with the client's cookies without tying the assertion to a dev-server reload.
   const communicationUrl = new URL(client.url());
   communicationUrl.pathname = '/api/communication';
@@ -46,9 +50,12 @@ test('dashboard conversation round trip keeps private notes private and review d
   await client.getByLabel('Reply', { exact: true }).fill('Felt much easier today.');
   await client.getByRole('button', { name: 'Send reply', exact: true }).click();
   await expect(client.getByText('Message sent to the dashboard.', { exact: true })).toBeVisible();
+  await expect(client.locator('.comm-conversation')).toHaveAttribute('aria-busy', 'false');
 
   // Client Messages uses the cobalt Ledger theme, 16px iOS inputs, and >=44px touch targets (#480).
-  const clientStyles = await client.evaluate(() => {
+  const coachAccent = 'rgb(119, 229, 197)';
+  const coachAccentSoft = 'rgb(12, 38, 32)';
+  const clientStyles = await client.evaluate((workspaceColors) => {
     const h1 = document.querySelector('h1')!;
     const list = document.querySelector('.comm-client-list')!;
     const conversation = document.querySelector('.comm-conversation')!;
@@ -57,12 +64,16 @@ test('dashboard conversation round trip keeps private notes private and review d
     const attach = document.querySelector('.communication .comm-attach')!;
     const textarea = document.querySelector('.communication textarea')!;
     const buttons = Array.from(document.querySelectorAll('.communication button'));
-    const fieldTeal = new Set(['rgb(23, 108, 96)', 'rgb(23, 122, 112)', 'rgb(23, 119, 108)', 'rgb(18, 87, 79)', 'rgb(36, 124, 111)', 'rgb(234, 240, 238)', 'rgb(231, 239, 237)']);
-    const leakedTeal: string[] = [];
+    const coachColors = new Set([
+      ...workspaceColors,
+      'rgb(23, 108, 96)', 'rgb(23, 122, 112)', 'rgb(23, 119, 108)', 'rgb(18, 87, 79)',
+      'rgb(36, 124, 111)', 'rgb(234, 240, 238)', 'rgb(231, 239, 237)',
+    ]);
+    const leakedCoachColors: string[] = [];
     for (const el of document.querySelectorAll('.communication, .communication *')) {
       const style = getComputedStyle(el);
       for (const prop of ['color', 'backgroundColor', 'borderTopColor', 'borderLeftColor', 'outlineColor'] as const) {
-        if (fieldTeal.has(style[prop])) leakedTeal.push(`${el.tagName}.${el.className}:${prop}=${style[prop]}`);
+        if (coachColors.has(style[prop])) leakedCoachColors.push(`${el.tagName}.${el.className}:${prop}=${style[prop]}`);
       }
     }
     return {
@@ -78,9 +89,9 @@ test('dashboard conversation round trip keeps private notes private and review d
       textareaFontSize: getComputedStyle(textarea).fontSize,
       attachHeight: attach.getBoundingClientRect().height,
       minButtonHeight: Math.min(...buttons.map(button => button.getBoundingClientRect().height)),
-      leakedTeal,
+      leakedCoachColors,
     };
-  });
+  }, [coachAccent, coachAccentSoft]);
   expect(clientStyles.h1Text).toBe('Messages');
   expect(clientStyles.h1FontSize).toBe('24px');
   expect(clientStyles.h1Color).toBe('rgb(21, 33, 59)');
@@ -93,38 +104,37 @@ test('dashboard conversation round trip keeps private notes private and review d
   expect(clientStyles.textareaFontSize).toBe('16px');
   expect(clientStyles.attachHeight).toBeGreaterThanOrEqual(44);
   expect(clientStyles.minButtonHeight).toBeGreaterThanOrEqual(44);
-  expect(clientStyles.leakedTeal).toEqual([]);
+  expect(clientStyles.leakedCoachColors).toEqual([]);
   // With no unread conversations, the All / Unread filter stays hidden to reduce clutter.
   await expect(client.locator('.comm-client-seg')).toHaveCount(0);
 
   await page.reload();
+  const coachThread = page.getByRole('button', { name: /How did the hip session feel/ });
   await page.getByRole('button', { name: 'Unread', exact: true }).click();
-  await page.getByRole('button', { name: /How did the hip session feel/ }).click();
-  await expect(page.getByText('Felt much easier today.', { exact: true })).toBeVisible();
+  await coachThread.click();
+  await expect(page.locator('.comm-messages').getByText('Felt much easier today.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Mark addressed', exact: true })).toBeVisible();
+  await expect(page.locator('.comm-conversation')).toHaveAttribute('aria-busy', 'false');
 
-  // Coach OS keeps its Field teal palette and desktop density unchanged (#480).
-  const coachStyles = await page.evaluate(() => {
-    const primary = document.querySelector('.communication .comm-primary')!;
-    const activeFilter = document.querySelector('.comm-filters button[aria-pressed="true"]')!;
-    const activeThread = document.querySelector('.comm-inbox li > button[aria-current="true"]')!;
-    const textarea = document.querySelector('.communication textarea')!;
-    return {
-      primaryBg: getComputedStyle(primary).backgroundColor,
-      activeFilterBg: getComputedStyle(activeFilter).backgroundColor,
-      activeFilterColor: getComputedStyle(activeFilter).color,
-      activeThreadBg: getComputedStyle(activeThread).backgroundColor,
-      textareaFontSize: getComputedStyle(textarea).fontSize,
-    };
-  });
-  expect(coachStyles.primaryBg).toBe('rgb(23, 108, 96)');
-  expect(coachStyles.activeFilterBg).toBe('rgb(231, 239, 237)');
-  expect(coachStyles.activeFilterColor).toBe('rgb(18, 87, 79)');
-  expect(coachStyles.activeThreadBg).toBe('rgb(234, 240, 238)');
-  expect(coachStyles.textareaFontSize).toBe('14px');
+  // Reading the reply clears Unread but leaves it in To review until addressed.
+  await expect(coachThread).toHaveCount(0);
+  const reviewFilter = page.getByRole('button', { name: 'To review', exact: true });
+  await reviewFilter.click();
+  await expect(coachThread).toHaveAttribute('aria-current', 'true');
+
+  // Coach Messages follows the dark workspace palette and keeps desktop density.
+  const sendReply = page.getByRole('button', { name: 'Send reply', exact: true });
+  await expect(sendReply).toHaveCSS('background-color', coachAccent);
+  await expect(sendReply).toHaveCSS('color', 'rgb(0, 0, 0)');
+  await expect(reviewFilter).toHaveAttribute('aria-pressed', 'true');
+  await expect(reviewFilter).toHaveCSS('background-color', coachAccentSoft);
+  await expect(reviewFilter).toHaveCSS('color', coachAccent);
+  await expect(coachThread).toHaveCSS('background-color', coachAccentSoft);
+  await expect(page.getByLabel('Reply', { exact: true })).toHaveCSS('font-size', '14px');
 
   await page.getByRole('button', { name: 'Mark addressed', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Reopen', exact: true })).toBeVisible();
+  await expect(coachThread).toHaveCount(0);
 
   const newMessage = client.getByRole('button', { name: 'New message', exact: true });
   await expect(newMessage).toBeEnabled();
@@ -152,13 +162,13 @@ test('dashboard conversation round trip keeps private notes private and review d
   const workoutHref = new URL((await workoutLink.getAttribute('href'))!, 'http://127.0.0.1:4323');
   expect(workoutHref.pathname).toBe('/dashboard');
   expect(workoutHref.searchParams.get('date')).toBe('2026-09-09');
+  await expect(client.locator('.comm-conversation')).toHaveAttribute('aria-busy', 'false');
   await page.reload();
   await page.getByRole('button', { name: /Adductor hold/ }).click();
   await expect(page.locator('.comm-messages').getByText('Should the stretch stay on the same side?', { exact: true })).toBeVisible();
   await expect(page.getByText(/Workout · 2026-09-09/)).toBeVisible();
   await expect(page.getByRole('link', { name: /workout →/ })).toHaveCount(0);
   await expect(page.locator('.comm-conversation')).toHaveAttribute('aria-busy', 'false');
-  await expect(client.locator('.comm-conversation')).toHaveAttribute('aria-busy', 'false');
   await page.screenshot({ path: 'test-results/playwright/client-communication.png', fullPage: true });
   await client.screenshot({ path: 'test-results/playwright/client-messages.png', fullPage: true, style: 'astro-dev-toolbar { display: none; }' });
   await client.setViewportSize({ width: 390, height: 844 });
