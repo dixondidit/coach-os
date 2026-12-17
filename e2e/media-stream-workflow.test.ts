@@ -5,11 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { D1Database } from '@cloudflare/workers-types';
 import type { CloudflareStreamManagementAdapter, InspectedStreamVideo } from '../src/lib/cloudflareStreamManagement';
 import { importRemoteMedia } from '../src/lib/mediaRemoteImportWorkflow';
-import { reconcileStreamUpload, reserveStreamUpload } from '../src/lib/mediaStreamWorkflow';
-
-// A Stream upload used to finalize with contains_spoken_instruction hard-coded
-// to 1. The coach now decides at upload time; the answer rides on the
-// reservation row and is copied onto the Media Asset when Stream reports ready.
+import { reconcileStreamUpload, reconcileStreamWebhook, reserveStreamUpload } from '../src/lib/mediaStreamWorkflow';
 
 function migratedDatabase() {
   const sqlite = new DatabaseSync(':memory:');
@@ -26,20 +22,21 @@ function d1(sqlite: DatabaseSync): D1Database {
     bind: (...values: Binding[]) => statement(sql, values),
     first: async () => (sqlite.prepare(sql).get(...params) as unknown) ?? null,
     all: async () => ({ results: sqlite.prepare(sql).all(...params) }),
-    run: async () => { sqlite.prepare(sql).run(...params); return { success: true }; },
+    run: async () => ({ success: true, meta: { changes: Number(sqlite.prepare(sql).run(...params).changes) } }),
   });
   return {
     prepare: (sql: string) => statement(sql),
     batch: async (statements: Array<{ run: () => Promise<unknown> }>) => {
       sqlite.exec('BEGIN');
       try {
-        for (const item of statements) await item.run();
+        const results = [];
+        for (const item of statements) results.push(await item.run());
         sqlite.exec('COMMIT');
+        return results;
       } catch (cause) {
         sqlite.exec('ROLLBACK');
         throw cause;
       }
-      return [];
     },
   } as unknown as D1Database;
 }
@@ -92,6 +89,44 @@ const baseInput = {
   title: 'Squat demo',
 };
 
+test('a ready poll that finishes after a webhook reuses the verified asset and preserves the winning metadata', async () => {
+  const sqlite = migratedDatabase();
+  const db = d1(sqlite);
+  const providerAssetId = 'stream-race';
+  const adapter = fakeAdapter(providerAssetId);
+  const actorIdentity = 'coach@example.com';
+  const { reservation } = await reserveStreamUpload({
+    db, adapter, actorIdentity, input: { commandKey: 'reserve', ...baseInput },
+  });
+
+  // Hold the poll's earlier observation until the webhook has finished writing.
+  const inspecting = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const inspect = adapter.inspectVideo.bind(adapter);
+  adapter.inspectVideo = async id => {
+    const video = await inspect(id);
+    inspecting.resolve();
+    await release.promise;
+    return { ...video, previewUrl: 'https://example.com/earlier' };
+  };
+  const poll = reconcileStreamUpload({ db, adapter, actorIdentity, reservationId: reservation.id, commandKey: 'poll' });
+  await inspecting.promise;
+  adapter.inspectVideo = inspect;
+  const webhook = await reconcileStreamWebhook({ db, adapter, providerAssetId, eventKey: 'ready' });
+  const metadata = sqlite.prepare('SELECT provider_metadata_json FROM media_upload_reservations WHERE id = ?');
+  const verified = metadata.get(reservation.id);
+  release.resolve();
+  const late = await poll;
+
+  assert.equal(webhook.recordedOutcome, false);
+  assert.equal(webhook.asset?.stableId, reservation.stableId);
+  assert.deepEqual(late, { ...webhook, recordedOutcome: true });
+  assert.deepEqual(metadata.get(reservation.id), verified);
+});
+
+// A Stream upload used to finalize with contains_spoken_instruction hard-coded
+// to 1. The coach now decides at upload time; the answer rides on the
+// reservation row and is copied onto the Media Asset when Stream reports ready.
 async function uploadAndFinalize(commandKey: string, extra: { containsSpokenInstruction?: boolean }) {
   const sqlite = migratedDatabase();
   const db = d1(sqlite);

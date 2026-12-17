@@ -271,6 +271,7 @@ test('a delayed polling failure cannot regress a Stream reservation verified by 
   const stalePollResponse = await stalePoll;
   expect(stalePollResponse.status()).toBe(200);
   await expect(stalePollResponse.json()).resolves.toMatchObject({
+    recordedOutcome: true,
     reservation: { id: reserved.reservation.id, status: 'verified' },
     processingState: 'ready',
     asset: { stableId: reserved.reservation.stableId },
@@ -831,17 +832,23 @@ test('Coach OS resumes a browser TUS upload and stages the ready Stream video wi
   await card.getByRole('button', { name: /^(Add|Manage) media$/ }).click();
   const drawer = page.getByRole('dialog', { name: `Compose Exercise Media for ${exerciseName}` });
   await drawer.getByText('Choose existing media', { exact: true }).click();
+  // The drawer opens the cached catalogue, which still has the upload's original title.
+  await drawer.getByRole('button', { name: 'Refresh media' }).click();
   const videoCard = drawer.getByRole('article', { name: /Browser managed Stream video/ });
   await videoCard.getByRole('button', { name: 'Add to Exercise Media' }).click();
   const videoAssociation = drawer.getByRole('region', { name: 'Ordered Exercise Media' }).getByRole('article', { name: /Browser managed Stream video/ });
   await videoAssociation.getByRole('button', { name: 'Make Primary Demo' }).click();
   await videoAssociation.getByText('Caption & preview options', { exact: true }).click();
   await videoAssociation.getByLabel('Poster time for Browser managed Stream video').fill('10.5');
-  const posterResponse = page.waitForResponse((response) => response.url().includes('/api/media-assets/') && response.url().includes('timeSeconds=10.5'));
+  const posterResponse = page.waitForResponse(response => {
+    if (!response.url().endsWith('/api/media-assets/previews') || response.request().method() !== 'POST') return false;
+    const { requests } = response.request().postDataJSON() as { requests: Array<{ timeSeconds: number | null }> };
+    return requests.some(item => item.timeSeconds === 10.5);
+  });
   await drawer.getByRole('button', { name: 'Save media' }).click();
-  expect((await posterResponse).status()).toBe(200);
   await expect(drawer.getByText('Media saved to this exercise.', { exact: true })).toBeVisible();
   await drawer.getByRole('button', { name: 'Close Exercise Media drawer' }).click();
+  expect((await posterResponse).status()).toBe(200);
   await expect(card.locator('img')).toHaveAttribute('src', /signed-token.*thumbnails\/thumbnail\.jpg\?time=10\.5s/);
 
   const staged = await request.get('http://127.0.0.1:4322/api/library-changes');
