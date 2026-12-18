@@ -12,7 +12,6 @@ import type { LiveSessionActiveResponse, LiveSessionJoinResponse, LiveShape, Sho
 import { AGENDA_LINE_TYPE, parseCallMessage, SHOWN_MEDIA_TYPE, SIGNAL_BOARD_TYPE, TELESTRATION_TYPE } from '../../lib/realtimeProtocol';
 import type { AgendaShown } from '../../lib/liveAgendaLine';
 import { playChime, primeChime } from '../../lib/liveChime';
-import { startClientMicMix } from '../../lib/liveMicMix';
 import { formatCountdown, receivedTimer, TIMER_END_SHOW_MS, type LocalTimer } from '../../lib/liveSignals';
 import LiveShownMedia from './LiveShownMedia';
 import TelestrationCanvas from './TelestrationCanvas';
@@ -174,7 +173,6 @@ function RemoteView({ participant, objectFit, onBlocked, unlock, pip, portrait, 
 
 function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => void }) {
   const { meeting } = useRealtimeKitMeeting();
-  useEffect(() => startClientMicMix(meeting.self), [meeting]);
   const remotes = useRealtimeKitSelector((m) => m.participants.joined.toArray());
   const stageRef = useRef<HTMLDivElement>(null);
   const selfRef = useRef<HTMLVideoElement>(null);
