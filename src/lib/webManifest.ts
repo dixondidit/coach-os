@@ -16,7 +16,7 @@ export function buildWebManifest(branding: WebManifestBranding) {
     scope: '/',
     display: 'standalone',
     display_override: ['standalone', 'minimal-ui'],
-    orientation: 'portrait',
+    orientation: 'any',
     background_color: '#f5f6f8',
     theme_color: '#ffffff',
     launch_handler: { client_mode: 'navigate-existing' },

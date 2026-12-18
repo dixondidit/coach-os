@@ -81,6 +81,55 @@ async function startCall(page: Page) {
 
 const box = async (page: Page, name: string) => (await page.getByRole(name === 'Reps and timer' ? 'region' : 'group', { name, exact: true }).boundingBox())!;
 
+const boardViewports = [
+  { width: 1180, height: 820, stacked: false },
+  { width: 820, height: 1180, stacked: false },
+  { width: 600, height: 960, stacked: false },
+  { width: 1440, height: 900, stacked: false },
+  { width: 390, height: 844, stacked: true },
+  { width: 844, height: 390, stacked: true },
+];
+
+test('fullscreen keeps the call, demo, board and controls together and follows browser exits', async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await page.route('https://imagedelivery.net/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: CARD }));
+  await joinAsClient(page);
+  const enter = page.getByRole('button', { name: 'Fullscreen', exact: true });
+  const exit = page.getByRole('button', { name: 'Exit fullscreen' });
+  await expect(enter).toBeVisible();
+  await enter.click();
+  const stage = page.locator(':fullscreen');
+  await expect(stage.locator('video')).toHaveCount(2);
+  await harness(page).receive({ count: 7, timer: 'off', remainingMs: 0, timerId: 0 });
+  await harness(page).show({ kind: 'image', url: SIGNED_DEMO, name: 'Goblet squat' });
+  await expect(stage.getByRole('group', { name: 'Rep count' })).toContainText('7');
+  await expect(stage.getByRole('img', { name: 'Goblet squat demo' })).toBeVisible();
+  await expect(exit).toBeVisible();
+  await page.evaluate(() => document.exitFullscreen());
+  await expect(enter).toBeVisible();
+  await enter.click();
+  await exit.click();
+  await expect(stage).toHaveCount(0);
+  await enter.click();
+  await stage.getByRole('button', { name: 'Leave' }).click();
+  await expect(page.getByText('Session ended')).toBeVisible();
+  await expect(stage).toHaveCount(0);
+});
+
+test('a rejected fullscreen request leaves the call usable', async ({ page }) => {
+  await page.addInitScript(() => {
+    Element.prototype.requestFullscreen = async () => { throw new TypeError('Denied'); };
+  });
+  await joinAsClient(page);
+  const enter = page.getByRole('button', { name: 'Fullscreen', exact: true });
+  await expect(enter).toBeVisible();
+  await enter.click();
+  await expect(page.getByRole('alert')).toContainText(/fullscreen/i);
+  await expect(enter).toBeVisible();
+  await page.getByRole('button', { name: 'Mic on' }).click();
+  await expect(page.getByRole('button', { name: 'Mic off' })).toBeVisible();
+});
+
 test('the board shows the count and timer under the picture, or on the right of a phone on its side, and only while something is up', async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 820 });
   await joinAsClient(page);
@@ -92,13 +141,13 @@ test('the board shows the count and timer under the picture, or on the right of 
   await expect(page.getByRole('group', { name: 'Rep count' })).toContainText('7');
   await expect(page.getByRole('group', { name: 'Rep count' })).toContainText('REPS');
   const under = await box(page, 'Reps and timer');
-  expect(under.y).toBeCloseTo(820 * 0.7, 0);
+  expect(under.y).toBeGreaterThanOrEqual(820 * 0.8);
   // The controls bar stays in the picture, above the board.
   const controls = (await page.getByRole('button', { name: 'Leave' }).boundingBox())!;
   expect(controls.y + controls.height).toBeLessThanOrEqual(under.y);
 
   // The widest numbers fit at every screen size the board must serve.
-  for (const [width, height] of [[1180, 820], [1440, 900], [390, 844], [844, 390]]) {
+  for (const { width, height, stacked } of boardViewports) {
     await page.setViewportSize({ width, height });
     for (const payload of [{ count: 999, timer: 'paused', remainingMs: 3_599_000, timerId: 1 }, { count: 0, timer: 'paused', remainingMs: 3_599_000, timerId: 1 }, { count: 999, timer: 'off', remainingMs: 0, timerId: 0 }]) {
       await live.receive(payload);
@@ -116,7 +165,13 @@ test('the board shows the count and timer under the picture, or on the right of 
         await expect.poll(async () => {
           const [reps, timer] = [await box(page, 'Rep count'), await box(page, 'Timer')];
           return timer.y >= reps.y + reps.height;
-        }, { message: `stacked at ${width}x${height}`, timeout: 2000 }).toBe(width < height || height <= 500);
+        }, { message: `stacked at ${width}x${height}`, timeout: 2000 }).toBe(stacked);
+        if (!stacked) {
+          expect((await box(page, 'Reps and timer')).height).toBeLessThanOrEqual(height * 0.2);
+        }
+        const mic = await page.getByRole('button', { name: 'Mic on' }).boundingBox();
+        const leave = await page.getByRole('button', { name: 'Leave' }).boundingBox();
+        expect(leave!.y, `one row of controls at ${width}x${height}`).toBe(mic!.y);
       }
       // LIVE_BOARD_SHOTS=<folder> keeps a picture of each layout for review.
       if (process.env.LIVE_BOARD_SHOTS) await page.screenshot({ path: `${process.env.LIVE_BOARD_SHOTS}/board-${width}x${height}-${payload.count ? 'count' : ''}${payload.timer === 'off' ? '' : 'timer'}.png` });
@@ -191,9 +246,16 @@ test('a timer counts down on the client, chimes at zero, shows an inverted 0:00,
   await expect(page.getByRole('group', { name: 'Rep count' })).toContainText('4');
 });
 
-test('marks stay on the video when the board appears and the picture shrinks', async ({ page }) => {
+test('hiding self-view keeps the camera on and still shows marks when the board resizes the video', async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 820 });
   await joinAsClient(page);
+  const self = page.getByLabel('Self-view', { exact: true });
+  await expect(self).toBeVisible();
+  await page.getByRole('button', { name: 'Hide self-view' }).click();
+  await expect(self).toBeAttached();
+  await expect(self).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Camera on' })).toBeVisible();
+  await expect(page.locator('video').first()).toBeVisible();
   await page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.receive('telestration', { shapes: JSON.stringify([['a', 0, 1000, 1000, 9000, 9000]]), sentAt: 'now' }));
   const video = page.getByLabel('Your video, marked up by Coach');
   const canvas = page.locator('canvas.telestration-canvas');
@@ -202,8 +264,14 @@ test('marks stay on the video when the board appears and the picture shrinks', a
   await expect(page.getByRole('group', { name: 'Rep count' })).toBeVisible();
   await expect.poll(async () => {
     const [v, c] = [await video.boundingBox(), await canvas.boundingBox()];
-    return v && c && [c.x - v.x, c.y - v.y, c.width - v.width, c.height - v.height].every((delta) => Math.abs(delta) < 1) && v.height < 820 * 0.71;
+    const board = await box(page, 'Reps and timer');
+    return v && c && [c.x - v.x, c.y - v.y, c.width - v.width, c.height - v.height, v.height - board.y].every((delta) => Math.abs(delta) < 1);
   }).toBe(true);
+  await page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.receive('telestration', { shapes: '[]', sentAt: 'now' }));
+  await expect(canvas).toHaveCount(0);
+  await expect(self).toBeHidden();
+  await page.getByRole('button', { name: 'Show self-view' }).click();
+  await expect(self).toBeVisible();
 });
 
 test('the coach counts by button and key, starts and pauses timers, and every change reaches the client whole', async ({ page }) => {
@@ -1078,7 +1146,7 @@ test('the agenda line sits at the left end of the board, now large and next dim,
 
   // All three up, on a wide board and a tall one: each inside the board, none over another.
   await live.receive({ count: 12, timer: 'paused', remainingMs: 3_599_000, timerId: 1 });
-  for (const [width, height] of [[1180, 820], [1440, 900], [390, 844], [844, 390]]) {
+  for (const { width, height } of boardViewports) {
     await page.setViewportSize({ width, height });
     await expect.poll(async () => {
       const [area, line, reps, time] = await Promise.all(['Reps and timer', 'Agenda', 'Rep count', 'Timer'].map((name) => box(page, name)));
