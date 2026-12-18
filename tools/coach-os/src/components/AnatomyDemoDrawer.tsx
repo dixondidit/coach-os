@@ -38,6 +38,7 @@ export default function AnatomyDemoDrawer({
   const [cameraPreset, setCameraPreset] = useState<AnatomyCameraPreset | ''>(initial?.cameraPreset ?? '');
   const [defaultPhase, setDefaultPhase] = useState(initial?.defaultPhase ?? '');
   const [speed, setSpeed] = useState<number>(initial?.playbackConfig?.speed ?? 1);
+  const [anatomyFirst, setAnatomyFirst] = useState(initial?.playbackConfig?.anatomyFirst ?? false);
   const [autoPlay, setAutoPlay] = useState<boolean>(initial?.playbackConfig?.autoPlay ?? true);
   const [autoMuscleHighlight, setAutoMuscleHighlight] = useState<boolean>(
     initial?.playbackConfig?.autoMuscleHighlight ?? true,
@@ -126,10 +127,11 @@ export default function AnatomyDemoDrawer({
         speed,
         autoPlay,
         autoMuscleHighlight,
+        anatomyFirst,
       },
       poster: posterAssetStableId ? { mediaAssetStableId: posterAssetStableId } : null,
     });
-  }, [autoMuscleHighlight, autoPlay, cameraPreset, defaultPhase, posterAssetStableId, speed, trimmedMotionId, validMotionId]);
+  }, [anatomyFirst, autoMuscleHighlight, autoPlay, cameraPreset, defaultPhase, posterAssetStableId, speed, trimmedMotionId, validMotionId]);
 
   const isDirty = serializeAnatomyDemo(draftSpec) !== serializeAnatomyDemo(initial);
 
@@ -437,6 +439,14 @@ export default function AnatomyDemoDrawer({
                 onChange={(event) => setAutoMuscleHighlight(event.target.checked)}
               />
               Highlight active muscles automatically
+            </label>
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                checked={anatomyFirst}
+                onChange={(event) => setAnatomyFirst(event.target.checked)}
+              />
+              Open 3D before spoken coaching
             </label>
           </div>
         </section>

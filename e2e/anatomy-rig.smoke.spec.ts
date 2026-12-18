@@ -284,7 +284,7 @@ test.describe('Anatomy Rig Viewer integration (#632)', () => {
                     motionId: 'bulgarian-split-squat',
                     cameraPreset: 'three_quarter',
                     defaultPhase: null,
-                    playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true },
+                    playbackConfig: { anatomyFirst: true, speed: 1, autoPlay: true, autoMuscleHighlight: true },
                     poster: null,
                   },
                 },
@@ -339,14 +339,16 @@ test.describe('Anatomy Rig Viewer integration (#632)', () => {
     await rdlTabs.nth(0).click();
     await expect(rdlRow.locator('[data-anatomy-fallback][data-anatomy-motion="barbell-romanian-deadlift"]')).toBeVisible();
 
-    // Spoken coach instruction primary media -> Primary leads as tab 1; 3D Anatomy sits as tab 2.
+    // Anatomy-first exercises retain spoken coaching on the second tab.
     const splitRow = page.locator('[data-exercise-occurrence="occ-spoken-coexist"]');
     await splitRow.getByRole('button', { name: 'Show details for E2E Spoken Split Squat' }).click();
     const splitTabs = splitRow.getByRole('tablist').getByRole('tab');
     await expect(splitTabs).toHaveCount(2);
-    await expect(splitTabs.nth(0)).toContainText('Primary');
+    await expect(splitTabs.nth(0)).toHaveText('3D Anatomy');
     await expect(splitTabs.nth(0)).toHaveAttribute('aria-selected', 'true');
-    await expect(splitTabs.nth(1)).toHaveText('3D Anatomy');
+    await expect(splitTabs.nth(1)).toHaveText('Coach Demo · Coach Talk-Through');
+    await splitTabs.nth(1).click();
+    await expect(splitTabs.nth(1)).toHaveAttribute('aria-selected', 'true');
 
     // Opening Print must mount #printable-workout with zero <canvas> elements.
     await page.getByRole('button', { name: 'Print' }).click();

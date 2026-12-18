@@ -20,7 +20,8 @@ export default function ExerciseLibraryThumbnail({ exercise, onPreview, classNam
   const regularStaticUrl = thumbnailSelection ? null : staticThumbnailUrl(exercise.default_demo_url);
   const regularThumbnailAssetId = thumbnailSelection?.mediaAssetStableId || selectedMedia?.mediaAssetStableId || null;
   const anatomyPosterAssetId = anatomyDemo?.poster?.mediaAssetStableId || null;
-  const anatomyLeads = Boolean(anatomyDemo?.motionId) && !exercise.primaryDemoSpokenInstruction;
+  const anatomyLeads = Boolean(anatomyDemo?.motionId)
+    && (anatomyDemo?.playbackConfig?.anatomyFirst || !exercise.primaryDemoSpokenInstruction);
   const preferAnatomyPoster = Boolean(anatomyPosterAssetId) && (anatomyLeads || (!regularThumbnailAssetId && !regularStaticUrl));
   const staticUrl = preferAnatomyPoster ? null : regularStaticUrl;
   const thumbnailAssetStableId = preferAnatomyPoster ? anatomyPosterAssetId : thumbnailSelection?.mediaAssetStableId || null;
