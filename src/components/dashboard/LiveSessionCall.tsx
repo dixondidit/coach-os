@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Eye, EyeOff, Maximize, Mic, MicOff, Minimize, Video, VideoOff } from 'lucide-react';
 import { brandingFromDocument } from '../../lib/coachBranding';
 import {
   RealtimeKitProvider,
@@ -29,8 +30,8 @@ export function pipAspect(portrait: boolean): '3 / 4' | '4 / 3' {
 /**
  * The board's numbers, sized by the board's own box (container query units),
  * as large as fits: "59:59" and "999" fit at every size. Both up sit side by
- * side on a wide board (under a landscape picture) and stacked on a tall one
- * (on the right, or under a portrait picture); pass which as `stacked`.
+ * side on a wide board and stacked on a tall one (on the right, or under a
+ * portrait phone picture); pass which as `stacked`.
  */
 export function boardFontSize(stacked: boolean, both: boolean, which: 'count' | 'timer'): string {
   // "59:59" is about 3.1em wide and "999" about 2.1em in a heavy system font, so each width cap leaves a margin.
@@ -175,6 +176,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   const { meeting } = useRealtimeKitMeeting();
   useEffect(() => startClientMicMix(meeting.self), [meeting]);
   const remotes = useRealtimeKitSelector((m) => m.participants.joined.toArray());
+  const stageRef = useRef<HTMLDivElement>(null);
   const selfRef = useRef<HTMLVideoElement>(null);
   const [selfVideo, setSelfVideo] = useState<HTMLVideoElement | null>(null);
   const wakeLock = useRef<WakeLockSentinel | null>(null);
@@ -183,8 +185,11 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   const [audioOn, setAudioOn] = useState(meeting.self.audioEnabled);
   const [videoOn, setVideoOn] = useState(meeting.self.videoEnabled);
   const [fit, setFit] = useState<'cover' | 'contain'>('cover');
+  const [fullscreen, setFullscreen] = useState(false);
+  const [showSelf, setShowSelf] = useState(true);
   const portrait = useMediaQuery('(orientation: portrait)');
   const side = useMediaQuery(BOARD_SIDE_QUERY);
+  const wide = useMediaQuery('(min-width: 600px)');
   const [controls, setControls] = useState(true);
   const [blocked, setBlocked] = useState(false);
   const [unlock, setUnlock] = useState(0);
@@ -213,6 +218,13 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
     showControls();
     return () => window.clearTimeout(idleTimer.current);
   }, [showControls]);
+
+  // The browser can also exit fullscreen with Escape or a swipe.
+  useEffect(() => {
+    const sync = () => setFullscreen(document.fullscreenElement === stageRef.current);
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
 
   const refreshCameras = useCallback(() => {
     meeting.self
@@ -340,6 +352,16 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
     }
   };
 
+  // Fullscreen the whole stage so the board, drawings and controls stay with the video.
+  const toggleFullscreen = () => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    return run(
+      () => document.fullscreenElement === stage ? document.exitFullscreen() : stage.requestFullscreen({ navigationUI: 'hide' }),
+      'Could not change fullscreen mode.',
+    );
+  };
+
   const flip = () =>
     run(async () => {
       const devices = await meeting.self.getVideoDevices();
@@ -361,23 +383,32 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   // While the coach draws on the client's video, it fills the screen, whole (contain), so every mark lands where he put it.
   // While he shows a demo or image, that takes the picture instead; marks then belong to a shown image and are drawn on it (#602).
   const marked = marks.length > 0 && !shown;
-  const pill = 'rounded-full px-4 min-h-12 text-sm font-semibold ';
+  const pill = 'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full px-1.5 text-sm font-semibold whitespace-nowrap @lg:min-h-12 @lg:min-w-12 @lg:px-3 ';
+  const MicIcon = audioOn ? Mic : MicOff;
+  const CameraIcon = videoOn ? Video : VideoOff;
+  const PreviewIcon = showSelf ? EyeOff : Eye;
+  const FullscreenIcon = fullscreen ? Minimize : Maximize;
+  const previewLabel = showSelf ? 'Hide self-view' : 'Show self-view';
+  const fullscreenLabel = fullscreen ? 'Exit fullscreen' : 'Fullscreen';
   const showTimer = timer !== null || ended;
   const agendaUp = agenda.on && !!agenda.now;
   const numbers = count > 0 || showTimer;
   const board = numbers || agendaUp;
   const both = count > 0 && showTimer;
-  // A tall board stacks its two numbers; a wide one sets them side by side.
-  const stacked = side || portrait;
+  // Even upright, a tablet has room for one row of cues below the picture.
+  const stacked = side || (portrait && !wide);
+  const boardHeight = wide ? 'min(18%, 10rem)' : portrait ? '44%' : '30%';
   const number = 'font-extrabold leading-none tabular-nums';
 
   // The screen is the picture (the call, everything on it, the controls) and, while a count, timer or agenda line is up,
   // the board: under the picture, or on the right of a phone on its side. Nothing in the picture can cover the board.
   return (
     <div
+      ref={stageRef}
       className={`fixed inset-0 flex overflow-hidden bg-black text-white ${side ? 'flex-row' : 'flex-col'}`}
       style={{ height: '100dvh' }}
       onPointerDown={showControls}
+      onFocusCapture={showControls}
     >
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         {remotes.length === 0 ? (
@@ -411,15 +442,15 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
           autoPlay
           playsInline
           muted
-          aria-label={marked ? `Your video, marked up by ${coachName}` : undefined}
-          className={marked ? 'absolute inset-0 h-full w-full bg-black object-contain' : PIP_CLASS}
+          aria-label={marked ? `Your video, marked up by ${coachName}` : 'Self-view'}
+          className={marked ? 'absolute inset-0 h-full w-full bg-black object-contain' : `${PIP_CLASS} ${showSelf ? '' : 'invisible'}`}
           style={{ ...(marked ? {} : pipStyle(portrait)), transform: mirror ? 'scaleX(-1)' : undefined }}
         />
         {marked && <TelestrationCanvas media={selfVideo} fit="contain" shapes={marks} mirrored={mirror} />}
         {shown && <LiveShownMedia media={shown} marks={marks} />}
 
         <div
-          className="absolute inset-x-0 bottom-0 z-30 flex justify-center transition-opacity duration-200"
+          className="@container absolute inset-x-0 bottom-0 z-30 flex justify-center transition-opacity duration-200"
           style={{
             opacity: controls ? 1 : 0,
             pointerEvents: controls ? 'auto' : 'none',
@@ -428,14 +459,16 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
             paddingRight: board && side ? undefined : 'env(safe-area-inset-right)',
           }}
         >
-          <div className="flex flex-wrap justify-center gap-2 rounded-full bg-black/80 p-2 ring-1 ring-white/30">
+          <div className="flex flex-wrap justify-center gap-1 rounded-[2rem] bg-black/80 p-1.5 ring-1 ring-white/30 @lg:gap-2 @lg:p-2">
             <button type="button" className={pill + (audioOn ? 'bg-white/15' : 'bg-white text-black')}
               onClick={() => run(() => (audioOn ? meeting.self.disableAudio() : meeting.self.enableAudio()), 'Could not change microphone.')}>
-              {audioOn ? 'Mic on' : 'Mic off'}
+              <MicIcon className="@lg:hidden" size={20} aria-hidden />
+              <span className="sr-only @lg:not-sr-only">{audioOn ? 'Mic on' : 'Mic off'}</span>
             </button>
             <button type="button" className={pill + (videoOn ? 'bg-white/15' : 'bg-white text-black')}
               onClick={() => run(() => (videoOn ? meeting.self.disableVideo() : meeting.self.enableVideo()), 'Could not change camera.')}>
-              {videoOn ? 'Camera on' : 'Camera off'}
+              <CameraIcon className="@lg:hidden" size={20} aria-hidden />
+              <span className="sr-only @lg:not-sr-only">{videoOn ? 'Camera on' : 'Camera off'}</span>
             </button>
             {cameraCount > 1 && (
               <button type="button" className={pill + 'bg-white/15'} onClick={flip}>Flip</button>
@@ -443,6 +476,18 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
             <button type="button" className={pill + 'bg-white/15'} onClick={() => setFit(fit === 'cover' ? 'contain' : 'cover')}>
               {fit === 'cover' ? 'Fit' : 'Fill'}
             </button>
+            {!marked && (
+              <button type="button" className={pill + 'bg-white/15'} title={previewLabel} onClick={() => setShowSelf(!showSelf)}>
+                <PreviewIcon size={20} aria-hidden />
+                <span className="sr-only @3xl:not-sr-only">{previewLabel}</span>
+              </button>
+            )}
+            {document.fullscreenEnabled && (
+              <button type="button" className={pill + 'bg-white/15'} title={fullscreenLabel} onClick={toggleFullscreen}>
+                <FullscreenIcon size={20} aria-hidden />
+                <span className="sr-only @3xl:not-sr-only">{fullscreenLabel}</span>
+              </button>
+            )}
             <button type="button" className={pill + 'bg-red-600'} onClick={leave}>Leave</button>
           </div>
         </div>
@@ -456,7 +501,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
             containerType: 'size',
             ...(side
               ? { width: '40%', paddingRight: 'env(safe-area-inset-right)' }
-              : { height: portrait ? '44%' : '30%', paddingBottom: 'env(safe-area-inset-bottom)' }),
+              : { height: boardHeight, paddingBottom: 'env(safe-area-inset-bottom)' }),
           }}
         >
           <div className={`flex h-full w-full ${stacked ? 'flex-col' : 'flex-row'}`}>

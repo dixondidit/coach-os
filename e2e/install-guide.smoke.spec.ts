@@ -33,6 +33,7 @@ test('clients reach the install guide from Resources and switch between phones',
   const body = await manifest.json();
   expect(body.start_url).toBe('/dashboard');
   expect(body.display).toBe('standalone');
+  expect(body.orientation).toBe('any');
   for (const image of [...body.icons, ...body.screenshots]) {
     expect((await page.request.get(`${app}${image.src}`)).status()).toBe(200);
   }
