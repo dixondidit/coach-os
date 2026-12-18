@@ -6,8 +6,8 @@ Repository guidance for Coach OS.
 
 Coach OS consists of two separate Astro + React applications under one repository:
 
-1. **Client Worker (`src/`)** — Astro SSR deployed to Cloudflare Workers with Cloudflare D1 (native prepared statements) and Cloudflare Access JWT verification (`src/lib/coachMiddleware.ts`).
-2. **Coach OS (`tools/coach-os/`)** — Astro + React Node application using local SQLite (`better-sqlite3` + Drizzle ORM), syncing snapshots from the Worker API and running local session processing under PM2.
+1. **Client Worker (`src/`)**: Astro SSR deployed to Cloudflare Workers with Cloudflare D1 (native prepared statements) and Cloudflare Access JWT verification (`src/lib/coachMiddleware.ts`).
+2. **Coach OS (`tools/coach-os/`)**: Astro + React Node application using local SQLite (`better-sqlite3` + Drizzle ORM), syncing snapshots from the Worker API and running local session processing under PM2.
 
 ### Tenant Boundaries
 
