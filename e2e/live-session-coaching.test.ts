@@ -20,7 +20,7 @@ import {
 import { demoPlayerUrl } from '../src/components/dashboard/LiveShownMedia';
 import { demoMedia, demoNames, type LedgerNode } from '../tools/coach-os/src/lib/dayLedger';
 import { addToTray, LIVE_TRAY_MAX, trayIsLive, startLiveStills, uploadLiveStills, type LiveFrame } from '../tools/coach-os/src/lib/liveStills';
-import { callImageProblem, drawSurface, searchShowable, showableExercises, signedDemoUrl, uploadCallImage } from '../tools/coach-os/src/lib/liveShow';
+import { callImageProblem, drawSurface, searchShowable, showableExercises, signedDemoUrl, uploadCallImage, withAnatomyMotions } from '../tools/coach-os/src/lib/liveShow';
 
 const now = new Date('2026-12-06T12:00:00Z');
 const [red, yellow] = MARKUP_COLOURS.map((item) => item.value);
@@ -208,6 +208,24 @@ test('the Show search lists active Exercises with a managed demo, by name or ali
   assert.deepEqual(searchShowable(list, 'inverted').map((item) => item.name), ['Bodyweight row']);
   assert.deepEqual(searchShowable(list, '  '), []);
   assert.equal(searchShowable(list, 'squat', 2).length, 2);
+});
+
+test('Show keeps linked framing, same-name video and 3D choices, and exact motion IDs above partial matches', () => {
+  const linked = { kind: 'anatomy', motionId: 'hip-ir', cameraPreset: 'front', defaultPhase: 'Hold' } as const;
+  const list = withAnatomyMotions([
+    { name: 'Hip drill', aliases: ['Hip rotation'], demo: linked },
+    { name: 'Side bridge', aliases: [], demo: { kind: 'video', id: 'clip' } },
+  ], [
+    { id: 'hip-ir', name: 'Seated Hip IR', recommended_views: ['side_right'] },
+    { id: 'side-bridge', name: 'Side Bridge', recommended_views: ['front'] },
+    { id: 'kneeling-side-bridge', name: 'Side Bridge', recommended_views: ['top'] },
+  ]);
+  for (const query of ['hip-ir', 'seated hip', 'hip rotation']) {
+    assert.deepEqual(searchShowable(list, query).map((entry) => entry.demo), [linked]);
+  }
+  assert.deepEqual(searchShowable(list, 'side bridge').map((entry) => entry.demo.kind), ['video', 'anatomy', 'anatomy']);
+  assert.deepEqual(searchShowable(list, 'kneeling side-bridge', 1)[0].demo,
+    { kind: 'anatomy', motionId: 'kneeling-side-bridge', cameraPreset: 'top' });
 });
 
 test('a library demo is signed through the media proxies, and any failure reads as not published', async (t) => {

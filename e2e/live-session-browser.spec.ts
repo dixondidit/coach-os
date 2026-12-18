@@ -541,6 +541,51 @@ test('the coach shows any library demo from search or the Day Ledger, hides it w
   await expect.poll(lastShow).toMatchObject({ kind: 'off' });
 });
 
+test('Show searches the configured Anatomy Rig on demand and can send a motion outside the Exercise Library', async ({ page }) => {
+  let attempts = 0;
+  await page.route('https://rig.example/v1/motions/manifest.json', (route) => {
+    attempts++;
+    if (attempts === 1) return route.fulfill({ status: 503 });
+    const muscles = { primary: ['core'], secondary: [] };
+    return route.fulfill({ json: {
+      schema_version: '2.0.0', base_figure: 'base.glb',
+      muscle_zones: [{ id: 'core', label: 'Core', bone: 'pelvis', material: 'core' }],
+      motions: [{
+        id: 'lower-trunk-rotations', name: 'Lower Trunk Rotations', description: 'Rotate both knees.',
+        glb: 'motions/lower-trunk-rotations.glb', fps: 24, duration_s: 8, loop: true,
+        recommended_views: ['top'], muscles,
+        phases: [{ t: 0, label: 'Start', cue: 'Knees bent', active_muscles: muscles }],
+      }],
+    } });
+  });
+  const requests: string[] = [];
+  await startAsCoach(page, requests);
+  await page.evaluate(() => { document.documentElement.dataset.anatomyRigAssetBaseUrl = 'https://rig.example/v1/'; });
+  const search = page.getByRole('combobox', { name: 'Search exercises' });
+  expect(attempts).toBe(0);
+  await search.fill('goblet');
+  await expect(page.getByRole('option', { name: /Goblet squat/ })).toBeVisible();
+  await expect(page.getByText(/3D catalog could not load/)).toBeVisible();
+  await search.press('Escape');
+  await search.fill('lower trunk');
+  await expect(page.getByRole('option', { name: /Lower Trunk Rotations.*3D/ })).toBeVisible();
+  await search.press('Enter');
+  await expect.poll(async () => (await harness(page).shows()).at(-1)).toMatchObject({
+    kind: 'anatomy', motionId: 'lower-trunk-rotations', cameraPreset: 'top', name: 'Lower Trunk Rotations', url: '',
+  });
+  expect(requests.filter((request) => request.includes('/api/library-exercise-index'))).toHaveLength(1);
+  expect(requests.some((request) => request.includes('/api/media-assets/'))).toBe(false);
+  const preview = page.locator('[data-anatomy-motion="lower-trunk-rotations"]');
+  await expect(preview).toHaveCount(0);
+  await page.getByRole('button', { name: 'View 3D here' }).click();
+  await expect(preview).toBeVisible();
+  await page.getByRole('button', { name: 'Close my view' }).click();
+  await expect(preview).toHaveCount(0);
+  await expect(page.getByLabel("Shown on the client's screen")).toHaveText('Lower Trunk Rotations');
+  await page.keyboard.press('x');
+  await expect.poll(async () => (await harness(page).shows()).at(-1)).toMatchObject({ kind: 'off' });
+});
+
 test('a pasted image is reserved, uploaded and shown with no name, never posted to Messages; a failed send says so', async ({ page }) => {
   const requests: string[] = [];
   await startAsCoach(page, requests);

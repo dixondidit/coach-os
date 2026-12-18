@@ -27,3 +27,32 @@ All tenant-specific behavior is configured via Worker environment variables (`[v
 | `EXTRA_EMAIL_ERASURE_TABLES` | `""` | Strict `table:column` CSV for extra tables cleared by `/api/admin/clients/erasure` |
 | `EXTRA_RETENTION_TABLES` | `""` | Strict `table:column` CSV for extra tables pruned by `/api/admin/retention` |
 | `ANATOMY_RIG_ASSET_BASE_URL` | `""` | Base URL for external compiled `anatomy-rig` 3D motion assets (e.g. `https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.2.0`) |
+
+## Anatomy Rig in live sessions
+
+Set `ANATOMY_RIG_ASSET_BASE_URL` to the same versioned asset root in both apps.
+The coach's **Show** search reads `motions/manifest.json` on first focus. The client
+receives the motion ID and camera settings and loads the clip from its own
+configured root. Both browsers need read access to the manifest, muscle mask
+and GLBs, including CORS permission when the assets are on another origin.
+
+Press **S** and type an exercise name or motion ID. Pick a **3D** result to
+show it on the client's screen. **View 3D here** opens independent playback
+beside the call. **X** hides the demo. This works without assigning the motion
+to a workout or importing it into the Exercise Library.
+
+For local testing, `npm run demo:dev` passes the same environment variable to
+both apps. A loopback HTTP URL works when both browsers run on the same machine.
+Use a viewer compatible with the manifest in both apps. For example, the
+0.3.0 equipment types require the 0.3.0 viewer. To try an unreleased build,
+run `npm pack` in Anatomy Rig's `viewer` directory after installing its dependencies.
+From the Coach OS repository root, install that archive locally and point the
+demo at the matching compiled assets served with CORS enabled.
+
+```sh
+npm install --no-save /path/to/anatomy-rig-viewer-0.3.0.tgz
+npm --prefix tools/coach-os install --no-save /path/to/anatomy-rig-viewer-0.3.0.tgz
+ANATOMY_RIG_ASSET_BASE_URL=http://127.0.0.1:4193 npm run demo:dev
+```
+
+Running `npm ci` in each app restores its locked viewer.

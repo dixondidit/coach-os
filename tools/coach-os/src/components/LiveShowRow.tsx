@@ -1,13 +1,59 @@
-import { useRef, useState, type RefObject } from 'react';
+import { useMemo, useRef, useState, type RefObject } from 'react';
+import AnatomyRigPlayer from '../../../../src/components/anatomy/AnatomyRigPlayer';
+import { anatomyRigAssetBaseUrlFromDocument } from '../../../../src/lib/anatomyDemo';
+import { loadAnatomyRegistry } from '../../../../src/lib/anatomyManifestCache';
 import type { ShownMedia } from '../../../../src/lib/realtimeProtocol';
-import { loadShowableExercises, searchShowable, type ShowableExercise } from '../lib/liveShow';
+import { loadShowableExercises, searchShowable, withAnatomyMotions, type ShowableExercise } from '../lib/liveShow';
 
 /** The file types the Image button offers, as coach reply images accept them. */
 const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif';
 
+async function loadMotions() {
+  const base = anatomyRigAssetBaseUrlFromDocument();
+  return base ? (await loadAnatomyRegistry(base)).listMotions() : [];
+}
+
+/** Load each list independently on first focus. Refocusing retries only a failed source. */
+function useShowSource<T>(fetchItems: () => Promise<readonly T[]>) {
+  const [items, setItems] = useState<readonly T[]>([]);
+  const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+  function load() {
+    if (status === 'loading' || status === 'ready') return;
+    setStatus('loading');
+    fetchItems().then((list) => {
+      setItems(list);
+      setStatus('ready');
+    }, () => setStatus('failed'));
+  }
+  return { items, status, load };
+}
+
+/** Coaches can inspect the motion without replacing the client's video or changing the client's playback. */
+function CoachMotionView({ media }: { media: Extract<ShownMedia, { kind: 'anatomy' }> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <button type="button" className="ledger-button" data-small aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? 'Close my view' : 'View 3D here'}
+      </button>
+      {open && <AnatomyRigPlayer compact workout title={media.name} anatomyDemo={{
+        motionId: media.motionId,
+        cameraPreset: media.cameraPreset ?? null,
+        defaultPhase: media.defaultPhase ?? null,
+        playbackConfig: {},
+        poster: null,
+      }} />}
+    </div>
+  );
+}
+
+function optionKey({ name, demo }: ShowableExercise) {
+  return `${demo.kind}:${demo.kind === 'anatomy' ? demo.motionId : demo.id}:${name}`;
+}
+
 /**
  * The Show row of the live pane's "On the client's screen" (#601): search the
- * Exercise Library and show a demo, pick or drop an image, and Hide. It echoes
+ * Exercise Library and Anatomy Rig, pick or drop an image, and Hide. It echoes
  * what the client sees. The pane owns sending; `searchRef` lets its S hotkey
  * focus the search box. Esc in the box leaves it, so the hotkeys work again.
  * While an image is shown, Draw on it puts it on the coach's stage to draw on
@@ -29,22 +75,18 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
   onDrawToggle: () => void;
 }) {
   const [term, setTerm] = useState('');
-  const [exercises, setExercises] = useState<ShowableExercise[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [highlight, setHighlight] = useState(0);
+  const library = useShowSource(loadShowableExercises);
+  const rig = useShowSource(loadMotions);
+  const exercises = useMemo(() => withAnatomyMotions(library.items, rig.items), [library.items, rig.items]);
+  const loading = library.status === 'loading' || rig.status === 'loading';
+  const loadError = library.status === 'failed' ? 'The exercise library could not load.'
+    : rig.status === 'failed' ? 'The 3D catalog could not load.' : null;
+  const [highlightKey, setHighlightKey] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
   const [dropping, setDropping] = useState(false);
-  const loading = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const results = exercises ? searchShowable(exercises, term) : [];
-
-  // The library is read on first focus, not with the pane.
-  const load = () => {
-    if (exercises || loading.current) return;
-    loading.current = true;
-    setLoadError(null);
-    loadShowableExercises().then(setExercises, (error) => setLoadError(error instanceof Error ? error.message : 'The library could not load')).finally(() => { loading.current = false; });
-  };
+  const results = useMemo(() => searchShowable(exercises, term), [exercises, term]);
+  const highlight = Math.max(0, results.findIndex((item) => optionKey(item) === highlightKey));
 
   const pick = (exercise: ShowableExercise) => {
     onShowDemo(exercise);
@@ -53,12 +95,12 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
   };
 
   const showing = shown ? shown.name || 'An image' : 'Nothing';
-  const open = focused && term.trim() !== '' && exercises !== null;
+  const open = focused && term.trim() !== '';
 
   return (
     <>
       <div
-        className="live-signal-row"
+        className="live-signal-row live-show-row"
         data-drop={dropping || undefined}
         onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDropping(true); } }}
         onDragLeave={() => setDropping(false)}
@@ -81,10 +123,11 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
             role="combobox"
             aria-expanded={open}
             aria-controls="live-show-results"
+            aria-activedescendant={open && results.length ? `live-show-option-${highlight}` : undefined}
             aria-autocomplete="list"
-            onFocus={() => { setFocused(true); load(); }}
+            onFocus={() => { setFocused(true); library.load(); rig.load(); }}
             onBlur={() => setFocused(false)}
-            onChange={(event) => { setTerm(event.target.value); setHighlight(0); }}
+            onChange={(event) => { setTerm(event.target.value); setHighlightKey(null); }}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 // Leaves the box without collapsing an expanded stage.
@@ -92,10 +135,15 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
                 event.currentTarget.blur();
               } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault();
-                if (results.length) setHighlight((index) => (index + (event.key === 'ArrowDown' ? 1 : results.length - 1)) % results.length);
+                const step = event.key === 'ArrowDown' ? 1 : -1;
+                if (results.length) {
+                  const next = (highlight + step + results.length) % results.length;
+                  setHighlightKey(optionKey(results[next]));
+                  document.getElementById(`live-show-option-${next}`)?.scrollIntoView({ block: 'nearest' });
+                }
               } else if (event.key === 'Enter') {
                 event.preventDefault();
-                const chosen = results[Math.min(highlight, results.length - 1)];
+                const chosen = results[highlight];
                 if (chosen) pick(chosen);
               }
             }}
@@ -104,18 +152,23 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
             <ul className="live-show-results" id="live-show-results" role="listbox" aria-label="Exercises to show">
               {results.map((exercise, index) => (
                 <li
-                  key={exercise.name}
+                  key={optionKey(exercise)}
+                  id={`live-show-option-${index}`}
                   role="option"
                   aria-selected={index === highlight}
                   // Keeps focus in the box, so the pick lands before the blur closes the list.
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => pick(exercise)}
                 >
-                  <span>{exercise.name}</span>
+                  <span>
+                    {exercise.name}
+                    {exercise.demo.kind === 'anatomy' && results.some((other) => other !== exercise && other.demo.kind === 'anatomy' && other.name === exercise.name) &&
+                      <small className="block">{exercise.demo.motionId}</small>}
+                  </span>
                   <small>{exercise.demo.kind === 'anatomy' ? '3D' : exercise.demo.kind === 'video' ? 'Video' : 'Image'}</small>
                 </li>
               ))}
-              {results.length === 0 && <li role="option" aria-selected={false} aria-disabled="true">No exercise with a demo matches</li>}
+              {results.length === 0 && <li role="option" aria-selected={false} aria-disabled="true">{loading ? 'Loading demos…' : 'No exercise with a demo matches'}</li>}
             </ul>
           )}
         </span>
@@ -132,6 +185,7 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
       </div>
       <p className="live-hint">S search · X hide · paste or drop an image</p>
       {(note || loadError) && <p className="live-error" role="alert">{note ?? loadError}</p>}
+      {shown?.kind === 'anatomy' && <CoachMotionView media={shown} />}
     </>
   );
 }
