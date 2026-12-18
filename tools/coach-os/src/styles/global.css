@@ -768,9 +768,10 @@ html[data-run-import-active] .run-import-install { opacity: .82; }
 .live-readout[data-state=paused] { opacity: .6; }
 .live-hint { margin: 0 0 4px; font-size: 11.5px; color: var(--today-muted); }
 .live-signal-row[data-drop] { outline: 2px dashed #111; outline-offset: 2px; border-radius: 6px; }
-.live-show { position: relative; flex: 1 1 9em; min-width: 8em; }
+.live-show-row { position: relative; }
+.live-show { flex: 1 1 10em; min-width: 8em; }
 .live-signal-row .live-show input { box-sizing: border-box; width: 100%; }
-.live-show-results { position: absolute; z-index: 20; top: calc(100% + 2px); left: 0; right: 0; display: grid; margin: 0; padding: 2px; list-style: none; border: 1px solid var(--today-border); border-radius: 8px; background: #fff; }
+.live-show-results { position: absolute; z-index: 20; left: 0; width: min(100%, 26rem); max-height: min(40vh, 18rem); overflow-y: auto; margin: 2px 0 0; padding: 2px; list-style: none; border: 1px solid var(--today-border, var(--coach-border)); border-radius: 8px; background: #fff; box-shadow: 0 4px 12px #0002; }
 .live-show-results li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 12.5px; cursor: pointer; }
 .live-show-results li small { color: var(--today-muted); }
 .live-show-results li[aria-selected=true] { background: #111; color: #fff; }

@@ -1,17 +1,11 @@
+import type { MotionEntry } from 'anatomy-rig-viewer/registry';
 import { coachImagesProblem } from '../../../../src/lib/coachReplyLimits';
 import { uploadImage } from '../../../../src/lib/coachReplyUpload';
 import type { LiveSessionImageDelivery, LiveSessionImageReservation, ShownMedia } from '../../../../src/lib/realtimeProtocol';
 import type { DemoMedia } from './dayLedger';
 import type { LibraryExerciseIndex } from './mediaWalkthroughState';
 
-/**
- * The live pane's Show row (#601): find any Exercise Library demo by name or
- * alias, have it signed, or upload an ad hoc image for the call, and hand back
- * a link the `shown-media` message can carry. The pane owns what is shown;
- * these only fetch.
- */
-
-/** An Exercise the Show search can put on the client's screen: active, with a managed primary demo. */
+/** A library demo or standalone Anatomy Rig motion the coach can show on a call. */
 export type ShowableExercise = { name: string; aliases: readonly string[]; demo: DemoMedia };
 
 /** How many matches the Show search lists. */
@@ -22,16 +16,47 @@ export function showableExercises(index: LibraryExerciseIndex): ShowableExercise
   return index.exercises.flatMap((exercise) => (exercise.isActive && exercise.demo ? [{ name: exercise.canonicalName, aliases: exercise.aliases, demo: exercise.demo }] : []));
 }
 
-/** Matches for a typed term by name or alias, names starting with it first, then A to Z. Empty for an empty term. */
+/** Keep the coach's framing and aliases for linked motions. A same-name video remains a separate choice. */
+export function withAnatomyMotions(
+  exercises: readonly ShowableExercise[],
+  motions: readonly Pick<MotionEntry, 'id' | 'name' | 'recommended_views'>[],
+): ShowableExercise[] {
+  const available = new Map(motions.map((motion) => [motion.id, motion]));
+  const combined = exercises.map((exercise) => {
+    if (exercise.demo.kind !== 'anatomy') return exercise;
+    const motion = available.get(exercise.demo.motionId);
+    if (!motion) return exercise;
+    available.delete(motion.id);
+    return { ...exercise, aliases: [...exercise.aliases, motion.name, motion.id] };
+  });
+  for (const motion of available.values()) {
+    combined.push({
+      name: motion.name,
+      aliases: [motion.id],
+      demo: { kind: 'anatomy', motionId: motion.id, cameraPreset: motion.recommended_views[0] },
+    });
+  }
+  return combined;
+}
+
+const searchText = (text: string) => text.toLocaleLowerCase().replace(/[-\s]+/g, ' ').trim();
+
+/** Match names, aliases and motion IDs. Exact matches stay reachable even in a large catalog. */
 export function searchShowable(exercises: readonly ShowableExercise[], term: string, max = SHOW_RESULTS_MAX): ShowableExercise[] {
-  const wanted = term.trim().toLocaleLowerCase();
+  const wanted = searchText(term);
   if (!wanted) return [];
-  const has = (text: string) => text.toLocaleLowerCase().includes(wanted);
-  const starts = (exercise: ShowableExercise) => (exercise.name.toLocaleLowerCase().startsWith(wanted) ? 0 : 1);
+  const words = wanted.split(' ');
   return exercises
-    .filter((exercise) => has(exercise.name) || exercise.aliases.some(has))
-    .sort((a, b) => starts(a) - starts(b) || a.name.localeCompare(b.name))
-    .slice(0, max);
+    .flatMap((exercise) => {
+      const name = searchText(exercise.name);
+      const fields = [name, ...exercise.aliases.map(searchText)];
+      if (!fields.some((field) => words.every((word) => field.includes(word)))) return [];
+      const rank = fields.includes(wanted) ? 0 : name.startsWith(wanted) ? 1 : 2;
+      return [{ exercise, rank }];
+    })
+    .sort((a, b) => a.rank - b.rank || a.exercise.name.localeCompare(b.exercise.name, undefined, { sensitivity: 'base' }))
+    .slice(0, max)
+    .map(({ exercise }) => exercise);
 }
 
 async function readJson<T>(response: Response, failure: string): Promise<T> {

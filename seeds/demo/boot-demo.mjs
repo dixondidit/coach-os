@@ -76,6 +76,7 @@ const demoWorkerVars = {
   COACH_ALERT_EMAIL: 'coach@example.com',
   VAPID_SUBJECT: 'mailto:coach@example.com',
   COACH_OS_PUBLIC_ORIGIN: coachOsOrigin,
+  ANATOMY_RIG_ASSET_BASE_URL: process.env.ANATOMY_RIG_ASSET_BASE_URL || '',
   COACH_DEFAULT_TIME_ZONE: 'UTC',
   MEDIA_METADATA_PREFIX: 'coachOs',
 };
