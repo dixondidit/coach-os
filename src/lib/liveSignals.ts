@@ -91,6 +91,7 @@ export type SignalHotkey =
   | { kind: 'reset' }
   | { kind: 'preset'; index: number }
   | { kind: 'timer' }
+  | { kind: 'quiet' }
   | { kind: 'grab' }
   | { kind: 'search' }
   | { kind: 'hide' }
@@ -101,9 +102,10 @@ export type SignalHotkey =
  * The live pane's hotkeys, from a keydown's `key` and whether Cmd, Ctrl or Alt
  * is held (any of them leaves the key to the browser): Space +1, Backspace -1,
  * 0 resets the count, 1 2 3 start the presets, T pauses or resumes (or starts
- * the custom time), G grabs a frame, S focuses the Show search, X hides
- * what is shown, O turns the agenda line (#611) on or off, and the right and
- * left arrows step it to the next or previous line.
+ * the custom time), Q toggles client playback here, G grabs a frame,
+ * S focuses the Show search, X hides what is shown, O turns the agenda line
+ * (#611) on or off, and the right and left arrows step it to the next or
+ * previous line.
  */
 export function signalHotkey(key: string, modified: boolean): SignalHotkey | null {
   if (modified) return null;
@@ -113,6 +115,7 @@ export function signalHotkey(key: string, modified: boolean): SignalHotkey | nul
     case '0': return { kind: 'reset' };
     case '1': case '2': case '3': return { kind: 'preset', index: Number(key) - 1 };
     case 't': case 'T': return { kind: 'timer' };
+    case 'q': case 'Q': return { kind: 'quiet' };
     case 'g': case 'G': return { kind: 'grab' };
     case 's': case 'S': return { kind: 'search' };
     case 'x': case 'X': return { kind: 'hide' };

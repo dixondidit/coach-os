@@ -13,6 +13,7 @@ type Harness = {
   failNext: number;
   throwNext: number;
   addClient: () => void;
+  startClientAudio: () => string;
   removeClient: () => void;
   receive: (type: string, payload: Record<string, unknown>) => void;
 };
@@ -78,6 +79,45 @@ async function startCall(page: Page) {
   await harness(page).run('addClient');
   await expect(page.getByRole('region', { name: "On the client's screen" })).toBeVisible();
 }
+
+test('quiet client affects only local playback and resets after the call', async ({ page }) => {
+  await page.clock.install();
+  await startAsCoach(page);
+  // Let the scheduled join broadcasts finish before checking for extra messages.
+  await page.clock.fastForward(2100);
+  const trackId = await page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.startClientAudio());
+  const audio = page.locator('.live-pane audio');
+  await expect(audio).toHaveJSProperty('paused', false);
+  const sent = () => page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts.length);
+  const before = await sent();
+  await page.getByRole('button', { name: /Client sound on/ }).click();
+  await expect(audio).toHaveJSProperty('muted', true);
+  await expect(page.locator('.live-status')).toContainText('Client quiet here');
+  await expect(page.getByRole('button', { name: 'Mic on' })).toBeVisible();
+  expect(await audio.evaluate((el: HTMLAudioElement) => {
+    const [track] = (el.srcObject as MediaStream).getAudioTracks();
+    return [track.id, track.readyState, track.enabled, el.paused];
+  })).toEqual([trackId, 'live', true, false]);
+
+  await page.getByLabel('Custom time').press('q');
+  await expect(audio).toHaveJSProperty('muted', true);
+  await page.getByLabel('Custom time').blur();
+  await page.keyboard.press('q');
+  await expect(audio).toHaveJSProperty('muted', false);
+  await expect(page.locator('.live-status')).not.toContainText('Client quiet here');
+  expect(await sent()).toBe(before);
+
+  await page.keyboard.press('q');
+  await expect(audio).toHaveJSProperty('muted', true);
+  await harness(page).run('removeClient');
+  await expect(page.getByRole('button', { name: 'Client sound off', exact: true })).toBeEnabled();
+  await harness(page).run('addClient');
+  await expect(audio).toHaveJSProperty('muted', true);
+  await page.getByRole('button', { name: 'End session' }).click();
+  await startCall(page);
+  await expect(audio).toHaveJSProperty('muted', false);
+  await expect(page.locator('.live-status')).not.toContainText('Client quiet here');
+});
 
 const box = async (page: Page, name: string) => (await page.getByRole(name === 'Reps and timer' ? 'region' : 'group', { name, exact: true }).boundingBox())!;
 
