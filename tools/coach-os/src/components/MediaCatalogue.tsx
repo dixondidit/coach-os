@@ -200,7 +200,7 @@ export default function MediaCatalogue({ initialPage }: Props) {
 
       <form onSubmit={submitSearch} className="mb-5 flex flex-col gap-2 sm:flex-row">
         <label className="sr-only" htmlFor="media-search">Search Media Catalogue</label>
-        <input id="media-search" value={search} onChange={(event) => setSearch(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-coach-border bg-coach-card px-4 py-2 text-coach-ink" placeholder="Search filename, provider, type, or state" />
+        <input id="media-search" value={search} onChange={(event) => setSearch(event.target.value)} className="coach-search min-w-0 flex-1 rounded-lg border border-coach-border px-4 py-2" placeholder="Search filename, provider, type, or state" />
         <button type="submit" disabled={loading} className="rounded-lg bg-coach-accent px-5 py-2 font-semibold text-white transition-colors hover:bg-coach-accent-hover disabled:bg-slate-400">Search</button>
       </form>
 

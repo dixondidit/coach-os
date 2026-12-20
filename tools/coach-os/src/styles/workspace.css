@@ -40,7 +40,7 @@ html[data-workspace] {
   :is(.coach-shell-header, .bg-white, .today-board, .today-panel, .today-add-client, .today-restore,
       .cockpit-card, .live-pane.live-expanded, .agenda-ref, .agenda-date, .agenda-note textarea,
       .ledger-button, .program-peek, .progress-range, .progress-card, .progress-retry, .progress-chip,
-      .runs-block, .run-dialog, .run-field input, .run-field textarea, .run-field select, .live-show-results) {
+      .runs-block, .run-dialog, .run-field input, .run-field textarea, .run-field select) {
     background-color: #000;
   }
   :is(.coach-shell-secondary a, .ledger-button, .coach-dialog) { color: white; }

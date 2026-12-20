@@ -227,6 +227,15 @@
 .library-toolbar details { align-self: flex-start; }
 .library-toolbar #exercise-search { flex: 1; min-width: 180px; max-width: 420px; }
 
+/* Text-based searches keep their existing keyboard behavior and accessible roles. */
+:is(input[type=search], input.coach-search, .live-signal-row input) {
+  background-color: var(--coach-card);
+  color: var(--coach-ink);
+  &::placeholder { color: var(--coach-muted); opacity: 1; }
+  &:disabled { background-color: var(--coach-surface); color: var(--coach-muted); }
+  &:focus-visible { outline: 2px solid var(--coach-focus); outline-offset: 2px; }
+}
+
 /* Today — the landing page: a week board for clients and a queue of what is waiting. */
 .today-workspace, .program-peek, .client-cockpit, .client-progress, .run-import-page {
   --today-ink: var(--coach-ink);
@@ -775,12 +784,12 @@ html[data-run-import-active] .run-import-install { opacity: .82; }
 .live-show-row { position: relative; }
 .live-show { flex: 1 1 10em; min-width: 8em; }
 .live-signal-row .live-show input { box-sizing: border-box; width: 100%; }
-.live-show-results { position: absolute; z-index: 20; left: 0; width: min(100%, 26rem); max-height: min(40vh, 18rem); overflow-y: auto; margin: 2px 0 0; padding: 2px; list-style: none; border: 1px solid var(--today-border, var(--coach-border)); border-radius: 8px; background: #fff; box-shadow: 0 4px 12px #0002; }
+ul.live-show-results { position: absolute; z-index: 20; left: 0; width: min(100%, 26rem); max-height: min(40vh, 18rem); overflow-y: auto; margin: 6px 0 0; padding: 2px; list-style: none; border: 1px solid var(--today-border, var(--coach-border)); border-radius: 8px; background: var(--coach-card); color: var(--coach-ink); box-shadow: 0 4px 12px #0002; }
 .live-show-results li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 12.5px; cursor: pointer; }
-.live-show-results li small { color: var(--today-muted); }
-.live-show-results li[aria-selected=true] { background: #111; color: #fff; }
+.live-show-results li small { color: var(--coach-muted); }
+.live-show-results li[aria-selected=true] { background: var(--coach-ink); color: var(--coach-card); }
 .live-show-results li[aria-selected=true] small { color: inherit; }
-.live-show-results li[aria-disabled=true] { cursor: default; color: var(--today-muted); }
+.live-show-results li[aria-disabled=true] { cursor: default; color: var(--coach-muted); }
 .live-show-shown { overflow: hidden; max-width: 100%; font-size: 13px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .live-agenda { display: grid; gap: 4px; margin-top: 4px; }
 .live-agenda-echo { overflow: hidden; flex: 1 1 8em; min-width: 0; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
