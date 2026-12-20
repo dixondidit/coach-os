@@ -126,6 +126,7 @@ class FakeMeeting {
 const harness = {
   view: new URLSearchParams(location.search).get('view') === 'live-client' ? 'client' : 'coach',
   meeting: null as FakeMeeting | null,
+  initOptions: null as unknown,
   broadcasts: [] as { type: string; payload: Record<string, unknown> }[],
   failNext: 0,
   throwNext: 0,
@@ -159,7 +160,8 @@ export function RealtimeKitProvider({ value, children }: { value: FakeMeeting; c
 
 export function useRealtimeKitClient() {
   const [meeting, setMeeting] = useState<FakeMeeting | undefined>();
-  const init = async (_options: unknown) => {
+  const init = async (options: unknown) => {
+    harness.initOptions = options;
     const next = new FakeMeeting();
     harness.meeting = next;
     setMeeting(next);

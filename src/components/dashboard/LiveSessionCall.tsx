@@ -9,7 +9,7 @@ import {
   type RTKParticipant,
 } from '@cloudflare/realtimekit-react';
 import type { LiveSessionActiveResponse, LiveSessionJoinResponse, LiveShape, ShownMedia } from '../../lib/realtimeProtocol';
-import { AGENDA_LINE_TYPE, parseCallMessage, SHOWN_MEDIA_TYPE, SIGNAL_BOARD_TYPE, TELESTRATION_TYPE } from '../../lib/realtimeProtocol';
+import { AGENDA_LINE_TYPE, liveSessionClientOptions, parseCallMessage, SHOWN_MEDIA_TYPE, SIGNAL_BOARD_TYPE, TELESTRATION_TYPE } from '../../lib/realtimeProtocol';
 import type { AgendaShown } from '../../lib/liveAgendaLine';
 import { playChime, primeChime } from '../../lib/liveChime';
 import { formatCountdown, receivedTimer, TIMER_END_SHOW_MS, type LocalTimer } from '../../lib/liveSignals';
@@ -596,7 +596,7 @@ export default function LiveSessionCall() {
         return;
       }
       const { token } = (await response.json()) as LiveSessionJoinResponse;
-      client = await initMeeting({ authToken: token, defaults: { audio: true, video: true } });
+      client = await initMeeting(liveSessionClientOptions(token));
       if (!client) throw new Error('init failed');
       await client.join();
       setPhase('joined');
