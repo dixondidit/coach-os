@@ -10,6 +10,7 @@ export const ExerciseAgendaContext = createContext<{
   live: LiveAgenda | null;
   workoutDate?: string;
   workouts?: Record<string, LedgerDay>;
+  focusLiveNote?: () => boolean;
 }>({ live: null });
 
 type Choice = Pick<AgendaExercise, 'name' | 'demo'>;

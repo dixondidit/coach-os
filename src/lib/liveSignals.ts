@@ -92,6 +92,13 @@ export type SignalHotkey =
   | { kind: 'preset'; index: number }
   | { kind: 'timer' }
   | { kind: 'quiet' }
+  | { kind: 'mic' }
+  | { kind: 'camera' }
+  | { kind: 'expand' }
+  | { kind: 'fit' }
+  | { kind: 'note' }
+  | { kind: 'end' }
+  | { kind: 'help' }
   | { kind: 'grab' }
   | { kind: 'search' }
   | { kind: 'hide' }
@@ -99,14 +106,72 @@ export type SignalHotkey =
   | { kind: 'exerciseStep'; delta: 1 | -1 }
   | { kind: 'agendaStep'; delta: 1 | -1 };
 
+export type LiveShortcutEntry = {
+  keys: readonly string[];
+  label: string;
+  kind?: SignalHotkey['kind'];
+};
+
+export type LiveShortcutGroup = {
+  heading: string;
+  shortcuts: readonly LiveShortcutEntry[];
+};
+
+/** Single source of truth for the live session shortcut cheat sheet overlay. */
+export const LIVE_SHORTCUT_GROUPS: readonly LiveShortcutGroup[] = [
+  {
+    heading: 'Call & stage',
+    shortcuts: [
+      { keys: ['M'], label: 'Toggle your mic', kind: 'mic' },
+      { keys: ['C'], label: 'Toggle your camera', kind: 'camera' },
+      { keys: ['Q'], label: 'Quiet client sound here', kind: 'quiet' },
+      { keys: ['E'], label: 'Expand or collapse stage', kind: 'expand' },
+      { keys: ['F'], label: 'Toggle Fill / Fit video frame', kind: 'fit' },
+      { keys: ['N'], label: 'Focus live note for typing or dictation', kind: 'note' },
+      { keys: ['H'], label: 'End session (asks to confirm)', kind: 'end' },
+      { keys: ['?'], label: 'Toggle this shortcut list', kind: 'help' },
+      { keys: ['Esc'], label: 'Collapse stage, leave field, or close dialog' },
+    ],
+  },
+  {
+    heading: 'Reps & timer',
+    shortcuts: [
+      { keys: ['Space'], label: 'Add 1 rep', kind: 'count' },
+      { keys: ['Backspace'], label: 'Subtract 1 rep', kind: 'count' },
+      { keys: ['0'], label: 'Reset rep count', kind: 'reset' },
+      { keys: ['1', '2', '3'], label: 'Start 0:30, 1:00, or 2:00 timer', kind: 'preset' },
+      { keys: ['T'], label: 'Start, pause, or resume timer', kind: 'timer' },
+    ],
+  },
+  {
+    heading: 'Demos & frame grab',
+    shortcuts: [
+      { keys: ['['], label: 'Show previous exercise agenda demo', kind: 'exerciseStep' },
+      { keys: [']'], label: 'Show next exercise agenda demo', kind: 'exerciseStep' },
+      { keys: ['S'], label: 'Search exercises to show', kind: 'search' },
+      { keys: ['X'], label: 'Hide what is shown on client screen', kind: 'hide' },
+      { keys: ['G'], label: 'Grab a frame from client video', kind: 'grab' },
+    ],
+  },
+  {
+    heading: 'Client agenda line',
+    shortcuts: [
+      { keys: ['O'], label: 'Show or hide client agenda line', kind: 'agenda' },
+      { keys: ['←', '→'], label: 'Step client agenda line back or forward', kind: 'agendaStep' },
+    ],
+  },
+];
+
 /**
  * The live pane's hotkeys, from a keydown's `key` and whether Cmd, Ctrl or Alt
  * is held (any of them leaves the key to the browser): Space +1, Backspace -1,
- * 0 resets the count, 1 2 3 start the presets, T pauses or resumes (or starts
- * the custom time), Q toggles client playback here, G grabs a frame,
- * S focuses the Show search, X hides what is shown, O turns the agenda line
- * (#611) on or off, and the right and left arrows step it to the next or
- * previous line. [ and ] show adjacent demos.
+ * 0 resets the count, 1 2 3 start the presets, T starts/pauses/resumes the
+ * timer, M toggles your mic, C toggles your camera, Q toggles client playback
+ * here, E expands or collapses the stage, F toggles Fill/Fit video frame, N
+ * focuses the live note, H opens end-session confirmation, ? toggles the
+ * shortcut cheat sheet, G grabs a frame, S focuses the Show search, X hides
+ * what is shown, O turns the agenda line on or off, [ and ] show adjacent
+ * exercise agenda demos, and Left/Right arrows step the agenda line.
  */
 export function signalHotkey(key: string, modified: boolean): SignalHotkey | null {
   if (modified) return null;
@@ -116,7 +181,14 @@ export function signalHotkey(key: string, modified: boolean): SignalHotkey | nul
     case '0': return { kind: 'reset' };
     case '1': case '2': case '3': return { kind: 'preset', index: Number(key) - 1 };
     case 't': case 'T': return { kind: 'timer' };
+    case 'm': case 'M': return { kind: 'mic' };
+    case 'c': case 'C': return { kind: 'camera' };
     case 'q': case 'Q': return { kind: 'quiet' };
+    case 'e': case 'E': return { kind: 'expand' };
+    case 'f': case 'F': return { kind: 'fit' };
+    case 'n': case 'N': return { kind: 'note' };
+    case 'h': case 'H': return { kind: 'end' };
+    case '?': return { kind: 'help' };
     case 'g': case 'G': return { kind: 'grab' };
     case 's': case 'S': return { kind: 'search' };
     case 'x': case 'X': return { kind: 'hide' };

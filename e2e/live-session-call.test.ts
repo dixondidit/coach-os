@@ -8,6 +8,7 @@ import {
 } from '../src/components/dashboard/LiveSessionCall';
 import {
   formatCountdown,
+  LIVE_SHORTCUT_GROUPS,
   localTimer,
   receivedTimer,
   parseDuration,
@@ -15,6 +16,7 @@ import {
   signalTimer,
   stepCount,
   toggleTimer,
+  type SignalHotkey,
 } from '../src/lib/liveSignals';
 
 test('the self preview is tall in portrait and wide in landscape', () => {
@@ -92,9 +94,66 @@ test('hotkeys map to live session actions, and never with a modifier held', () =
   assert.deepEqual(signalHotkey('q', false), { kind: 'quiet' });
   assert.deepEqual(signalHotkey('Q', false), { kind: 'quiet' });
   assert.equal(signalHotkey('q', true), null);
+  assert.deepEqual(signalHotkey('m', false), { kind: 'mic' });
+  assert.deepEqual(signalHotkey('M', false), { kind: 'mic' });
+  assert.deepEqual(signalHotkey('c', false), { kind: 'camera' });
+  assert.deepEqual(signalHotkey('C', false), { kind: 'camera' });
+  assert.deepEqual(signalHotkey('e', false), { kind: 'expand' });
+  assert.deepEqual(signalHotkey('E', false), { kind: 'expand' });
+  assert.deepEqual(signalHotkey('f', false), { kind: 'fit' });
+  assert.deepEqual(signalHotkey('F', false), { kind: 'fit' });
+  assert.deepEqual(signalHotkey('n', false), { kind: 'note' });
+  assert.deepEqual(signalHotkey('N', false), { kind: 'note' });
+  assert.deepEqual(signalHotkey('h', false), { kind: 'end' });
+  assert.deepEqual(signalHotkey('H', false), { kind: 'end' });
+  assert.deepEqual(signalHotkey('?', false), { kind: 'help' });
+  for (const key of ['m', 'M', 'c', 'C', 'e', 'E', 'f', 'F', 'n', 'N', 'h', 'H', '?']) {
+    assert.equal(signalHotkey(key, true), null, `modified ${key}`);
+  }
   assert.equal(signalHotkey(' ', true), null);
   assert.equal(signalHotkey('t', true), null);
   assert.equal(signalHotkey('s', true), null);
+});
+
+test('cheat sheet documents every SignalHotkey kind and matches signalHotkey', () => {
+  const keyMap: Record<string, string> = {
+    Space: ' ',
+    '←': 'ArrowLeft',
+    '→': 'ArrowRight',
+  };
+  const allKinds: SignalHotkey['kind'][] = [
+    'count',
+    'reset',
+    'preset',
+    'timer',
+    'quiet',
+    'mic',
+    'camera',
+    'expand',
+    'fit',
+    'note',
+    'end',
+    'help',
+    'grab',
+    'search',
+    'hide',
+    'agenda',
+    'exerciseStep',
+    'agendaStep',
+  ];
+  const entries = LIVE_SHORTCUT_GROUPS.flatMap((group) => group.shortcuts);
+  const documentedKinds = new Set(entries.map((entry) => entry.kind).filter((kind): kind is SignalHotkey['kind'] => Boolean(kind)));
+  assert.deepEqual([...documentedKinds].sort(), [...allKinds].sort());
+  for (const entry of entries) {
+    if (!entry.kind) {
+      assert.deepEqual(entry.keys, ['Esc']);
+      continue;
+    }
+    for (const label of entry.keys) {
+      const mapped = signalHotkey(keyMap[label] ?? label, false);
+      assert.equal(mapped?.kind, entry.kind, `${label} should map to ${entry.kind}`);
+    }
+  }
 });
 
 test('flipping cycles cameras and does nothing with one', () => {

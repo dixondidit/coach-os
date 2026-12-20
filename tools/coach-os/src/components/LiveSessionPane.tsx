@@ -28,6 +28,7 @@ import { playChime, primeChime } from '../../../../src/lib/liveChime';
 import {
   DEFAULT_TIMER_MS,
   formatCountdown,
+  LIVE_SHORTCUT_GROUPS,
   parseDuration,
   remainingMs,
   signalHotkey,
@@ -52,6 +53,7 @@ import {
   type AgendaSeed,
 } from '../../../../src/lib/liveAgendaLine';
 import TelestrationCanvas from '../../../../src/components/dashboard/TelestrationCanvas';
+import CoachDialog from './CoachDialog';
 import LiveAgendaRow from './LiveAgendaRow';
 import type { ShowOnCall } from './DayLedgerView';
 import LiveFrameTray, { type LibraryDay, type ShowFrame } from './LiveFrameTray';
@@ -109,7 +111,7 @@ function hotkeyBelongsElsewhere(target: EventTarget | null, key: string): boolea
   // Space belongs to Done. Keep the call shortcuts available after checking it.
   if (target.matches('.exercise-agenda input[type=checkbox]')) return key === ' ';
   if (key.startsWith('Arrow') && target.closest('video, audio, [role="slider"]')) return true;
-  return target.isContentEditable || !!target.closest('input, textarea, select, [contenteditable]');
+  return target.isContentEditable || !!target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]');
 }
 
 /** The real SDK allows five broadcasts a second; a retry waits past that window rather than spend itself inside it. */
@@ -367,8 +369,10 @@ function Stage({
   // Escape collapses the stage.
   useEffect(() => {
     if (!expanded) return;
-    // Frame markup's dialog takes its own Escape.
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('dialog[open]')) onExpand(false); };
+    // Frame markup's dialog takes its own Escape; require a fresh, unmodified, non-composing Escape so holding Escape to dismiss a dialog does not also collapse the stage.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.isComposing && !event.repeat && !(event.metaKey || event.ctrlKey || event.altKey) && !document.querySelector('dialog[open]')) onExpand(false);
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [expanded, onExpand]);
@@ -708,7 +712,9 @@ function Stage({
     return () => window.clearTimeout(timeout);
   }, [timerEnded]);
 
-  const { live } = useContext(ExerciseAgendaContext);
+  const { live, focusLiveNote } = useContext(ExerciseAgendaContext);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  useEffect(() => { if (ending) setConfirmEnd(false); }, [ending]);
   // Keep the last successful step across Hide and ad hoc shows, but highlight
   // it only while that exact send is still on the client's screen.
   const [step, setStep] = useState<{ id: string; media: ShownMedia }>();
@@ -723,11 +729,29 @@ function Stage({
   };
 
   const hasExercises = exercises.length > 0;
+  const canHandleHotkey = (hotkey: SignalHotkey): boolean => {
+    if (hotkey.kind === 'help') return false;
+    if (hotkey.kind === 'mic' || hotkey.kind === 'camera' || hotkey.kind === 'expand' || hotkey.kind === 'fit') return true;
+    if (hotkey.kind === 'quiet') return Boolean(clientId || quiet);
+    if (hotkey.kind === 'note') return Boolean(focusLiveNote);
+    if (hotkey.kind === 'end') return !ending;
+    if (hotkey.kind === 'agendaStep') return Boolean(clientId && agendaRef.current.items.length);
+    if (hotkey.kind === 'exerciseStep') return Boolean(clientId && hasExercises);
+    return Boolean(clientId);
+  };
   const onHotkey = (hotkey: SignalHotkey) => {
     const current = boardRef.current;
     if (hotkey.kind === 'count') sendBoard({ ...current, count: stepCount(current.count, hotkey.delta) });
     else if (hotkey.kind === 'reset') sendBoard({ ...current, count: 0 });
     else if (hotkey.kind === 'preset') startTimer(TIMER_PRESETS[hotkey.index].ms);
+    else if (hotkey.kind === 'mic') void toggle('audio');
+    else if (hotkey.kind === 'camera') void toggle('video');
+    else if (hotkey.kind === 'expand') onExpand(!expanded);
+    else if (hotkey.kind === 'fit') setFit((currentFit) => (currentFit === 'contain' ? 'cover' : 'contain'));
+    else if (hotkey.kind === 'note') {
+      if (expanded) onExpand(false);
+      focusLiveNote?.();
+    } else if (hotkey.kind === 'end') setConfirmEnd(true);
     else if (hotkey.kind === 'quiet') toggleQuiet();
     else if (hotkey.kind === 'grab') void grab();
     else if (hotkey.kind === 'search') searchRef.current?.focus();
@@ -744,28 +768,35 @@ function Stage({
     } else if (current.timer) sendBoard({ ...current, timer: toggleTimer(current.timer, Date.now()) });
     else startTimer(customMs ?? DEFAULT_TIMER_MS);
   };
+  const canHandleHotkeyRef = useRef(canHandleHotkey);
+  canHandleHotkeyRef.current = canHandleHotkey;
   const onHotkeyRef = useRef(onHotkey);
   onHotkeyRef.current = onHotkey;
   const showFileRef = useRef(showFile);
   showFileRef.current = showFile;
 
-  // Hotkeys while the client is in the call and the Cockpit is the mode on screen (it stays mounted, hidden, under Build and Messages).
+  // Hotkeys while joined and the Cockpit is the mode on screen (it stays mounted, hidden, under Build and Messages).
   // Space blurs a focused button first, so its key-up cannot also click it.
   useEffect(() => {
-    if (!active || !joined || !clientId) return;
+    if (!active || !joined) return;
     const onKey = (event: KeyboardEvent) => {
-      if (hotkeyBelongsElsewhere(event.target, event.key)) return;
+      if (event.isComposing || hotkeyBelongsElsewhere(event.target, event.key)) return;
       const hotkey = signalHotkey(event.key, event.metaKey || event.ctrlKey || event.altKey);
-      // With no agenda lines the arrows are not used here, so they keep scrolling the page.
-      if (!hotkey || (hotkey.kind === 'exerciseStep' && !hasExercises) || (hotkey.kind === 'agendaStep' && !agendaRef.current.items.length)) return;
+      if (!hotkey || !canHandleHotkeyRef.current(hotkey)) return;
       event.preventDefault();
       // Holding a key down must not run the count up, or restart and pause the timer over and over.
       if (event.repeat) return;
       if (event.key === ' ' && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
       onHotkeyRef.current(hotkey);
     };
-    // A pasted image goes on the client's screen from anywhere, the Show search and the page itself included.
-    // Anything else pasted, such as text into a field, is left to the browser.
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active, joined]);
+
+  // A pasted image goes on the client's screen from anywhere, the Show search and the page itself included.
+  // Anything else pasted, such as text into a field, is left to the browser.
+  useEffect(() => {
+    if (!active || !joined || !clientId) return;
     const onPaste = (event: ClipboardEvent) => {
       if (document.querySelector('dialog[open]')) return;
       const file = [...(event.clipboardData?.files ?? [])].find((item) => item.type.startsWith('image/'));
@@ -773,13 +804,9 @@ function Stage({
       event.preventDefault();
       showFileRef.current(file);
     };
-    window.addEventListener('keydown', onKey);
     window.addEventListener('paste', onPaste);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('paste', onPaste);
-    };
-  }, [active, joined, clientId, hasExercises]);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [active, joined, clientId]);
 
   const timer = board.timer;
   // What a drag on the stage draws on: the client's video, the shown image, or nothing while the client sees media he is not drawing on.
@@ -837,14 +864,14 @@ function Stage({
         }}>Turn on sound</button>
       )}
       <div className="live-controls">
-        <button type="button" className="ledger-button" data-small aria-pressed={audioOn} onClick={() => toggle('audio')}>{audioOn ? 'Mic on' : 'Mic off'}</button>
-        <button type="button" className="ledger-button" data-small aria-pressed={!quiet} aria-keyshortcuts={client ? 'Q' : undefined}
-          title="Toggle client sound on this device only" disabled={!client && !quiet} onClick={toggleQuiet}>
+        <button type="button" className="ledger-button" data-small aria-pressed={audioOn} aria-keyshortcuts="M" title="Toggle microphone (M)" onClick={() => toggle('audio')}>{audioOn ? 'Mic on' : 'Mic off'}</button>
+        <button type="button" className="ledger-button" data-small aria-pressed={!quiet} aria-keyshortcuts={client || quiet ? 'Q' : undefined}
+          title="Toggle client sound on this device only (Q)" disabled={!client && !quiet} onClick={toggleQuiet}>
           Client sound {quiet ? 'off' : 'on'}{client && ' (Q)'}
         </button>
-        <button type="button" className="ledger-button" data-small aria-pressed={videoOn} onClick={() => toggle('video')}>{videoOn ? 'Camera on' : 'Camera off'}</button>
-        <button type="button" className="ledger-button" data-small onClick={() => setFit(fit === 'contain' ? 'cover' : 'contain')}>{fit === 'contain' ? 'Fill frame' : 'Fit frame'}</button>
-        <button type="button" className="ledger-button" data-small onClick={() => onExpand(!expanded)}>{expanded ? 'Collapse' : 'Expand'}</button>
+        <button type="button" className="ledger-button" data-small aria-pressed={videoOn} aria-keyshortcuts="C" title="Toggle camera (C)" onClick={() => toggle('video')}>{videoOn ? 'Camera on' : 'Camera off'}</button>
+        <button type="button" className="ledger-button" data-small aria-keyshortcuts="F" title="Toggle Fill / Fit frame (F)" onClick={() => setFit(fit === 'contain' ? 'cover' : 'contain')}>{fit === 'contain' ? 'Fill frame' : 'Fit frame'}</button>
+        <button type="button" className="ledger-button" data-small aria-keyshortcuts="E" title={expanded ? 'Collapse stage (E or Esc)' : 'Expand stage (E)'} onClick={() => onExpand(!expanded)}>{expanded ? 'Collapse' : 'Expand'}</button>
         {canDiscard && <>
           <button type="button" className="ledger-button" data-small disabled={revoking} onClick={() => onRevokeRecording(true)}>
             Discard this recording only
@@ -858,7 +885,7 @@ function Stage({
             {revoking ? 'Retrying…' : 'Retry Cloudflare revoke'}
           </button>
         )}
-        <button type="button" className="ledger-button" data-small data-danger disabled={ending} onClick={onEnd}>{ending ? 'Ending…' : 'End session'}</button>
+        <button type="button" className="ledger-button" data-small data-danger aria-keyshortcuts="H" title="End session (H, asks to confirm)" disabled={ending} onClick={onEnd}>{ending ? 'Ending…' : 'End session'}</button>
       </div>
       {!client && <ExerciseAgenda />}
       {client && (
@@ -877,7 +904,7 @@ function Stage({
             {TIMER_PRESETS.map((preset) => (
               <button key={preset.label} type="button" className="ledger-button" data-small onClick={() => startTimer(preset.ms)}>{preset.label}</button>
             ))}
-            <input value={customTime} onChange={(event) => setCustomTime(event.target.value)} placeholder="0:45" aria-label="Custom time" inputMode="numeric" />
+            <input value={customTime} onChange={(event) => setCustomTime(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing && !event.repeat && !(event.metaKey || event.ctrlKey || event.altKey)) { event.stopPropagation(); event.currentTarget.blur(); } }} placeholder="0:45" aria-label="Custom time" inputMode="numeric" />
             <button type="submit" className="ledger-button" data-small disabled={!customMs}>Start</button>
             {timer && (
               <>
@@ -941,6 +968,34 @@ function Stage({
       {recordingNote && <p className="live-note" role="status">{recordingNote}</p>}
       {deviceError && <p className="live-error" role="alert">{deviceError}</p>}
       {error && <p className="live-error" role="alert">{error}</p>}
+      {confirmEnd && (
+        <CoachDialog open onClose={() => setConfirmEnd(false)} aria-labelledby="live-end-title" aria-describedby="live-end-description" className="live-confirm-dialog">
+          <div className="live-dialog-head">
+            <h2 id="live-end-title">End live session?</h2>
+          </div>
+          <div className="live-confirm-body">
+            <p id="live-end-description">
+              This ends the live call for you and the client.
+              {recordingActive ? ' Stereo recording will stop and archive to Sessions.' : ''}
+            </p>
+          </div>
+          <div className="live-dialog-foot">
+            <button type="button" className="ledger-button" autoFocus onClick={() => setConfirmEnd(false)}>Cancel</button>
+            <button
+              type="button"
+              className="ledger-button"
+              data-danger
+              disabled={ending}
+              onClick={() => {
+                setConfirmEnd(false);
+                onEnd();
+              }}
+            >
+              {ending ? 'Ending…' : 'End session'}
+            </button>
+          </div>
+        </CoachDialog>
+      )}
     </div>
   );
 }
@@ -964,6 +1019,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const [expanded, setExpanded] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { refresh: refreshRecording, pref, ready } = useRecording();
   const [recordingActive, setRecordingActive] = useState(false);
@@ -1023,6 +1079,33 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!active) setHelpOpen(false);
+  }, [active]);
+
+  useEffect(() => {
+    if (!active) return;
+    if (helpOpen) {
+      const onKey = (event: KeyboardEvent) => {
+        if (event.isComposing || event.key !== '?' || event.metaKey || event.ctrlKey || event.altKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) setHelpOpen(false);
+      };
+      window.addEventListener('keydown', onKey, true);
+      return () => window.removeEventListener('keydown', onKey, true);
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || hotkeyBelongsElsewhere(event.target, event.key)) return;
+      const hotkey = signalHotkey(event.key, event.metaKey || event.ctrlKey || event.altKey);
+      if (hotkey?.kind !== 'help') return;
+      event.preventDefault();
+      if (!event.repeat) setHelpOpen(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active, helpOpen]);
 
   // Recover any audio chunks persisted to IndexedDB before a refresh or crash.
   const runRecovery = useCallback(async () => {
@@ -1419,10 +1502,23 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
   return (
     <section className={classes} aria-label="Live session">
       <div className="cockpit-section">
-        <h2>
-          Live session
-          <small>Recording: {showConsent == null ? 'Unknown' : showConsent ? 'On' : 'Off'}</small>
-        </h2>
+        <div className="live-head">
+          <h2>
+            Live session
+            <small>Recording: {showConsent == null ? 'Unknown' : showConsent ? 'On' : 'Off'}</small>
+          </h2>
+          <button
+            type="button"
+            className="live-shortcuts-hint"
+            aria-keyshortcuts="?"
+            aria-expanded={helpOpen}
+            aria-haspopup="dialog"
+            title="Keyboard shortcuts (?)"
+            onClick={() => setHelpOpen(true)}
+          >
+            <kbd>?</kbd> Shortcuts
+          </button>
+        </div>
         {!inCall && <ExerciseAgenda />}
         {inCall ? (
           <RealtimeKitProvider value={meeting}>
@@ -1502,6 +1598,30 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
         )}
         <LiveFrameTray email={normalizedEmail} clientName={clientName} sessionId={tray?.sessionId ?? null} frames={tray?.frames ?? []} libraryDay={libraryDay} onShowFrame={trayIsLive(tray?.sessionId ?? null, session?.id ?? null) ? showFrame : null} />
       </div>
+      {helpOpen && (
+        <CoachDialog open onClose={() => setHelpOpen(false)} aria-labelledby="live-shortcuts-title" className="live-shortcuts-dialog">
+          <div className="live-dialog-head">
+            <h2 id="live-shortcuts-title">Live session shortcuts</h2>
+            <button type="button" className="ledger-button" data-small onClick={() => setHelpOpen(false)}>Close</button>
+          </div>
+          <div className="live-shortcuts-body">
+            {LIVE_SHORTCUT_GROUPS.map((group) => (
+              <section key={group.heading} className="live-shortcuts-group">
+                <h3>{group.heading}</h3>
+                <dl className="live-shortcuts-list">
+                  {group.shortcuts.map((entry) => (
+                    <div key={`${group.heading}:${entry.keys.join(',')}`} className="live-shortcuts-row">
+                      <dt>{entry.keys.map((key) => <kbd key={key}>{key}</kbd>)}</dt>
+                      <dd>{entry.label}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ))}
+          </div>
+          <p className="live-shortcuts-foot">Shortcuts pause while typing in a field or holding Cmd, Ctrl, or Alt. Press ? or Esc to close.</p>
+        </CoachDialog>
+      )}
     </section>
   );
 }
