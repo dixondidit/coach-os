@@ -505,6 +505,17 @@
   .live-pane { grid-column: auto; }
   .cockpit-rail-rest { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
 }
+.client-cockpit:has(.live-pane:not(.live-expanded) .live-stage) { max-width: min(116rem, 100%); }
+@container cockpit (min-width: 960px) {
+  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) {
+    grid-template-columns: minmax(340px, 1fr) clamp(600px, 58%, 700px);
+  }
+}
+@container cockpit (min-width: 1220px) {
+  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) {
+    grid-template-columns: minmax(524px, 1fr) clamp(680px, 56%, 1040px);
+  }
+}
 
 .cockpit-agenda-slot { display: contents; }
 /* Session Agenda (issue #463): the approved bullets and the one live note, first in the Cockpit rail. Beside the program at half-screen width it stays on screen under the mode strip for the length of the program; in a short window the bullets scroll and the note stays in view. At full width the rail around it does the sticking. */
@@ -515,6 +526,40 @@
   .cockpit-agenda { position: sticky; top: calc(var(--client-strip-height, 49px) + 12px); z-index: 1; display: flex; flex-direction: column; max-height: calc(100dvh - var(--client-strip-height, 49px) - 24px); }
   .cockpit-agenda .agenda-bullets { flex: 0 1 auto; min-height: 76px; overflow-y: auto; }
   .cockpit-agenda .agenda-note { flex: none; }
+}
+/* Until the Cockpit can hold the program beside a two-column live call, give the live call its own full-width row. */
+@container cockpit (min-width: 580px) and (width < 960px) {
+  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) > .cockpit-rail {
+    display: grid;
+    position: static;
+    max-height: none;
+    overflow: visible;
+    order: -1;
+  }
+  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) .cockpit-agenda-slot {
+    display: contents;
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) .cockpit-agenda {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) .cockpit-agenda > .live-pane:not(.live-expanded) {
+    min-height: 0;
+    overflow: visible;
+  }
+  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) .cockpit-rail-rest {
+    grid-column: auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) .last-session {
+    grid-column: auto;
+  }
 }
 .agenda-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 .cockpit-section .agenda-head h2 { margin: 0; }
@@ -757,6 +802,7 @@ html[data-run-import-active] .run-import-install { opacity: .82; }
 .triage-page :is(a, button, summary, textarea, input):focus-visible { outline: 3px solid #62cabb; outline-offset: 2px; }
 
 /* Live video session (#580): docked in the Cockpit rail; Expand turns the same element into a near-full-viewport stage. */
+.live-pane:not(.live-expanded):has(.live-stage) { container: live-pane / inline-size; }
 .live-stage { display: grid; gap: 8px; }
 .live-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin-bottom: 4px; }
 .cockpit-section .live-head h2 { margin: 0; flex-wrap: wrap; gap: 2px 8px; white-space: nowrap; }
@@ -779,7 +825,45 @@ html[data-run-import-active] .run-import-install { opacity: .82; }
 .live-confirm-body { padding: 14px 16px; font-size: 13.5px; line-height: 1.45; color: var(--coach-ink); }
 .live-confirm-body p { margin: 0; }
 .live-dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--coach-border); }
-.live-videos { position: relative; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 8px; background: #0b0f0e; }
+.live-stage-media { display: grid; place-items: center; width: 100%; min-width: 0; }
+.live-rail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; min-width: 0; box-sizing: border-box; }
+.live-videos {
+  position: relative;
+  width: min(100%, calc(var(--live-docked-max-h, min(50dvh, 420px)) * var(--live-aspect, 1.7778)));
+  aspect-ratio: var(--live-aspect, 1.7778);
+  overflow: hidden;
+  border-radius: 8px;
+  background: #0b0f0e;
+}
+.live-pane:not(.live-expanded) .live-stage[data-fit=cover] .live-videos {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+}
+@container live-pane (min-width: 520px) {
+  .live-stage[data-orientation=portrait]:not([data-fit=cover]) {
+    grid-template-columns: auto minmax(260px, 1fr);
+    align-items: start;
+    gap: 12px;
+  }
+  .live-stage[data-orientation=portrait]:not([data-fit=cover]) .live-stage-media { width: auto; }
+  .live-stage[data-orientation=portrait]:not([data-fit=cover]) .live-videos {
+    width: min(44cqi, calc(var(--live-docked-max-h, min(50dvh, 420px)) * var(--live-aspect, 0.5625)));
+  }
+}
+@container live-pane (min-width: 580px) {
+  .live-stage {
+    grid-template-columns: minmax(0, 1fr) clamp(240px, 36cqi, 340px);
+    align-items: start;
+    gap: 12px;
+  }
+  .live-stage .live-rail {
+    padding-left: 12px;
+    border-left: 1px solid var(--today-border, var(--coach-border));
+  }
+  .live-stage[data-orientation=portrait]:not([data-fit=cover]) {
+    grid-template-columns: auto minmax(260px, 1fr);
+  }
+}
 .live-remote { width: 100%; height: 100%; background: #0b0f0e; }
 .live-remote[data-fit=contain] { object-fit: contain; }
 .live-remote[data-fit=cover] { object-fit: cover; }
@@ -791,11 +875,11 @@ html[data-run-import-active] .run-import-install { opacity: .82; }
 .live-waiting, .live-camera-off { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 12px; text-align: center; font-size: 13px; color: #d8e0de; }
 .live-camera-off { background: rgba(11, 15, 14, .85); }
 .live-status { position: absolute; left: 8px; top: 8px; border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 650; color: #fff; background: rgba(0, 0, 0, .65); }
-.live-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+.live-controls { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .live-controls .ledger-button[aria-pressed=false] { color: #b45309; border-color: #fcd34d; }
-.live-signal { display: grid; gap: 4px; }
+.live-signal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
 .live-signal h3 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--today-muted); }
-.live-signal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.live-signal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; min-width: 0; }
 .live-signal-label { min-width: 40px; font-size: 12.5px; font-weight: 650; }
 .live-signal-row input { width: 4.5em; border: 1px solid var(--today-border); border-radius: 8px; padding: 3px 8px; font: inherit; font-size: 13px; }
 .live-readout { min-width: 3ch; font-size: 15px; font-weight: 750; font-variant-numeric: tabular-nums; text-align: center; }
@@ -803,20 +887,20 @@ html[data-run-import-active] .run-import-install { opacity: .82; }
 .live-hint { margin: 0 0 4px; font-size: 11.5px; color: var(--today-muted); }
 .live-signal-row[data-drop] { outline: 2px dashed #111; outline-offset: 2px; border-radius: 6px; }
 .live-show-row { position: relative; }
-.live-show { flex: 1 1 10em; min-width: 8em; }
+.live-show { flex: 1 1 8em; min-width: min(7em, 100%); }
 .live-signal-row .live-show input { box-sizing: border-box; width: 100%; }
-ul.live-show-results { position: absolute; z-index: 20; left: 0; width: min(100%, 26rem); max-height: min(40vh, 18rem); overflow-y: auto; margin: 6px 0 0; padding: 2px; list-style: none; border: 1px solid var(--today-border, var(--coach-border)); border-radius: 8px; background: var(--coach-card); color: var(--coach-ink); box-shadow: 0 4px 12px #0002; }
+ul.live-show-results { position: fixed; z-index: 60; box-sizing: border-box; overflow-y: auto; margin: 0; padding: 2px; list-style: none; border: 1px solid var(--today-border, var(--coach-border)); border-radius: 8px; background: var(--coach-card); color: var(--coach-ink); box-shadow: 0 4px 12px #0002; }
 .live-show-results li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 12.5px; cursor: pointer; }
 .live-show-results li small { color: var(--coach-muted); }
 .live-show-results li[aria-selected=true] { background: var(--coach-ink); color: var(--coach-card); }
 .live-show-results li[aria-selected=true] small { color: inherit; }
 .live-show-results li[aria-disabled=true] { cursor: default; color: var(--coach-muted); }
 .live-show-shown { overflow: hidden; max-width: 100%; font-size: 13px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
-.live-agenda { display: grid; gap: 4px; margin-top: 4px; }
+.live-agenda { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-top: 4px; min-width: 0; }
 .live-agenda-echo { overflow: hidden; flex: 1 1 8em; min-width: 0; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .live-agenda-echo small { font-weight: 500; color: var(--today-muted); }
-.live-agenda-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; counter-reset: agenda; }
-.live-agenda-list li { display: flex; align-items: center; gap: 4px; border-radius: 6px; counter-increment: agenda; }
+.live-agenda-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin: 0; padding: 0; list-style: none; counter-reset: agenda; min-width: 0; }
+.live-agenda-list li { display: flex; align-items: center; gap: 4px; min-width: 0; border-radius: 6px; counter-increment: agenda; }
 .live-agenda-item { overflow: hidden; flex: 1; min-width: 0; padding: 3px 6px; border: 0; border-radius: 6px; background: none; color: inherit; font-size: 12.5px; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .live-agenda-item::before { content: counter(agenda) ". "; color: var(--today-muted); font-variant-numeric: tabular-nums; }
 .live-agenda-list li[aria-current=step] { background: #111; }
@@ -824,11 +908,11 @@ ul.live-show-results { position: absolute; z-index: 20; left: 0; width: min(100%
 .live-agenda-list li[aria-current=step] .live-agenda-item::before { color: inherit; }
 .live-agenda-list li[data-next] .live-agenda-item { font-weight: 650; }
 .live-agenda-drop { flex: none; }
-.live-signal-row .live-agenda-input { box-sizing: border-box; flex: 1 1 10em; width: auto; min-width: 0; }
+.live-signal-row .live-agenda-input { box-sizing: border-box; flex: 1 1 8em; width: auto; min-width: 0; }
 .live-note { margin: 0; font-size: 12.5px; color: var(--today-muted); }
 .live-error { margin: 0; font-size: 12.5px; color: #b91c1c; }
-.live-draw { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.live-draw [role=group] { display: inline-flex; gap: 4px; }
+.live-draw { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.live-draw [role=group] { display: inline-flex; flex-wrap: wrap; max-width: 100%; gap: 4px; }
 .live-draw .ledger-button[aria-pressed=true] { background: #111; color: #fff; border-color: #111; }
 .live-draw[aria-disabled=true] [role=group] { opacity: .45; }
 .live-draw-off { margin: 0; flex-basis: 100%; }
@@ -845,13 +929,99 @@ ul.live-show-results { position: absolute; z-index: 20; left: 0; width: min(100%
 /* Expanded: the pane covers the viewport so form can be inspected large; the call keeps running because the element is the same. */
 /* The Cockpit's size container would otherwise be the fixed pane's containing block, so it drops while expanded. The pane sits under the mode strip. */
 .client-cockpit:has(.live-expanded) { container-type: normal; }
-.live-pane.live-expanded { position: fixed; inset: calc(var(--client-strip-height, 49px) + 8px) 8px 8px; z-index: 50; overflow: auto; background: #fff; box-shadow: 0 8px 40px rgba(0, 0, 0, .4); }
-.live-pane.live-expanded .live-stage { grid-template-rows: minmax(0, 1fr); grid-auto-rows: auto; height: calc(100dvh - var(--client-strip-height, 49px) - 90px); }
-.live-pane.live-expanded .live-videos { aspect-ratio: auto; min-height: min(25vh, 12rem); }
-.live-pane.live-expanded .live-self { width: 18%; }
-/* Expanded, the agenda lines run across the wide pane, so the picture keeps its height. */
+.live-pane.live-expanded {
+  position: fixed;
+  inset: calc(var(--client-strip-height, 49px) + 8px) 8px 8px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, .4);
+}
+.live-pane.live-expanded > .cockpit-section {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: hidden;
+}
+.live-pane.live-expanded > .cockpit-section > :is(h2, .live-head) { flex: none; margin: 0; }
+.live-pane.live-expanded .live-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(min(45%, 6rem), 50%);
+  gap: 10px;
+}
+.live-pane.live-expanded .live-stage-media {
+  container-type: size;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.live-pane.live-expanded .live-videos {
+  width: min(100cqw, calc(100cqh * var(--live-aspect, 1.7778)));
+  height: min(100cqh, calc(100cqw / var(--live-aspect, 1.7778)));
+  aspect-ratio: auto;
+}
+.live-pane.live-expanded .live-stage[data-fit=cover] .live-videos {
+  width: 100%;
+  height: 100%;
+}
+.live-pane.live-expanded .live-rail {
+  min-height: 0;
+  height: 100%;
+  max-height: none;
+  overflow-y: auto;
+  padding: 0 2px 8px 0;
+}
+.live-pane.live-expanded .live-self { width: min(18%, 220px); }
+.live-pane.live-expanded .live-tray {
+  flex: none;
+  margin-top: 0;
+  max-height: min(22dvh, 96px);
+  overflow-y: auto;
+}
 .live-pane.live-expanded .live-agenda-list { display: flex; flex-wrap: wrap; gap: 2px 8px; }
 .live-pane.live-expanded .live-agenda-list li { flex: 0 1 auto; min-width: 0; max-width: 16em; }
+
+@media (min-width: 720px) and (orientation: landscape) {
+  .live-pane.live-expanded .live-stage {
+    grid-template-columns: minmax(0, 1fr) clamp(250px, 28vw, 370px);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .live-pane.live-expanded .live-rail {
+    max-height: none;
+    height: 100%;
+    padding: 0 2px 16px 12px;
+    border-left: 1px solid var(--today-border, var(--coach-border));
+  }
+  .live-pane.live-expanded .live-agenda-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
+  .live-pane.live-expanded .live-agenda-list li { max-width: none; }
+}
+@media (max-height: 520px) {
+  .live-pane.live-expanded { overflow-y: auto; }
+  .live-pane.live-expanded > .cockpit-section { flex: none; overflow: visible; }
+  .live-pane.live-expanded .live-stage {
+    flex: none;
+    overflow: visible;
+    grid-template-rows: clamp(110px, 42dvh, 220px) auto;
+  }
+  .live-pane.live-expanded .live-rail { height: auto; overflow: visible; }
+  .live-pane.live-expanded .live-tray { max-height: none; overflow: visible; }
+}
+@media (min-width: 720px) and (orientation: landscape) and (max-height: 520px) {
+  .live-pane.live-expanded .live-stage {
+    grid-template-rows: minmax(0, 1fr);
+    height: max(140px, calc(100dvh - var(--client-strip-height, 49px) - 70px));
+  }
+  .live-pane.live-expanded .live-rail { height: 100%; overflow-y: auto; }
+}
 
 /* The exercise list stays compact in the rail and wraps across the expanded stage. */
 .exercise-agenda { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 4px; margin-block: 6px; font-size: 12.5px; }

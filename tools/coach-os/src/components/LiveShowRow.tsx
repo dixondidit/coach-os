@@ -1,9 +1,11 @@
-import { useMemo, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import AnatomyRigPlayer from '../../../../src/components/anatomy/AnatomyRigPlayer';
 import { anatomyRigAssetBaseUrlFromDocument } from '../../../../src/lib/anatomyDemo';
 import { loadAnatomyRegistry } from '../../../../src/lib/anatomyManifestCache';
 import type { ShownMedia } from '../../../../src/lib/realtimeProtocol';
 import { loadShowableExercises, searchShowable, withAnatomyMotions, type ShowableExercise } from '../lib/liveShow';
+import { anchorInClip, dropdownPlacement, type DropdownPosition } from '../lib/liveStageLayout';
 
 /** The file types the Image button offers, as coach reply images accept them. */
 const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif';
@@ -90,6 +92,8 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
   const [focused, setFocused] = useState(false);
   const [dropping, setDropping] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [menuPos, setMenuPos] = useState<DropdownPosition | null>(null);
   const results = useMemo(() => searchShowable(exercises, term), [exercises, term]);
   const highlight = Math.max(0, results.findIndex((item) => optionKey(item) === highlightKey));
 
@@ -101,10 +105,89 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
 
   const showing = shown ? shown.name || 'An image' : 'Nothing';
   const open = focused && term.trim() !== '';
+  const menuVisible = open && menuPos !== null;
+
+  useLayoutEffect(() => {
+    if (!open) { setMenuPos(null); return; }
+    const row = rowRef.current;
+    if (!row) return;
+    const update = () => {
+      const rowRect = row.getBoundingClientRect();
+      const anchor = searchRef.current ?? row;
+      const anchorRect = anchor.getBoundingClientRect();
+      let clipLeft = 0;
+      let clipRight = window.innerWidth;
+      let clipTop = 0;
+      let clipBottom = window.innerHeight;
+      let node = anchor.parentElement;
+      while (node) {
+        const style = getComputedStyle(node);
+        if (/(auto|scroll|hidden|clip)/.test(style.overflowX) || /(auto|scroll|hidden|clip)/.test(style.overflowY)) {
+          const rect = node.getBoundingClientRect();
+          if (/(auto|scroll|hidden|clip)/.test(style.overflowX)) {
+            clipLeft = Math.max(clipLeft, rect.left);
+            clipRight = Math.min(clipRight, rect.right);
+          }
+          if (/(auto|scroll|hidden|clip)/.test(style.overflowY)) {
+            clipTop = Math.max(clipTop, rect.top);
+            clipBottom = Math.min(clipBottom, rect.bottom);
+          }
+        }
+        node = node.parentElement;
+      }
+      if (!anchorInClip(anchorRect, { left: clipLeft, right: clipRight, top: clipTop, bottom: clipBottom })) {
+        setMenuPos(null);
+        return;
+      }
+      const next = dropdownPlacement(rowRect, { width: window.innerWidth, height: window.innerHeight });
+      setMenuPos((prev) => (
+        prev
+        && prev.placement === next.placement
+        && prev.left === next.left
+        && prev.width === next.width
+        && prev.top === next.top
+        && prev.bottom === next.bottom
+        && prev.maxHeight === next.maxHeight
+          ? prev
+          : next
+      ));
+    };
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('scroll', update, { passive: true, capture: true });
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
+    if (observer) {
+      const stage = row.closest('.live-stage');
+      const targets = new Set<Element>();
+      for (const el of [
+        row,
+        row.closest('.live-signal'),
+        row.closest('.live-rail'),
+        stage,
+        stage?.querySelector('.live-stage-media'),
+        stage?.querySelector('.live-videos'),
+        row.closest('.live-pane'),
+        document.body,
+      ]) {
+        if (el) targets.add(el);
+      }
+      for (const el of targets) observer.observe(el);
+    }
+    const mutationRoot = row.closest('.live-pane') ?? row.closest('.live-stage') ?? row.parentElement;
+    const mutations = typeof MutationObserver === 'function' && mutationRoot ? new MutationObserver(update) : null;
+    mutations?.observe(mutationRoot!, { childList: true, subtree: true, attributes: true, characterData: true });
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('scroll', update, { capture: true });
+      observer?.disconnect();
+      mutations?.disconnect();
+    };
+  }, [open, term, results.length]);
 
   return (
     <>
       <div
+        ref={rowRef}
         className="live-signal-row live-show-row"
         data-drop={dropping || undefined}
         onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDropping(true); } }}
@@ -126,9 +209,9 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
             placeholder="Search exercises"
             aria-label="Search exercises"
             role="combobox"
-            aria-expanded={open}
-            aria-controls="live-show-results"
-            aria-activedescendant={open && results.length ? `live-show-option-${highlight}` : undefined}
+            aria-expanded={menuVisible}
+            aria-controls={menuVisible ? 'live-show-results' : undefined}
+            aria-activedescendant={menuVisible && results.length ? `live-show-option-${highlight}` : undefined}
             aria-autocomplete="list"
             onFocus={() => { setFocused(true); load(); }}
             onBlur={() => setFocused(false)}
@@ -139,6 +222,7 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
                 event.stopPropagation();
                 event.currentTarget.blur();
               } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                if (!menuVisible) return;
                 event.preventDefault();
                 const step = event.key === 'ArrowDown' ? 1 : -1;
                 if (results.length) {
@@ -148,13 +232,26 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
                 }
               } else if (event.key === 'Enter') {
                 event.preventDefault();
+                if (!menuVisible) return;
                 const chosen = results[highlight];
                 if (chosen) pick(chosen);
               }
             }}
           />
-          {open && (
-            <ul className="live-show-results" id="live-show-results" role="listbox" aria-label="Exercises to show">
+          {menuVisible && menuPos && typeof document !== 'undefined' && createPortal(
+            <ul
+              className="live-show-results"
+              id="live-show-results"
+              role="listbox"
+              aria-label="Exercises to show"
+              data-placement={menuPos.placement}
+              style={{
+                left: `${menuPos.left}px`,
+                width: `${menuPos.width}px`,
+                maxHeight: `${menuPos.maxHeight}px`,
+                ...(menuPos.top !== undefined ? { top: `${menuPos.top}px` } : { bottom: `${menuPos.bottom}px` }),
+              }}
+            >
               {results.map((exercise, index) => (
                 <li
                   key={optionKey(exercise)}
@@ -174,7 +271,8 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
                 </li>
               ))}
               {results.length === 0 && <li role="option" aria-selected={false} aria-disabled="true">{loading ? 'Loading demos…' : 'No exercise with a demo matches'}</li>}
-            </ul>
+            </ul>,
+            document.body,
           )}
         </span>
         <button type="button" className="ledger-button" data-small onClick={() => fileRef.current?.click()}>Image</button>

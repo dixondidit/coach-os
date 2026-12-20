@@ -29,38 +29,88 @@ class Emitter {
   }
 }
 
-/** A moving test card, so the stream keeps producing frames. */
-function cameraStream(): MediaStream {
+/** A moving test card at the requested resolution, so orientation and cropping are clear. */
+function cameraStream(width: number, height: number): { stream: MediaStream; stop: () => void } {
   const canvas = document.createElement('canvas');
-  canvas.width = 640;
-  canvas.height = 480;
+  canvas.width = width;
+  canvas.height = height;
   const context = canvas.getContext('2d')!;
   let x = 0;
+  const blockSize = Math.max(40, Math.round(Math.min(width, height) * 0.16));
   const draw = () => {
     context.fillStyle = '#1d4ed8';
-    context.fillRect(0, 0, 640, 480);
+    context.fillRect(0, 0, width, height);
+    context.strokeStyle = '#93c5fd';
+    context.lineWidth = Math.max(4, Math.round(Math.min(width, height) * 0.015));
+    context.strokeRect(context.lineWidth / 2, context.lineWidth / 2, width - context.lineWidth, height - context.lineWidth);
     context.fillStyle = '#facc15';
-    context.fillRect(x, 200, 80, 80);
-    x = (x + 4) % 560;
+    context.fillRect(x, Math.round((height - blockSize) / 2), blockSize, blockSize);
+    context.fillStyle = '#ffffff';
+    context.font = `700 ${Math.max(20, Math.round(Math.min(width, height) * 0.06))}px system-ui, sans-serif`;
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillText(`${width}×${height}`, width / 2, Math.round(height * 0.22));
+    x = (x + 4) % Math.max(1, width - blockSize);
   };
   draw();
-  window.setInterval(draw, 100);
-  return canvas.captureStream(10);
+  const interval = window.setInterval(draw, 100);
+  const stream = canvas.captureStream(10);
+  return {
+    stream,
+    stop: () => {
+      window.clearInterval(interval);
+      stream.getTracks().forEach((track) => track.stop());
+    },
+  };
 }
-
-const showCamera = (element: HTMLVideoElement) => {
-  element.srcObject = cameraStream();
-  void element.play().catch(() => {});
-};
 
 class FakeParticipant extends Emitter {
   name = 'Browser Fixture';
   videoEnabled = true;
   audioEnabled = false;
   audioTrack: MediaStreamTrack | undefined = undefined;
-  constructor(public id: string) { super(); }
-  registerVideoElement(element: HTMLVideoElement) { showCamera(element); }
-  deregisterVideoElement() {}
+  videoTrack: MediaStreamTrack | undefined = undefined;
+  private camera: { stream: MediaStream; stop: () => void } | null = null;
+  private elements = new Set<HTMLVideoElement>();
+  private size: { width: number; height: number };
+  constructor(public id: string, size: { width?: number; height?: number } = {}) {
+    super();
+    this.size = { width: size.width ?? 640, height: size.height ?? 480 };
+    this.camera = cameraStream(this.size.width, this.size.height);
+    this.videoTrack = this.camera.stream.getVideoTracks()[0];
+  }
+  private ensureCamera() {
+    if (!this.camera) {
+      this.camera = cameraStream(this.size.width, this.size.height);
+      this.videoTrack = this.camera.stream.getVideoTracks()[0];
+    }
+    return this.camera;
+  }
+  registerVideoElement(element: HTMLVideoElement) {
+    this.elements.add(element);
+    element.srcObject = this.ensureCamera().stream;
+    void element.play().catch(() => {});
+  }
+  deregisterVideoElement(element: HTMLVideoElement) {
+    this.elements.delete(element);
+    if (this.camera && element.srcObject === this.camera.stream) element.srcObject = null;
+  }
+  setVideoSize(width: number, height: number) {
+    this.size = { width, height };
+    this.camera?.stop();
+    this.camera = cameraStream(width, height);
+    this.videoTrack = this.camera.stream.getVideoTracks()[0];
+    this.elements.forEach((element) => {
+      element.srcObject = this.camera!.stream;
+      void element.play().catch(() => {});
+    });
+    this.emit('videoUpdate', { videoEnabled: this.videoEnabled, videoTrack: this.videoTrack });
+  }
+  dispose() {
+    this.camera?.stop();
+    this.camera = null;
+    this.videoTrack = undefined;
+  }
 }
 
 class FakeSelf extends FakeParticipant {
@@ -132,7 +182,14 @@ const harness = {
   throwNext: 0,
   /** The types of the sends `failNext` rejected, in order. */
   failed: [] as string[],
-  addClient() { harness.meeting?.participants.set([new FakeParticipant('client')]); },
+  addClient(size?: { width?: number; height?: number }) {
+    harness.meeting?.participants.joined.toArray().forEach((participant) => participant.dispose());
+    harness.meeting?.participants.set([new FakeParticipant('client', size)]);
+  },
+  resizeClientVideo(width: number, height: number) {
+    const client = harness.meeting?.participants.joined.toArray()[0];
+    client?.setVideoSize(width, height);
+  },
   startClientAudio() {
     const client = harness.meeting!.participants.joined.toArray()[0];
     const context = new AudioContext();
@@ -145,7 +202,10 @@ const harness = {
     client.emit('audioUpdate', { audioEnabled: true, audioTrack: client.audioTrack });
     return client.audioTrack.id;
   },
-  removeClient() { harness.meeting?.participants.set([]); },
+  removeClient() {
+    harness.meeting?.participants.joined.toArray().forEach((participant) => participant.dispose());
+    harness.meeting?.participants.set([]);
+  },
   receive(type: string, payload: Record<string, unknown>) {
     harness.meeting?.participants.emit('broadcastedMessage', { type, payload, timestamp: Date.now() });
   },

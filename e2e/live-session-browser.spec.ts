@@ -13,7 +13,8 @@ type Harness = {
   broadcasts: { type: string; payload: Record<string, unknown> }[];
   failNext: number;
   throwNext: number;
-  addClient: () => void;
+  addClient: (size?: { width?: number; height?: number }) => void;
+  resizeClientVideo: (width: number, height: number) => void;
   startClientAudio: () => string;
   removeClient: () => void;
   receive: (type: string, payload: Record<string, unknown>) => void;
@@ -26,6 +27,8 @@ const harness = (page: Page) => ({
   agenda: (payload: unknown) => page.evaluate((payload) => (window as unknown as { liveHarness: Harness }).liveHarness.receive('agenda-line', payload as Record<string, unknown>), payload),
   show: (payload: Record<string, unknown>) => page.evaluate((payload) => (window as unknown as { liveHarness: Harness }).liveHarness.receive('shown-media', { sentAt: 'now', name: '', ...payload }), payload),
   run: (script: 'addClient' | 'removeClient') => page.evaluate((script) => (window as unknown as { liveHarness: Harness }).liveHarness[script](), script),
+  addClientWithSize: (width: number, height: number) => page.evaluate((size) => (window as unknown as { liveHarness: Harness }).liveHarness.addClient(size), { width, height }),
+  resizeClientVideo: (width: number, height: number) => page.evaluate((size) => (window as unknown as { liveHarness: Harness }).liveHarness.resizeClientVideo(size.width, size.height), { width, height }),
   failNext: (count: number) => page.evaluate((count) => { (window as unknown as { liveHarness: Harness }).liveHarness.failNext = count; }, count),
   throwNext: (count: number) => page.evaluate((count) => { (window as unknown as { liveHarness: Harness }).liveHarness.throwNext = count; }, count),
 });
@@ -858,6 +861,8 @@ test('marks on the live video clear when an image is shown; drawing waits for Dr
   await page.route('https://imagedelivery.net/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: CARD }));
   await page.route('**/api/media-assets/media-asset%3Asplit/playback', (route) => route.fulfill({ json: { playback: { iframeUrl: 'https://customer-x.cloudflarestream.com/token/iframe' } } }));
   const live = harness(page);
+  // Let both join resends (immediate and 2s later) finish before taking broadcast count baselines.
+  await expect.poll(async () => (await markSets(page)).length, { timeout: 4000 }).toBeGreaterThanOrEqual(2);
   const stage = (await page.locator('.live-videos').boundingBox())!;
   const toolbar = page.getByRole('toolbar', { name: 'Draw on the call' });
   const marksSent = async () => (await markSets(page)).length;
@@ -1800,4 +1805,330 @@ test('coach and client join with simulcast disabled for 1:1 live sessions', asyn
 
   await joinAsClient(page);
   expect(await page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.initOptions)).toEqual(expectedOptions);
+});
+
+test('coach live view sizes the stage to the client aspect ratio, uses a side rail in landscape expanded mode, and toggles contain/cover', async ({ page }) => {
+  const shots = process.env.LIVE_LAYOUT_SHOTS;
+  const viewports = [
+    { label: 'compact-940x768', width: 940, height: 768, minExpandedWidthRatio: 0.60, capture: false },
+    { label: 'laptop-1200x768', width: 1200, height: 768, minExpandedWidthRatio: 0.62, capture: false },
+    { label: 'laptop-1280x800', width: 1280, height: 800, minExpandedWidthRatio: 0.65, capture: false },
+    { label: 'laptop-1440x900', width: 1440, height: 900, minExpandedWidthRatio: 0.65, capture: true },
+    { label: 'monitor-1920x1080', width: 1920, height: 1080, minExpandedWidthRatio: 0.74, capture: false },
+    { label: 'monitor-2560x1440', width: 2560, height: 1440, minExpandedWidthRatio: 0.74, capture: true },
+  ];
+  const expectAspect = async (expected: number, message: string) => {
+    await expect.poll(async () => {
+      const box = await page.locator('.live-videos').boundingBox();
+      if (!box || box.height === 0) return Number.POSITIVE_INFINITY;
+      return Math.abs(box.width / box.height - expected);
+    }, { message, timeout: 4000 }).toBeLessThan(0.04);
+  };
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openCoach(page, [], '/?view=live-coach&cockpit&dark');
+  await page.getByRole('button', { name: /Start live session/ }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Client not here yet' })).toBeVisible();
+  await harness(page).addClientWithSize(1280, 720);
+  await expect(page.getByRole('region', { name: "On the client's screen" })).toBeVisible();
+
+  const videoEl = page.locator('video.live-remote');
+  const stageBoxEl = page.locator('.live-videos');
+  const mediaEl = page.locator('.live-stage-media');
+  const railEl = page.locator('.live-rail');
+
+  await expect(videoEl).toHaveAttribute('data-fit', 'contain');
+  await expect(page.getByRole('button', { name: 'Fill frame' })).toBeVisible();
+
+  for (const vp of viewports) {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+
+    // Docked landscape (16:9): fills its media slot and keeps controls, agenda and Show row in a side rail.
+    await harness(page).resizeClientVideo(1280, 720);
+    await expectAspect(16 / 9, `docked landscape ratio at ${vp.label}`);
+    const dockedLandBox = (await stageBoxEl.boundingBox())!;
+    const dockedLandMedia = (await mediaEl.boundingBox())!;
+    const dockedLandRail = (await railEl.boundingBox())!;
+    expect(dockedLandBox.width, `docked landscape fills media slot at ${vp.label}`).toBeGreaterThanOrEqual(dockedLandMedia.width - 2);
+    expect(dockedLandRail.x, `docked side rail sits right of landscape video at ${vp.label}`).toBeGreaterThanOrEqual(dockedLandBox.x + dockedLandBox.width - 1);
+    for (const control of [
+      page.locator('.live-controls'),
+      page.locator('.live-show-row'),
+      page.getByRole('group', { name: 'Agenda', exact: true }),
+    ]) {
+      const box = (await control.boundingBox())!;
+      expect(box.x, `docked rail item right of landscape video at ${vp.label}`).toBeGreaterThanOrEqual(dockedLandBox.x + dockedLandBox.width - 1);
+    }
+    if (shots && vp.capture) await page.screenshot({ path: `${shots}/docked-${vp.label}-landscape.png` });
+
+    // Docked portrait (9:16).
+    await harness(page).resizeClientVideo(720, 1280);
+    await expectAspect(9 / 16, `docked portrait ratio at ${vp.label}`);
+    const dockedPortBox = (await stageBoxEl.boundingBox())!;
+    expect(dockedPortBox.height, `docked portrait fits viewport height at ${vp.label}`).toBeLessThanOrEqual(vp.height * 0.55);
+    if (shots && vp.capture) await page.screenshot({ path: `${shots}/docked-${vp.label}-portrait.png` });
+
+    // Expanded landscape (16:9): controls, agenda and Show row sit in a side rail to the right.
+    await harness(page).resizeClientVideo(1280, 720);
+    await page.getByRole('button', { name: 'Expand' }).click();
+    await expectAspect(16 / 9, `expanded landscape ratio at ${vp.label}`);
+    const expLandVideo = (await stageBoxEl.boundingBox())!;
+    const expLandRail = (await railEl.boundingBox())!;
+    expect(expLandRail.x, `side rail sits right of video at ${vp.label}`).toBeGreaterThanOrEqual(expLandVideo.x + expLandVideo.width - 1);
+    expect(expLandVideo.width, `expanded landscape fills width at ${vp.label}`).toBeGreaterThanOrEqual(vp.width * vp.minExpandedWidthRatio);
+    for (const control of [
+      page.locator('.live-controls'),
+      page.getByRole('region', { name: "On the client's screen" }),
+      page.locator('.live-show-row'),
+      page.getByRole('group', { name: 'Agenda', exact: true }),
+      page.getByRole('toolbar', { name: 'Draw on the call' }),
+    ]) {
+      const box = (await control.boundingBox())!;
+      expect(box.x, `rail item right of video at ${vp.label}`).toBeGreaterThanOrEqual(expLandVideo.x + expLandVideo.width - 1);
+    }
+    if (shots && vp.capture) await page.screenshot({ path: `${shots}/expanded-${vp.label}-landscape.png` });
+
+    // Confirm the Show search dropdown opens visibly inside the expanded side rail without clipping.
+    if (vp.capture) {
+      const search = page.getByRole('combobox', { name: 'Search exercises' });
+      await search.fill('squat');
+      const results = page.locator('ul.live-show-results');
+      await expect(results).toBeVisible();
+      const [resultsBox, railBox] = [await results.boundingBox(), await railEl.boundingBox()];
+      expect(resultsBox && railBox && resultsBox.x >= railBox.x - 1 && resultsBox.x + resultsBox.width <= vp.width).toBe(true);
+      await search.fill('');
+      await search.press('Escape');
+    }
+
+    // Fit toggle: Fill frame expands to cover the full stage media box; Fit frame restores contain + aspect ratio.
+    await page.getByRole('button', { name: 'Fill frame' }).click();
+    await expect(videoEl).toHaveAttribute('data-fit', 'cover');
+    await expect(page.getByRole('button', { name: 'Fit frame' })).toBeVisible();
+    await expect.poll(async () => {
+      const [v, m] = [await stageBoxEl.boundingBox(), await mediaEl.boundingBox()];
+      return Boolean(v && m && Math.abs(v.width - m.width) <= 2 && Math.abs(v.height - m.height) <= 2);
+    }, { message: `cover fills stage media box at ${vp.label}` }).toBe(true);
+    await page.getByRole('button', { name: 'Fit frame' }).click();
+    await expect(videoEl).toHaveAttribute('data-fit', 'contain');
+    await expectAspect(16 / 9, `fit restores landscape ratio at ${vp.label}`);
+
+    // Expanded portrait (9:16): fills height cleanly with side rail on the right.
+    await harness(page).resizeClientVideo(720, 1280);
+    await expectAspect(9 / 16, `expanded portrait ratio at ${vp.label}`);
+    const expPortVideo = (await stageBoxEl.boundingBox())!;
+    const expPortMedia = (await mediaEl.boundingBox())!;
+    const expPortRail = (await railEl.boundingBox())!;
+    expect(expPortRail.x, `side rail sits right of portrait video at ${vp.label}`).toBeGreaterThanOrEqual(expPortVideo.x + expPortVideo.width - 1);
+    expect(expPortVideo.height, `expanded portrait fills height at ${vp.label}`).toBeGreaterThanOrEqual(expPortMedia.height * 0.8);
+    if (shots && vp.capture) await page.screenshot({ path: `${shots}/expanded-${vp.label}-portrait.png` });
+
+    await page.getByRole('button', { name: 'Collapse' }).click();
+  }
+
+  // Tall portrait feeds (1:2) keep their exact measured ratio instead of adding side bars.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await harness(page).resizeClientVideo(720, 1440);
+  await expectAspect(0.5, 'docked tall portrait uses exact 720x1440 ratio');
+});
+
+test('expanded controls stay clickable with a grabbed frame in short windows and the Show dropdown stays inside the rail', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openCoach(page, [], '/?view=live-coach&cockpit&dark');
+  await page.route('**/api/library-exercise-index', (route) => {
+    const exercises = Array.from({ length: 8 }, (_, index) => ({
+      stableId: `squat-${index + 1}`,
+      canonicalName: `Squat variant ${index + 1}`,
+      isActive: true,
+      tags: [],
+      aliases: [],
+      media: [],
+      demo: { id: `media-asset:squat-${index + 1}`, kind: 'image' },
+    }));
+    return route.fulfill({ json: { version: 'v1', exercises } });
+  });
+  await page.route('**/api/media-assets/**/preview', (route) => route.fulfill({ json: { preview: { url: SIGNED_DEMO, expiresAt: 1 } } }));
+  await page.getByRole('button', { name: /Start live session/ }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Client not here yet' })).toBeVisible();
+  await harness(page).addClientWithSize(1280, 720);
+  await expect(page.getByRole('region', { name: "On the client's screen" })).toBeVisible();
+
+  const expectRailFits = async (label: string) => {
+    const rail = page.locator('.live-rail');
+    const metrics = await rail.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        visibleRight: rect.left + el.clientLeft + el.clientWidth,
+      };
+    });
+    expect(metrics.scrollWidth, `${label}: rail does not overflow horizontally`).toBeLessThanOrEqual(metrics.clientWidth + 1);
+    const controls = [
+      { name: 'Image', locator: rail.getByRole('button', { name: 'Image', exact: true }) },
+      { name: 'Add', locator: rail.getByRole('button', { name: 'Add', exact: true }) },
+      { name: 'Drop agenda line', locator: rail.locator('.live-agenda-drop').first() },
+      { name: 'Freehand', locator: rail.getByRole('button', { name: 'Freehand', exact: true }) },
+    ];
+    for (const control of controls) {
+      const box = await control.locator.boundingBox();
+      expect(box, `${label}: ${control.name} is visible`).toBeTruthy();
+      expect(box!.x + box!.width, `${label}: ${control.name} stays inside rail`).toBeLessThanOrEqual(metrics.visibleRight + 1);
+    }
+  };
+
+  // Docked 1200x768 rail keeps Image, Add, agenda Drop, and Freehand inside its width.
+  await page.setViewportSize({ width: 1200, height: 768 });
+  await expectRailFits('docked 1200x768');
+
+  // Grab a frame so the tray is present, then verify Collapse remains clickable in short windows
+  // and the video + self tile stay usable at 560x340.
+  await page.keyboard.press('g');
+  await expect(page.getByRole('list', { name: 'Grabbed frames' }).getByRole('listitem')).toHaveCount(1);
+  for (const vp of [
+    { width: 844, height: 390 },
+    { width: 844, height: 300 },
+    { width: 560, height: 340 },
+  ]) {
+    await page.setViewportSize(vp);
+    await page.getByRole('button', { name: 'Expand' }).click();
+    await expect(page.locator('.live-pane.live-expanded')).toBeVisible();
+    if (vp.width === 844 && vp.height === 390) {
+      await expectRailFits('expanded 844x390');
+    }
+    if (vp.width === 560 && vp.height === 340) {
+      const videoBox = (await page.locator('.live-videos').boundingBox())!;
+      const selfBox = (await page.locator('.live-self').boundingBox())!;
+      expect(videoBox.width, 'video stays readable at 560x340 expanded with grabbed frame').toBeGreaterThanOrEqual(160);
+      expect(videoBox.height, 'video height stays readable at 560x340 expanded with grabbed frame').toBeGreaterThanOrEqual(90);
+      expect(selfBox.width, 'self tile stays proportional at 560x340').toBeLessThanOrEqual(videoBox.width * 0.25);
+
+      const search = page.getByRole('combobox', { name: 'Search exercises' });
+      await search.scrollIntoViewIfNeeded();
+      await search.fill('squat');
+      const results = page.locator('ul.live-show-results');
+      await expect(results).toBeVisible();
+      const resultsBox = (await results.boundingBox())!;
+      expect(resultsBox.y).toBeGreaterThanOrEqual(0);
+      expect(resultsBox.y + resultsBox.height).toBeLessThanOrEqual(340 + 1);
+      expect(resultsBox.height).toBeGreaterThanOrEqual(120);
+      await page.getByRole('option', { name: /Squat variant 8/ }).click();
+      await expect.poll(async () => (await harness(page).shows()).at(-1)).toMatchObject({ kind: 'image', name: 'Squat variant 8' });
+    }
+    await page.getByRole('button', { name: 'Collapse' }).click();
+    await expect(page.locator('.live-pane.live-expanded')).toHaveCount(0);
+  }
+
+  // At 1000x400 in expanded mode, opening the Show dropdown keeps it inside the viewport and allows picking the 8th option.
+  // Scrolling its anchor out of the rail hides the portaled menu so Collapse remains unobstructed.
+  await page.setViewportSize({ width: 1000, height: 400 });
+  await page.getByRole('button', { name: 'Expand' }).click();
+  const search = page.getByRole('combobox', { name: 'Search exercises' });
+  await search.scrollIntoViewIfNeeded();
+  await search.fill('squat');
+  const results = page.locator('ul.live-show-results');
+  await expect(results).toBeVisible();
+  const resultsBox = (await results.boundingBox())!;
+  expect(resultsBox.y >= 0 && resultsBox.y + resultsBox.height <= 400 + 1).toBe(true);
+  await page.getByRole('option', { name: /Squat variant 8/ }).click();
+  await expect.poll(async () => (await harness(page).shows()).at(-1)).toMatchObject({ kind: 'image', name: 'Squat variant 8' });
+  await search.scrollIntoViewIfNeeded();
+  await search.fill('squat');
+  await expect(results).toBeVisible();
+  // Scroll just past the wrapped search input so the bottom of .live-show-row stays visible while the input is clipped.
+  const partialClip = await page.evaluate(() => {
+    const rail = document.querySelector('.live-rail') as HTMLElement;
+    const row = document.querySelector('.live-show-row') as HTMLElement;
+    const input = document.querySelector('input[aria-label="Search exercises"]') as HTMLElement;
+    const railRect = rail.getBoundingClientRect();
+    const inputRect = input.getBoundingClientRect();
+    rail.scrollTop += (inputRect.bottom - railRect.top) + 2;
+    const afterRail = rail.getBoundingClientRect();
+    const afterRow = row.getBoundingClientRect();
+    const afterInput = input.getBoundingClientRect();
+    return {
+      inputClipped: afterInput.bottom <= afterRail.top,
+      rowStillVisible: afterRow.bottom > afterRail.top + 4,
+    };
+  });
+  expect(partialClip.inputClipped, 'search input is fully clipped above the rail top').toBe(true);
+  expect(partialClip.rowStillVisible, 'wrapped Show row bottom remains visible').toBe(true);
+  await expect(results).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await expect(search).toHaveAttribute('aria-expanded', 'false');
+  await expect(search).not.toHaveAttribute('aria-controls');
+  await expect(search).not.toHaveAttribute('aria-activedescendant');
+  const showsBeforePartialEnter = (await harness(page).shows()).length;
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(results).toHaveCount(0);
+  expect((await harness(page).shows()).length).toBe(showsBeforePartialEnter);
+  await page.locator('.live-rail').evaluate((el) => { el.scrollTop = 0; });
+  await expect(results).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await expect(search).toHaveAttribute('aria-expanded', 'false');
+  await expect(search).not.toHaveAttribute('aria-controls');
+  await expect(search).not.toHaveAttribute('aria-activedescendant');
+  const showsBeforeHiddenEnter = (await harness(page).shows()).length;
+  await page.keyboard.press('Enter');
+  await expect(results).toHaveCount(0);
+  expect((await harness(page).shows()).length).toBe(showsBeforeHiddenEnter);
+  await page.getByRole('button', { name: 'Collapse' }).click();
+  await expect(page.locator('.live-pane.live-expanded')).toHaveCount(0);
+
+  // At 560x450 docked, scrolling the page while Show is open recomputes placement inside the viewport.
+  await page.setViewportSize({ width: 560, height: 450 });
+  await search.scrollIntoViewIfNeeded();
+  await search.fill('squat');
+  await expect(results).toBeVisible();
+  await page.evaluate(() => window.scrollBy(0, 150));
+  await expect.poll(async () => {
+    const box = await results.boundingBox();
+    return Boolean(box && box.y >= 0 && box.y + box.height <= 450 + 1 && box.height >= 100);
+  }, { message: 'docked Show dropdown stays inside viewport after page scroll' }).toBe(true);
+  await page.getByRole('option', { name: /Squat variant 8/ }).click();
+  await expect.poll(async () => (await harness(page).shows()).at(-1)).toMatchObject({ kind: 'image', name: 'Squat variant 8' });
+
+  // At 560x1000 docked, resizing the client feed from 16:9 to 4:3 shifts the Show row down; the portaled menu follows it.
+  await page.setViewportSize({ width: 560, height: 1000 });
+  await harness(page).resizeClientVideo(1280, 720);
+  await expect.poll(async () => {
+    const box = await page.locator('.live-videos').boundingBox();
+    return box && box.height > 0 ? Math.abs(box.width / box.height - 16 / 9) : Number.POSITIVE_INFINITY;
+  }, { message: 'docked feed settles to 16:9 before resize check' }).toBeLessThan(0.04);
+  await search.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await search.fill('squat');
+  await expect(results).toBeVisible();
+  const rowBefore = (await page.locator('.live-show-row').boundingBox())!;
+  await harness(page).resizeClientVideo(640, 480);
+  await expect.poll(async () => {
+    const [rowAfter, box] = [await page.locator('.live-show-row').boundingBox(), await results.boundingBox()];
+    if (!rowAfter || !box || rowAfter.y - rowBefore.y < 20) return false;
+    const belowDelta = Math.abs(box.y - (rowAfter.y + rowAfter.height + 6));
+    const aboveDelta = Math.abs(rowAfter.y - (box.y + box.height + 6));
+    return belowDelta <= 2 || aboveDelta <= 2;
+  }, { message: 'docked Show dropdown tracks row position after client video resize' }).toBe(true);
+  await search.fill('');
+  await search.press('Escape');
+
+  // At 1000x800 expanded, when a running timer expires and its controls disappear, the portaled Show menu follows the row upward.
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.getByRole('button', { name: 'Expand' }).click();
+  await expect(page.locator('.live-pane.live-expanded')).toBeVisible();
+  await page.getByLabel('Custom time').fill('0:01');
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await search.fill('squat');
+  await expect(results).toBeVisible();
+  const rowBeforeTimerEnd = (await page.locator('.live-show-row').boundingBox())!;
+  await expect.poll(async () => {
+    const [rowAfter, box] = [await page.locator('.live-show-row').boundingBox(), await results.boundingBox()];
+    if (!rowAfter || !box || rowBeforeTimerEnd.y - rowAfter.y < 15) return false;
+    const belowDelta = Math.abs(box.y - (rowAfter.y + rowAfter.height + 6));
+    const aboveDelta = Math.abs(rowAfter.y - (box.y + box.height + 6));
+    return belowDelta <= 2 || aboveDelta <= 2;
+  }, { timeout: 6000, message: 'expanded Show dropdown tracks row upward after timer expires' }).toBe(true);
+  await search.fill('');
+  await search.press('Escape');
+  await page.getByRole('button', { name: 'Collapse' }).click();
+  await expect(page.locator('.live-pane.live-expanded')).toHaveCount(0);
 });
