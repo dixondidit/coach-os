@@ -33,10 +33,28 @@ const LEDGER_DAY: LedgerDay = {
 const AGENDA_NAMES = params.get('agenda') === 'none' ? [] : ['Goblet squat', 'Wall march', 'Box step', 'Band pull'];
 
 
-/** The live pane at the Cockpit rail's width, kept mounted but hidden under another mode the way the client workspace does it, with the day's ledger beside it as the Cockpit wires them. */
+/** The live pane at the Cockpit rail's width, kept mounted but hidden under another mode the way the client workspace does it, with the day's ledger beside it as the Cockpit wires them. Pass `?cockpit` to render inside the real Cockpit grid and `?dark` for the Coach OS dark theme. */
 function LiveCoach() {
   const [active, setActive] = React.useState(true);
   const [agendaSeed, setAgendaSeed] = React.useState<Record<string, string[]>>({ [localDateStamp()]: AGENDA_NAMES });
+  const shellRef = React.useRef<HTMLDivElement>(null);
+  const stripRef = React.useRef<HTMLDivElement>(null);
+  const isCockpit = params.has('cockpit');
+  const isDark = params.has('dark');
+  React.useEffect(() => {
+    if (isDark) document.documentElement.dataset.workspace = '';
+    else delete document.documentElement.dataset.workspace;
+  }, [isDark]);
+  React.useEffect(() => {
+    if (!isCockpit || !stripRef.current || !shellRef.current) return;
+    const shell = shellRef.current;
+    const strip = stripRef.current;
+    const sync = () => shell.style.setProperty('--client-strip-height', `${strip.offsetHeight}px`);
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [isCockpit]);
   // `day` defaults to today on this machine; pass another to stand in for a Cockpit left open overnight.
   (window as unknown as { setAgendaSeed: (names: string[], day?: string) => void }).setAgendaSeed = (names, day = localDateStamp()) => setAgendaSeed({ [day]: names });
   const [showOnCall, setShowOnCall] = React.useState<ShowOnCall | null>(null);
@@ -46,6 +64,39 @@ function LiveCoach() {
     ...LEDGER_DAY, date: '2026-12-06', heading: 'Sun 6 Dec', state: 'recorded',
     nodes: LEDGER_DAY.nodes.map(node => ({ ...node, name: 'Curl', demo: { kind: 'anatomy', motionId: 'curl', cameraPreset: 'front' } })),
   };
+  if (isCockpit) {
+    return (
+      <div ref={shellRef} className="workspace-shell min-h-screen bg-coach-surface text-coach-ink">
+        <div ref={stripRef} className="workspace-strip">
+          <div className="workspace-identity">
+            <strong>Browser Fixture</strong>
+            <span data-testid="dashboard-visits">Last seen today</span>
+          </div>
+          <nav className="workspace-modes" aria-label="Client workspace">
+            <button type="button" aria-pressed="true">Cockpit</button>
+            <button type="button" aria-pressed="false">Progress</button>
+            <button type="button" aria-pressed="false">Messages</button>
+            <button type="button" aria-pressed="false">Sessions</button>
+            <button type="button" aria-pressed="false">Build</button>
+          </nav>
+        </div>
+        <div className="client-cockpit">
+          <div className="cockpit-grid">
+            <section className="cockpit-card" aria-label="Program">
+              <div className="cockpit-dayhead"><h2>{LEDGER_DAY.heading}</h2></div>
+              <DayLedgerView day={LEDGER_DAY} onShowOnCall={showOnCall ?? undefined} />
+            </section>
+            <div className="cockpit-rail">
+              <div className="cockpit-agenda-slot">
+                <SessionAgendaCard email="browser.fixture@example.com" active={active} workoutDate={LEDGER_DAY.date}
+                  workouts={{ [LEDGER_DAY.date]: LEDGER_DAY, [recent.date]: recent }}>{pane}</SessionAgendaCard>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <>
       <button type="button" onClick={() => setActive(!active)}>{active ? 'Open Build' : 'Open Cockpit'}</button>

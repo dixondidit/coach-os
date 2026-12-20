@@ -21,6 +21,15 @@ import { demoPlayerUrl } from '../src/components/dashboard/LiveShownMedia';
 import { demoMedia, demoNames, type LedgerNode } from '../tools/coach-os/src/lib/dayLedger';
 import { addToTray, LIVE_TRAY_MAX, trayIsLive, startLiveStills, uploadLiveStills, type LiveFrame } from '../tools/coach-os/src/lib/liveStills';
 import { callImageProblem, drawSurface, searchShowable, showableExercises, signedDemoUrl, uploadCallImage, withAnatomyMotions } from '../tools/coach-os/src/lib/liveShow';
+import {
+  anchorInClip,
+  aspectFromDimensions,
+  aspectFromVideoTrack,
+  dropdownPlacement,
+  readRemoteVideoAspect,
+  stageOrientation,
+  validStageAspect,
+} from '../tools/coach-os/src/lib/liveStageLayout';
 
 const now = new Date('2026-12-06T12:00:00Z');
 const [red, yellow] = MARKUP_COLOURS.map((item) => item.value);
@@ -327,4 +336,65 @@ test("only the running call's frames can be shown on it; an earlier call's stay 
   assert.equal(trayIsLive('live-1', 'live-2'), false);
   assert.equal(trayIsLive(null, 'live-2'), false);
   assert.equal(trayIsLive(null, null), false);
+});
+
+test('live stage aspect ratio helpers preserve valid dimensions, handle track swaps, report orientation, and place dropdowns in view', () => {
+  assert.equal(validStageAspect(undefined), null);
+  assert.equal(validStageAspect(0), null);
+  assert.equal(validStageAspect(-1), null);
+  assert.equal(validStageAspect(Number.NaN), null);
+  assert.equal(validStageAspect(0.5), 0.5);
+  assert.equal(validStageAspect(2.4), 2.4);
+
+  assert.equal(aspectFromDimensions(1280, 720), 16 / 9);
+  assert.equal(aspectFromDimensions(720, 1280), 9 / 16);
+  assert.equal(aspectFromDimensions(720, 1440), 0.5);
+  assert.equal(aspectFromDimensions(2560, 1080), 2560 / 1080);
+  assert.equal(aspectFromDimensions(0, 720), null);
+  assert.equal(aspectFromDimensions(1280, Number.POSITIVE_INFINITY), null);
+
+  assert.equal(aspectFromVideoTrack({ getSettings: () => ({ width: 1920, height: 1080 }) }), 16 / 9);
+  assert.equal(aspectFromVideoTrack({ getSettings: () => ({ aspectRatio: 4 / 3 }) }), 4 / 3);
+  assert.equal(aspectFromVideoTrack({ getSettings: () => { throw new Error('unavailable'); } }), null);
+  assert.equal(aspectFromVideoTrack(null), null);
+
+  const portraitTrack = { getSettings: () => ({ width: 720, height: 1280 }) };
+  const landscapeVideo = { videoWidth: 1280, videoHeight: 720 };
+  assert.equal(readRemoteVideoAspect(landscapeVideo, portraitTrack), 16 / 9, 'decoded video wins by default');
+  assert.equal(readRemoteVideoAspect(landscapeVideo, portraitTrack, { preferTrack: true }), 9 / 16, 'new track wins before first frame decodes');
+
+  const streamOnlyVideo = { videoWidth: 0, videoHeight: 0, srcObject: { getVideoTracks: () => [portraitTrack] } };
+  assert.equal(readRemoteVideoAspect(streamOnlyVideo, null), 9 / 16, 'falls back to srcObject video track');
+  assert.equal(readRemoteVideoAspect({ videoWidth: 0, videoHeight: 0 }, null), null);
+
+  assert.equal(stageOrientation(16 / 9), 'landscape');
+  assert.equal(stageOrientation(1), 'landscape');
+  assert.equal(stageOrientation(9 / 16), 'portrait');
+
+  assert.deepEqual(
+    dropdownPlacement({ left: 100, top: 80, bottom: 112, width: 260 }, { width: 1440, height: 600 }),
+    { placement: 'below', left: 100, width: 260, top: 118, maxHeight: 288 },
+  );
+  assert.deepEqual(
+    dropdownPlacement({ left: 20, top: 270, bottom: 302, width: 320 }, { width: 560, height: 340 }),
+    { placement: 'above', left: 20, width: 320, bottom: 76, maxHeight: 256 },
+  );
+  assert.deepEqual(
+    dropdownPlacement({ left: 450, top: 60, bottom: 92, width: 240 }, { width: 560, height: 170 }),
+    { placement: 'below', left: 312, width: 240, top: 98, maxHeight: 64 },
+  );
+  assert.deepEqual(
+    dropdownPlacement({ left: 10, top: 200, bottom: 232, width: 200 }, { width: 560, height: 450 }),
+    { placement: 'below', left: 10, width: 200, top: 238, maxHeight: 204 },
+  );
+  assert.deepEqual(
+    dropdownPlacement({ left: 10, top: 300, bottom: 332, width: 200 }, { width: 560, height: 450 }),
+    { placement: 'above', left: 10, width: 200, bottom: 156, maxHeight: 286 },
+  );
+
+  const clip = { left: 0, right: 1000, top: 100, bottom: 400 };
+  assert.equal(anchorInClip({ left: 600, right: 900, top: 200, bottom: 232, width: 300, height: 32 }, clip), true);
+  assert.equal(anchorInClip({ left: 600, right: 900, top: 60, bottom: 92, width: 300, height: 32 }, clip), false, 'scrolled above clip');
+  assert.equal(anchorInClip({ left: 600, right: 900, top: 410, bottom: 442, width: 300, height: 32 }, clip), false, 'scrolled below clip');
+  assert.equal(anchorInClip({ left: 600, right: 600, top: 200, bottom: 232, width: 0, height: 32 }, clip), false, 'zero-size row');
 });
