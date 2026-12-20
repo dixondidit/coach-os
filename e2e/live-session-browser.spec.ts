@@ -9,6 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
  */
 
 type Harness = {
+  initOptions: unknown;
   broadcasts: { type: string; payload: Record<string, unknown> }[];
   failNext: number;
   throwNext: number;
@@ -1785,4 +1786,18 @@ test('cheat sheet, call/stage shortcuts, live note focus, typing guards, and end
   await expect(confirmDialog).toBeVisible();
   await confirmDialog.getByRole('button', { name: 'End session' }).click();
   await expect(page.getByText('Session ended.')).toBeVisible();
+});
+
+test('coach and client join with simulcast disabled for 1:1 live sessions', async ({ page }) => {
+  const expectedOptions = {
+    authToken: 'fixture',
+    defaults: { audio: true, video: true },
+    overrides: { simulcastConfig: { disable: true } },
+  };
+
+  await startAsCoach(page);
+  expect(await page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.initOptions)).toEqual(expectedOptions);
+
+  await joinAsClient(page);
+  expect(await page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.initOptions)).toEqual(expectedOptions);
 });

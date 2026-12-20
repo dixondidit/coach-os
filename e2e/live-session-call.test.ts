@@ -18,6 +18,7 @@ import {
   toggleTimer,
   type SignalHotkey,
 } from '../src/lib/liveSignals';
+import { liveSessionClientOptions } from '../src/lib/realtimeProtocol';
 
 test('the self preview is tall in portrait and wide in landscape', () => {
   assert.equal(pipAspect(true), '3 / 4');
@@ -174,4 +175,20 @@ test('join failures say what happened', () => {
   assert.match(joinErrorMessage(404), /ended/);
   assert.match(joinErrorMessage(503), /not available/);
   assert.match(joinErrorMessage(500), /Try again/);
+});
+
+test('liveSessionClientOptions disables simulcast without overriding preset media config and returns fresh objects', () => {
+  const first = liveSessionClientOptions('tok-1');
+  assert.deepEqual(first, {
+    authToken: 'tok-1',
+    defaults: { audio: true, video: true },
+    overrides: { simulcastConfig: { disable: true } },
+  });
+
+  first.defaults.video = false;
+  first.overrides.simulcastConfig.disable = false;
+  const second = liveSessionClientOptions('tok-2');
+  assert.equal(second.authToken, 'tok-2');
+  assert.equal(second.defaults.video, true);
+  assert.equal(second.overrides.simulcastConfig.disable, true);
 });

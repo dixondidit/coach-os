@@ -69,6 +69,29 @@ export type LiveSessionActiveResponse = {
 /** `POST /api/communication/live-sessions/{id}/join` (signed-in client). */
 export type LiveSessionJoinResponse = { token: string };
 
+/**
+ * Fresh `initMeeting` options for a 1:1 live session (coach or client).
+ * Disables simulcast per Cloudflare RealtimeKit 1:1 guidance to avoid
+ * multi-layer encoding load and prevent `@cloudflare/realtimekit@2.2.0`'s
+ * ResizeObserver layer switcher from downgrading narrow tiles to `"q"` and
+ * capping re-upgrades at `"h"` (`switchConsumersToLayer` never returns to `"f"`).
+ * Leaves `defaults.mediaConfiguration` unset so server-side presets stay the
+ * source of truth for video resolution and audio settings (passing
+ * `mediaConfiguration` without `audio` drops preset audio flags on the send
+ * transport).
+ */
+export function liveSessionClientOptions(authToken: string) {
+  return {
+    authToken,
+    defaults: { audio: true, video: true },
+    overrides: {
+      simulcastConfig: {
+        disable: true,
+      },
+    },
+  };
+}
+
 /** `POST /api/admin/live-sessions/{id}/images` (#601): a private Cloudflare Images direct upload reserved for an image shown on the call. */
 export type LiveSessionImageReservation = { imageId: string; uploadUrl: string };
 

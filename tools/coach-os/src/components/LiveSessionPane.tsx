@@ -12,6 +12,7 @@ import {
 import {
   agendaLineMessage,
   callPayload,
+  liveSessionClientOptions,
   shownMediaMessage,
   signalBoardMessage,
   TELESTRATION_MAX_SHAPES,
@@ -1392,7 +1393,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
       if (started.recording) {
         refreshRecording();
       }
-      client = await initMeeting({ authToken: started.token, defaults: { audio: true, video: true } });
+      client = await initMeeting(liveSessionClientOptions(started.token));
       if (!client) throw new Error('The call could not be set up');
       await client.join();
 
