@@ -256,7 +256,8 @@ test('Dashboard renders the selected client inside Coach OS with local navigatio
   const previewUpNext = frame.getByRole('region', { name: 'Up next' });
   await expect(previewUpNext).toBeVisible();
   await expect(previewUpNext.getByRole('heading', { name: expectedPreviewNext.title, level: 2 })).toBeVisible();
-  await previewUpNext.getByRole('button', { name: /^(?:Preview|Open) .+ workout$/ }).click();
+  const nextAction = expectedPreviewNext.date === today ? "Open today's workout" : 'Preview workout';
+  await previewUpNext.getByRole('button', { name: nextAction, exact: true }).click();
   await expect(frame.getByRole('heading', { name: expectedPreviewNext.title, level: 1 })).toBeVisible();
   expect(page.frames()[1].url()).toBe(previewUrlBeforeDateClick);
   if (expectedPreviewNext.date !== today) {
