@@ -106,6 +106,8 @@ type Board = { count: number; timer: LocalTimer; endedId: number | null };
 function hotkeyBelongsElsewhere(target: EventTarget | null, key: string): boolean {
   if (document.querySelector('dialog[open]')) return true;
   if (!(target instanceof HTMLElement)) return false;
+  // Space belongs to Done. Keep the call shortcuts available after checking it.
+  if (target.matches('.exercise-agenda input[type=checkbox]')) return key === ' ';
   if (key.startsWith('Arrow') && target.closest('video, audio, [role="slider"]')) return true;
   return target.isContentEditable || !!target.closest('input, textarea, select, [contenteditable]');
 }
@@ -707,13 +709,16 @@ function Stage({
   }, [timerEnded]);
 
   const { live } = useContext(ExerciseAgendaContext);
-  const [exerciseId, setExerciseId] = useState<string>();
+  // Keep the last successful step across Hide and ad hoc shows, but highlight
+  // it only while that exact send is still on the client's screen.
+  const [step, setStep] = useState<{ id: string; media: ShownMedia }>();
   const queue = live?.view().agenda;
   const exercises = queue?.status === 'active' ? queue.exercises : [];
   const showExercise = (item: AgendaExercise) => {
-    setExerciseId(item.id);
     void showDemo(item.name, item.demo).then(result => {
-      if (result === 'shown' && !item.shown) live?.markExercise(item.id, { shown: true });
+      if (result !== 'shown') return;
+      setStep({ id: item.id, media: shownRef.current });
+      if (!item.shown) live?.markExercise(item.id, { shown: true });
     }).catch(() => {}); // Show reports loading and broadcast failures.
   };
 
@@ -730,7 +735,7 @@ function Stage({
     else if (hotkey.kind === 'hide') hide();
     else if (hotkey.kind === 'agenda') sendAgenda({ ...agendaRef.current, on: !agendaRef.current.on });
     else if (hotkey.kind === 'exerciseStep') {
-      const index = exercises.findIndex(item => item.id === exerciseId);
+      const index = exercises.findIndex(item => item.id === step?.id);
       const next = exercises[index < 0 ? (hotkey.delta > 0 ? 0 : exercises.length - 1) : index + hotkey.delta];
       if (next) showExercise(next);
     } else if (hotkey.kind === 'agendaStep') {
@@ -888,7 +893,7 @@ function Stage({
           </form>
           <p className="live-hint">1 2 3 start · T pause</p>
           {boardUnsent && <p className="live-error" role="alert">The count did not reach the client</p>}
-          <ExerciseAgenda onShow={showExercise} currentId={exerciseId} />
+          <ExerciseAgenda onShow={showExercise} currentId={showSettled && step?.media === shown ? step?.id : undefined} />
           <LiveShowRow
             shown={shown}
             busy={showBusy}

@@ -656,6 +656,8 @@ test('exercise edits survive concurrent notes, reordering, lost answers and a re
   await live.flush();
   assert.deepEqual(stored(original).exercises, [curl]);
   assert.equal(live.view().dirty, false);
+  live.moveExercise('a', 1);
+  assert.equal(live.view().dirty, false, 'a removed exercise cannot be moved');
   const invalid = { action: 'update', email: original.clientEmail, agendaId: original.agendaId, revision: stored(original).revision };
   for (const exercises of [[curl, curl], [{ ...curl, demo: { kind: 'video', id: '../bad' } }], [{ ...curl, done: 'yes' }]]) {
     assert.equal((await transport.post({ ...invalid, exercises })).status, 400);

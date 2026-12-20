@@ -50,7 +50,13 @@ function Picker({ live }: { live: LiveAgenda }) {
   return (
     <div className="exercise-picker">
       <input type="search" aria-label="Find a demo to queue" placeholder="Find a video or 3D demo"
-        value={term} onFocus={catalog.load} onChange={event => setTerm(event.target.value)} />
+        value={term} onFocus={catalog.load} onChange={event => setTerm(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === 'Escape') {
+            event.stopPropagation();
+            event.currentTarget.blur();
+          }
+        }} />
       {catalog.loadError && <p className="live-error">{catalog.loadError} Refocus to retry.</p>}
       {term.trim() ? results.length ? options(results) : <p className="live-hint">{catalog.loading ? 'Loading demos…' : 'No matching demos'}</p> : <>
         <p>Program{day && ` · ${formatShortDate(day.date)}`}</p>

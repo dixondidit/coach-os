@@ -252,7 +252,9 @@ export class LiveAgenda {
   moveExercise(id: string, delta: -1 | 1) {
     // Anchor to the neighbor so a replay after a lost answer cannot step twice.
     const current = this.exercises();
-    const neighbor = current[current.findIndex(item => item.id === id) + delta];
+    const index = current.findIndex(item => item.id === id);
+    if (index < 0) return;
+    const neighbor = current[index + delta];
     if (!neighbor) return;
     this.editExercises(items => {
       const item = items.find(entry => entry.id === id);
