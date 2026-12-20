@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { anatomyDemoSchema } from '../../../../src/lib/anatomyDemo';
 import type Database from 'better-sqlite3';
 import { coachDay } from './dateKeys';
 import {
@@ -15,6 +17,27 @@ export type SessionAgendaStatus = 'active' | 'closed' | 'cancelled';
 /** One approved bullet. `id` is the caller's, stable across edits, so a check-off survives a reorder. */
 export type SessionAgendaItem = { id: string; text: string; tag: string; checked: boolean };
 
+// Store only the demo reference. Show obtains a fresh signed URL on every play.
+const exerciseSchema = z.strictObject({
+  id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
+  name: z.string().trim().min(1).max(500),
+  demo: z.union([
+    z.strictObject({ kind: z.enum(['video', 'image']), id: z.string().max(512).regex(/^[a-zA-Z0-9_-][a-zA-Z0-9_:.-]*$/) }),
+    anatomyDemoSchema.pick({ motionId: true, cameraPreset: true, defaultPhase: true }).extend({ kind: z.literal('anatomy') }),
+  ]),
+  shown: z.boolean(),
+  done: z.boolean(),
+});
+export type AgendaExercise = z.input<typeof exerciseSchema>;
+
+function validateExercises(value: unknown): AgendaExercise[] {
+  const result = z.array(exerciseSchema).max(50).safeParse(value);
+  if (!result.success || new Set(result.data.map(item => item.id)).size !== result.data.length) {
+    throw new SessionValidationError('Give up to 50 exercises with valid demos and unique item ids');
+  }
+  return result.data;
+}
+
 export type SessionAgenda = {
   agendaId: string;
   clientEmail: string;
@@ -23,6 +46,7 @@ export type SessionAgenda = {
   status: SessionAgendaStatus;
   linkedSessionId: string | null;
   items: SessionAgendaItem[];
+  exercises: AgendaExercise[];
   liveNote: string;
   createdAt: number;
   updatedAt: number;
@@ -30,7 +54,7 @@ export type SessionAgenda = {
 };
 
 /** The fields an update may replace. An omitted field is left as it is. */
-export type SessionAgendaChanges = { items?: unknown; liveNote?: unknown; scheduledDate?: unknown; status?: unknown };
+export type SessionAgendaChanges = { items?: unknown; exercises?: unknown; liveNote?: unknown; scheduledDate?: unknown; status?: unknown };
 
 type AgendaRow = {
   agenda_id: string;
@@ -40,6 +64,7 @@ type AgendaRow = {
   status: SessionAgendaStatus;
   linked_session_id: string | null;
   items_json: string;
+  exercises_json: string;
   live_note: string;
   created_at: number;
   updated_at: number;
@@ -119,6 +144,7 @@ function view(row: AgendaRow): SessionAgenda {
     status: row.status,
     linkedSessionId: row.linked_session_id,
     items: JSON.parse(row.items_json) as SessionAgendaItem[],
+    exercises: JSON.parse(row.exercises_json),
     liveNote: row.live_note,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -144,7 +170,12 @@ function view(row: AgendaRow): SessionAgenda {
 export class SessionAgendaStore {
   /** Creates the table and its indexes in one transaction. `db` must already hold `sessions`. */
   constructor(private db: Database.Database) {
-    this.db.transaction(() => this.db.exec(SCHEMA)).immediate();
+    this.db.transaction(() => {
+      this.db.exec(SCHEMA);
+      if (!this.db.prepare("SELECT 1 FROM pragma_table_info('session_agendas') WHERE name = 'exercises_json'").get()) {
+        this.db.exec("ALTER TABLE session_agendas ADD COLUMN exercises_json TEXT NOT NULL DEFAULT '[]'");
+      }
+    }).immediate();
   }
 
   private row(email: string, agendaId: string): AgendaRow | undefined {
@@ -209,7 +240,7 @@ export class SessionAgendaStore {
    * exists, returns the stored row and writes nothing, so replaying a create
    * whose response was lost never undoes a later reschedule or note.
    */
-  create(clientEmail: string, input: { agendaId: unknown; scheduledDate: unknown; items: unknown; liveNote?: unknown }): { agenda: SessionAgenda; created: boolean } {
+  create(clientEmail: string, input: { agendaId: unknown; scheduledDate: unknown; items: unknown; exercises?: unknown; liveNote?: unknown }): { agenda: SessionAgenda; created: boolean } {
     const email = validateClientEmail(clientEmail);
     const agendaId = validateAgendaId(input.agendaId);
     return this.db.transaction(() => {
@@ -221,11 +252,12 @@ export class SessionAgendaStore {
       // Only a new row reads the rest of the payload, so a replay is answered whatever it carries.
       const scheduledDate = validateDate(input.scheduledDate);
       const items = validateAgendaItems(input.items);
+      const exercises = input.exercises === undefined ? [] : validateExercises(input.exercises);
       const liveNote = input.liveNote === undefined ? '' : validateLiveNote(input.liveNote);
       this.assertDateFree(email, scheduledDate, agendaId);
       const now = Date.now();
-      this.db.prepare(`INSERT INTO session_agendas (agenda_id, client_email, scheduled_date, revision, status, items_json, live_note, created_at, updated_at)
-        VALUES (?, ?, ?, 1, 'active', ?, ?, ?, ?)`).run(agendaId, email, scheduledDate, JSON.stringify(items), liveNote, now, now);
+      this.db.prepare(`INSERT INTO session_agendas (agenda_id, client_email, scheduled_date, revision, status, items_json, exercises_json, live_note, created_at, updated_at)
+        VALUES (?, ?, ?, 1, 'active', ?, ?, ?, ?, ?)`).run(agendaId, email, scheduledDate, JSON.stringify(items), JSON.stringify(exercises), liveNote, now, now);
       return { agenda: view(this.row(email, agendaId)!), created: true };
     }).immediate();
   }
@@ -241,11 +273,12 @@ export class SessionAgendaStore {
     const id = validateAgendaId(agendaId);
     const revision = validateRevision(expectedRevision);
     const items = changes.items === undefined ? undefined : validateAgendaItems(changes.items);
+    const exercises = changes.exercises === undefined ? undefined : validateExercises(changes.exercises);
     const liveNote = changes.liveNote === undefined ? undefined : validateLiveNote(changes.liveNote);
     const scheduledDate = changes.scheduledDate === undefined ? undefined : validateDate(changes.scheduledDate);
     const status = changes.status === undefined ? undefined : validateStatus(changes.status);
-    if (items === undefined && liveNote === undefined && scheduledDate === undefined && status === undefined) {
-      throw new SessionValidationError('Give at least one of items, liveNote, scheduledDate or status');
+    if (items === undefined && exercises === undefined && liveNote === undefined && scheduledDate === undefined && status === undefined) {
+      throw new SessionValidationError('Give at least one of items, exercises, liveNote, scheduledDate or status');
     }
     return this.db.transaction(() => {
       const current = this.current(email, id, revision);
@@ -255,9 +288,9 @@ export class SessionAgendaStore {
       const now = Date.now();
       // The retention clock starts when an agenda first leaves active, and a later note does not restart it.
       const closedAt = nextStatus === 'active' ? null : current.closed_at ?? now;
-      this.db.prepare(`UPDATE session_agendas SET revision = ?, scheduled_date = ?, status = ?, items_json = ?, live_note = ?, updated_at = ?, closed_at = ?
+      this.db.prepare(`UPDATE session_agendas SET revision = ?, scheduled_date = ?, status = ?, items_json = ?, exercises_json = ?, live_note = ?, updated_at = ?, closed_at = ?
         WHERE client_email = ? AND agenda_id = ? AND revision = ?`)
-        .run(revision + 1, nextDate, nextStatus, items ? JSON.stringify(items) : current.items_json, liveNote ?? current.live_note, now, closedAt, email, id, revision);
+        .run(revision + 1, nextDate, nextStatus, items ? JSON.stringify(items) : current.items_json, exercises ? JSON.stringify(exercises) : current.exercises_json, liveNote ?? current.live_note, now, closedAt, email, id, revision);
       return view(this.row(email, id)!);
     }).immediate();
   }

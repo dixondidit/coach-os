@@ -96,6 +96,7 @@ export type SignalHotkey =
   | { kind: 'search' }
   | { kind: 'hide' }
   | { kind: 'agenda' }
+  | { kind: 'exerciseStep'; delta: 1 | -1 }
   | { kind: 'agendaStep'; delta: 1 | -1 };
 
 /**
@@ -105,7 +106,7 @@ export type SignalHotkey =
  * the custom time), Q toggles client playback here, G grabs a frame,
  * S focuses the Show search, X hides what is shown, O turns the agenda line
  * (#611) on or off, and the right and left arrows step it to the next or
- * previous line.
+ * previous line. [ and ] show adjacent demos.
  */
 export function signalHotkey(key: string, modified: boolean): SignalHotkey | null {
   if (modified) return null;
@@ -120,6 +121,8 @@ export function signalHotkey(key: string, modified: boolean): SignalHotkey | nul
     case 's': case 'S': return { kind: 'search' };
     case 'x': case 'X': return { kind: 'hide' };
     case 'o': case 'O': return { kind: 'agenda' };
+    case '[': return { kind: 'exerciseStep', delta: -1 };
+    case ']': return { kind: 'exerciseStep', delta: 1 };
     case 'ArrowRight': return { kind: 'agendaStep', delta: 1 };
     case 'ArrowLeft': return { kind: 'agendaStep', delta: -1 };
     default: return null;

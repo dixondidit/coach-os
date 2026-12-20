@@ -43,14 +43,25 @@ const SIGNED_UPLOAD = 'https://imagedelivery.net/hash/img-1/public?exp=1&sig=upl
 const CARD = '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900"><rect width="1600" height="900" fill="#16a34a"/><circle cx="800" cy="450" r="300" fill="#fff"/></svg>';
 
 async function startAsCoach(page: Page, requests: string[] = [], path = '/?view=live-coach') {
+  await openCoach(page, requests, path);
+  await startCall(page);
+}
+
+async function openCoach(page: Page, requests: string[], path: string) {
   // The browser's upload of an image goes straight to Cloudflare Images.
   await page.route('https://upload.imagedelivery.net/**', (route) => {
     requests.push(`${route.request().method()} upload`);
     return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, json: { success: true } });
   });
+  let agenda = { agendaId: 'queue', clientEmail: 'browser.fixture@example.com', scheduledDate: '2026-12-07', revision: 1, status: 'active', items: [], liveNote: '', exercises: [] };
   await page.route('**/api/**', (route) => {
     const url = new URL(route.request().url());
     requests.push(`${route.request().method()} ${url.pathname}`);
+    if (url.pathname === '/api/session-agenda') {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { agendas: [agenda] } });
+      agenda = { ...agenda, ...route.request().postDataJSON(), revision: agenda.revision + 1 };
+      return route.fulfill({ json: { agenda } });
+    }
     if (url.pathname === '/api/library-exercise-index') {
       const entry = (canonicalName: string, demo: unknown, aliases: string[] = []) => ({ stableId: canonicalName, canonicalName, isActive: true, tags: [], aliases, media: [], demo });
       return route.fulfill({ json: { version: 'v1', exercises: [
@@ -69,7 +80,6 @@ async function startAsCoach(page: Page, requests: string[] = [], path = '/?view=
     return route.fulfill({ json: {} });
   });
   await page.goto(path);
-  await startCall(page);
 }
 
 /** Starts the call from the idle pane and brings the client in. */
@@ -1488,3 +1498,50 @@ test('after a rejoin only this connection\'s sends count as delivered: a failed 
   expect(await page.evaluate(() => (window as unknown as { liveHarness: { failNext: number } }).liveHarness.failNext)).toBe(0);
 });
 
+
+test('exercise agenda prepares program, recent and manual demos, then shows and edits them live', async ({ page }) => {
+  await openCoach(page, [], '/?view=live-coach&exercises');
+  const tray = page.getByRole('group', { name: 'Exercise agenda' });
+  const live = harness(page);
+  const last = async () => (await live.shows()).at(-1);
+  await tray.getByText('+ Add exercises').click();
+  await tray.getByText(/\+ Goblet squat/).click();
+  await tray.getByText('Recent workouts this week').click();
+  await tray.getByText(/\+ Curl/).click();
+  const find = tray.getByLabel('Find a demo to queue');
+  await find.fill('bulgarian');
+  await tray.getByText(/\+ Split squat/).click();
+  await tray.getByLabel('Move Split squat up').click();
+  if (process.env.LIVE_SHOW_SHOTS) await tray.screenshot({ path: process.env.LIVE_SHOW_SHOTS + '/exercise-prep.png' });
+  await expect(page.locator('.agenda-save')).toHaveText(/^Saved/);
+  await page.reload();
+  await expect(tray.locator('li')).toHaveText([/Goblet squat/, /Split squat/, /Curl/]);
+  await startCall(page);
+  const video = tray.getByRole('button', { name: 'Show Split squat (Video)' });
+  await video.click();
+  await expect(page.getByText(/That demo could not load/)).toBeVisible();
+  await expect(video).not.toContainText('Shown');
+  await page.route('**/api/media-assets/**/playback', route => route.fulfill({ json: { playback: { iframeUrl: 'https://customer-x.cloudflarestream.com/token/iframe' } } }));
+  await video.click();
+  await expect.poll(last).toMatchObject({ kind: 'video', name: 'Split squat', url: 'https://customer-x.cloudflarestream.com/token/iframe' });
+  await expect(video).toContainText('Shown');
+  await page.keyboard.press(']');
+  await expect.poll(last).toMatchObject({ kind: 'anatomy', motionId: 'curl', cameraPreset: 'front' });
+  await page.keyboard.press('[');
+  await expect.poll(last).toMatchObject({ kind: 'video', name: 'Split squat' });
+  await tray.getByLabel('Split squat done').check();
+  if (process.env.LIVE_SHOW_SHOTS) await page.locator('.live-pane').screenshot({ path: process.env.LIVE_SHOW_SHOTS + '/exercise-tray.png' });
+  await tray.getByText('Edit exercises').click();
+  await tray.getByLabel('Remove Goblet squat').click();
+  await find.fill('gob');
+  await find.press(']');
+  expect(await last()).toMatchObject({ kind: 'video' });
+  const search = page.getByRole('combobox', { name: 'Search exercises' });
+  await search.fill('gob');
+  await search.press('Enter');
+  await expect.poll(last).toMatchObject({ kind: 'image', name: 'Goblet squat' });
+  await expect(page.locator('.agenda-save')).toHaveText(/^Saved/);
+  await page.reload();
+  await expect(tray.getByLabel('Split squat done')).toBeChecked();
+  await expect(tray.locator('li')).toHaveText([/Split squat.*Shown/, /Curl.*Shown/]);
+});

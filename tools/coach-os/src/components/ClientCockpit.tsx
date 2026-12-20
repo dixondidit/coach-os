@@ -226,7 +226,7 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
 
         <div className="cockpit-rail">
           <SessionBrief email={email} active={active} week={week} />
-          <SessionAgendaCard email={email} date={initialDate} workoutDate={selected} active={active} onDirtyChange={onDirtyChange} onStored={onAgendaStored}>
+          <SessionAgendaCard email={email} date={initialDate} workoutDate={selected} workouts={payload?.days} active={active} onDirtyChange={onDirtyChange} onStored={onAgendaStored}>
             <LiveSessionPane email={email} clientName={clientName} active={active} onShowOnCallChange={onShowOnCallChange} libraryDay={libraryDay} agendaSeed={agendaSeed} />
           </SessionAgendaCard>
           {lastSession && <a className="last-session" href={`?view=sessions&session=${encodeURIComponent(lastSession.id)}`}
