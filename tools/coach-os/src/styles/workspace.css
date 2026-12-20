@@ -82,6 +82,7 @@ html[data-workspace] {
   :is(.bg-red-50, .bg-rose-50, .bg-red-100) { background: #230f11; border-color: #702c33; }
   :is(.text-red-600, .text-red-700, .text-red-800, .text-red-900, .text-rose-700) { color: #ff9999; }
   .coach-dialog--drawer { border-left: 1px solid var(--coach-border); }
+  .live-shortcuts-hint kbd, .live-shortcuts-list kbd { background: #161a1a; border-color: #454e4e; }
   dialog::backdrop { background: rgb(0 0 0 / 65%); }
 }
 

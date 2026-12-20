@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { coachDay } from '../lib/dateKeys';
 import { agendaReference, startBlankAgenda, type AgendaSaveState } from '../lib/liveAgenda';
 import { formatShortDate } from '../lib/todayDashboard';
@@ -67,9 +67,18 @@ export default function SessionAgendaCard({ email, date, workoutDate, workouts, 
     </button>
   );
 
+  const focusLiveNote = useCallback(() => {
+    const note = noteRef.current;
+    if (!note) return false;
+    note.focus();
+    note.setSelectionRange(note.value.length, note.value.length);
+    requestAnimationFrame(() => note.scrollIntoView({ block: 'nearest' }));
+    return true;
+  }, []);
+
   // Keep the same provider around the live pane even when an agenda arrives mid-call.
   const pane = (
-    <ExerciseAgendaContext.Provider value={{ live, workoutDate, workouts }}>
+    <ExerciseAgendaContext.Provider value={{ live, workoutDate, workouts, focusLiveNote: selected && live ? focusLiveNote : undefined }}>
       {children}
     </ExerciseAgendaContext.Provider>
   );
@@ -162,6 +171,12 @@ export default function SessionAgendaCard({ email, date, workoutDate, workouts, 
           value={agenda.liveNote}
           placeholder="Type as the session goes. It saves by itself."
           onChange={(event) => live.setNote(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && !event.nativeEvent.isComposing && !event.repeat && !(event.metaKey || event.ctrlKey || event.altKey)) {
+              event.stopPropagation();
+              event.currentTarget.blur();
+            }
+          }}
           onBlur={() => void live.flush()}
         />
         <div className="agenda-foot">

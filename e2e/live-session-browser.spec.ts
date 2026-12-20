@@ -1557,3 +1557,232 @@ test('exercise agenda prepares program, recent and manual demos, then shows and 
   await expect(tray.getByLabel('Split squat done')).toBeChecked();
   await expect(tray.locator('li')).toHaveText([/Split squat.*Shown/, /Curl.*Shown/]);
 });
+
+test('cheat sheet, call/stage shortcuts, live note focus, typing guards, and end confirmation work end to end', async ({ page }) => {
+  await openCoach(page, [], '/?view=live-coach&exercises');
+  const live = harness(page);
+  const pane = page.locator('.live-pane');
+  const hint = page.getByRole('button', { name: /\?\s*Shortcuts/ });
+  const sheet = page.getByRole('dialog', { name: 'Live session shortcuts' });
+  const confirmDialog = page.getByRole('dialog', { name: 'End live session?' });
+  const liveNote = page.getByLabel('Live note');
+
+  // Discoverability hint is visible while idle; ? and button toggle the cheat sheet.
+  await expect(hint).toBeVisible();
+  await page.keyboard.press('?');
+  await expect(sheet).toBeVisible();
+  for (const heading of ['Call & stage', 'Reps & timer', 'Demos & frame grab', 'Client agenda line']) {
+    await expect(sheet.getByRole('heading', { name: heading })).toBeVisible();
+  }
+  for (const key of ['M', 'C', 'Q', 'E', 'F', 'N', 'H', '[', ']', '?']) {
+    await expect(sheet.locator('kbd', { hasText: key }).first()).toBeVisible();
+  }
+  await page.keyboard.press('?');
+  await expect(sheet).toHaveCount(0);
+  await hint.click();
+  await expect(sheet).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(hint).toBeFocused();
+
+  // Start call before the client joins (waiting room): call/stage shortcuts work, Q stays off.
+  await page.getByRole('button', { name: /Start live session/ }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Client not here yet' })).toBeVisible();
+  await expect(hint).toBeVisible();
+  await page.keyboard.press('m');
+  await expect(page.getByRole('button', { name: 'Mic off' })).toBeVisible();
+  await page.keyboard.press('M');
+  await expect(page.getByRole('button', { name: 'Mic on' })).toBeVisible();
+  await page.keyboard.press('c');
+  await expect(page.getByRole('button', { name: 'Camera off' })).toBeVisible();
+  await page.keyboard.press('C');
+  await expect(page.getByRole('button', { name: 'Camera on' })).toBeVisible();
+  await page.keyboard.press('e');
+  await expect(pane).toHaveClass(/live-expanded/);
+  await page.keyboard.press('E');
+  await expect(pane).not.toHaveClass(/live-expanded/);
+  await page.keyboard.press('f');
+  await expect(page.getByRole('button', { name: 'Fit frame' })).toBeVisible();
+  await page.keyboard.press('F');
+  await expect(page.getByRole('button', { name: 'Fill frame' })).toBeVisible();
+  await page.keyboard.press('q');
+  await expect(page.getByRole('button', { name: 'Client sound on', exact: true })).toBeDisabled();
+
+  // Bring the client in and test live controls.
+  await live.run('addClient');
+  await expect(page.getByRole('region', { name: "On the client's screen" })).toBeVisible();
+  const remote = page.locator('video.live-remote');
+  await expect(remote).toHaveAttribute('data-fit', 'contain');
+  await page.keyboard.press('f');
+  await expect(remote).toHaveAttribute('data-fit', 'cover');
+  await page.keyboard.press('f');
+  await expect(remote).toHaveAttribute('data-fit', 'contain');
+  await page.keyboard.press('m');
+  await expect(page.getByRole('button', { name: 'Mic off' })).toBeVisible();
+  await page.keyboard.press('m');
+  await expect(page.getByRole('button', { name: 'Mic on' })).toBeVisible();
+  await page.keyboard.press('c');
+  await expect(page.getByRole('button', { name: 'Camera off' })).toBeVisible();
+  await page.keyboard.press('c');
+  await expect(page.getByRole('button', { name: 'Camera on' })).toBeVisible();
+
+  // Space after closing the cheat sheet counts a rep rather than reopening the sheet (focus returned to ? Shortcuts).
+  const count = page.getByLabel("Count on the client's screen");
+  await hint.click();
+  await expect(sheet).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(hint).toBeFocused();
+  await page.keyboard.press(' ');
+  await expect(sheet).toHaveCount(0);
+  await expect(count).toHaveText('1');
+  await page.keyboard.press('0');
+  await expect(count).toHaveText('0');
+
+  // Opening/closing ? while expanded preserves the expanded stage; repeated or modified Escape does not collapse it, fresh Escape does.
+  await page.keyboard.press('e');
+  await expect(pane).toHaveClass(/live-expanded/);
+  await page.keyboard.press('?');
+  await expect(sheet).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(pane).toHaveClass(/live-expanded/);
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', repeat: true, bubbles: true })));
+  await expect(pane).toHaveClass(/live-expanded/);
+  for (const combo of ['Control+Escape', 'Alt+Escape', 'Meta+Escape']) {
+    await page.keyboard.press(combo);
+    await expect(pane).toHaveClass(/live-expanded/);
+  }
+  await page.keyboard.press('?');
+  await expect(sheet).toBeVisible();
+  await page.keyboard.press('?');
+  await expect(sheet).toHaveCount(0);
+  await expect(pane).toHaveClass(/live-expanded/);
+  await page.keyboard.press('Escape');
+  await expect(pane).not.toHaveClass(/live-expanded/);
+
+  // Seed Live note, expand stage, then press N: collapses stage and focuses note at end with no stray 'n'.
+  await liveNote.fill('Existing note');
+  await liveNote.blur();
+  await page.keyboard.press('e');
+  await expect(pane).toHaveClass(/live-expanded/);
+  await page.keyboard.press('n');
+  await expect(pane).not.toHaveClass(/live-expanded/);
+  await expect(liveNote).toBeFocused();
+  await expect(liveNote).toHaveValue('Existing note');
+  expect(await liveNote.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([13, 13]);
+
+  // Typing shortcuts inside Live note inserts text and triggers no shortcuts.
+  await liveNote.pressSequentially('?mcefhhq ');
+  await expect(liveNote).toHaveValue('Existing note?mcefhhq ');
+  await expect(sheet).toHaveCount(0);
+  await expect(confirmDialog).toHaveCount(0);
+  await expect(pane).not.toHaveClass(/live-expanded/);
+  await expect(remote).toHaveAttribute('data-fit', 'contain');
+  await expect(page.getByRole('button', { name: 'Mic on' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Camera on' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Client sound on/ })).toBeVisible();
+  await expect(count).toHaveText('0');
+  // Composing, repeated, or modified Escape leaves focus in Live note; fresh unmodified Escape leaves the field.
+  await liveNote.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true })));
+  await expect(liveNote).toBeFocused();
+  await liveNote.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', repeat: true, bubbles: true })));
+  await expect(liveNote).toBeFocused();
+  for (const combo of ['Alt+Escape', 'Control+Escape', 'Meta+Escape']) {
+    await liveNote.press(combo);
+    await expect(liveNote).toBeFocused();
+  }
+  await liveNote.press('Escape');
+  await expect(liveNote).not.toBeFocused();
+
+  // Typing in Custom time input triggers no shortcuts; composing, repeated, or modified Escape stays focused, fresh Escape leaves it.
+  const customTime = page.getByLabel('Custom time');
+  await customTime.focus();
+  await customTime.pressSequentially('?mcefhq ');
+  await expect(sheet).toHaveCount(0);
+  await expect(confirmDialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Mic on' })).toBeVisible();
+  await expect(count).toHaveText('0');
+  await customTime.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true })));
+  await expect(customTime).toBeFocused();
+  await customTime.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', repeat: true, bubbles: true })));
+  await expect(customTime).toBeFocused();
+  for (const combo of ['Alt+Escape', 'Control+Escape', 'Meta+Escape']) {
+    await customTime.press(combo);
+    await expect(customTime).toBeFocused();
+  }
+  await customTime.press('Escape');
+  await expect(customTime).not.toBeFocused();
+
+  // Typing in a contenteditable element triggers no shortcuts.
+  await page.evaluate(() => {
+    const editable = document.createElement('div');
+    editable.id = 'test-editable';
+    editable.contentEditable = 'true';
+    editable.tabIndex = 0;
+    document.body.appendChild(editable);
+    editable.focus();
+  });
+  await page.keyboard.type('?mcefhqn ');
+  await expect(sheet).toHaveCount(0);
+  await expect(confirmDialog).toHaveCount(0);
+  await expect(pane).not.toHaveClass(/live-expanded/);
+  await expect(liveNote).not.toBeFocused();
+  await expect(page.getByRole('button', { name: 'Mic on' })).toBeVisible();
+  await expect(count).toHaveText('0');
+  await page.evaluate(() => document.getElementById('test-editable')?.remove());
+
+  // Modifiers (Cmd/Ctrl/Alt) always leave keys to the browser.
+  for (const combo of ['Meta+m', 'Control+m', 'Alt+m', 'Meta+?', 'Control+h', 'Alt+e']) {
+    await page.keyboard.press(combo);
+  }
+  await expect(sheet).toHaveCount(0);
+  await expect(confirmDialog).toHaveCount(0);
+  await expect(pane).not.toHaveClass(/live-expanded/);
+  await expect(page.getByRole('button', { name: 'Mic on' })).toBeVisible();
+
+  // When Cockpit is hidden (active=false), shortcuts stand down.
+  await page.getByRole('button', { name: 'Open Build' }).click();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  for (const key of ['?', 'm', 'c', 'e', 'f', 'n', 'h']) {
+    await page.keyboard.press(key);
+  }
+  await page.getByRole('button', { name: 'Open Cockpit' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(confirmDialog).toHaveCount(0);
+  await expect(pane).not.toHaveClass(/live-expanded/);
+  await expect(remote).toHaveAttribute('data-fit', 'contain');
+  await expect(page.getByRole('button', { name: 'Mic on' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Camera on' })).toBeVisible();
+
+  // H opens the end-session confirmation dialog with Cancel focused and accessible description.
+  await page.keyboard.press('h');
+  await expect(confirmDialog).toBeVisible();
+  await expect(confirmDialog).toHaveAttribute('aria-describedby', 'live-end-description');
+  await expect(confirmDialog.locator('#live-end-description')).toContainText('This ends the live call for you and the client.');
+  await expect(confirmDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  // While the dialog is open, other shortcuts stand down.
+  await page.keyboard.press('m');
+  await page.keyboard.press('t');
+  await page.keyboard.press('?');
+  await expect(confirmDialog).toBeVisible();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Mic on' })).toBeVisible();
+  await expect(page.getByLabel("Timer on the client's screen")).toHaveCount(0);
+  // Escape cancels without ending the call.
+  await page.keyboard.press('Escape');
+  await expect(confirmDialog).toHaveCount(0);
+  await expect(page.getByRole('region', { name: "On the client's screen" })).toBeVisible();
+  // Pressing Space while Cancel has focus safely cancels instead of counting a rep or ending the call.
+  await page.keyboard.press('h');
+  await expect(confirmDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press(' ');
+  await expect(confirmDialog).toHaveCount(0);
+  await expect(count).toHaveText('0');
+  await expect(page.getByRole('region', { name: "On the client's screen" })).toBeVisible();
+  // H again and confirming ends the call cleanly.
+  await page.keyboard.press('h');
+  await expect(confirmDialog).toBeVisible();
+  await confirmDialog.getByRole('button', { name: 'End session' }).click();
+  await expect(page.getByText('Session ended.')).toBeVisible();
+});

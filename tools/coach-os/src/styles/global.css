@@ -758,6 +758,27 @@ html[data-run-import-active] .run-import-install { opacity: .82; }
 
 /* Live video session (#580): docked in the Cockpit rail; Expand turns the same element into a near-full-viewport stage. */
 .live-stage { display: grid; gap: 8px; }
+.live-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin-bottom: 4px; }
+.cockpit-section .live-head h2 { margin: 0; flex-wrap: wrap; gap: 2px 8px; white-space: nowrap; }
+.live-shortcuts-hint { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 2px 7px; border: 1px solid var(--today-border, var(--coach-border)); border-radius: 6px; background: var(--coach-card); color: var(--today-muted); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.live-shortcuts-hint:hover { color: var(--today-ink); background: var(--today-accent-soft); }
+.live-shortcuts-hint kbd, .live-shortcuts-list kbd { display: inline-block; min-width: 1.5em; padding: 1px 5px; border: 1px solid var(--today-border, var(--coach-border)); border-radius: 4px; background: var(--coach-surface); color: var(--coach-ink); font: 650 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center; }
+.live-shortcuts-dialog, .live-confirm-dialog { border: 1px solid var(--coach-border); }
+.live-shortcuts-dialog { max-width: 38rem; }
+.live-confirm-dialog { max-width: 26rem; }
+.live-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--coach-border); }
+.live-dialog-head h2 { margin: 0; font-size: 16px; font-weight: 750; letter-spacing: 0; text-transform: none; color: var(--coach-ink); }
+.live-shortcuts-body { display: grid; gap: 14px; padding: 14px 16px; }
+@media (min-width: 560px) { .live-shortcuts-body { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.live-shortcuts-group h3 { margin: 0 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--coach-muted); }
+.live-shortcuts-list { display: grid; gap: 6px; margin: 0; }
+.live-shortcuts-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 8px; font-size: 12.5px; }
+.live-shortcuts-row dt { display: flex; flex-wrap: wrap; gap: 3px; }
+.live-shortcuts-row dd { margin: 0; color: var(--coach-ink); }
+.live-shortcuts-foot { margin: 0; padding: 10px 16px; border-top: 1px solid var(--coach-border); font-size: 12px; color: var(--coach-muted); }
+.live-confirm-body { padding: 14px 16px; font-size: 13.5px; line-height: 1.45; color: var(--coach-ink); }
+.live-confirm-body p { margin: 0; }
+.live-dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--coach-border); }
 .live-videos { position: relative; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 8px; background: #0b0f0e; }
 .live-remote { width: 100%; height: 100%; background: #0b0f0e; }
 .live-remote[data-fit=contain] { object-fit: contain; }

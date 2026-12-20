@@ -21,6 +21,7 @@ export interface CoachDialogProps {
   returnFocusTo?: FocusableElementLike | null;
   'aria-label'?: string;
   'aria-labelledby'?: string;
+  'aria-describedby'?: string;
   className?: string;
   children: ReactNode;
 }
@@ -186,6 +187,7 @@ export default function CoachDialog({
   returnFocusTo,
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
+  'aria-describedby': ariaDescribedBy,
   className,
   children,
 }: CoachDialogProps) {
@@ -220,6 +222,7 @@ export default function CoachDialog({
       ref={dialogRef}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
+      aria-describedby={ariaDescribedBy}
       aria-modal="true"
       className={`coach-dialog coach-dialog--${variant}${className ? ` ${className}` : ''}`}
       onCancel={(event) => handleCoachDialogCancel(event, onClose)}

@@ -25,14 +25,16 @@ test('CoachDialog renders native modal and drawer <dialog> semantics with aria-l
   const modalHtml = renderCoachMarkup(CoachReact.createElement(CoachDialog, {
     onClose: () => undefined,
     'aria-label': 'Sample modal',
+    'aria-describedby': 'sample-modal-description',
     className: 'max-w-lg',
-    children: CoachReact.createElement('p', null, 'Modal body'),
+    children: CoachReact.createElement('p', { id: 'sample-modal-description' }, 'Modal body'),
   }));
   const modalRoot = parseMarkup(modalHtml);
   const [modal] = findAll(modalRoot, (el) => el.tag === 'dialog');
   assert.ok(modal, 'renders a native <dialog>');
   assert.equal(modal.attrs['aria-modal'], 'true');
   assert.equal(modal.attrs['aria-label'], 'Sample modal');
+  assert.equal(modal.attrs['aria-describedby'], 'sample-modal-description');
   assert.match(modal.attrs.class, /\bcoach-dialog\b/);
   assert.match(modal.attrs.class, /\bcoach-dialog--modal\b/);
   assert.match(modal.attrs.class, /\bmax-w-lg\b/);
