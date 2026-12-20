@@ -132,6 +132,18 @@ const harness = {
   /** The types of the sends `failNext` rejected, in order. */
   failed: [] as string[],
   addClient() { harness.meeting?.participants.set([new FakeParticipant('client')]); },
+  startClientAudio() {
+    const client = harness.meeting!.participants.joined.toArray()[0];
+    const context = new AudioContext();
+    const tone = context.createOscillator();
+    const output = context.createMediaStreamDestination();
+    tone.connect(output);
+    tone.start();
+    client.audioEnabled = true;
+    client.audioTrack = output.stream.getAudioTracks()[0];
+    client.emit('audioUpdate', { audioEnabled: true, audioTrack: client.audioTrack });
+    return client.audioTrack.id;
+  },
   removeClient() { harness.meeting?.participants.set([]); },
   receive(type: string, payload: Record<string, unknown>) {
     harness.meeting?.participants.emit('broadcastedMessage', { type, payload, timestamp: Date.now() });

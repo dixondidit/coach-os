@@ -70,7 +70,7 @@ test('a timer travels as time left and runs on each device clock', () => {
   assert.deepEqual(receivedTimer({ state: 'running', endsAt: 10_400, id: 7 }, { state: 'paused', remainingMs: 400, id: 7 }, 10_000), { state: 'paused', remainingMs: 400, id: 7 });
 });
 
-test('hotkeys map to board and Show actions, and never with a modifier held', () => {
+test('hotkeys map to live session actions, and never with a modifier held', () => {
   assert.deepEqual(signalHotkey(' ', false), { kind: 'count', delta: 1 });
   assert.deepEqual(signalHotkey('Backspace', false), { kind: 'count', delta: -1 });
   assert.deepEqual(signalHotkey('0', false), { kind: 'reset' });
@@ -85,7 +85,9 @@ test('hotkeys map to board and Show actions, and never with a modifier held', ()
   assert.equal(signalHotkey('ArrowUp', false), null);
   assert.equal(signalHotkey('ArrowRight', true), null);
   assert.equal(signalHotkey('4', false), null);
-  assert.equal(signalHotkey('q', false), null);
+  assert.deepEqual(signalHotkey('q', false), { kind: 'quiet' });
+  assert.deepEqual(signalHotkey('Q', false), { kind: 'quiet' });
+  assert.equal(signalHotkey('q', true), null);
   assert.equal(signalHotkey(' ', true), null);
   assert.equal(signalHotkey('t', true), null);
   assert.equal(signalHotkey('s', true), null);

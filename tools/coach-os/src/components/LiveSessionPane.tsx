@@ -132,11 +132,13 @@ async function postJson<T>(url: string, body?: unknown): Promise<T> {
 }
 
 /** The client's video, with its audio on a separate element; a blocked autoplay asks for a tap. */
-function RemoteView({ participant, fit, hidden, unlock, onBlocked, onAudioTrack, onVideo }: {
+function RemoteView({ participant, fit, hidden, quiet, unlock, onBlocked, onAudioTrack, onVideo }: {
   participant: RTKParticipant;
   fit: 'contain' | 'cover';
   /** A shown image is on the stage (#602): the video is hidden, not removed, so the client is still heard and frames can still be grabbed. */
   hidden: boolean;
+  /** Mute only playback. The recorder consumes the incoming track directly. */
+  quiet: boolean;
   unlock: number;
   onBlocked: () => void;
   onAudioTrack: (track: MediaStreamTrack | null) => void;
@@ -191,7 +193,7 @@ function RemoteView({ participant, fit, hidden, unlock, onBlocked, onAudioTrack,
   return (
     <>
       <video ref={videoRef} className="live-remote" data-fit={fit} data-hidden={hidden || undefined} autoPlay playsInline muted />
-      <audio ref={audioRef} autoPlay playsInline />
+      <audio ref={audioRef} autoPlay playsInline muted={quiet} />
       {!videoEnabled && !hidden && <p className="live-camera-off">{participant.name || 'Client'} has the camera off</p>}
     </>
   );
@@ -255,6 +257,8 @@ function Stage({
   const clients = useRealtimeKitSelector((m) => m.participants.joined.toArray());
   const [joined, setJoined] = useState(meeting.self.roomJoined);
   const [audioOn, setAudioOn] = useState(meeting.self.audioEnabled);
+  const [quiet, setQuiet] = useState(false);
+  const toggleQuiet = () => setQuiet((value) => !value);
   const [videoOn, setVideoOn] = useState(meeting.self.videoEnabled);
   const [fit, setFit] = useState<'contain' | 'cover'>('contain');
   const [unlock, setUnlock] = useState(0);
@@ -705,6 +709,7 @@ function Stage({
     if (hotkey.kind === 'count') sendBoard({ ...current, count: stepCount(current.count, hotkey.delta) });
     else if (hotkey.kind === 'reset') sendBoard({ ...current, count: 0 });
     else if (hotkey.kind === 'preset') startTimer(TIMER_PRESETS[hotkey.index].ms);
+    else if (hotkey.kind === 'quiet') toggleQuiet();
     else if (hotkey.kind === 'grab') void grab();
     else if (hotkey.kind === 'search') searchRef.current?.focus();
     // Always sent, so a Hide that did not arrive can be sent again.
@@ -766,6 +771,7 @@ function Stage({
             participant={client}
             fit={fit}
             hidden={surface === 'image'}
+            quiet={quiet}
             unlock={unlock}
             onBlocked={blocked}
             onAudioTrack={onClientAudioTrack}
@@ -797,9 +803,10 @@ function Stage({
         <span className="live-status" role="status">
           {status}
           {recordingActive ? ' · recording stereo' : session.transcribeOnEnd ? ' · recording stopped' : ''}
+          {quiet && <strong className="block">Client quiet here</strong>}
         </span>
       </div>
-      {soundBlocked && (
+      {soundBlocked && !quiet && (
         <button type="button" className="ledger-button" data-small onClick={() => {
           // Safari only lets play() start sound inside the click itself.
           const plays = [...document.querySelectorAll<HTMLAudioElement>('.live-pane audio')].filter((audio) => audio.srcObject).map((audio) => audio.play());
@@ -808,6 +815,10 @@ function Stage({
       )}
       <div className="live-controls">
         <button type="button" className="ledger-button" data-small aria-pressed={audioOn} onClick={() => toggle('audio')}>{audioOn ? 'Mic on' : 'Mic off'}</button>
+        <button type="button" className="ledger-button" data-small aria-pressed={!quiet} aria-keyshortcuts={client ? 'Q' : undefined}
+          title="Toggle client sound on this device only" disabled={!client && !quiet} onClick={toggleQuiet}>
+          Client sound {quiet ? 'off' : 'on'}{client && ' (Q)'}
+        </button>
         <button type="button" className="ledger-button" data-small aria-pressed={videoOn} onClick={() => toggle('video')}>{videoOn ? 'Camera on' : 'Camera off'}</button>
         <button type="button" className="ledger-button" data-small onClick={() => setFit(fit === 'contain' ? 'cover' : 'contain')}>{fit === 'contain' ? 'Fill frame' : 'Fit frame'}</button>
         <button type="button" className="ledger-button" data-small onClick={() => onExpand(!expanded)}>{expanded ? 'Collapse' : 'Expand'}</button>
