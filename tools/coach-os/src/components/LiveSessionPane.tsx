@@ -1,5 +1,7 @@
 import { useRecording } from './RecordingSettings';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ExerciseAgenda, ExerciseAgendaContext } from './ExerciseAgenda';
+import type { AgendaExercise } from '../lib/sessionAgendaStore';
+import { useContext, useCallback, useEffect, useRef, useState } from 'react';
 import {
   RealtimeKitProvider,
   useRealtimeKitClient,
@@ -104,6 +106,8 @@ type Board = { count: number; timer: LocalTimer; endedId: number | null };
 function hotkeyBelongsElsewhere(target: EventTarget | null, key: string): boolean {
   if (document.querySelector('dialog[open]')) return true;
   if (!(target instanceof HTMLElement)) return false;
+  // Space belongs to Done. Keep the call shortcuts available after checking it.
+  if (target.matches('.exercise-agenda input[type=checkbox]')) return key === ' ';
   if (key.startsWith('Arrow') && target.closest('video, audio, [role="slider"]')) return true;
   return target.isContentEditable || !!target.closest('input, textarea, select, [contenteditable]');
 }
@@ -704,6 +708,21 @@ function Stage({
     return () => window.clearTimeout(timeout);
   }, [timerEnded]);
 
+  const { live } = useContext(ExerciseAgendaContext);
+  // Keep the last successful step across Hide and ad hoc shows, but highlight
+  // it only while that exact send is still on the client's screen.
+  const [step, setStep] = useState<{ id: string; media: ShownMedia }>();
+  const queue = live?.view().agenda;
+  const exercises = queue?.status === 'active' ? queue.exercises : [];
+  const showExercise = (item: AgendaExercise) => {
+    void showDemo(item.name, item.demo).then(result => {
+      if (result !== 'shown') return;
+      setStep({ id: item.id, media: shownRef.current });
+      if (!item.shown) live?.markExercise(item.id, { shown: true });
+    }).catch(() => {}); // Show reports loading and broadcast failures.
+  };
+
+  const hasExercises = exercises.length > 0;
   const onHotkey = (hotkey: SignalHotkey) => {
     const current = boardRef.current;
     if (hotkey.kind === 'count') sendBoard({ ...current, count: stepCount(current.count, hotkey.delta) });
@@ -715,7 +734,11 @@ function Stage({
     // Always sent, so a Hide that did not arrive can be sent again.
     else if (hotkey.kind === 'hide') hide();
     else if (hotkey.kind === 'agenda') sendAgenda({ ...agendaRef.current, on: !agendaRef.current.on });
-    else if (hotkey.kind === 'agendaStep') {
+    else if (hotkey.kind === 'exerciseStep') {
+      const index = exercises.findIndex(item => item.id === step?.id);
+      const next = exercises[index < 0 ? (hotkey.delta > 0 ? 0 : exercises.length - 1) : index + hotkey.delta];
+      if (next) showExercise(next);
+    } else if (hotkey.kind === 'agendaStep') {
       const next = stepAgendaLine(agendaRef.current, hotkey.delta);
       if (next !== agendaRef.current) sendAgenda(next);
     } else if (current.timer) sendBoard({ ...current, timer: toggleTimer(current.timer, Date.now()) });
@@ -734,7 +757,7 @@ function Stage({
       if (hotkeyBelongsElsewhere(event.target, event.key)) return;
       const hotkey = signalHotkey(event.key, event.metaKey || event.ctrlKey || event.altKey);
       // With no agenda lines the arrows are not used here, so they keep scrolling the page.
-      if (!hotkey || (hotkey.kind === 'agendaStep' && !agendaRef.current.items.length)) return;
+      if (!hotkey || (hotkey.kind === 'exerciseStep' && !hasExercises) || (hotkey.kind === 'agendaStep' && !agendaRef.current.items.length)) return;
       event.preventDefault();
       // Holding a key down must not run the count up, or restart and pause the timer over and over.
       if (event.repeat) return;
@@ -756,7 +779,7 @@ function Stage({
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('paste', onPaste);
     };
-  }, [active, joined, clientId]);
+  }, [active, joined, clientId, hasExercises]);
 
   const timer = board.timer;
   // What a drag on the stage draws on: the client's video, the shown image, or nothing while the client sees media he is not drawing on.
@@ -837,6 +860,7 @@ function Stage({
         )}
         <button type="button" className="ledger-button" data-small data-danger disabled={ending} onClick={onEnd}>{ending ? 'Ending…' : 'End session'}</button>
       </div>
+      {!client && <ExerciseAgenda />}
       {client && (
         <section className="live-signal" aria-label="On the client's screen">
           <h3>On the client's screen</h3>
@@ -869,6 +893,7 @@ function Stage({
           </form>
           <p className="live-hint">1 2 3 start · T pause</p>
           {boardUnsent && <p className="live-error" role="alert">The count did not reach the client</p>}
+          <ExerciseAgenda onShow={showExercise} currentId={showSettled && step?.media === shown ? step?.id : undefined} />
           <LiveShowRow
             shown={shown}
             busy={showBusy}
@@ -1398,6 +1423,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
           Live session
           <small>Recording: {showConsent == null ? 'Unknown' : showConsent ? 'On' : 'Off'}</small>
         </h2>
+        {!inCall && <ExerciseAgenda />}
         {inCall ? (
           <RealtimeKitProvider value={meeting}>
             <Stage

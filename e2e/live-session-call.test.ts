@@ -82,6 +82,10 @@ test('hotkeys map to live session actions, and never with a modifier held', () =
   assert.deepEqual(signalHotkey('O', false), { kind: 'agenda' });
   assert.deepEqual(signalHotkey('ArrowRight', false), { kind: 'agendaStep', delta: 1 });
   assert.deepEqual(signalHotkey('ArrowLeft', false), { kind: 'agendaStep', delta: -1 });
+  assert.deepEqual(signalHotkey('[', false), { kind: 'exerciseStep', delta: -1 });
+  assert.deepEqual(signalHotkey(']', false), { kind: 'exerciseStep', delta: 1 });
+  assert.equal(signalHotkey('[', true), null);
+  assert.equal(signalHotkey(']', true), null);
   assert.equal(signalHotkey('ArrowUp', false), null);
   assert.equal(signalHotkey('ArrowRight', true), null);
   assert.equal(signalHotkey('4', false), null);

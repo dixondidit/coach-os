@@ -626,3 +626,40 @@ test('Session Review finds the linked agenda, else the one scheduled that day', 
 test('the bullet reference reads #2 ✓', () => {
   assert.equal(agendaReference(2), '#2 ✓ ');
 });
+
+test('exercise edits survive concurrent notes, reordering, lost answers and a remote removal', async () => {
+  const original = await create('queue@example.com');
+  const { transport, state } = network();
+  const live = new LiveAgenda(original, transport);
+  const other = new LiveAgenda(original, network().transport);
+  const squat = { id: 'a', name: 'Squat', demo: { kind: 'video' as const, id: 'media-asset:squat' }, shown: false, done: false };
+  const curl = { ...squat, id: 'b', name: 'Curl', demo: { kind: 'anatomy' as const, motionId: 'curl', cameraPreset: 'front' as const, defaultPhase: null } };
+  state.loseAnswer = 1;
+  live.addExercise(squat);
+  await live.flush();
+  assert.equal(live.view().save, 'retry');
+  other.setNote('Keep me');
+  other.addExercise(curl);
+  await other.flush();
+  await live.retry();
+  assert.deepEqual(stored(original).exercises, [squat, curl]);
+  assert.equal(stored(original).liveNote, 'Keep me');
+
+  live.moveExercise('b', -1);
+  live.markExercise('a', { shown: true });
+  other.markExercise('a', { done: true });
+  await Promise.all([live.flush(), other.flush()]);
+  assert.deepEqual(stored(original).exercises, [curl, { ...squat, shown: true, done: true }]);
+  other.removeExercise('a');
+  await other.flush();
+  live.markExercise('a', { done: false });
+  await live.flush();
+  assert.deepEqual(stored(original).exercises, [curl]);
+  assert.equal(live.view().dirty, false);
+  live.moveExercise('a', 1);
+  assert.equal(live.view().dirty, false, 'a removed exercise cannot be moved');
+  const invalid = { action: 'update', email: original.clientEmail, agendaId: original.agendaId, revision: stored(original).revision };
+  for (const exercises of [[curl, curl], [{ ...curl, demo: { kind: 'video', id: '../bad' } }], [{ ...curl, done: 'yes' }]]) {
+    assert.equal((await transport.post({ ...invalid, exercises })).status, 400);
+  }
+});

@@ -1,4 +1,4 @@
-import type { SessionAgenda, SessionAgendaItem, SessionAgendaStatus } from './sessionAgendaStore';
+import type { AgendaExercise, SessionAgenda, SessionAgendaItem, SessionAgendaStatus } from './sessionAgendaStore';
 
 /**
  * The browser's side of a Session Agenda (issue #463): the Cockpit's check-offs
@@ -153,6 +153,8 @@ export class LiveAgenda {
   private note: string | null = null;
   /** Check-offs the server has not confirmed, by item id. */
   private checks = new Map<string, boolean>();
+  // Replay edits by item id against a newer revision without replacing another window's list.
+  private exerciseEdits: ((items: AgendaExercise[]) => AgendaExercise[])[] = [];
   /** Notes sent in writes that got no answer. The server may hold any of them, so none counts as someone else's change. */
   private unanswered = new Set<string>();
   private flight: Promise<unknown> | null = null;
@@ -175,7 +177,7 @@ export class LiveAgenda {
   /** The same object until something changes, so it can back `useSyncExternalStore`. */
   view = (): LiveAgendaView => {
     this.cached ??= {
-      agenda: { ...this.server, items: this.items(), liveNote: this.note ?? this.server.liveNote },
+      agenda: { ...this.server, items: this.items(), exercises: this.exercises(), liveNote: this.note ?? this.server.liveNote },
       save: this.conflict ? 'conflict' : this.flight ? 'saving' : this.failed ? 'retry' : this.dirty ? 'unsaved' : 'saved',
       error: this.failed,
       otherNote: this.conflict ? this.server.liveNote : null,
@@ -184,10 +186,10 @@ export class LiveAgenda {
     return this.cached;
   };
 
-  private get dirty() { return this.note !== null || this.checks.size > 0; }
+  private get dirty() { return this.note !== null || this.checks.size > 0 || this.exerciseEdits.length > 0; }
 
   /** True when a write would carry something: a note in conflict is held back until `resolve`. */
-  private get pending() { return this.checks.size > 0 || (this.note !== null && !this.conflict); }
+  private get pending() { return this.exerciseEdits.length > 0 || this.checks.size > 0 || (this.note !== null && !this.conflict); }
 
   private items(): SessionAgendaItem[] {
     return this.server.items.map((item) => (this.checks.has(item.id) ? { ...item, checked: this.checks.get(item.id)! } : item));
@@ -223,6 +225,45 @@ export class LiveAgenda {
     this.checks.set(itemId, !item.checked);
     this.emit();
     void this.flush();
+  }
+
+  private exercises() {
+    return this.exerciseEdits.reduce((items, edit) => edit(items), this.server.exercises);
+  }
+
+  private editExercises(edit: (items: AgendaExercise[]) => AgendaExercise[]) {
+    this.exerciseEdits.push(edit);
+    this.emit();
+    void this.flush();
+  }
+
+  addExercise(item: AgendaExercise) {
+    this.editExercises(items => items.some(other => other.id === item.id) ? items : [...items, item]);
+  }
+
+  removeExercise(id: string) {
+    this.editExercises(items => items.filter(item => item.id !== id));
+  }
+
+  markExercise(id: string, patch: Partial<Pick<AgendaExercise, 'shown' | 'done'>>) {
+    this.editExercises(items => items.map(item => item.id === id ? { ...item, ...patch } : item));
+  }
+
+  moveExercise(id: string, delta: -1 | 1) {
+    // Anchor to the neighbor so a replay after a lost answer cannot step twice.
+    const current = this.exercises();
+    const index = current.findIndex(item => item.id === id);
+    if (index < 0) return;
+    const neighbor = current[index + delta];
+    if (!neighbor) return;
+    this.editExercises(items => {
+      const item = items.find(entry => entry.id === id);
+      const rest = items.filter(entry => entry.id !== id);
+      const at = rest.findIndex(entry => entry.id === neighbor.id);
+      if (!item || at < 0) return items;
+      rest.splice(delta < 0 ? at : at + 1, 0, item);
+      return rest;
+    });
   }
 
   /** Writes whatever is unsaved now, skipping the typing pause. */
@@ -307,6 +348,7 @@ export class LiveAgenda {
   private unsaved() {
     return {
       ...(this.note !== null && !this.conflict ? { liveNote: this.note } : {}),
+      ...(this.exerciseEdits.length ? { exercises: this.exercises() } : {}),
       ...(this.checks.size > 0 ? { items: this.items() } : {}),
     };
   }
@@ -345,6 +387,7 @@ export class LiveAgenda {
       if (fresh.liveNote === this.note) this.note = null;
       else if (!ours) this.conflict = true;
     }
+    if (this.exerciseEdits.length && JSON.stringify(this.exercises()) === JSON.stringify(fresh.exercises)) this.exerciseEdits = [];
     for (const [id, checked] of this.checks) {
       const item = fresh.items.find((candidate) => candidate.id === id);
       if (!item || item.checked === checked) this.checks.delete(id);
@@ -365,6 +408,7 @@ export class LiveAgenda {
       for (let attempt = 0; attempt < STALE_ATTEMPTS; attempt += 1) {
         // A note in conflict is held back; the rest of the write still goes.
         const note = this.conflict ? null : this.note;
+        const exerciseCount = this.exerciseEdits.length;
         const checks = new Map(this.checks);
         const revision = this.server.revision;
         const fields = { ...changes, ...this.unsaved() };
@@ -376,6 +420,7 @@ export class LiveAgenda {
         sending = null;
         if (sent.status === 200 && sent.body.agenda) {
           this.server = sent.body.agenda;
+          this.exerciseEdits.splice(0, exerciseCount);
           this.unanswered.clear();
           if (this.note === note) this.note = null;
           for (const [id, checked] of checks) if (this.checks.get(id) === checked) this.checks.delete(id);

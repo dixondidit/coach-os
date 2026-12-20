@@ -44,10 +44,10 @@ export const GET: APIRoute = ({ request }) => {
  * Writes need the Coach OS origin in `Origin` (`COACH_OS_PUBLIC_ORIGIN`, or the
  * request's own origin in local dev), which the Mac skills send explicitly.
  *
- *   { action: 'create', email, agendaId, scheduledDate, items, liveNote? }
+ *   { action: 'create', email, agendaId, scheduledDate, items, exercises?, liveNote? }
  *     201 with the new agenda, or 200 with the stored one when `agendaId`
  *     already exists; a replay changes nothing.
- *   { action: 'update', email, agendaId, revision, items?, liveNote?, scheduledDate?, status? }
+ *   { action: 'update', email, agendaId, revision, items?, exercises?, liveNote?, scheduledDate?, status? }
  *   { action: 'link', email, agendaId, revision, sessionId }   (`null` unlinks)
  *     409 when `revision` is stale.
  */
@@ -61,11 +61,11 @@ export const POST: APIRoute = async ({ request }) => {
     const revision = body.revision as number;
     switch (body.action) {
       case 'create': {
-        const result = agendas.create(email, { agendaId, scheduledDate: body.scheduledDate, items: body.items, liveNote: body.liveNote });
+        const result = agendas.create(email, { agendaId, scheduledDate: body.scheduledDate, items: body.items, exercises: body.exercises, liveNote: body.liveNote });
         return sessionResponse(result, result.created ? 201 : 200);
       }
       case 'update':
-        return sessionResponse({ agenda: agendas.update(email, agendaId, revision, { items: body.items, liveNote: body.liveNote, scheduledDate: body.scheduledDate, status: body.status }) });
+        return sessionResponse({ agenda: agendas.update(email, agendaId, revision, { items: body.items, exercises: body.exercises, liveNote: body.liveNote, scheduledDate: body.scheduledDate, status: body.status }) });
       case 'link': {
         if (body.sessionId === undefined) throw new SessionValidationError('sessionId is required; null unlinks');
         // Closeout's picker links only an agenda on the session's own saved day.

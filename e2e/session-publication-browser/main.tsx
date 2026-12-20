@@ -4,6 +4,7 @@ import { RecordingProvider } from '../../tools/coach-os/src/components/Recording
 import SessionReviewWorkspace from '../../tools/coach-os/src/components/SessionReviewWorkspace';
 import SessionRecaps, { LatestSessionRecap } from '../../src/components/dashboard/SessionRecaps';
 import LiveSessionCall from '../../src/components/dashboard/LiveSessionCall';
+import SessionAgendaCard from '../../tools/coach-os/src/components/SessionAgendaCard';
 import LiveSessionPane from '../../tools/coach-os/src/components/LiveSessionPane';
 import DayLedgerView, { type ShowOnCall } from '../../tools/coach-os/src/components/DayLedgerView';
 import type { LedgerDay } from '../../tools/coach-os/src/lib/dayLedger';
@@ -40,11 +41,19 @@ function LiveCoach() {
   (window as unknown as { setAgendaSeed: (names: string[], day?: string) => void }).setAgendaSeed = (names, day = localDateStamp()) => setAgendaSeed({ [day]: names });
   const [showOnCall, setShowOnCall] = React.useState<ShowOnCall | null>(null);
   const onShowOnCallChange = React.useCallback((show: ShowOnCall | null) => setShowOnCall(() => show), []);
+  const pane = <LiveSessionPane email="browser.fixture@example.com" clientName="Browser Fixture" active={active} onShowOnCallChange={onShowOnCallChange} agendaSeed={agendaSeed} />;
+  const recent: LedgerDay = {
+    ...LEDGER_DAY, date: '2026-12-06', heading: 'Sun 6 Dec', state: 'recorded',
+    nodes: LEDGER_DAY.nodes.map(node => ({ ...node, name: 'Curl', demo: { kind: 'anatomy', motionId: 'curl', cameraPreset: 'front' } })),
+  };
   return (
     <>
       <button type="button" onClick={() => setActive(!active)}>{active ? 'Open Build' : 'Open Cockpit'}</button>
       <div hidden={!active} style={{ display: active ? 'flex' : undefined, gap: 16 }}>
-        <div style={{ width: 330, padding: 8 }}><LiveSessionPane email="browser.fixture@example.com" clientName="Browser Fixture" active={active} onShowOnCallChange={onShowOnCallChange} agendaSeed={agendaSeed} /></div>
+        <div style={{ width: 330, padding: 8 }}>{params.has('exercises')
+          ? <SessionAgendaCard email="browser.fixture@example.com" active={active} workoutDate={LEDGER_DAY.date}
+              workouts={{ [LEDGER_DAY.date]: LEDGER_DAY, [recent.date]: recent }}>{pane}</SessionAgendaCard>
+          : pane}</div>
         <div style={{ width: 360 }}><DayLedgerView day={LEDGER_DAY} onShowOnCall={showOnCall ?? undefined} /></div>
       </div>
     </>

@@ -28,6 +28,16 @@ function useShowSource<T>(fetchItems: () => Promise<readonly T[]>) {
   return { items, status, load };
 }
 
+export function useDemoCatalog() {
+  const library = useShowSource(loadShowableExercises);
+  const rig = useShowSource(loadMotions);
+  const exercises = useMemo(() => withAnatomyMotions(library.items, rig.items), [library.items, rig.items]);
+  const loading = library.status === 'loading' || rig.status === 'loading';
+  const loadError = library.status === 'failed' ? 'The exercise library could not load.'
+    : rig.status === 'failed' ? 'The 3D catalog could not load.' : null;
+  return { exercises, loading, loadError, load: () => { library.load(); rig.load(); } };
+}
+
 /** Coaches can inspect the motion without replacing the client's video or changing the client's playback. */
 function CoachMotionView({ media }: { media: Extract<ShownMedia, { kind: 'anatomy' }> }) {
   const [open, setOpen] = useState(false);
@@ -75,12 +85,7 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
   onDrawToggle: () => void;
 }) {
   const [term, setTerm] = useState('');
-  const library = useShowSource(loadShowableExercises);
-  const rig = useShowSource(loadMotions);
-  const exercises = useMemo(() => withAnatomyMotions(library.items, rig.items), [library.items, rig.items]);
-  const loading = library.status === 'loading' || rig.status === 'loading';
-  const loadError = library.status === 'failed' ? 'The exercise library could not load.'
-    : rig.status === 'failed' ? 'The 3D catalog could not load.' : null;
+  const { exercises, loading, loadError, load } = useDemoCatalog();
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
   const [dropping, setDropping] = useState(false);
@@ -125,7 +130,7 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
             aria-controls="live-show-results"
             aria-activedescendant={open && results.length ? `live-show-option-${highlight}` : undefined}
             aria-autocomplete="list"
-            onFocus={() => { setFocused(true); library.load(); rig.load(); }}
+            onFocus={() => { setFocused(true); load(); }}
             onBlur={() => setFocused(false)}
             onChange={(event) => { setTerm(event.target.value); setHighlightKey(null); }}
             onKeyDown={(event) => {

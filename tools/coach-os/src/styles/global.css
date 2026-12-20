@@ -497,8 +497,12 @@
   .cockpit-rail-rest { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
 }
 
+.cockpit-agenda-slot { display: contents; }
 /* Session Agenda (issue #463): the approved bullets and the one live note, first in the Cockpit rail. Beside the program at half-screen width it stays on screen under the mode strip for the length of the program; in a short window the bullets scroll and the note stays in view. At full width the rail around it does the sticking. */
 @container cockpit (min-width: 580px) and (width < 860px) {
+  /* Bound the sticky card to the program row, above the remaining rail cards. */
+  .cockpit-agenda-slot { display: block; grid-column: 2; grid-row: 1; align-self: stretch; }
+  .cockpit-agenda > .live-pane:not(.live-expanded) { min-height: 86px; overflow-y: auto; }
   .cockpit-agenda { position: sticky; top: calc(var(--client-strip-height, 49px) + 12px); z-index: 1; display: flex; flex-direction: column; max-height: calc(100dvh - var(--client-strip-height, 49px) - 24px); }
   .cockpit-agenda .agenda-bullets { flex: 0 1 auto; min-height: 76px; overflow-y: auto; }
   .cockpit-agenda .agenda-note { flex: none; }
@@ -813,8 +817,26 @@ html[data-run-import-active] .run-import-install { opacity: .82; }
 .client-cockpit:has(.live-expanded) { container-type: normal; }
 .live-pane.live-expanded { position: fixed; inset: calc(var(--client-strip-height, 49px) + 8px) 8px 8px; z-index: 50; overflow: auto; background: #fff; box-shadow: 0 8px 40px rgba(0, 0, 0, .4); }
 .live-pane.live-expanded .live-stage { grid-template-rows: minmax(0, 1fr); grid-auto-rows: auto; height: calc(100dvh - var(--client-strip-height, 49px) - 90px); }
-.live-pane.live-expanded .live-videos { aspect-ratio: auto; min-height: 0; }
+.live-pane.live-expanded .live-videos { aspect-ratio: auto; min-height: min(25vh, 12rem); }
 .live-pane.live-expanded .live-self { width: 18%; }
 /* Expanded, the agenda lines run across the wide pane, so the picture keeps its height. */
 .live-pane.live-expanded .live-agenda-list { display: flex; flex-wrap: wrap; gap: 2px 8px; }
 .live-pane.live-expanded .live-agenda-list li { flex: 0 1 auto; min-width: 0; max-width: 16em; }
+
+/* The exercise list stays compact in the rail and wraps across the expanded stage. */
+.exercise-agenda { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 4px; margin-block: 6px; font-size: 12.5px; }
+.exercise-agenda ol, .exercise-options { display: flex; flex-wrap: wrap; gap: 5px; list-style: none; padding: 0; margin: 0; }
+.exercise-agenda li, .exercise-agenda label { display: flex; align-items: center; gap: 4px; }
+.exercise-agenda li { max-width: 100%; padding: 2px 5px 2px 2px; border: 1px solid var(--today-border, #cdd6d4); border-radius: 10px; }
+.exercise-agenda li[aria-current] { border-color: var(--today-accent, #16765d); background: var(--today-accent-soft, #e5f6ef); }
+.exercise-agenda li > button:not(.ledger-button) { flex: none; min-width: 23px; min-height: 28px; font-size: 16px; cursor: pointer; }
+.exercise-agenda li button:disabled { cursor: default; opacity: .45; }
+.exercise-agenda li .ledger-button:disabled { opacity: 1; }
+.exercise-agenda .ledger-button { display: inline-block; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.exercise-agenda li .ledger-button { border-color: transparent; background: transparent; }
+.exercise-agenda li .ledger-button:enabled:hover { text-decoration: underline; }
+.exercise-agenda label { flex: none; cursor: pointer; }
+.exercise-agenda small { font-size: 11px; font-weight: 500; }
+.exercise-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 16rem; overflow: auto; padding: 4px; }
+.exercise-picker input { min-width: 0; padding: 6px 8px; border: 1px solid var(--today-border, #cdd6d4); border-radius: 8px; background: var(--coach-surface, white); color: var(--coach-ink, #111); }
+.exercise-picker summary { cursor: pointer; font-weight: 650; }

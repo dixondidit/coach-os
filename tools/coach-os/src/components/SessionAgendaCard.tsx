@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { coachDay } from '../lib/dateKeys';
 import { agendaReference, startBlankAgenda, type AgendaSaveState } from '../lib/liveAgenda';
 import { formatShortDate } from '../lib/todayDashboard';
+import { ExerciseAgendaContext } from './ExerciseAgenda';
+import type { LedgerDay } from '../lib/dayLedger';
 import { useSessionAgendas } from './useSessionAgendas';
 
 /**
@@ -21,14 +23,14 @@ import { useSessionAgendas } from './useSessionAgendas';
  * screen. `onDirtyChange` hears true only while an edit is unsaved or failed;
  * `onStored` is called each time a write is stored.
  */
-type Props = { children?: ReactNode; email: string; date?: string; workoutDate?: string; active: boolean; onDirtyChange?: (dirty: boolean) => void; onStored?: () => void };
+type Props = { children?: ReactNode; email: string; date?: string; workoutDate?: string; workouts?: Record<string, LedgerDay>; active: boolean; onDirtyChange?: (dirty: boolean) => void; onStored?: () => void };
 
 /** The store's limit on a live note. */
 const NOTE_LIMIT = 20_000;
 
 const clock = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
-export default function SessionAgendaCard({ email, date, workoutDate, active, onDirtyChange, onStored, children }: Props) {
+export default function SessionAgendaCard({ email, date, workoutDate, workouts, active, onDirtyChange, onStored, children }: Props) {
   const agendas = useSessionAgendas(email, date, active, onDirtyChange, onStored);
   const { selected, live } = agendas;
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -65,18 +67,25 @@ export default function SessionAgendaCard({ email, date, workoutDate, active, on
     </button>
   );
 
+  // Keep the same provider around the live pane even when an agenda arrives mid-call.
+  const pane = (
+    <ExerciseAgendaContext.Provider value={{ live, workoutDate, workouts }}>
+      {children}
+    </ExerciseAgendaContext.Provider>
+  );
+
   if (!selected || !live) {
     return (
       <section className="cockpit-card cockpit-agenda" aria-label="Session agenda">
         <div className="cockpit-section">
           <h2>Session agenda</h2>
           {agendas.loaded
-            ? <p className="cockpit-quiet">No approved agenda. Approve one in chat.</p>
+            ? <p className="cockpit-quiet">No approved agenda. Approve one in chat. You can also start a note to plan exercises.</p>
             : !agendas.error ? <p role="status">Loading agenda…</p> : <p className="cockpit-quiet" role="alert">{agendas.error} <button type="button" className="agenda-link" onClick={agendas.reload}>Try again</button></p>}
           {agendas.loaded && startButton}
           {refused && <p className="agenda-refused" role="alert">{refused}</p>}
         </div>
-        {children}
+        {pane}
       </section>
     );
   }
@@ -142,7 +151,7 @@ export default function SessionAgendaCard({ email, date, workoutDate, active, on
         {!todayOpen && startButton}
       </div>
 
-      {children}
+      {pane}
       <div className="cockpit-section agenda-note">
         <h2><label htmlFor={`live-note-${agenda.agendaId}`}>Live note</label></h2>
         <textarea

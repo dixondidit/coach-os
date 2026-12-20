@@ -268,7 +268,7 @@ test('mergeApprovedItems rejects an unknown id and matches named ids before repe
 test('agendaOutcomes splits what is approved ahead from what past sessions ticked and noted', () => {
   const agenda = (over: Partial<SessionAgenda>): SessionAgenda => ({
     agendaId: 'x', clientEmail: 'a@example.com', scheduledDate: '2026-11-24', revision: 1, status: 'active', linkedSessionId: null,
-    items: [{ id: 'a', text: 'Done one', tag: '', checked: true }, { id: 'b', text: 'Left one', tag: '', checked: false }],
+    exercises: [], items: [{ id: 'a', text: 'Done one', tag: '', checked: true }, { id: 'b', text: 'Left one', tag: '', checked: false }],
     liveNote: '', createdAt: 0, updatedAt: 0, closedAt: null, ...over,
   });
   const outcomes = agendaOutcomes([

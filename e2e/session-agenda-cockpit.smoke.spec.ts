@@ -292,7 +292,7 @@ test('another day\'s agenda on screen still leaves Start a note for today, and s
 
   const card = await openCockpit(page, email);
   // No agenda today, so the Cockpit falls back to the next one coming, labelled with its own date.
-  await expect(card.getByText(formatShortDate(addDaysToKey(today, 3)))).toBeVisible();
+  await expect(card.getByText(formatShortDate(addDaysToKey(today, 3)), { exact: true })).toBeVisible();
   await expect(card.getByText(bullets[0].text)).toBeVisible();
   await card.getByRole('button', { name: 'Start a note for today' }).click();
 
