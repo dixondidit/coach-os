@@ -53,6 +53,7 @@ function Picker({ live }: { live: LiveAgenda }) {
         value={term} onFocus={catalog.load} onChange={event => setTerm(event.target.value)}
         onKeyDown={event => {
           if (event.key === 'Escape') {
+            event.preventDefault();
             event.stopPropagation();
             event.currentTarget.blur();
           }
@@ -83,7 +84,7 @@ export function ExerciseAgenda({ onShow, currentId }: { onShow?: (item: AgendaEx
   return (
     <div className="exercise-agenda" role="group" aria-label="Exercise agenda">
       <div className="live-signal-row">
-        <span className="live-signal-label">Exercises · {formatShortDate(scheduledDate)}</span>
+        <span className="live-signal-label">Exercises{onShow && ` · ${formatShortDate(scheduledDate)}`}</span>
         <button type="button" className="agenda-link" aria-expanded={editing} onClick={() => setEditing(!editing)}>
           {editing ? 'Finish editing' : exercises.length ? 'Edit exercises' : '+ Add exercises'}
         </button>

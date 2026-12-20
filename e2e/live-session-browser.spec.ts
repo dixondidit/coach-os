@@ -1546,6 +1546,7 @@ test('exercise agenda prepares program, recent and manual demos, then shows and 
   expect(await last()).toMatchObject({ kind: 'anatomy' });
   await find.press('Escape');
   await expect(find).not.toBeFocused();
+  await expect(find).toHaveValue('gob[');
   const search = page.getByRole('combobox', { name: 'Search exercises' });
   await search.fill('gob');
   await search.press('Enter');

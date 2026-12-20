@@ -499,7 +499,7 @@
 
 /* Session Agenda (issue #463): the approved bullets and the one live note, first in the Cockpit rail. Beside the program at half-screen width it stays on screen under the mode strip for the length of the program; in a short window the bullets scroll and the note stays in view. At full width the rail around it does the sticking. */
 @container cockpit (min-width: 580px) and (width < 860px) {
-  .cockpit-agenda { position: sticky; top: calc(var(--client-strip-height, 49px) + 12px); z-index: 1; display: flex; flex-direction: column; max-height: calc(100dvh - var(--client-strip-height, 49px) - 24px); }
+  .cockpit-agenda { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--client-strip-height, 49px) + 12px); z-index: 1; display: flex; flex-direction: column; max-height: calc(100dvh - var(--client-strip-height, 49px) - 24px); }
   .cockpit-agenda .agenda-bullets { flex: 0 1 auto; min-height: 76px; overflow-y: auto; }
   .cockpit-agenda .agenda-note { flex: none; }
 }
