@@ -1309,7 +1309,7 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
                         id="exercise-search"
                         type="text" 
                         placeholder="Search exercises..." 
-                        className="w-full rounded-lg border border-coach-border bg-coach-card px-4 py-2 text-coach-ink md:w-64"
+                        className="coach-search w-full rounded-lg border border-coach-border px-4 py-2 md:w-64"
                         value={searchTerm}
                         onChange={(e) => changeBrowseState(() => setSearchTerm(e.target.value))}
                     />
