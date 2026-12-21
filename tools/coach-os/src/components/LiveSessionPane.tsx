@@ -1,4 +1,5 @@
 import { useRecording } from './RecordingSettings';
+import { useLiveCamera } from './useLiveCamera';
 import { ExerciseAgenda, ExerciseAgendaContext } from './ExerciseAgenda';
 import type { AgendaExercise } from '../lib/sessionAgendaStore';
 import { useContext, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
@@ -290,7 +291,7 @@ function Stage({
   const [audioOn, setAudioOn] = useState(meeting.self.audioEnabled);
   const [quiet, setQuiet] = useState(false);
   const toggleQuiet = () => setQuiet((value) => !value);
-  const [videoOn, setVideoOn] = useState(meeting.self.videoEnabled);
+  const camera = useLiveCamera(meeting.self);
   const [fit, setFit] = useState<'contain' | 'cover'>('contain');
   const [remoteAspect, setRemoteAspect] = useState<number | null>(null);
   const [stageImageAspect, setStageImageAspect] = useState<{ url: string; aspect: number } | null>(null);
@@ -305,7 +306,7 @@ function Stage({
   const [timerEnded, setTimerEnded] = useState(false);
   const [, setShownSecond] = useState('');
   const [customTime, setCustomTime] = useState('');
-  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [micError, setMicError] = useState<string | null>(null);
   const [remoteVideo, setRemoteVideo] = useState<HTMLVideoElement | null>(null);
   const [tool, setTool] = useState<LiveTool>('arrow');
   const [colour, setColour] = useState<string>(MARKUP_COLOURS[0].value);
@@ -363,17 +364,14 @@ function Stage({
       setAudioOn(payload.audioEnabled);
       onCoachAudioTrack(payload.audioEnabled ? (payload.audioTrack ?? meeting.self.audioTrack ?? null) : null);
     };
-    const onVideo = (payload: { videoEnabled: boolean }) => setVideoOn(payload.videoEnabled);
     meeting.self.on('roomJoined', onJoined);
     meeting.self.on('roomLeft', onLeft);
     meeting.self.on('audioUpdate', onAudio);
-    meeting.self.on('videoUpdate', onVideo);
     onCoachAudioTrack(meeting.self.audioEnabled ? (meeting.self.audioTrack ?? null) : null);
     return () => {
       meeting.self.off('roomJoined', onJoined);
       meeting.self.off('roomLeft', onLeft);
       meeting.self.off('audioUpdate', onAudio);
-      meeting.self.off('videoUpdate', onVideo);
       onCoachAudioTrack(null);
     };
   }, [meeting, onDropped, onCoachAudioTrack]);
@@ -611,13 +609,12 @@ function Stage({
     }
   };
 
-  const toggle = async (kind: 'audio' | 'video') => {
-    setDeviceError(null);
+  const toggleMic = async () => {
+    setMicError(null);
     try {
-      if (kind === 'audio') await (audioOn ? meeting.self.disableAudio() : meeting.self.enableAudio());
-      else await (videoOn ? meeting.self.disableVideo() : meeting.self.enableVideo());
+      await (audioOn ? meeting.self.disableAudio() : meeting.self.enableAudio());
     } catch (err) {
-      setDeviceError(err instanceof Error ? err.message : `Could not change the ${kind === 'audio' ? 'microphone' : 'camera'}`);
+      setMicError(err instanceof Error ? err.message : 'Could not change the microphone');
     }
   };
 
@@ -758,7 +755,8 @@ function Stage({
   const hasExercises = exercises.length > 0;
   const canHandleHotkey = (hotkey: SignalHotkey): boolean => {
     if (hotkey.kind === 'help') return false;
-    if (hotkey.kind === 'mic' || hotkey.kind === 'camera' || hotkey.kind === 'expand' || hotkey.kind === 'fit') return true;
+    if (hotkey.kind === 'camera') return !camera.pending && !ending;
+    if (hotkey.kind === 'mic' || hotkey.kind === 'expand' || hotkey.kind === 'fit') return true;
     if (hotkey.kind === 'quiet') return Boolean(clientId || quiet);
     if (hotkey.kind === 'note') return Boolean(focusLiveNote);
     if (hotkey.kind === 'end') return !ending;
@@ -771,8 +769,8 @@ function Stage({
     if (hotkey.kind === 'count') sendBoard({ ...current, count: stepCount(current.count, hotkey.delta) });
     else if (hotkey.kind === 'reset') sendBoard({ ...current, count: 0 });
     else if (hotkey.kind === 'preset') startTimer(TIMER_PRESETS[hotkey.index].ms);
-    else if (hotkey.kind === 'mic') void toggle('audio');
-    else if (hotkey.kind === 'camera') void toggle('video');
+    else if (hotkey.kind === 'mic') void toggleMic();
+    else if (hotkey.kind === 'camera') void camera.toggle();
     else if (hotkey.kind === 'expand') onExpand(!expanded);
     else if (hotkey.kind === 'fit') setFit((currentFit) => (currentFit === 'contain' ? 'cover' : 'contain'));
     else if (hotkey.kind === 'note') {
@@ -928,12 +926,22 @@ function Stage({
           }}>Turn on sound</button>
         )}
         <div className="live-controls">
-          <button type="button" className="ledger-button" data-small aria-pressed={audioOn} aria-keyshortcuts="M" title="Toggle microphone (M)" onClick={() => toggle('audio')}>{audioOn ? 'Mic on' : 'Mic off'}</button>
+          <button type="button" className="ledger-button" data-small aria-pressed={audioOn} aria-keyshortcuts="M" title="Toggle microphone (M)" onClick={toggleMic}>{audioOn ? 'Mic on' : 'Mic off'}</button>
           <button type="button" className="ledger-button" data-small aria-pressed={!quiet} aria-keyshortcuts={client || quiet ? 'Q' : undefined}
             title="Toggle client sound on this device only (Q)" disabled={!client && !quiet} onClick={toggleQuiet}>
             Client sound {quiet ? 'off' : 'on'}{client && ' (Q)'}
           </button>
-          <button type="button" className="ledger-button" data-small aria-pressed={videoOn} aria-keyshortcuts="C" title="Toggle camera (C)" onClick={() => toggle('video')}>{videoOn ? 'Camera on' : 'Camera off'}</button>
+          <div className="live-camera" aria-busy={camera.pending}>
+            <button type="button" className="ledger-button" data-small aria-pressed={camera.on} aria-keyshortcuts="C" title="Toggle camera (C)" disabled={camera.pending || ending} onClick={camera.toggle}>{camera.on ? 'Camera on' : 'Camera off'}</button>
+            <select className="ledger-button" data-small aria-label="Camera source" title={`${camera.label} · Your choice is saved in this browser`}
+              value={camera.selected?.device.deviceId ?? ''} onChange={event => camera.select(event.currentTarget.value)}
+              disabled={camera.pending || ending || !camera.options.length}>
+              {!camera.selected && <option value="" disabled>{camera.label}</option>}
+              {camera.options.map(({ device, name }) => <option key={device.deviceId} value={device.deviceId}>{name}</option>)}
+            </select>
+          </div>
+          {camera.listFailed && <button type="button" className="ledger-button" data-small onClick={camera.retry}>Retry camera list</button>}
+          {camera.error && <p className="live-error" role="alert">{camera.error}</p>}
           <button type="button" className="ledger-button" data-small aria-keyshortcuts="F" title="Toggle Fill / Fit frame (F)" onClick={() => setFit(fit === 'contain' ? 'cover' : 'contain')}>{fit === 'contain' ? 'Fill frame' : 'Fit frame'}</button>
           <button type="button" className="ledger-button" data-small aria-keyshortcuts="E" title={expanded ? 'Collapse stage (E or Esc)' : 'Expand stage (E)'} onClick={() => onExpand(!expanded)}>{expanded ? 'Collapse' : 'Expand'}</button>
           {canDiscard && <>
@@ -1030,7 +1038,7 @@ function Stage({
           </div>
         )}
         {recordingNote && <p className="live-note" role="status">{recordingNote}</p>}
-        {deviceError && <p className="live-error" role="alert">{deviceError}</p>}
+        {micError && <p className="live-error" role="alert">{micError}</p>}
         {error && <p className="live-error" role="alert">{error}</p>}
         {confirmEnd && (
           <CoachDialog open onClose={() => setConfirmEnd(false)} aria-labelledby="live-end-title" aria-describedby="live-end-description" className="live-confirm-dialog">

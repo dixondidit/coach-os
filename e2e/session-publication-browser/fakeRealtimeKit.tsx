@@ -116,13 +116,28 @@ class FakeParticipant extends Emitter {
 class FakeSelf extends FakeParticipant {
   roomJoined = false;
   audioEnabled = true;
+  private cameraId = harness.preferredCamera;
   async enableAudio() { this.audioEnabled = true; this.emit('audioUpdate', { audioEnabled: true }); }
   async disableAudio() { this.audioEnabled = false; this.emit('audioUpdate', { audioEnabled: false }); }
   async enableVideo() { this.videoEnabled = true; this.emit('videoUpdate', { videoEnabled: true }); }
   async disableVideo() { this.videoEnabled = false; this.emit('videoUpdate', { videoEnabled: false }); }
-  async getVideoDevices() { return []; }
-  getCurrentDevices() { return {}; }
-  async setDevice() {}
+  async getVideoDevices() { return harness.cameras; }
+  getCurrentDevices() { return { video: harness.cameras.find((device) => device.deviceId === this.cameraId) }; }
+  async setDevice(device: { deviceId: string }) {
+    // The SDK saves the explicit choice and can resolve with video off if capture fails.
+    harness.preferredCamera = device.deviceId;
+    if (harness.failCamera) {
+      harness.failCamera = false;
+      await this.disableVideo();
+      return;
+    }
+    this.cameraId = device.deviceId;
+    if (this.videoEnabled) {
+      if (this.cameraId === 'virtual') this.setVideoSize(1280, 720);
+      else this.setVideoSize(640, 480);
+    }
+    this.emit('deviceUpdate', { device });
+  }
   cleanUpTracks() {}
 }
 
@@ -176,6 +191,18 @@ class FakeMeeting {
 const harness = {
   view: new URLSearchParams(location.search).get('view') === 'live-client' ? 'client' : 'coach',
   meeting: null as FakeMeeting | null,
+  cameras: [
+    { deviceId: 'left', kind: 'videoinput', label: 'USB Camera' },
+    { deviceId: 'right', kind: 'videoinput', label: 'USB Camera' },
+    { deviceId: 'virtual', kind: 'videoinput', label: 'OBS Virtual Camera' },
+  ],
+  preferredCamera: 'right',
+  failCamera: false,
+  unplugCamera(id: string) {
+    const removed = harness.cameras.filter((device) => device.deviceId === id);
+    harness.cameras = harness.cameras.filter((device) => device.deviceId !== id);
+    harness.meeting?.self.emit('deviceListUpdate', { added: [], removed, devices: harness.cameras });
+  },
   initOptions: null as unknown,
   broadcasts: [] as { type: string; payload: Record<string, unknown> }[],
   failNext: 0,
