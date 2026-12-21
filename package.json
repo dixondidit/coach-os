@@ -39,6 +39,7 @@
     "test:plan-migration": "node --import tsx --test e2e/verify-plan-grouping-migration.test.ts",
     "test:publish-wrangler": "node --import tsx --test e2e/publish-wrangler-fallback.test.ts",
     "test:e2e": "node e2e/run.mjs",
+    "profile:library": "npm --prefix tools/coach-os run build && node e2e/profile-library.mjs",
     "test:e2e:library-performance": "node e2e/run.mjs --library-scale --grep \"Exercise Library input stays responsive at production scale\"",
     "test:migration": "node e2e/verify-exercise-library-migration.mjs",
     "test:coach-db-upgrade": "node e2e/verify-coach-os-database-upgrade.mjs",

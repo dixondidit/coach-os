@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { performance } from 'node:perf_hooks';
-import { createLibraryQualityAnalyzer, evaluateLibraryQuality, rankDuplicateCandidates, type QualityExercise } from '../src/lib/libraryQuality';
+import { createLibraryQualityAnalyzer, evaluateExerciseQuality, evaluateLibraryQuality, rankDuplicateCandidates, type QualityExercise } from '../src/lib/libraryQuality';
 import type { LibraryResolution } from '../src/lib/librarySnapshot';
 
 type ReferenceCandidate = { exercise: QualityExercise; score: number; evidence: string[]; evidenceFingerprint: string };
@@ -23,8 +23,28 @@ test('bulk quality evaluation matches the previous per-exercise semantics across
         issues: referenceIssues(exercise, exercises, resolutions),
         ready: referenceReady(exercise, exercises, resolutions),
       }, `seed ${seed}, ${exercise.stableId}`);
+      assert.deepEqual(evaluateExerciseQuality(exercise, exercises, resolutions), actual.get(exercise.stableId), `editor versus filters: seed ${seed}, ${exercise.stableId}`);
       assert.deepEqual(serializeCandidates(rankDuplicateCandidates(exercise, exercises, resolutions)), serializeCandidates(referenceRank(exercise, exercises, resolutions)), `candidate ranking seed ${seed}, ${exercise.stableId}`);
     }
+  }
+});
+
+test('duplicate ranking preserves the 84% boundary and independent alias and demo matches', () => {
+  const source = exercise('source', 'abcdefghijklmnopqrstuvwxy', { aliases: ['Overhead Reach'] });
+  const exercises = [
+    source,
+    exercise('four-edits', 'xxxxefghijklmnopqrstuvwxy'),
+    exercise('five-edits', 'xxxxxfghijklmnopqrstuvwxy'),
+    exercise('four-shorter', 'efghijklmnopqrstuvwxy'),
+    exercise('five-shorter', 'fghijklmnopqrstuvwxy'),
+    exercise('alias', 'Overhead Reach'),
+    exercise('same-demo', 'Squat', { primaryDemoUrl: source.primaryDemo!.url }),
+    exercise('no-letters', '123'),
+  ];
+  const quality = evaluateLibraryQuality(exercises);
+  for (const item of exercises) {
+    assert.deepEqual(serializeCandidates(rankDuplicateCandidates(item, exercises)), serializeCandidates(referenceRank(item, exercises)), item.stableId);
+    assert.deepEqual(quality.get(item.stableId)?.issues, referenceIssues(item, exercises, []), item.stableId);
   }
 });
 

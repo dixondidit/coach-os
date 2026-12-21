@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -103,9 +103,12 @@ try {
     { env: wranglerEnv },
   )) throw new Error('Failed to initialize disposable D1');
 
+  // The scale fixture is larger than Linux allows in one command-line argument.
+  const exerciseSeed = path.join(stateDir, 'exercises.sql');
+  writeFileSync(exerciseSeed, buildProductionSeed(fixturePath, libraryScaleEnabled));
   if (!run(
     path.join(rootDir, 'node_modules/.bin/wrangler'),
-    ['d1', 'execute', 'coach-os-db', '--local', '--config', wranglerConfig, '--persist-to', d1StateDir, '--command', buildProductionSeed(fixturePath, libraryScaleEnabled), '--yes'],
+    ['d1', 'execute', 'coach-os-db', '--local', '--config', wranglerConfig, '--persist-to', d1StateDir, '--file', exerciseSeed, '--yes'],
     { env: wranglerEnv },
   )) throw new Error('Failed to seed disposable D1');
 

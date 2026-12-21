@@ -25,9 +25,7 @@ export type LibraryQuality = Readonly<{ issues: LibraryIssueId[]; ready: boolean
 export type LibraryQualityEvaluation = ReadonlyMap<string, LibraryQuality>;
 
 type QualityFeatures = Readonly<{
-  id: number;
   baseIssues: readonly LibraryIssueId[];
-  evidenceKey: string;
   canonicalNameIsPresent: boolean;
   names: readonly string[];
   stem: string;
@@ -45,13 +43,10 @@ type PairEvidence = Readonly<{
 
 type QualityCache = {
   featureCache: Map<string, QualityFeatures>;
-  pairSimilarityCache: Map<string, boolean>;
   resolutionCache: Map<string, ReadonlySet<string>>;
-  nextFeatureId: number;
 };
 
 const FEATURE_CACHE_LIMIT = 1_024;
-const PAIR_EVIDENCE_CACHE_LIMIT = 50_000;
 const RESOLUTION_CACHE_LIMIT = 16;
 const defaultQualityCache = createQualityCache();
 
@@ -68,12 +63,8 @@ export function createLibraryQualityAnalyzer(): LibraryQualityAnalyzer {
 /**
  * Evaluates collection-wide quality once for browse projections.
  *
- * The bounded caches retain only immutable normalized features, unordered pair
- * evidence, and parsed duplicate resolutions. Their keys contain every input
- * that changes those results: name/aliases, demo URL/type, lifecycle,
- * classifications, usage/malformed state, and resolution details. This keeps
- * a one-exercise edit from repeating string comparisons for unchanged pairs,
- * without retaining or exposing a mutable previous evaluation.
+ * Cache features per exercise and parsed resolutions. Caching every pair
+ * turns a large sequential scan into constant eviction, even on a repeat.
  */
 export function evaluateLibraryQuality(exercises: QualityExercise[], resolutions: LibraryResolution[] = []): LibraryQualityEvaluation {
   return evaluateLibraryQualityWithCache(exercises, resolutions, defaultQualityCache);
@@ -94,7 +85,7 @@ function evaluateLibraryQualityWithCache(exercises: QualityExercise[], resolutio
       if (left.stableId === right.stableId || !right.isActive) continue;
 
       const rightFeatures = features[rightIndex];
-      const evidence = pairEvidence(leftFeatures, rightFeatures, cache);
+      const evidence = pairEvidence(leftFeatures, rightFeatures);
       if (evidence.score < 60) continue;
 
       if (!resolvedDuplicates.has(resolutionKey(left.stableId, right.stableId, evidenceFingerprint(leftFeatures, rightFeatures, evidence)))) {
@@ -129,16 +120,21 @@ export function deriveLibraryIssues(exercise: QualityExercise, exercises: Qualit
   return issues;
 }
 
-export function isLibraryReady(exercise: QualityExercise, exercises: QualityExercise[], resolutions: LibraryResolution[] = []) {
+export function evaluateExerciseQuality(exercise: QualityExercise, exercises: QualityExercise[], resolutions: LibraryResolution[] = []): LibraryQuality {
   const issues = deriveLibraryIssues(exercise, exercises, resolutions);
-  return exercise.isActive && Boolean(exercise.canonicalName.trim())
+  const ready = exercise.isActive && Boolean(exercise.canonicalName.trim())
     && !issues.some((issue) => (READINESS_BLOCKING_ISSUES as readonly string[]).includes(issue));
+  return { issues, ready };
+}
+
+export function isLibraryReady(exercise: QualityExercise, exercises: QualityExercise[], resolutions: LibraryResolution[] = []) {
+  return evaluateExerciseQuality(exercise, exercises, resolutions).ready;
 }
 
 export function duplicateEvidenceFingerprint(left: QualityExercise, right: QualityExercise) {
   const leftFeatures = qualityFeatures(left, defaultQualityCache);
   const rightFeatures = qualityFeatures(right, defaultQualityCache);
-  return evidenceFingerprint(leftFeatures, rightFeatures, pairEvidence(leftFeatures, rightFeatures, defaultQualityCache)) || null;
+  return evidenceFingerprint(leftFeatures, rightFeatures, pairEvidence(leftFeatures, rightFeatures)) || null;
 }
 
 export function rankDuplicateCandidates(exercise: QualityExercise, exercises: QualityExercise[], resolutions: LibraryResolution[] = []): DuplicateCandidate[] {
@@ -147,7 +143,7 @@ export function rankDuplicateCandidates(exercise: QualityExercise, exercises: Qu
   const resolvedDuplicates = resolvedDuplicateKeys(resolutions, defaultQualityCache);
   return exercises.filter((candidate) => candidate.stableId !== exercise.stableId && candidate.isActive).map((candidate) => {
     const candidateFeatures = qualityFeatures(candidate, defaultQualityCache);
-    const evidence = pairEvidence(exerciseFeatures, candidateFeatures, defaultQualityCache);
+    const evidence = pairEvidence(exerciseFeatures, candidateFeatures);
     return { exercise: candidate, score: evidence.score, evidence: evidenceLabels(evidence), evidenceFingerprint: evidenceFingerprint(exerciseFeatures, candidateFeatures, evidence) };
   }).filter((candidate) => candidate.score >= 60 && !resolvedDuplicates.has(resolutionKey(exercise.stableId, candidate.exercise.stableId, candidate.evidenceFingerprint))).sort((left, right) => right.score - left.score || left.exercise.canonicalName.localeCompare(right.exercise.canonicalName));
 }
@@ -183,9 +179,7 @@ function qualityFeatures(exercise: QualityExercise, cache: QualityCache): Qualit
     unused: exercise.historicalPrescriptionCount + exercise.directAssignmentCount === 0,
   });
   return cached(cache.featureCache, key, FEATURE_CACHE_LIMIT, () => Object.freeze({
-    id: cache.nextFeatureId++,
     baseIssues: Object.freeze(baseIssues),
-    evidenceKey: JSON.stringify({ names, stem, primaryDemoUrl, classification }),
     canonicalNameIsPresent: Boolean(exercise.canonicalName.trim()),
     names: Object.freeze(names),
     stem,
@@ -194,9 +188,8 @@ function qualityFeatures(exercise: QualityExercise, cache: QualityCache): Qualit
   }));
 }
 
-function pairEvidence(left: QualityFeatures, right: QualityFeatures, cache: QualityCache): PairEvidence {
-  const key = left.id < right.id ? `${left.id}:${right.id}` : `${right.id}:${left.id}`;
-  const similarNames = cached(cache.pairSimilarityCache, key, PAIR_EVIDENCE_CACHE_LIMIT, () => Boolean(left.stem && (left.stem === right.stem || similarity(left.stem, right.stem) >= 0.84)));
+function pairEvidence(left: QualityFeatures, right: QualityFeatures): PairEvidence {
+  const similarNames = similarStems(left.stem, right.stem);
   const matchingNames = left.names.filter((name) => right.names.includes(name)).sort();
   const sharedPrimaryDemoUrl = left.primaryDemoUrl && left.primaryDemoUrl === right.primaryDemoUrl ? left.primaryDemoUrl : null;
   const sharedClassification = left.classification && left.classification === right.classification ? left.classification : null;
@@ -262,12 +255,37 @@ function cached<T>(cache: Map<string, T>, key: string, limit: number, create: ()
 }
 
 function createQualityCache(): QualityCache {
-  return { featureCache: new Map(), pairSimilarityCache: new Map(), resolutionCache: new Map(), nextFeatureId: 1 };
+  return { featureCache: new Map(), resolutionCache: new Map() };
 }
 
 function assignableTerms(terms: QualityExercise['tags']) { return terms.filter((term) => term.governanceStatus === 'canonical' || term.governanceStatus === 'provisional'); }
 function classificationSignatureFromTerms(tags: QualityExercise['tags'], modalities: QualityExercise['modalities']) { const value = [tags.map((term) => term.stableId).sort(), modalities.map((term) => term.stableId).sort()]; return value[0].length && value[1].length ? JSON.stringify(value) : ''; }
 function normalizeName(value: string) { return value.trim().toLocaleLowerCase(); }
 function nameStem(value: string) { return normalizeName(value).replace(/[^a-z]+/g, ' ').replace(/\b\d+\b/g, '').trim(); }
-function similarity(left: string, right: string) { const longest = Math.max(left.length, right.length); return longest === 0 ? 1 : 1 - levenshtein(left, right) / longest; }
-function levenshtein(left: string, right: string) { const row = Array.from({ length: right.length + 1 }, (_, index) => index); for (let i = 1; i <= left.length; i += 1) { let previous = row[0]; row[0] = i; for (let j = 1; j <= right.length; j += 1) { const current = row[j]; row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (left[i - 1] === right[j - 1] ? 0 : 1)); previous = current; } } return row[right.length]; }
+
+/** At least 84% similarity by Levenshtein distance on normalized names. */
+function similarStems(left: string, right: string): boolean {
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const maxEdits = Math.floor(Math.max(left.length, right.length) * 0.16);
+  if (Math.abs(left.length - right.length) > maxEdits || maxEdits === 0) return false;
+
+  const row = new Array<number>(right.length + 1);
+  for (let j = 0; j <= right.length; j++) row[j] = j;
+  for (let i = 1; i <= left.length; i++) {
+    let diagonal = row[0];
+    row[0] = i;
+    let minimum = i;
+    for (let j = 1; j <= right.length; j++) {
+      const above = row[j];
+      const substitution = diagonal + (left[i - 1] === right[j - 1] ? 0 : 1);
+      row[j] = Math.min(above + 1, row[j - 1] + 1, substitution);
+      minimum = Math.min(minimum, row[j]);
+      diagonal = above;
+    }
+    // Every path to the final cell must cross this row. Edits already
+    // made cannot be undone by matching the rest of the name.
+    if (minimum > maxEdits) return false;
+  }
+  return row[right.length] <= maxEdits;
+}
