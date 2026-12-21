@@ -425,7 +425,7 @@ export class SessionStore {
     return this.hydrate(this.row(email, sessionId)!);
   }
 
-  attachAudio(clientEmail: string, id: string, kind: 'session' | 'dictation', filename: string, bytes: Buffer, expectedRevision: number, reservedAssetId?: string, expectedRecordingRevision?: number): SessionReview {
+  attachAudio(clientEmail: string, id: string, kind: 'session' | 'dictation', filename: string, bytes: Buffer, expectedRevision: number, reservedAssetId?: string, expectedRecordingRevision?: number, liveOffsetMs?: number): SessionReview {
     const email = validateClientEmail(clientEmail);
     const sessionId = validateSessionId(id);
     const revision = validateRevision(expectedRevision);
@@ -455,6 +455,10 @@ export class SessionStore {
           .run(assetId, sessionId, email, kind, storedName, filename.slice(0, 255), bytes.length, Date.now());
         const session = this.hydrate(current!);
         if (kind === 'dictation') session.dictation.status = 'attached';
+        if (kind === 'session' && liveOffsetMs) {
+          const shift = (seconds: number) => Math.max(0, Math.round(seconds * 1000) + liveOffsetMs) / 1000;
+          session.segments = session.segments.map(s => ({ ...s, start: shift(s.start), end: shift(s.end) }));
+        }
         const update = this.db.prepare('UPDATE sessions SET revision = revision + 1, content_json = ?, recap_approval = NULL, transcript_approval = NULL, updated_at = ? WHERE client_email = ? AND id = ? AND revision = ?')
           .run(JSON.stringify({ date: session.date, title: session.title, notes: session.notes, recap: session.recap, segments: session.segments, checklist: session.checklist, dictation: session.dictation }), Date.now(), email, sessionId, revision);
         if (!update.changes) throw new SessionConflictError('Session was changed; reload before uploading');

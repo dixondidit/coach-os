@@ -87,6 +87,7 @@ export async function uploadLiveSessionAudio(options: {
   form.set('title', options.meta.title);
   form.set('idempotencyKey', `live-session:${options.meta.liveSessionId}`);
   form.set('liveSessionId', options.meta.liveSessionId);
+  form.set('recordingStartedAtMs', String(options.meta.startedAt));
   form.set('audioLayout', 'stereo-coach-client');
   form.set('expectedRecordingRevision', String(options.meta.recordingRevision));
   form.set('file', options.file);

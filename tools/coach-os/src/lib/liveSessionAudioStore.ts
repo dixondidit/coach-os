@@ -32,7 +32,7 @@ export type StoredLiveAudioChunk = {
 
 export interface LiveAudioStore {
   createRecording(meta: StoredLiveRecording): Promise<void>;
-  appendChunk(liveSessionId: string, seq: number, blob: Blob): Promise<void>;
+  appendChunk(liveSessionId: string, seq: number, blob: Blob, startedAt?: number): Promise<void>;
   markPendingUpload(liveSessionId: string): Promise<void>;
   loadRecording(liveSessionId: string): Promise<{ meta: StoredLiveRecording; blobs: Blob[] } | null>;
   listForClient(clientEmail: string): Promise<StoredLiveRecording[]>;
@@ -97,7 +97,7 @@ export function createIndexedDbLiveAudioStore(): LiveAudioStore {
         await requestResult(tx.objectStore(RECORDINGS_STORE).put(meta));
       });
     },
-    async appendChunk(liveSessionId, seq, blob) {
+    async appendChunk(liveSessionId, seq, blob, startedAt) {
       const now = Date.now();
       await withTransaction([RECORDINGS_STORE, CHUNKS_STORE], 'readwrite', async (tx) => {
         const recordings = tx.objectStore(RECORDINGS_STORE);
@@ -106,7 +106,7 @@ export function createIndexedDbLiveAudioStore(): LiveAudioStore {
         if (!existing) return;
         const chunk: StoredLiveAudioChunk = { liveSessionId, seq, blob, createdAt: now };
         await requestResult(tx.objectStore(CHUNKS_STORE).put(chunk));
-        await requestResult(recordings.put({ ...existing, updatedAt: now }));
+        await requestResult(recordings.put({ ...existing, startedAt: startedAt ?? existing.startedAt, updatedAt: now }));
       });
     },
     async markPendingUpload(liveSessionId) {
@@ -166,13 +166,13 @@ export function createMemoryLiveAudioStore(): LiveAudioStore {
       recordings.set(meta.liveSessionId, { ...meta });
       if (!chunks.has(meta.liveSessionId)) chunks.set(meta.liveSessionId, []);
     },
-    async appendChunk(liveSessionId, seq, blob) {
+    async appendChunk(liveSessionId, seq, blob, startedAt) {
       const existing = recordings.get(liveSessionId);
       if (!existing) return;
       const list = chunks.get(liveSessionId) ?? [];
       list.push({ liveSessionId, seq, blob, createdAt: Date.now() });
       chunks.set(liveSessionId, list);
-      recordings.set(liveSessionId, { ...existing, updatedAt: Date.now() });
+      recordings.set(liveSessionId, { ...existing, startedAt: startedAt ?? existing.startedAt, updatedAt: Date.now() });
     },
     async markPendingUpload(liveSessionId) {
       const existing = recordings.get(liveSessionId);
