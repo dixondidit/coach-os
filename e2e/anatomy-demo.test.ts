@@ -643,10 +643,10 @@ test('SSR ExerciseRow (collapsed) and PrintSheet render zero WebGL canvas elemen
   assert.ok(printHtml.includes('3D'));
 });
 
-test('anatomy-rig-viewer v0.2.0 validates pole apparatus, sandbag accessory, and v0.2.0 R2 asset base URL', () => {
+test('anatomy-rig-viewer v0.3.0 validates pole apparatus, sandbag accessory, and v0.3.0 R2 asset base URL', () => {
   assert.equal(
     DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL,
-    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.2.0',
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.3.0',
   );
 
   const v2Manifest = {
@@ -730,15 +730,15 @@ test('anatomy-rig-viewer v0.2.0 validates pole apparatus, sandbag accessory, and
   assert.equal(registry.listMotions().length, 3);
   assert.equal(
     registry.resolveMotionGlbUrl(DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL, 'seated-hip-ir-liftoff'),
-    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.2.0/motions/seated-hip-ir-liftoff.glb',
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.3.0/motions/seated-hip-ir-liftoff.glb',
   );
   assert.equal(
     registry.resolveMotionGlbUrl(DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL, 'two-pole-single-leg-hip-opener'),
-    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.2.0/motions/two-pole-single-leg-hip-opener.glb',
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.3.0/motions/two-pole-single-leg-hip-opener.glb',
   );
   assert.equal(
     registry.resolveMotionGlbUrl(DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL, 'single-hip-step-bridge'),
-    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.2.0/motions/single-hip-step-bridge.glb',
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.3.0/motions/single-hip-step-bridge.glb',
   );
 });
 
