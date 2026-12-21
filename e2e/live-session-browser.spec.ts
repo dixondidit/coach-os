@@ -23,6 +23,7 @@ type Harness = {
 };
 const harness = (page: Page) => ({
   receive: (payload: Record<string, unknown>) => page.evaluate((payload) => (window as unknown as { liveHarness: Harness }).liveHarness.receive('signal-board', { sentAt: 'now', ...payload }), payload),
+  playback: (sentAt: unknown, status: string) => page.evaluate((payload) => (window as unknown as { liveHarness: Harness }).liveHarness.receive('anatomy-playback', payload), { sentAt, status }),
   boards: () => page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts.filter((item) => item.type === 'signal-board').map((item) => item.payload)),
   shows: () => page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts.filter((item) => item.type === 'shown-media').map((item) => item.payload)),
   agendas: () => page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts.filter((item) => item.type === 'agenda-line').map((item) => item.payload)),
@@ -678,9 +679,48 @@ test('Show searches the configured Anatomy Rig on demand and can send a motion o
   await expect(preview).toBeVisible();
   await page.getByRole('button', { name: 'Close my view' }).click();
   await expect(preview).toHaveCount(0);
-  await expect(page.getByLabel("Shown on the client's screen")).toHaveText('Lower Trunk Rotations');
+  await expect(page.getByLabel('Selected 3D movement')).toHaveText('Lower Trunk Rotations');
+  const live = harness(page);
+  const sent = (await live.shows()).at(-1)!;
+  await expect(page.getByText('Sent · awaiting playback')).toBeVisible();
+  await live.playback(sent.sentAt, 'started');
+  await expect(page.getByText('Playback started')).toBeVisible();
+
+  await live.run('removeClient');
+  await expect(page.getByText('Playback started')).toHaveCount(0);
+  await live.run('addClient');
+  await expect(page.getByText('Sent · awaiting playback')).toBeVisible();
+  const rejoin = (await live.shows()).at(-1)!;
+  expect(rejoin.sentAt).not.toBe(sent.sentAt);
+  await live.playback(sent.sentAt, 'started');
+  await expect(page.getByText('Sent · awaiting playback')).toBeVisible();
+  await live.playback(rejoin.sentAt, 'failed');
+  await expect(page.getByText('Client could not play this movement')).toBeVisible();
   await page.keyboard.press('x');
   await expect.poll(async () => (await harness(page).shows()).at(-1)).toMatchObject({ kind: 'off' });
+});
+
+test('client reports an unavailable movement and a late selection cannot undo Hide', async ({ page }) => {
+  await joinAsClient(page);
+  const live = harness(page);
+  const sentAt = '2026-01-01T00:00:00.000Z';
+  const movement = { kind: 'anatomy', motionId: 'curl', sentAt };
+  await live.show(movement);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts)).toContainEqual({
+    type: 'anatomy-playback', payload: { sentAt, status: 'failed' },
+  });
+  await live.show({ kind: 'off', url: '', sentAt: '2026-01-01T00:00:01.000Z' });
+  await live.show(movement);
+  await expect(page.locator('[data-anatomy-motion]')).toHaveCount(0);
+
+  await live.show({ ...movement, sentAt: '2026-01-01T00:00:02.000Z' });
+  await expect(page.locator('[data-anatomy-motion]')).toBeVisible();
+  await live.run('removeClient');
+  await expect(page.locator('[data-anatomy-motion]')).toHaveCount(0);
+  await live.run('addClient');
+  // The returning coach's clock may be behind the previous connection.
+  await live.show(movement);
+  await expect(page.locator('[data-anatomy-motion]')).toBeVisible();
 });
 
 test('a pasted image is reserved, uploaded and shown with no name, never posted to Messages; a failed send says so', async ({ page }) => {

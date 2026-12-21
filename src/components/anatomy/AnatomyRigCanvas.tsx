@@ -3,17 +3,17 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
 import {
-  mountMovementViewer,
+  MovementViewer,
   type CaptureSnapshotOptions,
   type FrameState,
   type MotionEntry,
   type MotionManifest,
-  type MovementViewer,
 } from 'anatomy-rig-viewer';
 import type { CameraPreset } from 'anatomy-rig-viewer/registry';
 import {
@@ -26,7 +26,6 @@ import {
 } from '../../lib/anatomyDemo';
 import {
   acquireAnatomyContext,
-  releaseAnatomyContext,
   touchAnatomyContext,
 } from '../../lib/anatomyWebglPool';
 import WorkoutDemoControls from './WorkoutDemoControls';
@@ -42,6 +41,8 @@ type Props = {
   compact?: boolean;
   darkSurface?: boolean;
   title?: string;
+  liveSelection?: string;
+  onPlaybackStarted?: () => void;
   onUnavailable: (reason: string) => void;
   onEvicted: (snapshotDataUrl: string | null) => void;
   onCapturePoster?: (blob: Blob) => void | Promise<void>;
@@ -58,6 +59,8 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     compact = false,
     darkSurface = false,
     title,
+    liveSelection,
+    onPlaybackStarted,
     onUnavailable,
     onEvicted,
     onCapturePoster,
@@ -69,11 +72,17 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<MovementViewer | null>(null);
-  const cleanupRef = useRef<(() => void) | null>(null);
   const onUnavailableRef = useRef(onUnavailable);
   const onEvictedRef = useRef(onEvicted);
   onUnavailableRef.current = onUnavailable;
   onEvictedRef.current = onEvicted;
+
+  // A rejoin can request a fresh receipt for the same playing clip. Keep
+  // receipt changes independent of the viewer and motion lifetimes.
+  const playback = useRef({ liveSelection, onPlaybackStarted });
+  useLayoutEffect(() => {
+    playback.current = { liveSelection, onPlaybackStarted };
+  }, [liveSelection, onPlaybackStarted]);
 
   const [loading, setLoading] = useState(true);
   const [manifest, setManifest] = useState<MotionManifest | null>(null);
@@ -83,7 +92,8 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>(anatomyDemo.cameraPreset ?? 'three_quarter');
   const [autoMuscles, setAutoMuscles] = useState<boolean>(anatomyDemo.playbackConfig.autoMuscleHighlight ?? true);
   const [manualMuscles, setManualMuscles] = useState<Set<string>>(() => new Set());
-  const [pausedByVisibility, setPausedByVisibility] = useState(false);
+  const inView = useRef(true);
+  const pausedByVisibility = useRef(false);
   const userPausedRef = useRef(false);
 
   const manifestUrl = useMemo(() => anatomyRigManifestUrl(assetBaseUrl), [assetBaseUrl]);
@@ -92,7 +102,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   useImperativeHandle(ref, () => ({
     captureSnapshot: async (options?: CaptureSnapshotOptions) => {
       const viewer = viewerRef.current;
-      if (!viewer) throw new Error('3D viewer is not ready yet');
+      if (!viewer || loading) throw new Error('3D viewer is not ready yet');
       touchAnatomyContext(instanceId);
       return viewer.captureSnapshot({
         mimeType: 'image/png',
@@ -100,8 +110,10 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
         ...options,
       });
     },
-  }), [instanceId, backgroundColor]);
+  }), [instanceId, backgroundColor, loading]);
 
+  // The scene, mask and manifest belong to the mounted viewer. Only the clip
+  // changes when a coach switches movements in a call.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || !manifestUrl) {
@@ -109,126 +121,138 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
       return;
     }
 
-    let canceled = false;
-    let unsubscribeFrame: (() => void) | undefined;
-    setLoading(true);
-    userPausedRef.current = anatomyDemo.playbackConfig.autoPlay === false;
-
-    const releaseSlot = acquireAnatomyContext(instanceId, () => {
-      if (canceled) return;
-      canceled = true;
-      let snapshotDataUrl: string | null = null;
-      const activeViewer = viewerRef.current;
-      if (activeViewer) {
-        try {
-          snapshotDataUrl = activeViewer.captureSnapshotDataUrl({
-            mimeType: 'image/png',
-            width: 640,
-            height: 480,
-            backgroundColor,
-          });
-        } catch {
-          snapshotDataUrl = null;
-        }
-        try {
-          unsubscribeFrame?.();
-          activeViewer.dispose();
-        } catch {
-          // Best-effort disposal during eviction.
-        }
-        viewerRef.current = null;
+    let viewer: MovementViewer | undefined;
+    function dispose() {
+      viewerRef.current = null;
+      const current = viewer;
+      viewer = undefined;
+      try {
+        current?.dispose();
+      } catch {
+        // Eviction still needs to finish if the WebGL context was lost.
       }
-      onEvictedRef.current(snapshotDataUrl);
+    }
+
+    const release = acquireAnatomyContext(instanceId, () => {
+      let snapshot: string | null = null;
+      try {
+        snapshot = viewer?.captureSnapshotDataUrl({
+          mimeType: 'image/png', width: 640, height: 480, backgroundColor,
+        }) ?? null;
+      } catch {
+        // The context may already be lost.
+      }
+      dispose();
+      onEvictedRef.current(snapshot);
     });
+
+    const unavailable = (error: unknown) => {
+      onUnavailableRef.current(error instanceof Error ? error.message : 'Unable to load 3D anatomy viewer');
+    };
+    const lost = () => unavailable(new Error('WebGL context lost'));
+    stage.addEventListener('webglcontextlost', lost, true);
+    try {
+      viewer = new MovementViewer(stage, {
+        theme: workout ? 'dark' : 'style-a2',
+        backgroundColor,
+        autoPlay: false,
+      });
+      viewerRef.current = viewer;
+      void viewer.loadManifest(manifestUrl, assetBaseUrl).then(
+        (loaded) => { if (viewer) setManifest(loaded); },
+        (error) => { if (viewer) unavailable(error); },
+      );
+    } catch (error) {
+      unavailable(error);
+    }
+
+    return () => {
+      stage.removeEventListener('webglcontextlost', lost, true);
+      release();
+      dispose();
+    };
+  }, [instanceId, manifestUrl, assetBaseUrl, workout, backgroundColor]);
+
+  // Hide the previous figure before paint. A superseded load must never
+  // attach its figure, publish a frame or fail the next selection.
+  useLayoutEffect(() => {
+    const viewer = viewerRef.current;
+    if (!manifest || !viewer || viewer.getManifest() !== manifest) return;
+    let canceled = false;
+    const isCanceled = () => canceled || viewerRef.current !== viewer;
+    let unsubscribe: (() => void) | undefined;
+    let paint = 0;
+    viewer.pause();
+    pausedByVisibility.current = false;
+    setLoading(true);
+    setMotion(null);
+    setFrame(null);
+    setManualMuscles(new Set());
+    userPausedRef.current = anatomyDemo.playbackConfig.autoPlay === false;
 
     void (async () => {
       try {
-        const mounted = await mountMovementViewer(stage, {
-          manifestUrl,
-          assetBaseUrl,
-          initialMotion: anatomyDemo.motionId,
-          initialPreset: anatomyDemo.cameraPreset ?? 'three_quarter',
-          theme: workout ? 'dark' : 'style-a2',
-          backgroundColor,
-          autoPlay: false,
-          showFloor: anatomyDemo.playbackConfig.showFloor ?? true,
-          showGrid: anatomyDemo.playbackConfig.showGrid ?? true,
-          showProps: anatomyDemo.playbackConfig.showProps ?? true,
-          onFrame: (nextState) => {
-            if (!canceled) setFrame(nextState);
-          },
-        });
-        if (canceled) {
-          mounted.unsubscribeFrame?.();
-          mounted.viewer.dispose();
-          return;
-        }
-        unsubscribeFrame = mounted.unsubscribeFrame;
-        viewerRef.current = mounted.viewer;
-        setManifest(mounted.manifest);
-        setMotion(mounted.motion);
+        const motion = await viewer.loadMotion(anatomyDemo.motionId, { isCanceled });
+        if (isCanceled()) return;
+        setMotion(motion);
+        const config = anatomyDemo.playbackConfig;
+        viewer.setFloorVisible(config.showFloor ?? true);
+        viewer.setGridVisible(config.showGrid ?? true);
+        viewer.setPropsVisible(config.showProps ?? true);
+        viewer.setSpeed(config.speed ?? 1);
+        setSpeed(config.speed ?? 1);
+        viewer.clearManualMuscles();
+        viewer.setAutoMuscleHighlight(config.autoMuscleHighlight ?? true);
+        setAutoMuscles(config.autoMuscleHighlight ?? true);
 
-        if (!mounted.motion || mounted.motion.id !== anatomyDemo.motionId) {
-          throw new Error(`Motion "${anatomyDemo.motionId}" is missing from the manifest`);
-        }
-
-        const initialSpeed = anatomyDemo.playbackConfig.speed ?? 1;
-        mounted.viewer.setSpeed(initialSpeed);
-        setSpeed(initialSpeed);
-
-        const autoHighlight = anatomyDemo.playbackConfig.autoMuscleHighlight ?? true;
-        mounted.viewer.setAutoMuscleHighlight(autoHighlight);
-        setAutoMuscles(autoHighlight);
-
-        const phaseTime = resolveAnatomyPhaseTime(mounted.motion, anatomyDemo.defaultPhase);
-        if (phaseTime !== null) {
-          mounted.viewer.seek(anatomySeekTime(phaseTime, mounted.motion.duration_s));
-        }
-
-        const preset = anatomyDemo.cameraPreset ?? mounted.motion.recommended_views[0] ?? 'three_quarter';
-        mounted.viewer.setCameraPreset(preset, true);
+        const phaseTime = resolveAnatomyPhaseTime(motion, anatomyDemo.defaultPhase);
+        if (phaseTime !== null) viewer.seek(anatomySeekTime(phaseTime, motion.duration_s));
+        const preset = anatomyDemo.cameraPreset ?? motion.recommended_views[0] ?? 'three_quarter';
+        viewer.setCameraPreset(preset, true);
         setCameraPreset(preset);
 
-        const initialState = mounted.viewer.getFrameState();
-        if (initialState) setFrame(initialState);
-
-        const wantsAutoPlay = anatomyDemo.playbackConfig.autoPlay ?? true;
-        if (wantsAutoPlay && typeof document !== 'undefined' && !document.hidden) {
-          mounted.viewer.play();
+        const initial = viewer.getFrameState();
+        setFrame(initial);
+        let revealed = false;
+        let reported: string | undefined;
+        unsubscribe = viewer.onFrame((nextState) => {
+          setFrame(nextState);
+          // Subscription immediately emits the last state. Keep the previous
+          // canvas hidden until the renderer starts drawing the new figure.
+          if (!revealed && nextState !== initial) {
+            revealed = true;
+            setLoading(false);
+          }
+          // The viewer emits before rendering, including for seeks. Wait for
+          // advancing playback and give the browser a paint before reporting.
+          const selection = playback.current.liveSelection;
+          if (!selection || reported === selection || paint || !nextState.playing || nextState.time === initial?.time) return;
+          paint = requestAnimationFrame(() => {
+            paint = 0;
+            const stage = stageRef.current;
+            if (isCanceled() || document.hidden || !inView.current || !stage?.offsetWidth || !viewer.isPlaying()) return;
+            if (getComputedStyle(stage).visibility !== 'visible') return;
+            if (selection !== playback.current.liveSelection) return;
+            reported = selection;
+            playback.current.onPlaybackStarted?.();
+          });
+        });
+        if (!userPausedRef.current) {
+          pausedByVisibility.current = document.hidden || !inView.current;
+          if (!pausedByVisibility.current) viewer.play();
         }
-        setLoading(false);
       } catch (error) {
-        if (canceled) return;
-        canceled = true;
-        releaseAnatomyContext(instanceId);
-        onUnavailableRef.current(error instanceof Error ? error.message : 'Unable to load 3D anatomy clip');
+        if (!isCanceled()) onUnavailableRef.current(error instanceof Error ? error.message : 'Unable to load 3D anatomy clip');
       }
     })();
 
-    cleanupRef.current = () => {
-      canceled = true;
-      releaseSlot();
-      unsubscribeFrame?.();
-      if (viewerRef.current) {
-        try {
-          viewerRef.current.dispose();
-        } catch {
-          // Ignore unmount dispose errors.
-        }
-        viewerRef.current = null;
-      }
-    };
-
     return () => {
-      cleanupRef.current?.();
-      cleanupRef.current = null;
+      canceled = true;
+      cancelAnimationFrame(paint);
+      unsubscribe?.();
     };
   }, [
-    instanceId,
-    manifestUrl,
-    assetBaseUrl,
-    workout,
-    backgroundColor,
+    manifest,
     anatomyDemo.motionId,
     anatomyDemo.cameraPreset,
     anatomyDemo.defaultPhase,
@@ -241,43 +265,30 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   ]);
 
   useEffect(() => {
-    const root = rootRef.current;
-    if (!root || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const viewer = viewerRef.current;
-        if (!viewer) return;
-        const visible = entries.some((entry) => entry.isIntersecting);
-        if (!visible && viewer.isPlaying()) {
-          viewer.pause();
-          setPausedByVisibility(true);
-        } else if (visible && pausedByVisibility && !userPausedRef.current) {
-          viewer.play();
-          setPausedByVisibility(false);
-        }
-      },
-      { threshold: 0.05 },
-    );
-    observer.observe(root);
-    return () => observer.disconnect();
-  }, [pausedByVisibility]);
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const onVisibility = () => {
+    const syncVisibility = () => {
       const viewer = viewerRef.current;
       if (!viewer) return;
-      if (document.hidden && viewer.isPlaying()) {
-        viewer.pause();
-        setPausedByVisibility(true);
-      } else if (!document.hidden && pausedByVisibility && !userPausedRef.current) {
+      if (document.hidden || !inView.current) {
+        if (viewer.isPlaying()) {
+          viewer.pause();
+          pausedByVisibility.current = true;
+        }
+      } else if (pausedByVisibility.current && !userPausedRef.current) {
         viewer.play();
-        setPausedByVisibility(false);
+        pausedByVisibility.current = false;
       }
     };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [pausedByVisibility]);
+    const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries) => {
+      inView.current = entries.some((entry) => entry.isIntersecting);
+      syncVisibility();
+    }, { threshold: 0.05 });
+    if (rootRef.current) observer?.observe(rootRef.current);
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', syncVisibility);
+    };
+  }, []);
 
   const muscleLabelById = useMemo(() => {
     const map = new Map<string, string>();
@@ -303,11 +314,11 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
 
   const togglePlay = () => {
     const viewer = viewerRef.current;
-    if (!viewer) return;
+    if (!viewer || loading) return;
     touchAnatomyContext(instanceId);
     const nowPlaying = viewer.togglePlay();
     userPausedRef.current = !nowPlaying;
-    setPausedByVisibility(false);
+    pausedByVisibility.current = false;
     const nextState = viewer.getFrameState();
     if (nextState) setFrame(nextState);
   };
@@ -317,7 +328,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     if (!viewer) return;
     viewer.pause();
     userPausedRef.current = true;
-    setPausedByVisibility(false);
+    pausedByVisibility.current = false;
   };
 
   const handleSeek = (nextTime: number) => {
@@ -585,6 +596,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
       <div className={`relative w-full ${compact ? 'h-56 sm:h-64' : 'h-64 sm:h-80'}`} style={{ backgroundColor }}>
         <div
           ref={stageRef}
+          style={{ visibility: loading ? 'hidden' : 'visible' }}
           aria-label={title ? `${title} 3D anatomy viewer` : `3D anatomy viewer (${anatomyDemo.motionId})`}
           className="h-full w-full"
         />
@@ -601,7 +613,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
         )}
       </div>
 
-      {!workout ? renderStandardControls() : motion && frame && !loading && (
+      {!workout ? (!liveSelection || !loading) && renderStandardControls() : motion && frame && !loading && (
         <WorkoutDemoControls
           motion={motion}
           frame={frame}

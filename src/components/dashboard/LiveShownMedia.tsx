@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { brandingFromDocument } from '../../lib/coachBranding';
-import type { LiveShape, ShownMedia } from '../../lib/realtimeProtocol';
+import type { AnatomyPlayback, LiveShape, ShownMedia } from '../../lib/realtimeProtocol';
 import AnatomyRigPlayer from '../anatomy/AnatomyRigPlayer';
 import TelestrationCanvas from './TelestrationCanvas';
 
@@ -26,7 +26,12 @@ export const IMAGE_RETRY_MS = 1500;
  * in the top left corner; an ad hoc image has none. The coach's `marks` (#602)
  * are drawn over an image, never mirrored; a video or 3D demo draws none.
  */
-export default function LiveShownMedia({ media, marks }: { media: Exclude<ShownMedia, null>; marks: readonly LiveShape[] }) {
+export default function LiveShownMedia({ media, marks, sentAt, onPlayback }: {
+  media: Exclude<ShownMedia, null>;
+  marks: readonly LiveShape[];
+  sentAt: string;
+  onPlayback: (status: AnatomyPlayback) => void;
+}) {
   // The `<img>` is remounted for its retry, so the canvas follows whichever element is up.
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   // An image's load: first try, waiting to retry, the retry, then given up.
@@ -54,6 +59,8 @@ export default function LiveShownMedia({ media, marks }: { media: Exclude<ShownM
                 playbackConfig: {},
                 poster: null,
               }}
+              liveSelection={sentAt}
+              onPlayback={onPlayback}
               compact
               darkSurface
               title={label}

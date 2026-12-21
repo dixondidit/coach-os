@@ -12,12 +12,15 @@ import {
 } from '@cloudflare/realtimekit-react';
 import {
   agendaLineMessage,
+  ANATOMY_PLAYBACK_TYPE,
   callPayload,
+  parseCallMessage,
   liveSessionClientOptions,
   shownMediaMessage,
   signalBoardMessage,
   TELESTRATION_MAX_SHAPES,
   telestrationMessage,
+  type AnatomyPlayback,
   type CallMessage,
   type LiveSessionStartResponse,
   type LiveSessionSummary,
@@ -420,6 +423,33 @@ function Stage({
   }, [meeting]);
   const clientId = client?.id ?? null;
 
+  // Give every selection and rejoin a distinct stamp. Retries (including
+  // the second join sync) repeat it so they do not restart the same clip.
+  const shownAt = useRef(0);
+  const [playback, setPlayback] = useState<AnatomyPlayback | null>(null);
+  const newShow = useCallback((media: ShownMedia) => {
+    const stamp = Math.max(Date.now(), shownAt.current + 1);
+    const message = shownMediaMessage(media, new Date(stamp));
+    if (message) {
+      shownAt.current = stamp;
+      setPlayback(null);
+    }
+    return message;
+  }, []);
+
+  useEffect(() => {
+    if (!clientId || !joined) return;
+    const receive = (event: unknown) => {
+      if (shownRef.current?.kind !== 'anatomy') return;
+      const message = parseCallMessage(event);
+      if (message?.type === ANATOMY_PLAYBACK_TYPE && message.payload.sentAt === new Date(shownAt.current).toISOString()) {
+        setPlayback(message.payload.status);
+      }
+    };
+    meeting.participants.on('broadcastedMessage', receive);
+    return () => { meeting.participants.off('broadcastedMessage', receive); };
+  }, [meeting, clientId, joined]);
+
   /** Every change sends the whole set, kept to what the client keeps, so both screens show the same marks. */
   const sendMarks = useCallback((all: LiveShape[]) => {
     const next = all.slice(-TELESTRATION_MAX_SHAPES);
@@ -455,7 +485,7 @@ function Stage({
    * stage to draw on, and any other send returns the stage to the client.
    */
   const sendShown = useCallback((next: ShownMedia, drawOn = false): Promise<boolean> => {
-    const message = shownMediaMessage(next);
+    const message = newShow(next);
     if (!message) {
       setShowNote("The client's screen does not accept that link");
       return Promise.reject(new Error('Unshowable link'));
@@ -491,7 +521,7 @@ function Stage({
       },
     );
     return send(true);
-  }, [broadcast, clearMarks]);
+  }, [broadcast, clearMarks, newShow]);
 
   /**
    * Runs one show: says what is on its way, notes why it could not be fetched,
@@ -580,9 +610,10 @@ function Stage({
     if (!clientId || !joined) return;
     setShowSettled(false);
     const join = ++joinSeq.current;
+    newShow(shownRef.current);
     const send = async () => {
       const seq = sendSeq.current;
-      const message = shownMediaMessage(shownRef.current);
+      const message = shownMediaMessage(shownRef.current, new Date(shownAt.current));
       if (!message) return;
       try { await broadcast(message); } catch { return; }
       if (sendSeq.current !== seq || joinSeq.current !== join) return;
@@ -595,7 +626,7 @@ function Stage({
     void send();
     const again = window.setTimeout(() => void send(), 2000);
     return () => window.clearTimeout(again);
-  }, [clientId, joined, broadcast]);
+  }, [clientId, joined, broadcast, newShow]);
 
   const grab = async () => {
     if (!remoteVideo) return;
@@ -995,6 +1026,8 @@ function Stage({
             <ExerciseAgenda onShow={showExercise} currentId={showSettled && step?.media === shown ? step?.id : undefined} />
             <LiveShowRow
               shown={shown}
+              playback={playback}
+              settled={showSettled}
               busy={showBusy}
               hiding={hiding}
               note={showNote}

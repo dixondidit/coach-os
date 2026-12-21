@@ -3,8 +3,10 @@ import {
   forwardRef,
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -39,6 +41,8 @@ type Props = {
   compact?: boolean;
   darkSurface?: boolean;
   title?: string;
+  liveSelection?: string;
+  onPlayback?: (status: 'started' | 'failed') => void;
   onCapturePoster?: (blob: Blob) => void | Promise<void>;
   capturingPoster?: boolean;
 };
@@ -79,6 +83,8 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
     compact = false,
     darkSurface = false,
     title,
+    liveSelection,
+    onPlayback,
     onCapturePoster,
     capturingPoster = false,
   },
@@ -98,11 +104,11 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
     setWebglReady(supportsWebGL());
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setEvicted(false);
     setEvictedSnapshot(null);
     setUnavailableReason(null);
-  }, [anatomyDemo.motionId, explicitAssetBaseUrl]);
+  }, [anatomyDemo.motionId, explicitAssetBaseUrl, liveSelection]);
 
   useImperativeHandle(ref, () => ({
     captureSnapshot: async (options?: CaptureSnapshotOptions) => {
@@ -118,6 +124,16 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
     || runtime.anatomyRigAssetBaseUrl
     || anatomyRigAssetBaseUrlFromDocument(),
   );
+
+  const playbackStarted = useCallback(() => onPlayback?.('started'), [onPlayback]);
+  const unavailable = (reason: string) => {
+    setUnavailableReason(reason);
+    onPlayback?.('failed');
+  };
+  const unsupported = hydrated && (!resolvedBaseUrl || !webglReady);
+  useEffect(() => {
+    if (unsupported) onPlayback?.('failed');
+  }, [unsupported, onPlayback]);
 
   const staticPreviewUrl = evictedSnapshot || posterUrl || null;
   const fallbackHeight = compact ? 'min-h-[220px]' : 'min-h-[260px]';
@@ -196,12 +212,14 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
   return (
     <AnatomyErrorBoundary
       resetKey={resetKey}
-      onError={(error) => setUnavailableReason(error.message || 'Viewer crashed')}
+      onError={(error) => unavailable(error.message || 'Viewer crashed')}
       fallback={renderStaticFallback('3D viewer could not initialize.')}
     >
       <Suspense fallback={renderStaticFallback('Loading 3D viewer…')}>
         <LazyAnatomyRigCanvas
-          key={resetKey}
+          key={liveSelection ? `${resolvedBaseUrl}:${attempt}` : resetKey}
+          liveSelection={liveSelection}
+          onPlaybackStarted={onPlayback ? playbackStarted : undefined}
           ref={canvasRef}
           anatomyDemo={anatomyDemo}
           assetBaseUrl={resolvedBaseUrl}
@@ -209,10 +227,11 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
           compact={compact}
           darkSurface={darkSurface}
           title={title}
-          onUnavailable={(reason) => setUnavailableReason(reason)}
+          onUnavailable={unavailable}
           onEvicted={(snapshotDataUrl) => {
             setEvictedSnapshot(snapshotDataUrl);
             setEvicted(true);
+            onPlayback?.('failed');
           }}
           onCapturePoster={onCapturePoster}
           capturingPoster={capturingPoster}
