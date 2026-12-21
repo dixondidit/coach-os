@@ -111,11 +111,16 @@ function detectHeader(firstRow: string[]): ColumnMap | null {
   };
 }
 
+// Contemporary live sessions only. Short numeric offsets are relative milliseconds.
+const MIN_UNIX_MS = Date.UTC(2000, 0, 1);
+
 function parseTimestampMs(raw: string): number | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const numeric = Number(trimmed);
-  if (Number.isFinite(numeric) && numeric >= 0) return numeric;
+  if (Number.isFinite(numeric) && numeric >= 0) {
+    return numeric >= MIN_UNIX_MS / 1000 && numeric < 10_000_000_000 ? numeric * 1000 : numeric;
+  }
   const clockMatch = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,3}))?)?$/.exec(trimmed);
   if (clockMatch) {
     const hasHours = clockMatch[3] !== undefined;
@@ -173,19 +178,22 @@ function resolveSpeaker(customParticipantId: string, displayName: string, client
  * Parses RealtimeKit's `transcript.csv` into speaker-attributed `SessionSegment[]`.
  *
  * RealtimeKit CSV row order:
- *   0: start_time (ms)
+ *   0: start_time (relative ms, clock, Unix seconds or ms, or ISO)
  *   1: peer_id
  *   2: user_id
  *   3: custom_participant_id (`coach` or `client-<liveSessionId>`)
  *   4: display_name
  *   5: transcript text
  */
-export function parseRealtimeTranscriptCsv(
-  csvText: string,
-  options: { clientName?: string | null; idPrefix?: string } = {},
-): SessionSegment[] {
+export function parseRealtimeTranscriptCsv(csvText: string, options: TranscriptOptions = {}): SessionSegment[] {
+  return parseTranscript(csvText, options).segments;
+}
+
+type TranscriptOptions = { clientName?: string | null; idPrefix?: string; recordingStartedAtMs?: number | null };
+
+function parseTranscript(csvText: string, options: TranscriptOptions): { segments: SessionSegment[]; absoluteStartMs?: number } {
   const rows = parseCsvRows(csvText);
-  if (!rows.length) return [];
+  if (!rows.length) return { segments: [] };
 
   const headerMap = detectHeader(rows[0]);
   const cols = headerMap ?? DEFAULT_COLUMNS;
@@ -207,30 +215,42 @@ export function parseRealtimeTranscriptCsv(
     );
     rawEntries.push({ startMs, endMs, speaker, text: text.slice(0, 20_000), order: i });
   }
-  if (!rawEntries.length) return [];
+  if (!rawEntries.length) return { segments: [] };
 
+  // Only the recorder knows how much silence preceded speech. Without it, anchor
+  // absolute times to the earliest utterance and leave relative offsets alone.
+  let firstAbsoluteMs = Infinity;
+  let allAbsolute = true;
+  for (const { startMs, endMs } of rawEntries) {
+    if (startMs >= MIN_UNIX_MS) firstAbsoluteMs = Math.min(firstAbsoluteMs, startMs);
+    if (startMs < MIN_UNIX_MS || (endMs !== null && endMs < MIN_UNIX_MS)) allAbsolute = false;
+  }
+  const origin = options.recordingStartedAtMs;
+  // The room may already have speech when capture starts. Clamp those turns
+  // to zero without shifting the rest of the recording.
+  const offsetMs = origin != null && Number.isSafeInteger(origin) && origin >= MIN_UNIX_MS ? origin : firstAbsoluteMs;
+  const relative = (ms: number) => ms >= MIN_UNIX_MS ? ms - offsetMs : ms;
+  for (const entry of rawEntries) {
+    entry.startMs = relative(entry.startMs);
+    if (entry.endMs !== null) entry.endMs = relative(entry.endMs);
+  }
   rawEntries.sort((a, b) => (a.startMs - b.startMs) || (a.order - b.order));
 
-  // If timestamps are epoch ms (e.g. ISO date strings > year 2000), normalize relative to first utterance.
-  const epochOffsetMs = rawEntries[0].startMs > 946_684_800_000 ? rawEntries[0].startMs : 0;
-
   const parsed = rawEntries.map((entry, index) => {
-    const start = Math.max(0, (entry.startMs - epochOffsetMs) / 1000);
-    const nextStart = index + 1 < rawEntries.length
-      ? Math.max(0, (rawEntries[index + 1].startMs - epochOffsetMs) / 1000)
-      : start;
-    const explicitEnd = entry.endMs !== null ? Math.max(start, (entry.endMs - epochOffsetMs) / 1000) : null;
-    const end = explicitEnd !== null ? explicitEnd : Math.max(start, nextStart);
+    const endMs = entry.endMs ?? rawEntries[index + 1]?.startMs ?? entry.startMs;
     return {
       id: `${idPrefix}-${index}`,
-      start: Math.round(start * 1000) / 1000,
-      end: Math.round(end * 1000) / 1000,
+      start: Math.round(Math.max(0, entry.startMs)) / 1000,
+      end: Math.round(Math.max(0, entry.startMs, endMs)) / 1000,
       speaker: entry.speaker,
       text: entry.text,
       reviewed: false,
     };
   });
-  return boundSegmentsForReview(parsed, idPrefix);
+  return {
+    segments: boundSegmentsForReview(parsed, idPrefix),
+    absoluteStartMs: allAbsolute ? firstAbsoluteMs : undefined,
+  };
 }
 
 export type TranscriptFetchOutcome =
@@ -457,10 +477,16 @@ export class LiveSessionTranscriptPoller {
       return;
     }
 
-    let segments: SessionSegment[];
+    // The browser may have finished uploading while we fetched the CSV.
+    const recordingStartedAtMs = this.jobs.findByLiveSessionId(item.clientEmail, item.id)?.recordingStartedAtMs;
+    const callStartMs = item.startedAt * 1000;
+    const callEndMs = item.endedAt == null ? firstReadyAt : (item.endedAt + 1) * 1000;
+    const withinCall = recordingStartedAtMs != null && recordingStartedAtMs >= callStartMs && recordingStartedAtMs < callEndMs;
+    let parsed: ReturnType<typeof parseTranscript>;
     try {
-      segments = parseRealtimeTranscriptCsv(fetched.csv, {
+      parsed = parseTranscript(fetched.csv, {
         clientName: this.clientName(item.clientEmail),
+        recordingStartedAtMs: withinCall ? recordingStartedAtMs : null,
         idPrefix: `rtk-${item.id.slice(0, 8)}`,
       });
     } catch (error) {
@@ -494,6 +520,7 @@ export class LiveSessionTranscriptPoller {
       return;
     }
 
+    const { segments, absoluteStartMs } = parsed;
     if (!segments.length) {
       const latestJob = this.jobs.findByLiveSessionId(item.clientEmail, item.id);
       if (latestJob) this.jobs.fallbackLiveTranscriptToOpenAi(latestJob.id);
@@ -506,6 +533,8 @@ export class LiveSessionTranscriptPoller {
       clientEmail: item.clientEmail,
       liveSessionId: item.id,
       segments,
+      recordingStartedAtMs,
+      timing: absoluteStartMs == null ? undefined : { absoluteStartMs, callStartMs, callEndMs },
       idempotencyKey: `live-transcript:${item.id}`,
       recordingRevision: freshPref.revision,
       now: nowMs,

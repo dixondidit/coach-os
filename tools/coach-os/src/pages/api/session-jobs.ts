@@ -120,6 +120,7 @@ export const POST: APIRoute = async ({ request }) => {
     const layout = audioLayout(form.get('audioLayout'));
     const rawLiveSessionId = form.get('liveSessionId');
     const liveSessionId = typeof rawLiveSessionId === 'string' && rawLiveSessionId.trim() ? validateSessionId(rawLiveSessionId) : undefined;
+    const recordingStartedAtMs = Number(form.get('recordingStartedAtMs'));
     if (liveSessionId && jobKind !== 'session') throw new SessionValidationError('liveSessionId is only allowed for session recordings');
     if (liveSessionId) {
       const liveConsent = getSessionProcessingStore().getLiveSessionConsent(liveSessionId);
@@ -192,7 +193,9 @@ export const POST: APIRoute = async ({ request }) => {
           ) {
             return 'skipped_resolved';
           }
-          getSessionStore().attachAudio(email, existingSession.id, 'session', file.name, bytes, existingSession.revision, undefined, recording.revision);
+          const offset = getSessionProcessingStore().lateAudioOffsetMs(existingLive.id, existingSession.segments, recordingStartedAtMs);
+          if (offset == null) console.warn('[live-transcripts] Late recording attached without realignment. Verify cue timing before use.');
+          getSessionStore().attachAudio(email, existingSession.id, 'session', file.name, bytes, existingSession.revision, undefined, recording.revision, offset);
           return 'attached';
         },
       });
@@ -258,6 +261,8 @@ export const POST: APIRoute = async ({ request }) => {
       recordingRevision: recording.revision,
       audioLayout: layout,
       liveSessionId,
+      recordingStartedAtMs: liveSessionId && Number.isSafeInteger(recordingStartedAtMs) && recordingStartedAtMs > 0
+        ? recordingStartedAtMs : undefined,
       transcriptSource: useWorkersAi ? 'workers-ai' : 'openai',
       readyAfter: useWorkersAi ? Date.now() + liveTranscriptWaitMs() : null,
     });

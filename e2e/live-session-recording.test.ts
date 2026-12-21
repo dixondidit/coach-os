@@ -149,6 +149,8 @@ function createFakeAudioEnv() {
 test('dual-channel recorder routes Coach to Left (0) and Client to Right (1), flushes 10s chunks, and stitches on end', async () => {
   const store = createMemoryLiveAudioStore();
   const fake = createFakeAudioEnv();
+  const createRecording = store.createRecording;
+  store.createRecording = meta => createRecording({ ...meta, startedAt: 1 }); // Simulate slow initial storage.
   const coachTrack = { id: 'coach-track-1' } as unknown as MediaStreamTrack;
   const clientTrack = { id: 'client-track-1' } as unknown as MediaStreamTrack;
   const clientTrack2 = { id: 'client-track-2' } as unknown as MediaStreamTrack;
@@ -163,6 +165,7 @@ test('dual-channel recorder routes Coach to Left (0) and Client to Right (1), fl
     ...fake.deps,
   });
 
+  const beforeStart = Date.now();
   recorder.setCoachTrack(coachTrack);
   await recorder.start();
   recorder.setClientTrack(clientTrack);
@@ -183,6 +186,7 @@ test('dual-channel recorder routes Coach to Left (0) and Client to Right (1), fl
 
   const finalized = await recorder.stopAndFinalize();
   assert.ok(finalized);
+  assert.ok(finalized.meta.startedAt >= beforeStart, 'use capture time instead of the initial storage timestamp');
   assert.equal(finalized.meta.status, 'pending-upload');
   assert.equal(finalized.file.type, 'audio/webm');
   assert.equal(finalized.file.name, 'live-session-2026-12-06-live-ses.webm');
@@ -301,6 +305,7 @@ test('upload and crash/reload recovery verify consent revision, preserve audio o
   assert.equal(uploadedForms.length, 1);
   assert.equal(uploadedForms[0].get('idempotencyKey'), 'live-session:live-recover-1');
   assert.equal(uploadedForms[0].get('liveSessionId'), 'live-recover-1');
+  assert.equal(uploadedForms[0].get('recordingStartedAtMs'), String(meta.startedAt));
   assert.equal(uploadedForms[0].get('audioLayout'), 'stereo-coach-client');
   assert.equal(uploadedForms[0].get('expectedRecordingRevision'), '1');
 
@@ -398,6 +403,40 @@ test('parseRealtimeTranscriptCsv parses RealtimeKit CSV with custom_participant_
   assert.throws(() => parseRealtimeTranscriptCsv(alternating, { clientName: 'Alice' }), TranscriptSegmentLimitError);
 });
 
+test('Unix seconds and milliseconds preserve an hour between cues without a recording origin', () => {
+  const csv = [
+    'start_time,peer_id,user_id,custom_participant_id,display_name,transcript_text',
+    '1700000000,p1,u1,coach,Coach,First',
+    '1700003600,p2,u2,client-x,Example,Second',
+  ].join('\n');
+  const segments = parseRealtimeTranscriptCsv(csv);
+  assert.deepEqual(segments.map(({ start, end, speaker, text }) => [start, end, speaker, text]), [
+    [0, 3600, 'Coach', 'First'],
+    [3600, 3600, 'Example', 'Second'],
+  ]);
+  assert.deepEqual(parseRealtimeTranscriptCsv(csv.replace(/^\d+/gm, seconds => String(Number(seconds) * 1000))), segments);
+});
+
+test('recording origin preserves silence and fractional ends across absolute timestamp formats', () => {
+  const options = { recordingStartedAtMs: 1_700_000_000_250 };
+  const csv = [
+    'start_time,end_time,custom_participant_id,display_name,transcript_text',
+    '1700000008750,1700000009.375,client-x,Example,Second',
+    '1700000003.5,1700000004750,coach,Coach,First',
+    '2023-11-14T22:13:26.000Z,,coach,Coach,Middle',
+  ].join('\n');
+  assert.deepEqual(parseRealtimeTranscriptCsv(csv, options).map(s => [s.text, s.start, s.end]), [
+    ['First', 3.25, 4.5], ['Middle', 5.75, 8.5], ['Second', 8.5, 9.125],
+  ]);
+  const late = parseRealtimeTranscriptCsv(csv, { recordingStartedAtMs: 1_700_000_005_000 });
+  assert.deepEqual(late.map(s => s.start), [0, 1, 3.75], 'speech before capture must not shift later cues');
+  const reversed = '1700000008,p1,u1,coach,Coach,Second\n1700000002,p1,u1,coach,Coach,First';
+  const clipped = parseRealtimeTranscriptCsv(reversed, { recordingStartedAtMs: 1_700_000_010_000 });
+  assert.deepEqual(clipped.map(s => [s.text, s.start, s.end]), [['First', 0, 0], ['Second', 0, 0]]);
+  const relative = 'start_ms,end_ms,text\n1000,3500,First\n00:00:03.500,00:00:05.250,Second';
+  assert.deepEqual(parseRealtimeTranscriptCsv(relative, options).map(s => [s.start, s.end]), [[1, 3.5], [3.5, 5.25]]);
+});
+
 test('fetchTranscriptCsvWithRetry retries 404 NoSuchKey with exponential backoff and stops immediately on non-retryable 404', async () => {
   const delays: number[] = [];
   let attempts = 0;
@@ -462,6 +501,7 @@ test('LiveSessionTranscriptPoller re-verifies consent, retries NoSuchKey, attach
       recordingRevision: pref.revision,
       audioLayout: 'stereo-coach-client',
       liveSessionId: 'live-alice-1',
+      recordingStartedAtMs: 1_800_004_000_000, // Invalid browser clock, later than the ready event.
       transcriptSource: 'workers-ai',
       readyAfter: Date.now() + 600_000,
     });
@@ -477,7 +517,7 @@ test('LiveSessionTranscriptPoller re-verifies consent, retries NoSuchKey, attach
       if (url.includes('/api/admin/live-sessions?transcriptStatus=ready')) {
         return Response.json({
           sessions: [
-            { id: 'live-alice-1', clientEmail: ALICE, meetingId: 'm1', realtimeSessionId: 'rtk-1', status: 'ended', transcribeOnEnd: true, transcriptStatus: 'ready', startedAt: 1_800_000_000, endedAt: 1_800_001_800 },
+            { id: 'live-alice-1', clientEmail: ALICE, meetingId: 'm1', realtimeSessionId: 'rtk-1', status: 'ended', transcribeOnEnd: true, transcriptStatus: 'ready', startedAt: 1_800_000_000, endedAt: null },
             { id: 'live-bob-1', clientEmail: BOB, meetingId: 'm2', realtimeSessionId: 'rtk-2', status: 'ended', transcribeOnEnd: true, transcriptStatus: 'ready', startedAt: 1_800_000_000, endedAt: 1_800_001_800 },
           ],
         });
@@ -487,7 +527,7 @@ test('LiveSessionTranscriptPoller re-verifies consent, retries NoSuchKey, attach
         if (aliceFetchCount === 1) {
           return Response.json({ code: 'NoSuchKey', retryable: true }, { status: 404 });
         }
-        return new Response('"1000","p1","u1","coach","Coach","Brace before you hinge"\n"5000","p2","u2","client-live-alice-1","Alice","Felt way more stable"\n', { status: 200 });
+        return new Response('"1800000001","p1","u1","coach","Coach","Brace before you hinge"\n"1800000005","p2","u2","client-live-alice-1","Alice","Felt way more stable"\n', { status: 200 });
       }
       if (url.endsWith('/live-bob-1/transcript') && init?.method === 'GET') {
         bobTranscriptFetched = true;
@@ -556,6 +596,7 @@ test('LiveSessionTranscriptPoller re-verifies consent, retries NoSuchKey, attach
     const saved = sessions.get(ALICE, attached.id)!;
     assert.equal(saved.audio.session, true, 'archived stereo audio stays attached for 30-day retention');
     assert.deepEqual(saved.segments.map((s) => s.speaker), ['Coach', 'Alice']);
+    assert.deepEqual(saved.segments.map(s => s.start), [0, 4], 'fall back to first speech when no end and origin is in the future');
     assert.equal(saved.recap.overview, 'We worked on hip hinge bracing.');
   } finally {
     jobs.close();
@@ -622,10 +663,11 @@ test('poller blocks Off->On revoked transcripts, isolates per-session errors, an
           recordingRevision: bobRev.revision,
           audioLayout: 'stereo-coach-client',
           liveSessionId: 'live-race-bob',
+          recordingStartedAtMs: 1_800_000_010_250,
           transcriptSource: 'workers-ai',
           readyAfter: Date.now() + 600_000,
         });
-        return new Response('"1000","p1","u1","coach","Coach","Great hinge"\n', { status: 200 });
+        return new Response('"1800000013.5","p1","u1","coach","Coach","Great hinge"\n', { status: 200 });
       }
       if (url.endsWith('/transcript') && init?.method === 'POST') {
         const id = url.split('/').slice(-2)[0];
@@ -659,7 +701,8 @@ test('poller blocks Off->On revoked transcripts, isolates per-session errors, an
     assert.equal(sessions.list(BOB).length, 1, 'no orphan duplicate session created when audio arrived mid-fetch');
     const bobJob = jobs.findByLiveSessionId(BOB, 'live-race-bob')!;
     assert.equal(bobJob.readyAfter, null, 'CSV attached and unlocked the waiting audio job');
-    assert.ok(jobs.readCheckpoint(bobJob.id, 'live-transcript.json'));
+    const checkpoint = jobs.readCheckpoint(bobJob.id, 'live-transcript.json') as { segments: { start: number }[] };
+    assert.equal(checkpoint.segments[0].start, 3.25, 'use the recorder start even when upload finishes during fetch');
 
     // Reverse race: when a live audio upload holds an active reservation, ingestLiveTranscript defers instead of creating a duplicate draft.
     // Even if a reservation aged past LIVE_INTAKE_MS, reusing it refreshes created_at so the poller still defers!
@@ -943,6 +986,7 @@ test('Coach OS /api/live-sessions and /api/session-jobs enforce opt-out, engine 
     aliceForm.set('title', 'Live session');
     aliceForm.set('idempotencyKey', 'live-session:live-alice-archive');
     aliceForm.set('liveSessionId', 'live-alice-archive');
+    aliceForm.set('recordingStartedAtMs', '1800000010250');
     aliceForm.set('audioLayout', 'stereo-coach-client');
     aliceForm.set('file', new File([Buffer.from('stereo-webm-bytes')], 'live.webm', { type: 'audio/webm' }));
     const aliceJobRes = await createJob({
@@ -955,23 +999,45 @@ test('Coach OS /api/live-sessions and /api/session-jobs enforce opt-out, engine 
     assert.equal(aliceJobRes.status, 201);
     const created = await aliceJobRes.json();
     const storedJob = getSessionProcessingStore().getById(ALICE, created.job.id)!;
+    assert.equal(storedJob.recordingStartedAtMs, 1_800_000_010_250);
     assert.equal(storedJob.audioLayout, 'stereo-coach-client');
     assert.equal(storedJob.liveSessionId, 'live-alice-archive');
     assert.equal(storedJob.transcriptSource, 'workers-ai');
+    const stale = getSessionProcessingStore().ingestLiveTranscript({
+      clientEmail: ALICE,
+      liveSessionId: 'live-alice-archive',
+      idempotencyKey: 'live-transcript:live-alice-archive',
+      segments: [{ id: 'rtk-0', start: 0, end: 1, speaker: 'Coach', text: 'First', reviewed: false }],
+      recordingRevision: 1,
+      createSession: () => assert.fail('cannot duplicate an existing job'),
+    });
+    assert.equal(stale.outcome, 'deferred_upload_in_flight', 'retry if the origin appeared after parsing');
+    assert.equal(getSessionProcessingStore().readCheckpoint(storedJob.id, 'live-transcript.json'), null);
     assert.ok(storedJob.readyAfter && storedJob.readyAfter > Date.now());
     assert.equal(getSessionStore().get(ALICE, created.sessionId)?.audio.session, true);
 
     // Late recovered stereo audio arriving after a completed transcript-only session attaches without duplicating the session.
-    const txSession = getSessionStore().create(ALICE, { date: '2026-12-06', title: 'Live session' });
-    const txJob = getSessionProcessingStore().enqueueLiveTranscript({
-      clientEmail: ALICE,
-      sessionId: txSession.id,
-      liveSessionId: 'live-late-recovery',
-      segments: [{ id: 'rtk-0', start: 0, end: 2, speaker: 'Coach', text: 'Hi Alice', reviewed: false }],
-      idempotencyKey: 'live-transcript:live-late-recovery',
-      expectedRevision: txSession.revision,
-      recordingRevision: 1,
+    const jobs = getSessionProcessingStore();
+    jobs.recordLiveSessionConsent('live-late-recovery', ALICE, 1);
+    const poller = new LiveSessionTranscriptPoller({
+      libraryApiUrl: 'https://worker.example.test', jobs, sessions: getSessionStore(),
+      now: () => 1_800_000_500_000, headers: () => ({}), clientName: () => 'Alice',
+      fetchFn: async (url, init) => {
+        if (init?.method === 'POST') return Response.json({ ok: true });
+        if (String(url).endsWith('/transcript')) return new Response('start_time,end_time,custom_participant_id,text\n1800000013.5,1800000015.5,coach,Hi Alice');
+        return Response.json({ sessions: [{
+          id: 'live-late-recovery', clientEmail: ALICE, startedAt: 1_800_000_000, endedAt: 1_800_000_100,
+        }] });
+      },
     });
+    assert.equal((await poller.pollOnce()).ingested, 1);
+    const txJob = jobs.findByLiveSessionId(ALICE, 'live-late-recovery')!;
+    const txSession = getSessionStore().get(ALICE, txJob.sessionId)!;
+    const { segments } = jobs.readCheckpoint(txJob.id, 'live-transcript.json') as Pick<typeof txSession, 'segments'>;
+    assert.equal(segments[0].start, 0);
+    assert.equal(jobs.lateAudioOffsetMs(txJob.id, [{ ...segments[0], text: 'Edited' }], 1_800_000_010_250), undefined);
+    assert.equal(jobs.lateAudioOffsetMs(txJob.id, segments, 1_800_000_123_000), undefined);
+    getSessionStore().save(ALICE, txSession.id, txSession.revision, { ...txSession, segments });
     const claimed = getSessionProcessingStore().claim()!;
     assert.equal(claimed.id, txJob.id);
     getSessionProcessingStore().transition(txJob.id, 'completed', undefined, claimed.attempts);
@@ -983,6 +1049,7 @@ test('Coach OS /api/live-sessions and /api/session-jobs enforce opt-out, engine 
     lateForm.set('title', 'Live session');
     lateForm.set('idempotencyKey', 'live-session:live-late-recovery');
     lateForm.set('liveSessionId', 'live-late-recovery');
+    lateForm.set('recordingStartedAtMs', '1800000010250');
     lateForm.set('audioLayout', 'stereo-coach-client');
     lateForm.set('file', new File([Buffer.from('late-recovered-webm')], 'late.webm', { type: 'audio/webm' }));
     const lateRes = await createJob({
@@ -1001,6 +1068,7 @@ test('Coach OS /api/live-sessions and /api/session-jobs enforce opt-out, engine 
     // Deleting the recording marks audio_purged_at so BOTH a new key AND a same-key replay report audioArchived:false (never 'uploaded')!
     const { deleteSessionRecording } = await import('../tools/coach-os/src/lib/sessionRoute');
     const currentTx = getSessionStore().get(ALICE, txSession.id)!;
+    assert.deepEqual(currentTx.segments, [{ ...segments[0], start: 3.25, end: 5.25 }]);
     deleteSessionRecording(ALICE, txSession.id, currentTx.revision);
     assert.equal(getSessionStore().get(ALICE, txSession.id)?.audio.session, false);
 

@@ -11,3 +11,90 @@ npm run build        # Build standalone SSR bundle to dist/
 npm run db:upgrade   # Apply transactional SQLite migrations to COACH_OS_DB_PATH
 npm run sync:pull    # Pull snapshots from production Worker API into coach.db
 ```
+
+## Live transcript timing
+
+Session Review seeks in seconds from the beginning of the local recording. The
+importer treats contemporary Unix seconds, Unix milliseconds and ISO dates as
+absolute times. Short numeric offsets are milliseconds and clocks are relative.
+The browser saves the recorder start with the audio chunks, including on crash
+recovery. The importer checks it against the call window. Room creation can
+precede capture and job creation can follow it by hours.
+
+For example, if recording starts at Unix millisecond `1700000000250` and
+“Brace before you hinge” starts at Unix second `1700000003.500`, selecting the
+phrase should play at **3.25 s**, after the opening silence. An explicit end of
+`1700000004.750` becomes **4.5 s**. Missing ends use the next start or the
+segment's own start for the last turn. Speech before recording starts is
+clamped to zero so later cues keep their offsets.
+
+When the origin is missing or inconsistent, including transcript-only imports,
+the first absolute turn anchors the transcript at zero. This preserves elapsed
+time but loses any initial silence. For a new transcript-only import with
+absolute times, Coach OS keeps the first timestamp. If audio arrives later,
+Coach OS aligns untouched cues during attachment using the recorder start.
+Edited, reviewed or ambiguous cues keep their times and the server logs a
+warning. Approved sessions and sessions with a publication attempt skip late
+attachment. Check an early and a late phrase if the browser clock may be off.
+
+### Review an earlier import
+
+1. In **Transcript lookup**, use **Download JSON**. Keep all artifacts in private
+   storage outside the checkout. Look for live segments with `rtk-` IDs, starts
+   beyond the recording duration (often around 1,700,000 s) and a compressed
+   span (an hour appears as 3.6 s). These symptoms identify candidates only.
+2. Match the original CSV to the same recording. Confirm the recorder start
+   from capture metadata or subtract a known phrase's measured playback offset
+   from its absolute timestamp. Verify independently against a second phrase.
+   If the source, units, origin or one-to-one turn order is uncertain, mark the
+   case for manual review. Old rounded offsets can have lost precision.
+3. For a confirmed Unix-seconds CSV, run this read-only comparison from the
+   repository root with the two private paths and verified origin in ms.
+   It checks the turn mapping only. It cannot verify the recorder clock.
+   A mismatch, an edited passage or a first turn at zero (possibly clipped)
+   requires manual alignment.
+
+```bash
+node --import tsx --input-type=module - /private/review.json /private/transcript.csv 1700000000250 <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { emptySessionDraft, validateSessionDraft } from './tools/coach-os/src/lib/sessionReview.ts'
+import { parseRealtimeTranscriptCsv } from './tools/coach-os/src/lib/liveSessionTranscript.ts'
+const [review, csv, origin] = process.argv.slice(2)
+const { date, segments } = JSON.parse(readFileSync(review, 'utf8'))
+const recordingStartedAtMs = Number(origin)
+const source = readFileSync(csv, 'utf8')
+const next = parseRealtimeTranscriptCsv(source, { recordingStartedAtMs })
+if (!Number.isSafeInteger(recordingStartedAtMs) || recordingStartedAtMs < Date.UTC(2000, 0, 1)
+    || !next.length || next.length !== segments.length || next[0].start === 0
+    || new Set(segments.map(s => s.id)).size !== segments.length
+    || next.some((s, i) => s.text !== segments[i].text || !Number.isFinite(segments[i].start)
+      || Math.abs((recordingStartedAtMs + s.start * 1000) / 1e6 - segments[i].start) > 0.00051)) {
+  throw Error('Ambiguous source or turn mapping. Review manually.')
+}
+console.table(segments.map(({ id, start, end }, i) => ({
+  id, start, end, proposedStart: next[i].start, proposedEnd: next[i].end
+})))
+if (process.env.RECOVERY_BUNDLE) {
+  const draft = emptySessionDraft(date, 'Private timing review')
+  draft.segments = segments.map((s, i) => ({ ...s, start: next[i].start, end: next[i].end }))
+  writeFileSync(process.env.RECOVERY_BUNDLE, JSON.stringify(validateSessionDraft(draft)), { flag: 'wx', mode: 0o600 })
+}
+JS
+```
+
+4. Verify the proposed times against the audio, especially the first and last
+   turns. If they match, repeat the command with
+   `RECOVERY_BUNDLE=/private/recovered.json` before `node`. This creates a new
+   transcript-only draft with the current IDs, speakers, text and review flags.
+   It refuses to overwrite a file.
+5. To play the recovered draft, use an isolated local Studio with a fresh
+   session directory and an authorized copy of the audio (up to 100 MB).
+   Substitute the matching local client's email. Keep the original session,
+   checkpoints, approvals and publication intact. Do not republish the copy.
+
+```bash
+export COACH_OS_SESSION_DATA_DIR=/private/timing-review
+npm --prefix tools/coach-os run sessions:import -- --email client@example.com \
+  --bundle /private/recovered.json --audio /private/recording.webm
+npm --prefix tools/coach-os run dev
+```

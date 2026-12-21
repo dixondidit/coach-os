@@ -26,6 +26,7 @@ export type SessionJobRecord = SessionJob & {
   audioLayout: SessionAudioLayout;
   /** Associated Cloudflare RealtimeKit `live_sessions.id`, if created from a live video session (#581). */
   liveSessionId: string | null;
+  recordingStartedAtMs: number | null;
   /** Preferred transcription engine (`openai` or Cloudflare `workers-ai`). */
   transcriptSource: SessionTranscriptSource;
   /** Optional epoch ms delay before claiming (lets Workers AI transcript arrive before stereo FFmpeg fallback). */
@@ -42,6 +43,7 @@ type JobRow = {
   regenerate: number;
   audio_layout: SessionAudioLayout;
   live_session_id: string | null;
+  recording_started_at_ms: number | null;
   transcript_source: SessionTranscriptSource;
   ready_after: number | null;
 };
@@ -64,6 +66,8 @@ export type LateLiveAudioOutcome =
   | { outcome: 'purged'; job: SessionJobRecord | null }
   | { outcome: 'attached'; job: SessionJobRecord }
   | { outcome: 'skipped_resolved'; job: SessionJobRecord };
+
+type TranscriptTiming = { absoluteStartMs: number; callStartMs: number; callEndMs: number };
 
 export type IngestLiveTranscriptOutcome =
   | { outcome: 'attached'; job: SessionJobRecord }
@@ -171,6 +175,7 @@ export class SessionProcessingStore {
         regenerate: 'INTEGER NOT NULL DEFAULT 0 CHECK(regenerate IN (0, 1))',
         audio_layout: "TEXT NOT NULL DEFAULT 'mono' CHECK(audio_layout IN ('mono', 'stereo-coach-client', 'transcript-only'))",
         live_session_id: 'TEXT',
+        recording_started_at_ms: 'INTEGER',
         transcript_source: "TEXT NOT NULL DEFAULT 'openai' CHECK(transcript_source IN ('openai', 'workers-ai'))",
         ready_after: 'INTEGER',
       })) {
@@ -197,6 +202,7 @@ export class SessionProcessingStore {
       recordingRevision: row.recording_revision, regenerate: row.regenerate === 1,
       audioLayout: row.audio_layout ?? 'mono',
       liveSessionId: row.live_session_id ?? null,
+      recordingStartedAtMs: row.recording_started_at_ms ?? null,
       transcriptSource: row.transcript_source ?? 'openai',
       readyAfter: row.ready_after ?? null,
       attempts: row.attempts, ...(row.error ? { error: row.error } : {}),
@@ -219,6 +225,7 @@ export class SessionProcessingStore {
     recordingRevision?: number;
     audioLayout?: Exclude<SessionAudioLayout, 'transcript-only'>;
     liveSessionId?: string;
+    recordingStartedAtMs?: number;
     transcriptSource?: SessionTranscriptSource;
     readyAfter?: number | null;
   }): SessionJobRecord {
@@ -255,9 +262,9 @@ export class SessionProcessingStore {
     const now = Date.now();
     try {
       this.db.prepare(`INSERT INTO session_jobs
-        (id, session_id, client_email, kind, state, source_path, original_name, mime_type, content_hash, idempotency_key, expected_revision, recording_revision, audio_layout, live_session_id, transcript_source, ready_after, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, sessionId, email, input.kind, finalPath, basename(input.filename).slice(0, 255), input.mimeType.slice(0, 100), hash, key, input.expectedRevision, input.recordingRevision ?? null, audioLayout, liveSessionId, transcriptSource, readyAfter, now, now);
+        (id, session_id, client_email, kind, state, source_path, original_name, mime_type, content_hash, idempotency_key, expected_revision, recording_revision, audio_layout, live_session_id, recording_started_at_ms, transcript_source, ready_after, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, sessionId, email, input.kind, finalPath, basename(input.filename).slice(0, 255), input.mimeType.slice(0, 100), hash, key, input.expectedRevision, input.recordingRevision ?? null, audioLayout, liveSessionId, input.recordingStartedAtMs ?? null, transcriptSource, readyAfter, now, now);
     } catch (error) {
       try { unlinkSync(finalPath); } catch {}
       throw error;
@@ -339,6 +346,8 @@ export class SessionProcessingStore {
     clientEmail: string;
     liveSessionId: string;
     segments: SessionSegment[];
+    recordingStartedAtMs?: number | null;
+    timing?: TranscriptTiming;
     idempotencyKey: string;
     recordingRevision: number;
     createSession: () => { id: string; revision: number };
@@ -361,6 +370,10 @@ export class SessionProcessingStore {
       const existing = this.findByLiveSessionId(email, liveSessionId) ?? this.findByIdempotency(email, key);
       if (existing) {
         if (existing.state === 'queued' && !this.readCheckpoint(existing.id, 'live-transcript.json')) {
+          // An upload may have committed between parsing and taking this lock. Reparse next poll.
+          if (existing.recordingStartedAtMs !== (input.recordingStartedAtMs ?? null)) {
+            return { outcome: 'deferred_upload_in_flight' } as const;
+          }
           this.writeCheckpoint(existing.id, 'live-transcript.json', { segments: input.segments });
           this.db.prepare("UPDATE session_jobs SET ready_after = NULL, updated_at = ? WHERE id = ? AND state = 'queued'")
             .run(now, existing.id);
@@ -378,7 +391,7 @@ export class SessionProcessingStore {
       const created = input.createSession();
       const id = randomUUID();
       const hash = createHash('sha256').update(JSON.stringify(input.segments)).digest('hex');
-      this.writeCheckpoint(id, 'live-transcript.json', { segments: input.segments });
+      this.writeCheckpoint(id, 'live-transcript.json', { segments: input.segments, timing: input.timing });
       this.db.prepare(`INSERT INTO session_jobs
         (id, session_id, client_email, kind, state, source_path, original_name, mime_type, content_hash, idempotency_key, expected_revision, recording_revision, audio_layout, live_session_id, transcript_source, ready_after, created_at, updated_at)
         VALUES (?, ?, ?, 'session', 'queued', '', 'live-transcript.csv', 'text/csv', ?, ?, ?, ?, 'transcript-only', ?, 'workers-ai', NULL, ?, ?)`)
@@ -454,6 +467,21 @@ export class SessionProcessingStore {
         .run(email, key, reservation.fingerprint, reservation.sessionId, reservation.assetId, liveId, now);
       return { outcome: 'reserved', reservation } as const;
     }).immediate();
+  }
+
+  /** Only align untouched, absolute transcript-only cues when the recording is recovered. */
+  lateAudioOffsetMs(jobId: string, current: SessionSegment[], startedAtMs: number): number | undefined {
+    const checkpoint = this.readCheckpoint(jobId, 'live-transcript.json') as {
+      segments?: SessionSegment[]; timing?: TranscriptTiming;
+    } | null;
+    const timing = checkpoint?.timing;
+    const original = checkpoint?.segments;
+    if (!timing || !Number.isFinite(timing.absoluteStartMs) || !Number.isSafeInteger(startedAtMs)
+      || !(startedAtMs >= timing.callStartMs && startedAtMs < timing.callEndMs)
+      || !Array.isArray(original) || original.length !== current.length) return;
+    if (current.some((s, i) => s.reviewed || s.id !== original[i].id || s.text !== original[i].text
+      || s.speaker !== original[i].speaker || s.start !== original[i].start || s.end !== original[i].end)) return;
+    return Math.round(timing.absoluteStartMs - startedAtMs);
   }
 
   enqueueLiveTranscript(input: {

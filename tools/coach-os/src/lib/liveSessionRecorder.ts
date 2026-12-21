@@ -286,6 +286,8 @@ export function createDualChannelRecorder(options: DualChannelRecorderOptions): 
 
       stopPromise = new Promise<void>((resolve) => { resolveStop = resolve; });
 
+      // Creating the IndexedDB entry can stall. Persist the capture origin with the audio.
+      const startedAt = Date.now();
       mediaRecorder.ondataavailable = (event) => {
         if (discarded || !event.data || event.data.size === 0) return;
         const currentSeq = seq++;
@@ -293,7 +295,7 @@ export function createDualChannelRecorder(options: DualChannelRecorderOptions): 
         writeQueue = writeQueue
           .then(async () => {
             if (discarded) return;
-            await store.appendChunk(options.liveSessionId, currentSeq, blob);
+            await store.appendChunk(options.liveSessionId, currentSeq, blob, startedAt);
           })
           .catch((error) => {
             options.onError?.(error instanceof Error ? error.message : 'Could not save audio chunk to browser storage');
