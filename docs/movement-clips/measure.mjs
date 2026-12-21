@@ -5,7 +5,9 @@ import { build } from 'esbuild';
 import { parseRealtimeTranscriptCsv } from '../../tools/coach-os/src/lib/liveSessionTranscript.ts';
 
 const url = new URL('trial.html', import.meta.url).href;
-const browser = await chromium.launch();
+const browser = await chromium.launch({
+  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+});
 const coach = await browser.newPage();
 const tablet = await browser.newPage({ viewport: { width: 1180, height: 820 }, isMobile: true, hasTouch: true });
 const errors = [];
@@ -13,10 +15,10 @@ for (const page of [coach, tablet]) {
   page.setDefaultTimeout(8000);
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', msg => { if (msg.type() === 'error') console.error(msg.text()); });
-  page.on('request', request => assert.equal(request.url(), url));
+  page.on('request', request => assert.ok(request.url() === url || request.url().startsWith('blob:')));
 }
 
-// No camera or microphone permission. Only the participant receives a synthetic source.
+// Use a scripted participant and Chromium's synthetic devices for the coach.
 await tablet.addInitScript(() => {
   window.requests = 0;
   navigator.mediaDevices.getUserMedia = async options => {
@@ -93,7 +95,9 @@ async function pair(mode, deny = false) {
   assert.equal(await tablet.evaluate(() => requests), 1);
   for (const page of [tablet, coach]) {
     assert.ok(await page.isVisible('#erase'));
-    assert.match(await page.innerText('#state'), mode === 'notes' ? /Clips off/ : /Saving silent clips/);
+    const status = { notes: /Clips off/, mark: /Quick marks on/, auto: /Auto clips on/ };
+    assert.match(await page.innerText('#state'), status[mode]);
+    assert.equal(await page.isVisible('#capture'), page === coach && mode === 'mark');
   }
 }
 
@@ -335,8 +339,101 @@ async function interrupt(failure) {
   console.log(failure, 'cleared video, recovered stereo seconds', result.seconds);
 }
 
+async function checkCaptures() {
+  await pair('mark');
+  await tablet.evaluate(() => window.zero = Date.now());
+  await coach.keyboard.press('c');
+  await tablet.waitForFunction(() => $('state').textContent.includes('Client set'));
+  assert.ok(await coach.isDisabled('#source'));
+  await coach.waitForTimeout(3300);
+  await coach.keyboard.press('m');
+  await coach.waitForTimeout(1800);
+  await coach.click('#capture');
+  await coach.waitForFunction(() => !capture && items.length === 2 && video.srcObject.active);
+  assert.ok(await coach.evaluate(() => {
+    const mark = items.find(item => !item.kind);
+    return mark.at - mark.frames[0].at > 2400 && mark.frames.at(-1).at - mark.at <= 250;
+  }));
+
+  await coach.selectOption('#source', 'demo');
+  assert.ok(await coach.isDisabled('#capture'));
+  await coach.check('#permit');
+  await coach.click('#capture');
+  await tablet.waitForFunction(() => $('state').textContent.includes('Coach demo'));
+  await coach.evaluate(() => window.coachTracks = $('demo').srcObject.getTracks());
+  await coach.waitForTimeout(4100);
+  await coach.click('#finish');
+  await coach.waitForFunction(() => phase === 'review' && coachTracks.every(t => t.readyState === 'ended'));
+  assert.ok(!await coach.isChecked('#permit'));
+  assert.equal(await coach.locator('article').count(), 3);
+  assert.deepEqual(await coach.evaluate(() => items.map(i => i.kind ?? 'mark')), ['set', 'mark', 'demo']);
+
+  // Inspect decoded playback, including the actual sound, independently of labels.
+  for (const player of await coach.locator('article video:visible').all()) {
+    const result = await player.evaluate(async el => {
+      await el.play();
+      await new Promise(resolve => el.requestVideoFrameCallback(resolve));
+      const tracks = el.captureStream().getTracks().map(t => t.kind).sort();
+      el.pause();
+      const item = items.find(i => i.player === el);
+      if (item.kind === 'demo') {
+        const ctx = new AudioContext();
+        const audio = await ctx.decodeAudioData(await item.blob.arrayBuffer());
+        await ctx.close();
+        if (!audio.getChannelData(0).some(value => Math.abs(value) > .01)) throw new Error('Silent coach demo');
+      }
+      return { kind: item.kind, tracks, seconds: el.duration, bytes: item.blob.size };
+    });
+    assert.deepEqual(result.tracks, result.kind === 'set' ? ['video'] : ['audio', 'video']);
+    assert.ok(Number.isFinite(result.seconds) && result.seconds > 3);
+    console.log('Private replay', result);
+  }
+  const demo = coach.locator('article').last();
+  await demo.locator('input').fill('Explained the setup');
+  await demo.locator('.primary').click();
+  assert.match(await coach.innerText('#accepted'), /^Coach demo/);
+  await demo.locator('.discard').click();
+  assert.equal(await coach.innerText('#accepted'), '');
+  await tablet.keyboard.press('Escape');
+  await coach.waitForFunction(() => phase === 'closed' && !items.length && !$('items').childElementCount);
+}
+
+async function checkRevocation() {
+  await pair('mark');
+  await coach.selectOption('#source', 'demo');
+  await coach.check('#permit');
+  await coach.keyboard.press('c');
+  await coach.waitForFunction(() => recordingKind === 'demo');
+  await coach.evaluate(() => window.coachTracks = $('demo').srcObject.getTracks());
+  await tablet.click('#erase');
+  await coach.waitForFunction(() => phase === 'closed' && !capture && !items.length &&
+    coachTracks.every(t => t.readyState === 'ended'));
+
+  // In practice mode, cancel while the browser is asking for permission.
+  await coach.reload();
+  await coach.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = () => new Promise(resolve => {
+      window.grant = () => {
+        const stream = document.createElement('canvas').captureStream();
+        window.lateTrack = stream.getVideoTracks()[0];
+        resolve(stream);
+      };
+    });
+  });
+  await coach.click('#practice');
+  await coach.waitForFunction(() => ring.length > 1 && !window.grant);
+  await coach.selectOption('#source', 'demo');
+  await coach.check('#permit');
+  await coach.click('#capture');
+  await coach.keyboard.press('Escape');
+  await coach.evaluate(() => grant());
+  assert.ok(await coach.evaluate(() => lateTrack.readyState === 'ended' && !capture && !items.length));
+}
+
 try {
   console.log('Chromium', browser.version());
+  await checkCaptures();
+  await checkRevocation();
   for (const mode of ['mark', 'auto', 'notes']) await run(mode);
   for (const failure of ['denied', 'sampling', 'stopped', 'disconnect', 'expiry', 'revoke']) {
     await interrupt(failure);
