@@ -2,7 +2,7 @@ import React, { useState, useMemo, type ComponentType } from 'react';
 import { Plus, X, Tag } from 'lucide-react';
 import type { EditableExerciseField, LibraryCardExercise } from './ExerciseLibraryCard';
 import { applyVocabularyDecisionToAssignments, applyVocabularyDecisionToTerms, type GovernedTerm, type VocabularyDecision } from '../../../../src/lib/libraryVocabularyModel';
-import { createLibraryQualityAnalyzer, deriveLibraryIssues, isLibraryReady, libraryIssueDefinitions, rankDuplicateCandidates, type LibraryBrowseIssue, type QualityExercise } from '../../../../src/lib/libraryQuality';
+import { createLibraryQualityAnalyzer, evaluateExerciseQuality, isLibraryReady, libraryIssueDefinitions, rankDuplicateCandidates, type LibraryBrowseIssue, type QualityExercise } from '../../../../src/lib/libraryQuality';
 import type { LibraryResolution, UnresolvedPrescription } from '../../../../src/lib/librarySnapshot';
 import { legacyExerciseMediaSnapshot, type ExerciseMediaSnapshot } from '../../../../src/lib/mediaModel';
 import { normalizeAnatomyDemo, serializeAnatomyDemo, type AnatomyDemoSpec } from '../../../../src/lib/anatomyDemo';
@@ -312,21 +312,25 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
     }, [previewExercise]);
 
     const draftExercises = allExercises.filter((exercise) => exercise.isDraft);
+    // Tiles have no quality badges. Unresolved prescriptions use a separate list.
+    const filterByQuality = issueFilter !== 'unresolved-prescription'
+        && (view === 'attention' || issueFilter !== 'all');
     const quality = useMemo(() => {
+        if (!filterByQuality) return null;
         const candidates = allExercises.filter((exercise) => !exercise.isDraft).map(toQualityExercise);
         return qualityAnalyzer.evaluate(candidates, resolutions);
-    }, [allExercises, qualityAnalyzer, resolutions]);
+    }, [allExercises, filterByQuality, qualityAnalyzer, resolutions]);
     const filteredExercises = useMemo(() => {
         return allExercises.filter(ex => !ex.isDraft).filter(ex => {
             const matchesSearch = ex.name.toLowerCase().includes(searchTerm.toLowerCase());
             const matchesModality = selectedModality === 'All' || ex.modality === selectedModality;
             const matchesGuide = matchesGuideFilter(ex.guides, selectedGuide);
             const matchesTag = !selectedTag || ex.tagTerms.some((term) => term.name.toLowerCase() === selectedTag.toLowerCase());
-            const exerciseQuality = quality.get(ex.stableId)!;
+            const issues = quality?.get(ex.stableId)?.issues;
             const isUnused = ex.historicalPrescriptionCount + ex.directAssignmentCount === 0;
             const matchesUsage = usageFilter === 'all' || (usageFilter === 'unused' ? isUnused : !isUnused);
-            const matchesView = view === 'all' || exerciseQuality.issues.length > 0;
-            const matchesIssue = issueFilter === 'all' || (issueFilter !== 'unresolved-prescription' && exerciseQuality.issues.includes(issueFilter));
+            const matchesView = view === 'all' || Boolean(issues?.length);
+            const matchesIssue = issueFilter === 'all' || (issueFilter !== 'unresolved-prescription' && issues?.includes(issueFilter));
             const stagedLifecycle = stagedChanges.find((change) => change.stableId === ex.stableId && change.field === 'lifecycle');
             const browseLifecycleIsActive = stagedLifecycle ? stagedLifecycle.baselineValue === 'true' : ex.isActive;
             const matchesLifecycle = lifecycleFilter === 'all' || (lifecycleFilter === 'active' ? browseLifecycleIsActive : !browseLifecycleIsActive);
@@ -350,6 +354,17 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
     const browserExercises = [...draftExercises.filter((exercise) => !refilmingOnly || workStates[exercise.stableId] === 'needs-refilming'), ...exercises];
     const editorBrowseExercise = allExercises.find((exercise) => exercise.stableId === editorExerciseId) || null;
     const editorExercise = editorExerciseId ? detailsById[editorExerciseId] || null : null;
+
+    const exerciseQuality = useMemo(() => {
+        if (!editorExercise) return null;
+        const existing = quality?.get(editorExercise.stableId);
+        if (existing) return existing;
+        // Published rows use the same browse projection as the filter. Drafts
+        // also check other drafts and use their full, editable composition.
+        const selected = editorExercise.isDraft ? editorExercise : editorBrowseExercise ?? editorExercise;
+        const peers = allExercises.filter(candidate => editorExercise.isDraft || !candidate.isDraft);
+        return evaluateExerciseQuality(toQualityExercise(selected), peers.map(toQualityExercise), resolutions);
+    }, [allExercises, editorBrowseExercise, editorExercise, quality, resolutions]);
 
     const loadExerciseDetail = React.useCallback((stableId: string): Promise<Exercise> => {
         const cached = detailsByIdRef.current[stableId];
@@ -1449,7 +1464,7 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
                 </section>
 
                 <aside ref={editorRef} tabIndex={-1} aria-label="Selected exercise editor" className={`library-editor ${editorExercise ? '' : 'library-editor-empty'}`}>
-                {editorExercise ? (() => {
+                {editorExercise && exerciseQuality ? (() => {
                     const ex = editorExercise;
                     const saveActivity = cardSaveActivity[ex.stableId] || { pending: 0, failed: false, outcome: 'idle' };
                     const saveState = saveActivity.failed ? 'failed' : saveActivity.pending > 0 ? 'saving' : saveActivity.outcome;
@@ -1462,7 +1477,6 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
                     const hasExerciseChanges = stagedChanges.some((change) => change.stableId === ex.stableId);
                     const directPublication = publicationDependencyClosure(stagedChanges, stagedChanges.filter((change) => change.stableId === ex.stableId));
                     const directPublicationBlocked = directPublication.operations.some((change) => conflictKeys.has(publicationOperationKey(change)) || libraryErrorKeys.has(publicationOperationKey(change)));
-                    const exerciseQuality = quality.get(ex.stableId) || { issues: deriveLibraryIssues(toQualityExercise(ex), allExercises.filter((candidate) => candidate.stableId !== ex.stableId).map(toQualityExercise), resolutions), ready: ex.isDraft ? isLibraryReady(toQualityExercise(ex), allExercises.filter((candidate) => candidate.stableId !== ex.stableId).map(toQualityExercise), resolutions) : false };
                     return (
                         <>
                         <div className="library-editor-heading flex items-center justify-between"><h2>Edit exercise</h2><button type="button" onClick={closeEditor} className="rounded p-1 text-gray-500 hover:bg-gray-100" aria-label="Close exercise editor"><X size={18} /></button></div>

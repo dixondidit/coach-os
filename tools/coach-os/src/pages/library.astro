@@ -12,6 +12,7 @@ import { parseStoredLibraryChange } from '../lib/libraryChange';
 import { toLibraryBrowseExercise } from '../lib/libraryBrowse';
 import { parseGuideFilter } from '../lib/libraryGuideLinks';
 
+const prepareStart = performance.now();
 const [latestBaseline] = await db.select().from(libraryBaselines).orderBy(desc(libraryBaselines.pulledAt)).limit(1);
 const snapshot = latestBaseline ? parseLibraryBaselineSnapshot(JSON.parse(latestBaseline.snapshotJson)) : undefined;
 const stagedChanges = await db.select().from(libraryChangeFields);
@@ -60,6 +61,8 @@ const draftExercises = drafts.map((draft, index) => ({
     isDraft: true,
 }));
 const initialStagedChanges = stagedChanges.map(parseStoredLibraryChange);
+const initialExercises = [...draftExercises, ...allExercises].map(toLibraryBrowseExercise);
+Astro.response.headers.set('Server-Timing', `library-prep;dur=${(performance.now() - prepareStart).toFixed(1)}`);
 
 const initialModality = Astro.url.searchParams.get('modality') || undefined;
 const initialGuide = parseGuideFilter(Astro.url.searchParams.get('guide'));
@@ -85,5 +88,5 @@ const publicationMessage = Astro.url.searchParams.get('published') === '1' ? 'Pu
         <summary>Library sync</summary>
         <LibraryBaselineControl client:load baselineVersion={snapshot?.version} />
     </details>
-    <LibraryManager client:load initialExercises={[...draftExercises, ...allExercises].map(toLibraryBrowseExercise)} vocabulary={workingVocabulary} mediaAssetSpokenInstruction={mediaAssetSpokenInstruction} unresolvedPrescriptions={snapshot?.unresolvedPrescriptions || []} resolutions={snapshot?.resolutions || []} initialStagedChanges={initialStagedChanges} baselineVersion={snapshot?.version} stagedChangeCount={stagedChanges.length} initialModality={initialModality} initialGuide={initialGuide} initialTag={initialTag} initialSearch={initialSearch} initialSort={initialSort} initialPage={initialPage} initialUnused={initialUnused} initialUsage={initialUsage} initialView={initialView} initialIssue={initialIssue} initialLifecycle={initialLifecycle} initialRefilming={initialRefilming} publicationMessage={publicationMessage} />
+    <LibraryManager client:load initialExercises={initialExercises} vocabulary={workingVocabulary} mediaAssetSpokenInstruction={mediaAssetSpokenInstruction} unresolvedPrescriptions={snapshot?.unresolvedPrescriptions || []} resolutions={snapshot?.resolutions || []} initialStagedChanges={initialStagedChanges} baselineVersion={snapshot?.version} stagedChangeCount={stagedChanges.length} initialModality={initialModality} initialGuide={initialGuide} initialTag={initialTag} initialSearch={initialSearch} initialSort={initialSort} initialPage={initialPage} initialUnused={initialUnused} initialUsage={initialUsage} initialView={initialView} initialIssue={initialIssue} initialLifecycle={initialLifecycle} initialRefilming={initialRefilming} publicationMessage={publicationMessage} />
 </Layout>
