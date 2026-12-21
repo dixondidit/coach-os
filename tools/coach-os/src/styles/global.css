@@ -876,6 +876,9 @@ html[data-run-import-active] .run-import-install { opacity: .82; }
 .live-camera-off { background: rgba(11, 15, 14, .85); }
 .live-status { position: absolute; left: 8px; top: 8px; border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 650; color: #fff; background: rgba(0, 0, 0, .65); }
 .live-controls { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.live-camera { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; min-width: 0; }
+.live-camera .ledger-button { padding-inline: 6px; }
+.live-camera select.ledger-button { flex: 1 1 150px; min-width: 0; padding-inline: 4px; text-overflow: ellipsis; }
 .live-controls .ledger-button[aria-pressed=false] { color: #b45309; border-color: #fcd34d; }
 .live-signal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
 .live-signal h3 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--today-muted); }

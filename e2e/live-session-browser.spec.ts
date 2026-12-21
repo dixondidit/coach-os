@@ -13,6 +13,8 @@ type Harness = {
   broadcasts: { type: string; payload: Record<string, unknown> }[];
   failNext: number;
   throwNext: number;
+  failCamera: boolean;
+  unplugCamera: (id: string) => void;
   addClient: (size?: { width?: number; height?: number }) => void;
   resizeClientVideo: (width: number, height: number) => void;
   startClientAudio: () => string;
@@ -93,6 +95,47 @@ async function startCall(page: Page) {
   await harness(page).run('addClient');
   await expect(page.getByRole('region', { name: "On the client's screen" })).toBeVisible();
 }
+
+test('coach camera picker switches the live source, preserves audio and reflects the next call’s device', async ({ page }) => {
+  const requests: string[] = [];
+  await startAsCoach(page, requests, '/?view=live-coach&cockpit&dark');
+  const picker = page.getByRole('combobox', { name: 'Camera source' });
+  const preview = page.locator('video.live-self');
+  await expect(picker).toHaveValue('right');
+  await expect(picker.locator('option:checked')).toHaveText('2 · USB Camera');
+  await picker.press('c');
+  await expect(page.getByRole('button', { name: 'Camera on' })).toBeVisible();
+  await picker.selectOption({ label: 'OBS Virtual Camera' });
+  await expect(preview).toHaveJSProperty('videoWidth', 1280);
+  await expect(picker).toHaveValue('virtual');
+  await expect(page.getByRole('button', { name: 'Mic on' })).toBeVisible();
+  if (process.env.LIVE_LAYOUT_SHOTS) await page.locator('.live-controls').screenshot({ path: `${process.env.LIVE_LAYOUT_SHOTS}/coach-camera.png` });
+  expect(requests.filter(request => request === 'POST /api/live-sessions')).toHaveLength(1);
+  await page.getByRole('button', { name: 'End session' }).click();
+  await startCall(page);
+  await expect(picker).toHaveValue('virtual');
+  await page.getByRole('button', { name: 'Camera on' }).click();
+  await picker.selectOption('left');
+  await expect(page.getByRole('button', { name: 'Camera off' })).toBeVisible();
+  await page.getByRole('button', { name: 'Camera off' }).click();
+  await expect(picker).toHaveValue('left');
+});
+
+test('coach camera picker handles a failed switch and changing device list without leaving the call', async ({ page }) => {
+  await startAsCoach(page);
+  const picker = page.getByRole('combobox', { name: 'Camera source' });
+  await page.evaluate(() => { (window as unknown as { liveHarness: Harness }).liveHarness.failCamera = true; });
+  await picker.selectOption('virtual');
+  await expect(page.getByRole('alert')).toContainText('Could not switch');
+  await expect(page.getByRole('button', { name: 'Camera off' })).toBeVisible();
+  await expect(picker).toHaveValue('right');
+  await page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.unplugCamera('virtual'));
+  await expect(picker.locator('option')).toHaveCount(2);
+  await picker.selectOption('left');
+  await expect(picker).toHaveValue('left');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: "On the client's screen" })).toBeVisible();
+});
 
 test('quiet client affects only local playback and resets after the call', async ({ page }) => {
   await page.clock.install();
@@ -1964,6 +2007,7 @@ test('expanded controls stay clickable with a grabbed frame in short windows and
     });
     expect(metrics.scrollWidth, `${label}: rail does not overflow horizontally`).toBeLessThanOrEqual(metrics.clientWidth + 1);
     const controls = [
+      { name: 'Camera source', locator: rail.getByRole('combobox', { name: 'Camera source' }) },
       { name: 'Image', locator: rail.getByRole('button', { name: 'Image', exact: true }) },
       { name: 'Add', locator: rail.getByRole('button', { name: 'Add', exact: true }) },
       { name: 'Drop agenda line', locator: rail.locator('.live-agenda-drop').first() },
@@ -2110,8 +2154,9 @@ test('expanded controls stay clickable with a grabbed frame in short windows and
   await search.fill('');
   await search.press('Escape');
 
-  // At 1000x800 expanded, when a running timer expires and its controls disappear, the portaled Show menu follows the row upward.
-  await page.setViewportSize({ width: 1000, height: 800 });
+  // Give the idle timer one row. On a narrow rail Start can wrap even after
+  // the timer expires, leaving the Show menu with no upward shift to track.
+  await page.setViewportSize({ width: 1440, height: 800 });
   await page.getByRole('button', { name: 'Expand' }).click();
   await expect(page.locator('.live-pane.live-expanded')).toBeVisible();
   await page.getByLabel('Custom time').fill('0:01');
