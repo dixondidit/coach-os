@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import AnatomyRigPlayer from '../../../../src/components/anatomy/AnatomyRigPlayer';
 import { anatomyRigAssetBaseUrlFromDocument } from '../../../../src/lib/anatomyDemo';
 import { loadAnatomyRegistry } from '../../../../src/lib/anatomyManifestCache';
-import type { ShownMedia } from '../../../../src/lib/realtimeProtocol';
+import type { AnatomyPlayback, ShownMedia } from '../../../../src/lib/realtimeProtocol';
 import { loadShowableExercises, searchShowable, withAnatomyMotions, type ShowableExercise } from '../lib/liveShow';
 import { anchorInClip, dropdownPlacement, type DropdownPosition } from '../lib/liveStageLayout';
 
@@ -71,8 +71,10 @@ function optionKey({ name, demo }: ShowableExercise) {
  * While an image is shown, Draw on it puts it on the coach's stage to draw on
  * (#602), and reads Back to live once it is there.
  */
-export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onImage, onShowDemo, onShowFile, onHide, onDrawToggle }: {
+export default function LiveShowRow({ shown, playback, settled, busy, hiding, note, searchRef, onImage, onShowDemo, onShowFile, onHide, onDrawToggle }: {
   shown: ShownMedia;
+  playback: AnatomyPlayback | null;
+  settled: boolean;
   /** The coach's stage is on the shown image rather than the client's video. */
   onImage: boolean;
   /** "Uploading" or "Loading the demo" while a show is on its way. */
@@ -281,12 +283,18 @@ export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onIm
           event.target.value = '';
           if (file) onShowFile(file);
         }} />
-        <span className="live-readout live-show-shown" aria-label="Shown on the client's screen" title={showing}>{busy ?? showing}</span>
+        <span className="live-readout live-show-shown" aria-label={shown?.kind === 'anatomy' ? 'Selected 3D movement' : "Shown on the client's screen"} title={showing}>{busy ?? showing}</span>
         {shown?.kind === 'image' && <button type="button" className="ledger-button" data-small onClick={onDrawToggle}>{onImage ? 'Back to live' : 'Draw on it'}</button>}
         {/* Also while a show is on its way, which Hide cancels. */}
         {(shown || busy || hiding) && <button type="button" className="ledger-button" data-small onClick={onHide}>Hide</button>}
       </div>
-      <p className="live-hint">S search · X hide · paste or drop an image</p>
+      {shown?.kind === 'anatomy' && !busy && !note ? (
+        <p role="status" className={playback === 'failed' ? 'live-error' : 'live-hint'}>
+          {playback === 'failed' ? 'Client could not play this movement'
+            : playback === 'started' ? 'Playback started'
+            : settled ? 'Sent · awaiting playback' : 'Sending movement…'}
+        </p>
+      ) : <p className="live-hint">S search · X hide · paste or drop an image</p>}
       {(note || loadError) && <p className="live-error" role="alert">{note ?? loadError}</p>}
       {shown?.kind === 'anatomy' && <CoachMotionView media={shown} />}
     </>

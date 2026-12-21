@@ -8,8 +8,8 @@ import {
   useRealtimeKitSelector,
   type RTKParticipant,
 } from '@cloudflare/realtimekit-react';
-import type { LiveSessionActiveResponse, LiveSessionJoinResponse, LiveShape, ShownMedia } from '../../lib/realtimeProtocol';
-import { AGENDA_LINE_TYPE, liveSessionClientOptions, parseCallMessage, SHOWN_MEDIA_TYPE, SIGNAL_BOARD_TYPE, TELESTRATION_TYPE } from '../../lib/realtimeProtocol';
+import type { AnatomyPlayback, LiveSessionActiveResponse, LiveSessionJoinResponse, LiveShape, ShownMedia } from '../../lib/realtimeProtocol';
+import { AGENDA_LINE_TYPE, ANATOMY_PLAYBACK_TYPE, callPayload, liveSessionClientOptions, parseCallMessage, SHOWN_MEDIA_TYPE, SIGNAL_BOARD_TYPE, TELESTRATION_TYPE } from '../../lib/realtimeProtocol';
 import type { AgendaShown } from '../../lib/liveAgendaLine';
 import { playChime, primeChime } from '../../lib/liveChime';
 import { formatCountdown, receivedTimer, TIMER_END_SHOW_MS, type LocalTimer } from '../../lib/liveSignals';
@@ -201,6 +201,18 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   const [, setShownSecond] = useState('');
   const [shown, setShown] = useState<ShownMedia>(null);
   const shownRef = useRef<ShownMedia>(null);
+  const [shownAt, setShownAt] = useState('');
+  const latestShow = useRef('');
+  const reportPlayback = useCallback(async (status: AnatomyPlayback) => {
+    if (!shownAt || shownAt !== latestShow.current) return;
+    try {
+      const payload = callPayload({ type: ANATOMY_PLAYBACK_TYPE, payload: { sentAt: shownAt, status } });
+      await meeting.participants.broadcastMessage(ANATOMY_PLAYBACK_TYPE, payload);
+    } catch {
+      // A missing receipt leaves the coach at "Sent", never a false confirmation.
+    }
+  }, [meeting, shownAt]);
+
   const [marks, setMarks] = useState<LiveShape[]>([]);
   const [agenda, setAgenda] = useState<AgendaShown>({ on: false, now: '', next: '' });
   const [error, setError] = useState<string | null>(null);
@@ -246,7 +258,11 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
     const onMessage = (event: unknown) => {
       const message = parseCallMessage(event);
       if (message?.type === SHOWN_MEDIA_TYPE) {
-        const media = message.payload.media;
+        if (!meeting.participants.joined.toArray().length) return;
+        const { media, sentAt } = message.payload;
+        if (Date.parse(sentAt) < Date.parse(latestShow.current)) return;
+        latestShow.current = sentAt;
+        setShownAt(sentAt);
         // Marks belong to what they were drawn on (#602): new media, or none, drops them. The same media sent again keeps them.
         if (shownMediaIdentity(media) !== shownMediaIdentity(shownRef.current)) setMarks([]);
         shownRef.current = media;
@@ -275,6 +291,15 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
       meeting.participants.off('broadcastedMessage', onMessage);
     };
   }, [meeting, onEnded, onFailed, refreshCameras]);
+
+  useEffect(() => {
+    if (remotes.length) return;
+    latestShow.current = '';
+    shownRef.current = null;
+    setShown(null);
+    setShownAt('');
+    setMarks([]);
+  }, [remotes.length]);
 
   // A running timer ticks on this device's clock and, at zero, chimes and shows 0:00.
   // It ends on the dot, not at the next tick, so a board that arrives just after zero finds it already ended and cannot cancel the chime.
@@ -445,7 +470,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
           style={{ ...(marked ? {} : pipStyle(portrait)), transform: mirror ? 'scaleX(-1)' : undefined }}
         />
         {marked && <TelestrationCanvas media={selfVideo} fit="contain" shapes={marks} mirrored={mirror} />}
-        {shown && <LiveShownMedia media={shown} marks={marks} />}
+        {shown && <LiveShownMedia sentAt={shownAt} onPlayback={reportPlayback} media={shown} marks={marks} />}
 
         <div
           className="@container absolute inset-x-0 bottom-0 z-30 flex justify-center transition-opacity duration-200"

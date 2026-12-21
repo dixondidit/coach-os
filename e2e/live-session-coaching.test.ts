@@ -3,6 +3,7 @@ import test from 'node:test';
 import { MARKUP_COLOURS } from '../src/lib/frameMarkup';
 import { frameRect, isLiveMark, toElement, toFrame } from '../src/lib/liveTelestration';
 import {
+  ANATOMY_PLAYBACK_TYPE,
   callPayload,
   decodeShapes,
   showableUrl,
@@ -38,6 +39,15 @@ const overTheWire = (message: CallMessage) => JSON.parse(JSON.stringify({ type: 
 
 const IMAGE_URL = 'https://imagedelivery.net/hash/image-1/public?exp=1&sig=abc';
 const VIDEO_URL = `https://customer-x.cloudflarestream.com/${'t'.repeat(1500)}/iframe?autoplay=false`;
+
+test('playback receipts echo the selection and reject unknown states', () => {
+  const sentAt = now.toISOString();
+  for (const status of ['started', 'failed'] as const) {
+    const message = { type: ANATOMY_PLAYBACK_TYPE, payload: { status, sentAt } } as const;
+    assert.deepEqual(parseCallMessage(overTheWire(message)), message);
+  }
+  assert.equal(parseCallMessage({ type: ANATOMY_PLAYBACK_TYPE, payload: { sentAt, status: 'sent' } }), null);
+});
 
 test('shown media round-trips as a flat payload for an image, a video and nothing', () => {
   for (const media of [{ kind: 'image' as const, url: IMAGE_URL, name: 'Goblet squat' }, { kind: 'video' as const, url: VIDEO_URL, name: '' }, null]) {

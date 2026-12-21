@@ -98,6 +98,11 @@ export type LiveSessionImageReservation = { imageId: string; uploadUrl: string }
 /** `GET /api/admin/live-sessions/{id}/images/{imageId}` (#601): the uploaded image's signed link, good for four hours. */
 export type LiveSessionImageDelivery = { url: string; expiresAt: number };
 
+// The client's receipt echoes the selection timestamp, including on a
+// rejoin, so an earlier load cannot confirm a later show of the same clip.
+export const ANATOMY_PLAYBACK_TYPE = 'anatomy-playback';
+export type AnatomyPlayback = 'started' | 'failed';
+
 /**
  * What the coach shows in the client's picture in place of his video (#601): a
  * library demo or an ad hoc image, as a signed link the coach's side obtained,
@@ -173,6 +178,7 @@ const AGENDA_OFF: AgendaShown = { on: false, now: '', next: '' };
 export type CallMessage =
   | { type: typeof TELESTRATION_TYPE; payload: Telestration }
   | { type: typeof SIGNAL_BOARD_TYPE; payload: SignalBoard }
+  | { type: typeof ANATOMY_PLAYBACK_TYPE; payload: { sentAt: string; status: AnatomyPlayback } }
   | { type: typeof SHOWN_MEDIA_TYPE; payload: { media: ShownMedia; sentAt: string } }
   | { type: typeof AGENDA_LINE_TYPE; payload: AgendaShown & { sentAt: string } };
 
@@ -186,6 +192,7 @@ export function callPayload(message: CallMessage): Record<string, string | numbe
       const { count, timer, sentAt } = message.payload;
       return { count, timer: timer?.state ?? 'off', remainingMs: timer && timer.state !== 'ended' ? timer.remainingMs : 0, timerId: timer?.id ?? 0, sentAt };
     }
+    case ANATOMY_PLAYBACK_TYPE: return message.payload;
     case SHOWN_MEDIA_TYPE: {
       const { media, sentAt } = message.payload;
       if (!media) return { kind: 'off', url: '', name: '', sentAt };
@@ -339,6 +346,11 @@ export function parseCallMessage(event: unknown): CallMessage | null {
   const fields = payload as Record<string, unknown>;
   const sentAt = fields.sentAt;
   if (typeof sentAt !== 'string') return null;
+  if (type === ANATOMY_PLAYBACK_TYPE) {
+    const { status } = fields;
+    if (status !== 'started' && status !== 'failed') return null;
+    return { type, payload: { sentAt, status } };
+  }
   if (type === TELESTRATION_TYPE) {
     if (typeof fields.shapes !== 'string') return null;
     const shapes = decodeShapes(fields.shapes);
