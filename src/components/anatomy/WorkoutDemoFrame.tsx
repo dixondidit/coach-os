@@ -45,7 +45,7 @@ export default function WorkoutDemoFrame({ title, children }: {
     <>
       <div ref={inline} />
       <dialog ref={dialog} aria-label={title} onClose={() => setExpanded(false)}
-        className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-[#182337] p-0 text-white open:flex open:flex-col [&>div]:min-h-0 [&>div]:flex-1"
+        className="anatomy-fullscreen fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-[#182337] p-0 text-white open:flex open:flex-col [&>div]:min-h-0 [&>div]:flex-1"
         style={{ padding: 'env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)' }}>
         <header className="flex shrink-0 items-center justify-between gap-3 pl-4 pr-1">
           <h3 className="truncate text-sm font-semibold">{title}</h3>

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { anatomyMotion, figureBounds } from './support/anatomy-motion';
 
 /**
  * The rep count and timer (#600), the demo or image shown in the client's
@@ -710,8 +711,10 @@ async function routeSquat(page: Page, geometry?: string, id = 'squat') {
   test.slow(); // Allow for WebGL initialization and redraws across viewport changes.
   const muscles = { primary: [], secondary: [] };
   const headers = { 'access-control-allow-origin': '*' };
-  const animation = Buffer.from(new Float32Array([0, 4, 0, 1, 0, 0, 0, 0]).buffer);
+  const motion = anatomyMotion();
   if (geometry) {
+    const animation = Buffer.from(motion.buffers[0].uri.split(',')[1], 'base64');
+    motion.buffers[0].uri = geometry;
     await page.route(`https://rig.example/motions/${geometry}`, route => route.fulfill({ headers, body: animation }));
   }
   await page.route('https://rig.example/motions/manifest.json', route => route.fulfill({ headers, json: {
@@ -726,16 +729,7 @@ async function routeSquat(page: Page, geometry?: string, id = 'squat') {
       ],
     }],
   } }));
-  await page.route(`https://rig.example/motions/${id}.glb`, route => route.fulfill({ headers, json: {
-    asset: { version: '2.0' }, scenes: [{ nodes: [0] }], nodes: [{ name: 'pelvis' }],
-    buffers: [{ uri: geometry ?? 'data:application/octet-stream;base64,' + animation.toString('base64'), byteLength: 32 }],
-    bufferViews: [{ buffer: 0, byteLength: 32 }],
-    accessors: [
-      { bufferView: 0, componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [4] },
-      { bufferView: 0, byteOffset: 8, componentType: 5126, count: 2, type: 'VEC3' },
-    ],
-    animations: [{ samplers: [{ input: 0, output: 1 }], channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }] }],
-  } }));
+  await page.route(`https://rig.example/motions/${id}.glb`, route => route.fulfill({ headers, json: motion }));
 }
 
 async function openSquat(page: Page) {
@@ -757,14 +751,24 @@ async function outgoingInk(page: Page, colour: 'yellow' | 'laser') {
     const capture = new ImageCapture(videoTrack) as ImageCapture & { grabFrame(): Promise<ImageBitmap> };
     const frame = await capture.grabFrame();
     const sample = document.createElement('canvas');
+    sample.width = frame.width;
+    sample.height = frame.height;
     const context = sample.getContext('2d')!;
-    context.drawImage(frame, 0, 0, 300, 150);
+    context.drawImage(frame, 0, 0);
     frame.close();
-    const { data } = context.getImageData(0, 0, 300, 150);
+    const { width, height } = sample;
+    const { data } = context.getImageData(0, 0, width, height);
+    let x = 0, y = 0, count = 0;
     for (let i = 0; i < data.length; i += 4) {
-      if (data[i] > 220 && (colour === 'yellow' ? data[i + 1] > 170 && data[i + 2] < 100 : data[i + 1] < 90 && data[i + 2] < 125)) return true;
+      if (data[i] > 220 && (colour === 'yellow' ? data[i + 1] > 170 && data[i + 2] < 100 : data[i + 1] < 90 && data[i + 2] < 125)) {
+        x += i / 4 % width;
+        y += Math.floor(i / 4 / width);
+        count++;
+      }
     }
-    return false;
+    // Compare the centre of the actual transmitted mark to the pointer in
+    // frame coordinates, independent of pixel density and stroke width.
+    return count ? { aspect: width / height, x: x / count / width, y: y / count / height } : null;
   }, colour);
 }
 
@@ -781,8 +785,13 @@ test('a coach presents a moving demo, points, marks a paused pose and restores t
   const play = player.getByRole('button', { name: 'Play', exact: true });
   const pause = player.getByRole('button', { name: 'Pause', exact: true });
   await player.getByRole('button', { name: 'Point', exact: true }).click();
-  await page.getByLabel('Point at the demo').hover();
-  await expect.poll(() => outgoingInk(page, 'laser')).toBe(true);
+  const pointer = page.getByLabel('Point at the demo');
+  const stage = (await pointer.boundingBox())!;
+  expect(stage.width / stage.height).toBeCloseTo(4 / 3, 2);
+  await pointer.hover({ position: { x: stage.width * .2, y: stage.height * .35 } });
+  await expect.poll(() => outgoingInk(page, 'laser')).toEqual({
+    aspect: expect.closeTo(4 / 3, 2), x: expect.closeTo(.2, 2), y: expect.closeTo(.35, 2),
+  });
   await expect(pause).toBeVisible();
   await page.keyboard.press('d');
   await expect(play).toBeVisible();
@@ -793,13 +802,15 @@ test('a coach presents a moving demo, points, marks a paused pose and restores t
   const circle = () => drag(page, { x: rect.x + rect.width * .3, y: rect.y + rect.height * .4 },
     { x: rect.x + rect.width * .6, y: rect.y + rect.height * .7 });
   await circle();
-  await expect.poll(() => outgoingInk(page, 'yellow')).toBe(true);
+  await expect.poll(() => outgoingInk(page, 'yellow')).toEqual({
+    aspect: expect.closeTo(4 / 3, 2), x: expect.closeTo(.45, 2), y: expect.closeTo(.55, 2),
+  });
   await player.getByRole('button', { name: 'Undo' }).click();
-  await expect.poll(() => outgoingInk(page, 'yellow')).toBe(false);
+  await expect.poll(() => outgoingInk(page, 'yellow')).toBeNull();
   await circle();
   await page.keyboard.press('k');
   await expect(pause).toBeVisible();
-  await expect.poll(() => outgoingInk(page, 'yellow')).toBe(false);
+  await expect.poll(() => outgoingInk(page, 'yellow')).toBeNull();
   await player.getByLabel('Movement phase').selectOption({ label: 'Bottom' });
   await expect(play).toBeVisible();
   const scrub = player.getByLabel('Scrub 3D animation');
@@ -810,7 +821,7 @@ test('a coach presents a moving demo, points, marks a paused pose and restores t
   await circle();
   await expect(ink).toHaveAttribute('data-marks', '1');
   await player.getByRole('button', { name: 'Side R' }).click();
-  await expect.poll(() => outgoingInk(page, 'yellow')).toBe(false);
+  await expect.poll(() => outgoingInk(page, 'yellow')).toBeNull();
   expect((await markSets(page)).flat()).toEqual([]);
   await page.keyboard.press('x');
   await expect(picker).toHaveValue('virtual');
@@ -847,9 +858,19 @@ test('client presentations use the whole incoming video without a second player,
   await expect.poll(() => page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts)).toContainEqual({
     type: 'anatomy-playback', payload: { sentAt, status: 'started' },
   });
-  await live.receive({ count: 7, timer: 'off', remainingMs: 0, timerId: 0 });
-  for (const [width, height] of [[390, 844], [844, 390], [1180, 820]]) {
+  const element = await video.elementHandle();
+  const pictureHeight = () => element.evaluate(el => {
+    const v = el as HTMLVideoElement;
+    return Math.min(v.clientHeight, v.clientWidth * v.videoHeight / v.videoWidth);
+  });
+  for (const [width, height] of [[390, 844], [844, 390], [1180, 820], [1366, 768]]) {
+    await live.receive({ count: 0, timer: 'off', remainingMs: 0, timerId: 0 });
     await page.setViewportSize({ width, height });
+    if (width > height) await expect.poll(pictureHeight).toBeGreaterThan(height - 74);
+    await live.receive({ count: 7, timer: 'off', remainingMs: 0, timerId: 0 });
+    await expect(page.getByRole('group', { name: 'Rep count' })).toContainText('7');
+    if (width > height) await expect.poll(pictureHeight).toBeGreaterThan(height - 74);
+    expect(await element.evaluate(el => el.isConnected)).toBe(true);
     await expect.poll(async () => {
       const view = (await video.boundingBox())!;
       const board = await box(page, 'Reps and timer');
@@ -955,7 +976,8 @@ test('landscape 3D keeps the full movement height when reps, timer and agenda ap
   const canvas = await showLiveSquat(page);
   const live = harness(page);
   await page.getByRole('button', { name: 'Pause' }).click();
-  for (const [width, height] of [[1366, 768], [1180, 820], [1024, 768]]) {
+  await page.getByLabel('Scrub 3D animation').press('Home');
+  for (const [width, height] of [[1366, 768], [1180, 820], [1024, 768], [844, 390], [667, 375]]) {
     await page.setViewportSize({ width, height });
     // On a shrink, the previous canvas can already pass the height check.
     // Wait for the viewer's ResizeObserver before recording the baseline.
@@ -975,6 +997,10 @@ test('landscape 3D keeps the full movement height when reps, timer and agenda ap
     expect(board.y + board.height).toBeLessThanOrEqual(cue.y);
     for (const name of ['Rep count', 'Timer', 'Agenda']) expect(inside(await box(page, name), board)).toBe(true);
     expect(await canvas.boundingBox()).toEqual(before);
+    const figure = await figureBounds(canvas);
+    expect(figure.height).toBeGreaterThan(height * .65);
+    expect(figure.top).toBeGreaterThan(2);
+    expect(figure.top + figure.height).toBeLessThan(before.height - 2);
     await live.receive({ count: 0, timer: 'off', remainingMs: 0, timerId: 0 });
     await live.agenda({ on: false, now: '', next: '', sentAt: 'now' });
   }
@@ -2548,41 +2574,48 @@ async function enableClips(coach: Page, client: Page) {
   await expect(clipIndicator(client)).toHaveAccessibleName(/Silent video buffer on/);
 }
 
-test('private clips stay visible and stoppable over a fullscreen demo after call controls fade', async ({ page, context }) => {
-  await startAsCoach(page);
-  const client = await context.newPage();
-  await pairClipPages(page, client);
-  await client.setViewportSize({ width: 390, height: 844 });
-  await client.getByRole('button', { name: 'Fullscreen', exact: true }).click();
-  await harness(client).show({ kind: 'presentation', name: 'Squat', motionId: 'squat', sentAt: '2026-01-01T00:00:03.000Z' });
-  const stage = client.locator(':fullscreen');
-  const demo = stage.getByLabel('Live 3D demo');
-  await expect(demo).toBeVisible();
-  const before = await demo.boundingBox();
-  await enableClips(page, client);
-  const dot = clipIndicator(client);
-  await expect(stage.getByRole('group', { name: 'Call controls' })).toHaveCSS('opacity', '0', { timeout: 7000 });
-  await expect(dot).toBeInViewport({ ratio: 1 });
-  const target = (await dot.boundingBox())!;
-  expect(target.width).toBeGreaterThanOrEqual(44);
-  expect(target.height).toBeGreaterThanOrEqual(44);
-  expect(target.x + target.width).toBeLessThanOrEqual((await stage.getByLabel('Self-view', { exact: true }).boundingBox())!.x);
-  await expect(dot).toHaveAttribute('aria-expanded', 'false');
-  await expect(client.getByRole('button', { name: 'Stop and erase clips' })).toHaveCount(0);
-  expect(await demo.boundingBox()).toEqual(before);
-  if (process.env.LIVE_LAYOUT_SHOTS) await client.screenshot({ path: `${process.env.LIVE_LAYOUT_SHOTS}/clips-dot.png` });
-  await dot.click();
-  const details = stage.getByRole('region', { name: 'Private clip details' });
-  await expect(details).toContainText('10 minutes');
-  expect(await demo.boundingBox()).toEqual(before);
-  await page.keyboard.press('r');
-  await expect(details).toContainText('Recording your set without sound');
-  if (process.env.LIVE_LAYOUT_SHOTS) await client.screenshot({ path: `${process.env.LIVE_LAYOUT_SHOTS}/clips-details.png` });
-  await details.getByRole('button', { name: 'Stop and erase clips' }).click();
-  await expect(dot).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Enable clips', exact: true })).toBeVisible();
-  await expect(demo).toBeVisible();
-});
+for (const [width, height] of [[390, 844], [844, 390]]) {
+  test(`private clips stay visible and stoppable over a fullscreen demo after call controls fade (${width} × ${height})`, async ({ page, context }) => {
+    await startAsCoach(page);
+    const client = await context.newPage();
+    await pairClipPages(page, client);
+    await client.setViewportSize({ width, height });
+    await client.getByRole('button', { name: 'Fullscreen', exact: true }).click();
+    await harness(client).show({ kind: 'presentation', name: 'Squat', motionId: 'squat', sentAt: '2026-01-01T00:00:03.000Z' });
+    const stage = client.locator(':fullscreen');
+    const demo = stage.getByLabel('Live 3D demo');
+    await expect(demo).toBeVisible();
+    if (width > height) {
+      await harness(client).receive({ count: 7, timer: 'off', remainingMs: 0, timerId: 0 });
+      await expect(stage.getByRole('group', { name: 'Rep count' })).toBeVisible();
+    }
+    const before = await demo.boundingBox();
+    await enableClips(page, client);
+    const dot = clipIndicator(client);
+    await expect(stage.getByRole('group', { name: 'Call controls' })).toHaveCSS('opacity', '0', { timeout: 7000 });
+    await expect(dot).toBeInViewport({ ratio: 1 });
+    const target = (await dot.boundingBox())!;
+    expect(target.width).toBeGreaterThanOrEqual(44);
+    expect(target.height).toBeGreaterThanOrEqual(44);
+    expect(target.x + target.width).toBeLessThanOrEqual((await stage.getByLabel('Self-view', { exact: true }).boundingBox())!.x);
+    await expect(dot).toHaveAttribute('aria-expanded', 'false');
+    await expect(client.getByRole('button', { name: 'Stop and erase clips' })).toHaveCount(0);
+    expect(await demo.boundingBox()).toEqual(before);
+    const suffix = width > height ? '-landscape' : '';
+    if (process.env.LIVE_LAYOUT_SHOTS) await client.screenshot({ path: `${process.env.LIVE_LAYOUT_SHOTS}/clips-dot${suffix}.png` });
+    await dot.click();
+    const details = stage.getByRole('region', { name: 'Private clip details' });
+    await expect(details).toContainText('10 minutes');
+    expect(await demo.boundingBox()).toEqual(before);
+    await page.keyboard.press('r');
+    await expect(details).toContainText('Recording your set without sound');
+    if (process.env.LIVE_LAYOUT_SHOTS) await client.screenshot({ path: `${process.env.LIVE_LAYOUT_SHOTS}/clips-details${suffix}.png` });
+    await details.getByRole('button', { name: 'Stop and erase clips' }).click();
+    await expect(dot).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Enable clips', exact: true })).toBeVisible();
+    await expect(demo).toBeVisible();
+  });
+}
 
 test('private clips keep client sets silent, mark during a set and review voiced coach demos only in the Cockpit', async ({ page, context }) => {
   const requests: string[] = [];

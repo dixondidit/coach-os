@@ -194,7 +194,7 @@ function RemoteView({ participant, objectFit, onBlocked, unlock, pip, portrait, 
         playsInline
         muted
         aria-label={presentation ? 'Live 3D demo' : undefined}
-        className={presentation ? 'order-1 min-h-0 w-full flex-1 bg-black object-contain' : `${pip ? PIP_CLASS : 'absolute inset-0 h-full w-full bg-black'} ${hidden ? 'invisible' : ''}`}
+        className={presentation ? 'order-1 min-h-0 min-w-0 w-full flex-1 object-contain' : `${pip ? PIP_CLASS : 'absolute inset-0 h-full w-full bg-black'} ${hidden ? 'invisible' : ''}`}
         style={presentation ? undefined : pip ? pipStyle(portrait) : { objectFit }}
       />
       <audio ref={audioRef} autoPlay playsInline />
@@ -219,7 +219,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   const portrait = useMediaQuery('(orientation: portrait)');
   const side = useMediaQuery(BOARD_SIDE_QUERY);
   const wide = useMediaQuery('(min-width: 600px)');
-  const landscape = useMediaQuery('(orientation: landscape) and (min-width: 768px) and (min-height: 501px)');
+  const landscape = useMediaQuery('(orientation: landscape) and (min-width: 568px)');
   const [controls, setControls] = useState(true);
   const [blocked, setBlocked] = useState(false);
   const [unlock, setUnlock] = useState(0);
@@ -234,7 +234,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   const [shown, setShown] = useState<ShownMedia>(null);
   const anatomy = shown?.kind === 'anatomy';
   const presented = anatomy && shown.presented;
-  const landscapeDemo = anatomy && !presented && landscape;
+  const landscapeDemo = anatomy && landscape;
   const shownRef = useRef<ShownMedia>(null);
   const [shownAt, setShownAt] = useState('');
   const latestShow = useRef('');
@@ -453,8 +453,11 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   const numbers = count > 0 || showTimer;
   const board = numbers || agendaUp;
   const both = count > 0 && showTimer;
-  // The shorter board under a 3D demo uses a single row like a tablet.
-  const stacked = landscapeDemo || side || (portrait && !wide && !anatomy);
+  const outsideSideBoard = board && side && !landscapeDemo;
+  const stackAgenda = landscapeDemo || side || (portrait && !wide && !anatomy);
+  // On a short phone the interactive player also needs space for its cues.
+  // Keep the agenda above the numbers but put reps and time on the same row.
+  const stackNumbers = stackAgenda && !(landscapeDemo && side && !presented);
   // Leave space for the interactive demo and its controls on portrait phones.
   const boardHeight = anatomy && !wide ? 'clamp(7.5rem, 20%, 10rem)'
     : wide ? 'min(18%, 10rem)' : portrait ? '44%' : '30%';
@@ -472,19 +475,19 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
           : { height: boardHeight, paddingBottom: 'env(safe-area-inset-bottom)' }),
       }}
     >
-      <div className={`flex h-full w-full ${stacked ? 'flex-col' : 'flex-row'}`}>
+      <div className={`flex h-full w-full ${stackAgenda ? 'flex-col' : 'flex-row'}`}>
         {agendaUp && (
           // Beside the numbers it takes the left end (the top of a tall board); alone, the whole board.
-          <div className="flex min-h-0 min-w-0" style={{ containerType: 'size', flex: numbers ? `0 0 ${stacked ? '34%' : '42%'}` : '1 1 auto' }}>
+          <div className="flex min-h-0 min-w-0" style={{ containerType: 'size', flex: numbers ? `0 0 ${stackAgenda ? '34%' : '42%'}` : '1 1 auto' }}>
             <AgendaLineView now={agenda.now} next={agenda.next} />
           </div>
         )}
         {numbers && (
           // The numbers size by their own box, so with no agenda line they look as they did before it.
           <div className="min-h-0 min-w-0 flex-1" style={{ containerType: 'size' }}>
-            <div className={`flex h-full w-full items-center justify-center ${stacked ? 'flex-col gap-[6cqh]' : 'flex-row gap-[6cqw]'}`}>
+            <div className={`flex h-full w-full items-center justify-center ${stackNumbers ? 'flex-col gap-[6cqh]' : 'flex-row gap-[6cqw]'}`}>
               {count > 0 && (
-                <div role="group" aria-label="Rep count" className={`flex flex-col items-center ${number}`} style={{ fontSize: boardFontSize(stacked, both, 'count') }}>
+                <div role="group" aria-label="Rep count" className={`flex flex-col items-center ${number}`} style={{ fontSize: boardFontSize(stackNumbers, both, 'count') }}>
                   <span>{count}</span>
                   <span className="mt-[0.08em] text-[max(0.7rem,0.14em)] font-semibold tracking-[0.3em] text-white/70">REPS</span>
                 </div>
@@ -495,7 +498,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
                   aria-label="Timer"
                   data-state={ended ? 'ended' : timer?.state}
                   className={`${number} ${ended ? 'rounded-[0.08em] bg-white px-[0.1em] text-black' : 'text-[#ffd60a]'} ${timer?.state === 'paused' ? 'opacity-60' : ''}`}
-                  style={{ fontSize: boardFontSize(stacked, both, 'timer') }}
+                  style={{ fontSize: boardFontSize(stackNumbers, both, 'timer') }}
                 >
                   {timer ? formatCountdown(timer.state === 'running' ? timer.endsAt - Date.now() : timer.remainingMs) : '0:00'}
                 </div>
@@ -521,16 +524,20 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
         style={anatomy ? {
           paddingTop: 'env(safe-area-inset-top)',
           paddingLeft: 'env(safe-area-inset-left)',
-          paddingRight: board && side ? undefined : 'env(safe-area-inset-right)',
+          paddingRight: outsideSideBoard ? undefined : 'env(safe-area-inset-right)',
           paddingBottom: landscapeDemo ? 'env(safe-area-inset-bottom)' : undefined,
         } : undefined}
       >
-        {remotes.length === 0 ? (
-          <p className="absolute inset-0 flex items-center justify-center text-sm text-white/70">Waiting for {coachName} to join</p>
-        ) : (
-          remotes.map((p) => <RemoteView key={p.id} participant={p} objectFit={fit} onBlocked={onBlocked} unlock={unlock} pip={marked} portrait={portrait}
-            hidden={!!shown && !presented} presentation={presented ? shownAt : undefined} onPlayback={reportPlayback} />)
-        )}
+        {/* Keep the registered video mounted when the call changes layout. */}
+        <div className={landscapeDemo && presented ? 'live-demo-feed' : 'contents'}>
+          {remotes.length === 0 ? (
+            <p className="absolute inset-0 flex items-center justify-center text-sm text-white/70">Waiting for {coachName} to join</p>
+          ) : (
+            remotes.map((p) => <RemoteView key={p.id} participant={p} objectFit={fit} onBlocked={onBlocked} unlock={unlock} pip={marked} portrait={portrait}
+              hidden={!!shown && !presented} presentation={presented ? shownAt : undefined} onPlayback={reportPlayback} />)
+          )}
+          {landscapeDemo && presented && signalBoard}
+        </div>
 
         <div
           className={`pointer-events-none z-30 flex flex-col items-center gap-2 px-4 ${anatomy ? 'col-span-full max-h-[45dvh] overflow-y-auto empty:hidden' : 'absolute inset-x-0 top-0'}`}
@@ -632,7 +639,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
       {!landscapeDemo && signalBoard}
       <LiveClipIndicator
         peer={remotes.length === 1 ? remotes[0] : null}
-        besidePreview={anatomy && showSelf && !(board && side)}
+        besidePreview={anatomy && showSelf && !outsideSideBoard}
       />
     </div>
   );
