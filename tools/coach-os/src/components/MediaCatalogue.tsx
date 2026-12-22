@@ -266,12 +266,12 @@ export default function MediaCatalogue({ initialPage }: Props) {
       {previewingAsset && <CoachDialog
         onClose={() => setPreviewingAsset(null)}
         aria-label={`Preview ${previewingAsset.title || previewingAsset.filename || previewingAsset.providerAssetId}`}
-        className="max-w-4xl rounded-2xl bg-slate-950 text-white backdrop:bg-slate-950/70"
+        className="max-w-4xl rounded-2xl"
       >
         <section className="p-4">
-          <div className="mb-3 flex items-center justify-between text-white">
+          <div className="mb-3 flex items-center justify-between text-coach-ink">
             <h2 className="font-bold">{previewingAsset.title || previewingAsset.filename || previewingAsset.providerAssetId}</h2>
-            <button type="button" aria-label="Close media preview" onClick={() => setPreviewingAsset(null)} className="rounded border border-white/40 px-3 py-1 text-sm font-semibold">Close</button>
+            <button type="button" aria-label="Close media preview" onClick={() => setPreviewingAsset(null)} className="rounded border border-coach-border hover:bg-coach-accent-soft px-3 py-1 text-sm font-semibold">Close</button>
           </div>
           <div className={`flex items-center justify-center overflow-hidden rounded-xl bg-black ${previewingAsset.mediaType === 'video' ? 'aspect-video' : 'aspect-[4/3]'}`}>
             <CoachMediaPreview exerciseName={previewingAsset.title || previewingAsset.filename || previewingAsset.providerAssetId} media={[{

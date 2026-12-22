@@ -19,6 +19,23 @@ const staleClient = { email: 'today-stale@example.com', name: 'Abe Today Stale',
 const staleLastDate = '2026-07-10'; // seeded below: the only published day this client has
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
+test('session search and the settings drawer stay legible on a narrow coach workspace', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/builder/e2e-client%40example.com?view=sessions');
+  const search = page.getByRole('searchbox', { name: 'Search session history' });
+  await expect(search).toHaveCSS('background-color', 'rgb(23, 32, 50)');
+  await expect(search).toHaveCSS('border-top-color', 'rgb(128, 150, 178)');
+  await expect(search).toHaveCSS('color', 'rgb(240, 245, 252)');
+  expect(await search.evaluate(input => getComputedStyle(input, '::placeholder').color)).toBe('rgb(190, 205, 225)');
+  await search.fill('squat');
+  await expect(search).toHaveCSS('outline-style', 'solid');
+
+  await page.getByLabel('Settings', { exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Client settings' });
+  await expect(settings).toHaveCSS('background-color', 'rgb(34, 46, 67)');
+  await expect(settings).toHaveCSS('color', 'rgb(240, 245, 252)');
+});
+
 function dateKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
@@ -100,6 +117,8 @@ test('Today lists the week board, the queue and the Library, and its Build link 
 
   // This week: seeded clients in display order, seven day cells each.
   const board = page.getByRole('region', { name: 'This week' });
+  await expect(board).toHaveCSS('background-color', 'rgb(34, 46, 67)');
+  await expect(board).toHaveCSS('border-top-color', 'rgb(59, 78, 102)');
   await expect(board.getByRole('button', { name: 'Add client', exact: true })).toBeVisible();
   const names = await board.locator('article.today-client .today-client-name').allTextContents();
   expect(names.filter(name => [boardClient.name, staleClient.name].includes(name))).toEqual([boardClient.name, staleClient.name]);
@@ -187,6 +206,7 @@ test('Today lists the week board, the queue and the Library, and its Build link 
   await recordedCell.locator('a.today-dot').click();
   const peek = page.locator('dialog.program-peek');
   await expect(peek).toHaveAttribute('open', '');
+  await expect(peek).toHaveCSS('background-color', 'rgb(34, 46, 67)');
   await expect(peek.getByRole('heading', { name: boardClient.name, exact: true })).toBeVisible();
   await expect(peek.locator('.cockpit-day')).toHaveCount(7);
   await expect(peek.locator('.cockpit-day[aria-pressed=true]')).toHaveAttribute('aria-label', /: Lower A, recorded$/);
@@ -379,6 +399,9 @@ test('Today edits, archives, restores and adds clients through the Edit Client d
     await page.goto('/#add-client');
     dialog = page.getByRole('dialog', { name: 'Add Client' });
     await expect(dialog).toBeVisible();
+    // This dialog is mounted directly on the document body, outside the board.
+    await expect(dialog).toHaveCSS('background-color', 'rgb(34, 46, 67)');
+    await expect(dialog.getByRole('button', { name: 'Add Client' })).toHaveCSS('color', 'rgb(0, 0, 0)');
     await expect(dialog.getByRole('button', { name: 'Archive…' })).toHaveCount(0);
     await dialog.getByLabel('Name', { exact: true }).fill(added.name);
     await dialog.getByLabel('Email', { exact: true }).fill(added.email);

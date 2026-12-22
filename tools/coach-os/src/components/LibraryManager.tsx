@@ -1570,8 +1570,8 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
 
             {previewExercise && (previewExercise.media.length > 0 || previewExercise.default_demo_url || previewExercise.anatomyDemo?.motionId) && (
                 <div ref={previewDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Preview ${previewExercise.name}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6 outline-none">
-                    <div className="w-full max-w-4xl rounded-2xl bg-slate-950 p-4 shadow-2xl">
-                        <div className="mb-3 flex items-center justify-between text-white">
+                    <div className="w-full max-w-4xl rounded-2xl bg-coach-card p-4 shadow-2xl">
+                        <div className="mb-3 flex items-center justify-between text-coach-ink">
                             <h2 className="font-bold">{previewExercise.name}</h2>
                             <button type="button" aria-label="Close preview" onClick={closePreview} className="rounded-lg p-2 hover:bg-white/10"><X size={20} /></button>
                         </div>

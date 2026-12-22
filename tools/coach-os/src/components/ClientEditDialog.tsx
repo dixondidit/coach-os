@@ -113,7 +113,7 @@ export default function ClientEditDialog({ client, intake, onClose, onDone, prof
     <dialog
       ref={dialogRef}
       aria-labelledby="client-edit-dialog-title"
-      className="m-auto w-[calc(100%-2rem)] max-w-2xl overflow-hidden rounded-lg bg-white p-0 shadow-2xl outline-none backdrop:bg-black/50"
+      className="m-auto w-[calc(100%-2rem)] max-w-2xl overflow-hidden rounded-lg bg-coach-card p-0 text-coach-ink shadow-2xl outline-none backdrop:bg-black/50"
       onCancel={(event) => { event.preventDefault(); close(); }}
       onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}
     >
@@ -184,7 +184,7 @@ export default function ClientEditDialog({ client, intake, onClose, onDone, prof
               </div>
             )}
             <button type="button" onClick={close} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-bold text-gray-700 hover:bg-gray-50">Cancel</button>
-            <button disabled={status === 'saving'} className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
+            <button disabled={status === 'saving'} className="rounded-lg bg-coach-accent px-5 py-2 text-sm font-bold text-coach-on-accent hover:bg-coach-accent-hover disabled:opacity-50">
               {status === 'saving' ? 'Saving...' : editingEmail ? 'Save Changes' : 'Add Client'}
             </button>
           </div>

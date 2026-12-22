@@ -65,7 +65,7 @@ export default function WorkoutHistoryDrawer({ workouts, destinations, recordedH
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
   };
 
-  return <div ref={dialogRef} tabIndex={-1} onKeyDown={trapFocus} role="dialog" aria-modal="true" aria-labelledby="workout-reuse-title" className="fixed inset-0 z-50 overflow-y-auto bg-coach-ink/60 p-4 text-coach-ink">
+  return <div ref={dialogRef} tabIndex={-1} onKeyDown={trapFocus} role="dialog" aria-modal="true" aria-labelledby="workout-reuse-title" className="fixed inset-0 z-50 overflow-y-auto bg-black/60 p-4 text-coach-ink">
     <div className="mx-auto min-h-full max-w-6xl rounded-xl border border-coach-border bg-coach-surface p-5 shadow-xl">
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-coach-border pb-4">
         <div><h2 id="workout-reuse-title" className="text-2xl font-extrabold text-coach-ink">Reuse a workout</h2><p className="text-sm text-coach-muted">Find it, preview the full structure, then copy intact groups to future dates.</p></div>

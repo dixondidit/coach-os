@@ -216,7 +216,7 @@ export default function ExerciseMediaDrawer({ exerciseStableId, exerciseName, co
   }
 
   return <div ref={dialogRef} tabIndex={-1} onKeyDown={trapFocus} role="dialog" aria-modal="true" aria-label={`Compose Exercise Media for ${exerciseName}`} className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/60 p-4">
-    <div className="ml-auto min-h-full w-full max-w-2xl rounded-xl bg-slate-50 p-6 shadow-2xl">
+    <div className="ml-auto min-h-full w-full max-w-2xl rounded-xl bg-coach-card p-6 shadow-2xl">
       <div className="flex items-start justify-between gap-4">
         <div><h2 className="text-2xl font-extrabold">Exercise media</h2><p className="text-sm text-slate-600">{exerciseName || 'New exercise'}</p></div>
         <button type="button" aria-label="Close Exercise Media drawer" disabled={saving} onClick={() => void close()} className="rounded border border-coach-border bg-coach-card px-3 py-2 text-coach-ink transition-colors hover:bg-coach-accent-soft hover:text-coach-accent">Done</button>
