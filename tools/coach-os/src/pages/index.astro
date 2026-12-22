@@ -1,6 +1,7 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import AttentionSignal from '../components/AttentionSignal';
+import UpcomingAppointments from '../components/UpcomingAppointments';
 import TodayInbox from '../components/TodayInbox';
 import ClientVideoArchiveSignal from '../components/ClientVideoArchiveSignal';
 import ProductionSyncControl from '../components/ProductionSyncControl';
@@ -12,7 +13,8 @@ import { loadTodayDashboard } from '../lib/todayDashboardLoader';
 import { describeAsOf, describeDay, formatLongDate, formatMonthDay, formatShortDate, nextClientAction, programmeDays, relativeTime, workspaceHref, type DayCell, type TodayClient } from '../lib/todayDashboard';
 
 // Today: what is programmed this week, how much of it each client recorded,
-// and what is waiting on the coach. Every read is local; unread client messages
+// and what is waiting on the coach. The page renders from local data.
+// Upcoming sessions, unread client messages
 // (TodayInbox) and client videos close to Stream deletion without an archive
 // copy (ClientVideoArchiveSignal) arrive after render. A workout dot opens
 // Program Peek (issue #461): the dot is a link to that client's Cockpit on
@@ -190,6 +192,7 @@ function programme(client: TodayClient): { text: string; detail?: string; tone: 
             </section>
 
             <aside class="today-aside">
+                <UpcomingAppointments client:load names={clientNames} />
                 <ClientVideoArchiveSignal client:idle names={clientNames} />
 
                 <section class="today-panel" aria-labelledby="today-library-heading">

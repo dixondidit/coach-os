@@ -1,5 +1,6 @@
 import type { CoachBranding } from '../../lib/coachBranding';
 import { DashboardIslandProvider, useDashboardRuntime, isSignedOut } from '../../lib/dashboardRuntime';
+import UpcomingSessions from './UpcomingSessions';
 import SignedOutNotice from './SignedOutNotice';
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -63,15 +64,17 @@ function usePublishedSessions() {
   return { sessions, loading, error, signedOut, reload: load };
 }
 
-export default function SessionRecaps({ initialPublicationId = '', branding, impersonating = false }: { initialPublicationId?: string; branding?: CoachBranding; impersonating?: boolean }) {
+type SessionRecapsProps = { initialPublicationId?: string; branding?: CoachBranding; impersonating?: boolean; showAppointments?: boolean };
+
+export default function SessionRecaps({ branding, ...props }: SessionRecapsProps) {
   return (
     <DashboardIslandProvider branding={branding}>
-      <SessionRecapsInner initialPublicationId={initialPublicationId} impersonating={impersonating} />
+      <SessionRecapsInner {...props} />
     </DashboardIslandProvider>
   );
 }
 
-function SessionRecapsInner({ initialPublicationId: selectedId, impersonating }: { initialPublicationId: string; impersonating: boolean }) {
+function SessionRecapsInner({ initialPublicationId: selectedId = '', impersonating = false, showAppointments }: SessionRecapsProps) {
   const { dashboardUrl, dashboardBase, branding, readOnly, apiFetch } = useDashboardRuntime();
   const { sessions, loading, error, signedOut, reload } = usePublishedSessions();
   const selected = sessions.find(item => item.sessionId === selectedId || item.publicationId === selectedId);
@@ -144,6 +147,7 @@ function SessionRecapsInner({ initialPublicationId: selectedId, impersonating }:
       <h1 className="text-2xl font-bold tracking-tight text-dash-ink">Sessions</h1>
       {unread > 0 && <span className="text-sm font-semibold text-dash-accent">{unread} unread</span>}
     </header>
+    {showAppointments && !selectedId && <UpcomingSessions impersonating={impersonating} />}
     {/* Recaps are optional. Only an explicitly opened recap needs loading/error UI. */}
     {selectedId && loading && <p role="status" className="rounded-xl border border-dash-line bg-white p-5 text-sm text-dash-muted">Loading session recaps…</p>}
     {!loading && !error && sessions.length === 0 && (

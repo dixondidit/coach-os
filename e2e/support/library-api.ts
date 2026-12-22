@@ -1001,6 +1001,7 @@ export default {
       '/api/admin/media/reuse-candidates',
       '/api/admin/client-plan',
       '/api/admin/client-dashboard',
+      '/api/admin/appointments',
       '/api/admin/communication',
       '/api/admin/reminders',
       '/api/admin/habits',

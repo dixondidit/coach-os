@@ -154,6 +154,7 @@ jobs:
             e2e/offline-app.smoke.spec.ts \
             e2e/client-communication.smoke.spec.ts \
             e2e/today-dashboard.smoke.spec.ts \
+            e2e/session-schedule.smoke.spec.ts \
             e2e/plan-builder.smoke.spec.ts \
             e2e/follow-up-triage.smoke.spec.ts \
             e2e/guide-links.smoke.spec.ts

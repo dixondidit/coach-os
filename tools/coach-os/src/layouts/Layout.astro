@@ -20,6 +20,7 @@ const sessionPattern = clientSessionFilenamePattern();
 const anatomyRigAssetBaseUrl = coachAnatomyRigAssetBaseUrl();
 const pathname = Astro.url.pathname;
 const primaryLinks = [
+	{ href: '/schedule', label: 'Schedule' },
 	{ href: '/library', label: 'Library' },
 	{ href: '/follow-ups', label: 'Follow-ups' },
 ];
@@ -51,6 +52,10 @@ const secondaryCurrent = secondaryLinks.some((link) => isCurrent(link.href));
 		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 		<meta name="generator" content={Astro.generator} />
 		<title>{title} | Coach OS</title>
+		<style>
+			@media (width < 460px) { .coach-shell-primary a[href="/schedule"] { display: none; } }
+			@media (width >= 460px) { .coach-shell-secondary a[href="/schedule"] { display: none; } }
+		</style>
 	</head>
 	<body class="min-h-screen bg-coach-surface text-coach-ink">
 		<a href="#coach-main" class="coach-skip-link">Skip to main content</a>
@@ -62,7 +67,10 @@ const secondaryCurrent = secondaryLinks.some((link) => isCurrent(link.href));
 				</div>
 				<details class="coach-shell-secondary" data-current={secondaryCurrent || undefined}>
 					<summary>More</summary>
-					<div>{secondaryLinks.map((link) => <a href={link.href} aria-current={isCurrent(link.href) ? 'page' : undefined}>{link.label}</a>)}</div>
+					<div>
+						<a href="/schedule" aria-current={isCurrent('/schedule') ? 'page' : undefined}>Schedule</a>
+						{secondaryLinks.map((link) => <a href={link.href} aria-current={isCurrent(link.href) ? 'page' : undefined}>{link.label}</a>)}
+					</div>
 				</details>
 			</nav>
 		</header>
