@@ -9,6 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
  */
 
 type Harness = {
+  meeting: { self: { videoTrack: MediaStreamTrack } };
   initOptions: unknown;
   broadcasts: { type: string; payload: Record<string, unknown> }[];
   failNext: number;
@@ -642,8 +643,9 @@ test('the coach shows any library demo from search or the Day Ledger, hides it w
 });
 
 test('Show searches the configured Anatomy Rig on demand and can send a motion outside the Exercise Library', async ({ page }) => {
+  await routeSquat(page, undefined, 'lower-trunk-rotations');
   let attempts = 0;
-  await page.route('https://rig.example/v1/motions/manifest.json', (route) => {
+  await page.route('https://rig.example/motions/manifest.json', (route) => {
     attempts++;
     if (attempts === 1) return route.fulfill({ status: 503 });
     const muscles = { primary: ['core'], secondary: [] };
@@ -660,7 +662,7 @@ test('Show searches the configured Anatomy Rig on demand and can send a motion o
   });
   const requests: string[] = [];
   await startAsCoach(page, requests);
-  await page.evaluate(() => { document.documentElement.dataset.anatomyRigAssetBaseUrl = 'https://rig.example/v1/'; });
+  await page.evaluate(() => { document.documentElement.dataset.anatomyRigAssetBaseUrl = 'https://rig.example/'; });
   const search = page.getByRole('combobox', { name: 'Search exercises' });
   expect(attempts).toBe(0);
   await search.fill('goblet');
@@ -671,39 +673,36 @@ test('Show searches the configured Anatomy Rig on demand and can send a motion o
   await expect(page.getByRole('option', { name: /Lower Trunk Rotations.*3D/ })).toBeVisible();
   await search.press('Enter');
   await expect.poll(async () => (await harness(page).shows()).at(-1)).toMatchObject({
-    kind: 'anatomy', motionId: 'lower-trunk-rotations', cameraPreset: 'top', name: 'Lower Trunk Rotations', url: '',
+    kind: 'presentation', motionId: 'lower-trunk-rotations', cameraPreset: 'top', name: 'Lower Trunk Rotations', url: '',
   });
   expect(requests.filter((request) => request.includes('/api/library-exercise-index'))).toHaveLength(1);
   expect(requests.some((request) => request.includes('/api/media-assets/'))).toBe(false);
   const preview = page.locator('[data-anatomy-motion="lower-trunk-rotations"]');
-  await expect(preview).toHaveCount(0);
-  await page.getByRole('button', { name: 'View 3D here' }).click();
   await expect(preview).toBeVisible();
-  await page.getByRole('button', { name: 'Close my view' }).click();
-  await expect(preview).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
   await expect(page.getByLabel('Selected 3D movement')).toHaveText('Lower Trunk Rotations');
   const live = harness(page);
   const sent = (await live.shows()).at(-1)!;
-  await expect(page.getByText('Sent · awaiting playback')).toBeVisible();
+  await expect(page.getByText('Waiting for client video')).toBeVisible();
   await live.playback(sent.sentAt, 'started');
-  await expect(page.getByText('Playback started')).toBeVisible();
+  await expect(page.getByText('Client video confirmed')).toBeVisible();
 
   await live.run('removeClient');
-  await expect(page.getByText('Playback started')).toHaveCount(0);
+  await expect(page.getByText('Client video confirmed')).toHaveCount(0);
   await live.run('addClient');
-  await expect(page.getByText('Sent · awaiting playback')).toBeVisible();
+  await expect(page.getByText('Waiting for client video')).toBeVisible();
   const rejoin = (await live.shows()).at(-1)!;
   expect(rejoin.sentAt).not.toBe(sent.sentAt);
   await live.playback(sent.sentAt, 'started');
-  await expect(page.getByText('Sent · awaiting playback')).toBeVisible();
+  await expect(page.getByText('Waiting for client video')).toBeVisible();
   await live.playback(rejoin.sentAt, 'failed');
-  await expect(page.getByText('Client could not play this movement')).toBeVisible();
+  await expect(page.getByText('No video confirmation from the client')).toBeVisible();
   await page.keyboard.press('x');
   await expect.poll(async () => (await harness(page).shows()).at(-1)).toMatchObject({ kind: 'off' });
 });
 
 // Exercise the real viewer and its resize observer with a tiny local glTF.
-async function routeSquat(page: Page, geometry?: string) {
+async function routeSquat(page: Page, geometry?: string, id = 'squat') {
   const muscles = { primary: [], secondary: [] };
   const headers = { 'access-control-allow-origin': '*' };
   const animation = Buffer.from(new Float32Array([0, 4, 0, 1, 0, 0, 0, 0]).buffer);
@@ -714,7 +713,7 @@ async function routeSquat(page: Page, geometry?: string) {
     schema_version: '2.0.0', base_figure: 'base.glb', muscle_zones: [],
     ...(geometry && { shared_geometry: `motions/${geometry}`, muscle_mask: 'muscle-mask.png' }),
     motions: [{
-      id: 'squat', name: 'Squat', description: 'Squat', glb: 'motions/squat.glb', fps: 24, duration_s: 4, loop: true, muscles,
+      id, name: 'Squat', description: 'Squat', glb: `motions/${id}.glb`, fps: 24, duration_s: 4, loop: true, muscles,
       recommended_views: ['front', 'side_right'],
       phases: [
         { t: 0, label: 'Stand', cue: 'Keep your feet shoulder-width apart.', active_muscles: muscles },
@@ -722,7 +721,7 @@ async function routeSquat(page: Page, geometry?: string) {
       ],
     }],
   } }));
-  await page.route('https://rig.example/motions/squat.glb', route => route.fulfill({ headers, json: {
+  await page.route(`https://rig.example/motions/${id}.glb`, route => route.fulfill({ headers, json: {
     asset: { version: '2.0' }, scenes: [{ nodes: [0] }], nodes: [{ name: 'pelvis' }],
     buffers: [{ uri: geometry ?? 'data:application/octet-stream;base64,' + animation.toString('base64'), byteLength: 32 }],
     bufferViews: [{ buffer: 0, byteLength: 32 }],
@@ -733,6 +732,130 @@ async function routeSquat(page: Page, geometry?: string) {
     animations: [{ samplers: [{ input: 0, output: 1 }], channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }] }],
   } }));
 }
+
+async function openSquat(page: Page) {
+  await routeSquat(page);
+  await startAsCoach(page, [], '/?view=live-coach&cockpit&dark');
+  await page.evaluate(() => { document.documentElement.dataset.anatomyRigAssetBaseUrl = 'https://rig.example'; });
+  const show = async () => {
+    await page.getByRole('combobox', { name: 'Search exercises' }).fill('squat');
+    await page.getByRole('option', { name: /Squat.*3D/ }).click();
+  };
+  return show;
+}
+
+// Sample what the SDK was given, independently of the visible drawing layer.
+async function outgoingInk(page: Page, colour: 'yellow' | 'laser') {
+  return page.evaluate(async colour => {
+    const { videoTrack } = (window as unknown as { liveHarness: Harness }).liveHarness.meeting.self;
+    // Chromium's grabFrame is missing from the pinned DOM declarations.
+    const capture = new ImageCapture(videoTrack) as ImageCapture & { grabFrame(): Promise<ImageBitmap> };
+    const frame = await capture.grabFrame();
+    const sample = document.createElement('canvas');
+    const context = sample.getContext('2d')!;
+    context.drawImage(frame, 0, 0, 300, 150);
+    frame.close();
+    const { data } = context.getImageData(0, 0, 300, 150);
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] > 220 && (colour === 'yellow' ? data[i + 1] > 170 && data[i + 2] < 100 : data[i + 1] < 90 && data[i + 2] < 125)) return true;
+    }
+    return false;
+  }, colour);
+}
+
+test('a coach presents a moving demo, points, marks a paused pose and restores the selected camera', async ({ page }) => {
+  const show = await openSquat(page);
+  const picker = page.getByRole('combobox', { name: 'Camera source' });
+  await picker.selectOption('virtual');
+  await page.getByRole('button', { name: 'Expand', exact: true }).click();
+  await show();
+  await expect(page.getByText('Waiting for client video')).toBeVisible();
+  await expect(page.locator('.live-remote')).toBeVisible();
+  await expect(picker).toHaveCount(0);
+  const player = page.getByRole('region', { name: 'Present 3D demo' });
+  const play = player.getByRole('button', { name: 'Play', exact: true });
+  const pause = player.getByRole('button', { name: 'Pause', exact: true });
+  await player.getByRole('button', { name: 'Point', exact: true }).click();
+  await page.getByLabel('Point at the demo').hover();
+  await expect.poll(() => outgoingInk(page, 'laser')).toBe(true);
+  await expect(pause).toBeVisible();
+  await page.keyboard.press('d');
+  await expect(play).toBeVisible();
+  await player.getByRole('button', { name: 'Circle' }).click();
+  await player.getByRole('button', { name: 'Yellow' }).click();
+  const ink = page.getByLabel('Draw on the demo');
+  const rect = (await ink.boundingBox())!;
+  const circle = () => drag(page, { x: rect.x + rect.width * .3, y: rect.y + rect.height * .4 },
+    { x: rect.x + rect.width * .6, y: rect.y + rect.height * .7 });
+  await circle();
+  await expect.poll(() => outgoingInk(page, 'yellow')).toBe(true);
+  await player.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => outgoingInk(page, 'yellow')).toBe(false);
+  await circle();
+  await page.keyboard.press('k');
+  await expect(pause).toBeVisible();
+  await expect.poll(() => outgoingInk(page, 'yellow')).toBe(false);
+  await player.getByLabel('Movement phase').selectOption({ label: 'Bottom' });
+  await expect(play).toBeVisible();
+  const scrub = player.getByLabel('Scrub 3D animation');
+  await expect(scrub).toHaveValue('2');
+  await player.getByRole('button', { name: 'Next frame' }).click();
+  expect(Number(await scrub.inputValue())).toBeGreaterThan(2);
+  await player.getByRole('button', { name: 'Draw', exact: true }).click();
+  await circle();
+  await expect(ink).toHaveAttribute('data-marks', '1');
+  await player.getByRole('button', { name: 'Side R' }).click();
+  await expect.poll(() => outgoingInk(page, 'yellow')).toBe(false);
+  expect((await markSets(page)).flat()).toEqual([]);
+  await page.keyboard.press('x');
+  await expect(picker).toHaveValue('virtual');
+  await expect(page.locator('video.live-self')).toHaveJSProperty('videoWidth', 1280);
+  await expect(page.getByRole('button', { name: 'Mic on' })).toBeVisible();
+});
+
+test('failed presentation never announces a demo or unmutes a camera that started off', async ({ page }) => {
+  const show = await openSquat(page);
+  const picker = page.getByRole('combobox', { name: 'Camera source' });
+  await picker.selectOption('virtual');
+  await page.getByRole('button', { name: 'Camera on' }).click();
+  await page.evaluate(() => { (window as unknown as { liveHarness: Harness }).liveHarness.failCamera = true; });
+  await show();
+  await expect(page.getByText(/Could not present/)).toBeVisible();
+  expect((await harness(page).shows()).some(media => media.kind === 'presentation')).toBe(false);
+  await expect(page.getByRole('button', { name: 'Camera off' })).toBeVisible();
+  await show();
+  await expect(page.getByText('Waiting for client video')).toBeVisible();
+  await page.getByRole('button', { name: 'Hide', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Camera off' })).toBeVisible();
+  await expect(picker).toHaveValue('virtual');
+});
+
+test('client presentations use the whole incoming video without a second player, even with a board', async ({ page }) => {
+  await joinAsClient(page);
+  const live = harness(page);
+  const sentAt = '2026-01-01T00:00:03.000Z';
+  await live.show({ kind: 'presentation', name: 'Squat', motionId: 'squat', sentAt });
+  const video = page.getByLabel('Live 3D demo');
+  await expect(video).toBeVisible();
+  await expect(video).toHaveCSS('object-fit', 'contain');
+  await expect(page.locator('[data-anatomy-viewer], [data-anatomy-fallback]')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts)).toContainEqual({
+    type: 'anatomy-playback', payload: { sentAt, status: 'started' },
+  });
+  await live.receive({ count: 7, timer: 'off', remainingMs: 0, timerId: 0 });
+  for (const [width, height] of [[390, 844], [844, 390], [1180, 820]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => {
+      const view = (await video.boundingBox())!;
+      const board = await box(page, 'Reps and timer');
+      return view.height > height * .48 && (view.x + view.width <= board.x + 1 || view.y + view.height <= board.y + 1);
+    }).toBe(true);
+    await expect(page.getByRole('button', { name: 'Leave' })).toBeInViewport();
+  }
+  await live.show({ kind: 'off', url: '', sentAt: '2026-01-01T00:00:04.000Z' });
+  await expect(video).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Rep count' })).toContainText('7');
+});
 
 test('3D starts the clip and shared body before the texture finishes and retries a failed catalog', async ({ page }) => {
   const body = `geometry-${'a'.repeat(64)}.bin`;
@@ -1765,6 +1888,7 @@ test('after a rejoin only this connection\'s sends count as delivered: a failed 
 
 
 test('exercise agenda prepares program, recent and manual demos, then shows and edits them live', async ({ page }) => {
+  await routeSquat(page, undefined, 'curl');
   await openCoach(page, [], '/?view=live-coach&exercises');
   const tray = page.getByRole('group', { name: 'Exercise agenda' });
   const live = harness(page);
@@ -1780,6 +1904,7 @@ test('exercise agenda prepares program, recent and manual demos, then shows and 
   if (process.env.LIVE_SHOW_SHOTS) await tray.screenshot({ path: process.env.LIVE_SHOW_SHOTS + '/exercise-prep.png' });
   await expect(page.locator('.agenda-save')).toHaveText(/^Saved/);
   await page.reload();
+  await page.evaluate(() => { document.documentElement.dataset.anatomyRigAssetBaseUrl = 'https://rig.example'; });
   await expect(tray.locator('li')).toHaveText([/Goblet squat/, /Split squat/, /Curl/]);
   await startCall(page);
   const video = tray.getByRole('button', { name: 'Show Split squat (Video)' });
@@ -1795,7 +1920,7 @@ test('exercise agenda prepares program, recent and manual demos, then shows and 
   await expect(current).toContainText('Split squat');
   await tray.getByLabel('Split squat done').check();
   await page.keyboard.press(']');
-  await expect.poll(last).toMatchObject({ kind: 'anatomy', motionId: 'curl', cameraPreset: 'front' });
+  await expect.poll(last).toMatchObject({ kind: 'presentation', motionId: 'curl', cameraPreset: 'front' });
   await page.keyboard.press('[');
   await expect.poll(last).toMatchObject({ kind: 'video', name: 'Split squat' });
   await expect(current).toContainText('Split squat');
@@ -1808,7 +1933,7 @@ test('exercise agenda prepares program, recent and manual demos, then shows and 
   await tray.getByLabel('Remove Goblet squat').click();
   await find.fill('gob');
   await find.press('[');
-  expect(await last()).toMatchObject({ kind: 'anatomy' });
+  expect(await last()).toMatchObject({ kind: 'presentation' });
   await find.press('Escape');
   await expect(find).not.toBeFocused();
   await expect(find).toHaveValue('gob[');

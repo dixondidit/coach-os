@@ -1,9 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import AnatomyRigPlayer from '../../../../src/components/anatomy/AnatomyRigPlayer';
 import { anatomyRigAssetBaseUrlFromDocument } from '../../../../src/lib/anatomyDemo';
 import { loadAnatomyRegistry } from '../../../../src/lib/anatomyManifestCache';
-import type { AnatomyPlayback, ShownMedia } from '../../../../src/lib/realtimeProtocol';
+import type { ShownMedia } from '../../../../src/lib/realtimeProtocol';
 import { loadShowableExercises, searchShowable, withAnatomyMotions, type ShowableExercise } from '../lib/liveShow';
 import { anchorInClip, dropdownPlacement, type DropdownPosition } from '../lib/liveStageLayout';
 
@@ -40,25 +39,6 @@ export function useDemoCatalog() {
   return { exercises, loading, loadError, load: () => { library.load(); rig.load(); } };
 }
 
-/** Coaches can inspect the motion without replacing the client's video or changing the client's playback. */
-function CoachMotionView({ media }: { media: Extract<ShownMedia, { kind: 'anatomy' }> }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div>
-      <button type="button" className="ledger-button" data-small aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'Close my view' : 'View 3D here'}
-      </button>
-      {open && <AnatomyRigPlayer compact workout title={media.name} anatomyDemo={{
-        motionId: media.motionId,
-        cameraPreset: media.cameraPreset ?? null,
-        defaultPhase: media.defaultPhase ?? null,
-        playbackConfig: {},
-        poster: null,
-      }} />}
-    </div>
-  );
-}
-
 function optionKey({ name, demo }: ShowableExercise) {
   return `${demo.kind}:${demo.kind === 'anatomy' ? demo.motionId : demo.id}:${name}`;
 }
@@ -71,10 +51,8 @@ function optionKey({ name, demo }: ShowableExercise) {
  * While an image is shown, Draw on it puts it on the coach's stage to draw on
  * (#602), and reads Back to live once it is there.
  */
-export default function LiveShowRow({ shown, playback, settled, busy, hiding, note, searchRef, onImage, onShowDemo, onShowFile, onHide, onDrawToggle }: {
+export default function LiveShowRow({ shown, busy, hiding, note, searchRef, onImage, onShowDemo, onShowFile, onHide, onDrawToggle }: {
   shown: ShownMedia;
-  playback: AnatomyPlayback | null;
-  settled: boolean;
   /** The coach's stage is on the shown image rather than the client's video. */
   onImage: boolean;
   /** "Uploading" or "Loading the demo" while a show is on its way. */
@@ -286,17 +264,10 @@ export default function LiveShowRow({ shown, playback, settled, busy, hiding, no
         <span className="live-readout live-show-shown" aria-label={shown?.kind === 'anatomy' ? 'Selected 3D movement' : "Shown on the client's screen"} title={showing}>{busy ?? showing}</span>
         {shown?.kind === 'image' && <button type="button" className="ledger-button" data-small onClick={onDrawToggle}>{onImage ? 'Back to live' : 'Draw on it'}</button>}
         {/* Also while a show is on its way, which Hide cancels. */}
-        {(shown || busy || hiding) && <button type="button" className="ledger-button" data-small onClick={onHide}>Hide</button>}
+        {shown?.kind !== 'anatomy' && (shown || busy || hiding) && <button type="button" className="ledger-button" data-small onClick={onHide}>Hide</button>}
       </div>
-      {shown?.kind === 'anatomy' && !busy && !note ? (
-        <p role="status" className={playback === 'failed' ? 'live-error' : 'live-hint'}>
-          {playback === 'failed' ? 'Client could not play this movement'
-            : playback === 'started' ? 'Playback started'
-            : settled ? 'Sent · awaiting playback' : 'Sending movement…'}
-        </p>
-      ) : <p className="live-hint">S search · X hide · paste or drop an image</p>}
+      <p className="live-hint">S search · X hide · paste or drop an image</p>
       {(note || loadError) && <p className="live-error" role="alert">{note ?? loadError}</p>}
-      {shown?.kind === 'anatomy' && <CoachMotionView media={shown} />}
     </>
   );
 }

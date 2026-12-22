@@ -112,7 +112,7 @@ const pipStyle = (portrait: boolean): React.CSSProperties => ({
   marginRight: 'env(safe-area-inset-right)',
 });
 
-function RemoteView({ participant, objectFit, onBlocked, unlock, pip, portrait, hidden }: {
+function RemoteView({ participant, objectFit, onBlocked, unlock, pip, portrait, hidden, presentation, onPlayback }: {
   participant: RTKParticipant;
   objectFit: 'cover' | 'contain';
   onBlocked: () => void;
@@ -122,6 +122,8 @@ function RemoteView({ participant, objectFit, onBlocked, unlock, pip, portrait, 
   portrait: boolean;
   /** A demo or image is shown in his place (#601): his video is hidden, not removed, and his audio carries on. */
   hidden: boolean;
+  presentation?: string;
+  onPlayback: (status: AnatomyPlayback) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -133,6 +135,33 @@ function RemoteView({ participant, objectFit, onBlocked, unlock, pip, portrait, 
     participant.registerVideoElement(el);
     return () => participant.deregisterVideoElement(el);
   }, [participant]);
+
+  // The coach sends the selection after publishing its first frame. Confirm
+  // receipt only after this device actually displays new video, even on rejoin.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!presentation || !video) return;
+    const timeout = window.setTimeout(() => onPlayback('failed'), 8000);
+    const seen = () => {
+      if (document.hidden || !video.videoWidth || video.paused) return;
+      window.clearTimeout(timeout);
+      onPlayback('started');
+      video.removeEventListener('timeupdate', seen);
+    };
+    let frame = 0;
+    if (video.requestVideoFrameCallback) {
+      const check = () => {
+        if (document.hidden || !video.videoWidth || video.paused) frame = video.requestVideoFrameCallback(check);
+        else seen();
+      };
+      frame = video.requestVideoFrameCallback(check);
+    } else video.addEventListener('timeupdate', seen);
+    return () => {
+      window.clearTimeout(timeout);
+      if (frame) video.cancelVideoFrameCallback(frame);
+      video.removeEventListener('timeupdate', seen);
+    };
+  }, [participant, presentation, onPlayback]);
 
   useEffect(() => {
     const onAudio = (payload: { audioEnabled: boolean; audioTrack: MediaStreamTrack }) => setAudioTrack(payload.audioEnabled ? payload.audioTrack : undefined);
@@ -164,8 +193,9 @@ function RemoteView({ participant, objectFit, onBlocked, unlock, pip, portrait, 
         autoPlay
         playsInline
         muted
-        className={`${pip ? PIP_CLASS : 'absolute inset-0 h-full w-full bg-black'} ${hidden ? 'invisible' : ''}`}
-        style={pip ? pipStyle(portrait) : { objectFit }}
+        aria-label={presentation ? 'Live 3D demo' : undefined}
+        className={presentation ? 'order-1 min-h-0 w-full flex-1 bg-black object-contain' : `${pip ? PIP_CLASS : 'absolute inset-0 h-full w-full bg-black'} ${hidden ? 'invisible' : ''}`}
+        style={presentation ? undefined : pip ? pipStyle(portrait) : { objectFit }}
       />
       <audio ref={audioRef} autoPlay playsInline />
     </>
@@ -203,7 +233,8 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   const [, setShownSecond] = useState('');
   const [shown, setShown] = useState<ShownMedia>(null);
   const anatomy = shown?.kind === 'anatomy';
-  const landscapeDemo = anatomy && landscape;
+  const presented = anatomy && shown.presented;
+  const landscapeDemo = anatomy && !presented && landscape;
   const shownRef = useRef<ShownMedia>(null);
   const [shownAt, setShownAt] = useState('');
   const latestShow = useRef('');
@@ -497,7 +528,8 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
         {remotes.length === 0 ? (
           <p className="absolute inset-0 flex items-center justify-center text-sm text-white/70">Waiting for {coachName} to join</p>
         ) : (
-          remotes.map((p) => <RemoteView key={p.id} participant={p} objectFit={fit} onBlocked={onBlocked} unlock={unlock} pip={marked} portrait={portrait} hidden={!!shown} />)
+          remotes.map((p) => <RemoteView key={p.id} participant={p} objectFit={fit} onBlocked={onBlocked} unlock={unlock} pip={marked} portrait={portrait}
+            hidden={!!shown && !presented} presentation={presented ? shownAt : undefined} onPlayback={reportPlayback} />)
         )}
 
         <div
@@ -541,7 +573,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
           />
         </div>
         {marked && <TelestrationCanvas media={selfVideo} fit="contain" shapes={marks} mirrored={mirror} />}
-        {shown && (
+        {shown && !presented && (
           <LiveShownMedia
             sentAt={shownAt}
             onPlayback={reportPlayback}
@@ -712,7 +744,7 @@ export default function LiveSessionCall() {
 function shownMediaIdentity(media: ShownMedia): string {
   if (!media) return 'none';
   if (media.kind === 'anatomy') {
-    return `anatomy:${media.motionId}:${media.cameraPreset ?? ''}:${media.defaultPhase ?? ''}`;
+    return `${media.presented ? 'presentation' : 'anatomy'}:${media.motionId}:${media.cameraPreset ?? ''}:${media.defaultPhase ?? ''}`;
   }
   return `${media.kind}:${media.url}`;
 }
