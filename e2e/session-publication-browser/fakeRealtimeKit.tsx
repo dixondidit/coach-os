@@ -168,6 +168,7 @@ class FakeParticipants extends Emitter {
       return Promise.reject(new Error('Synthetic broadcast failure'));
     }
     harness.broadcasts.push({ type, payload });
+    if (type === 'private-clips') harness.relay?.postMessage({ type, payload, peerId: harness.view });
     return Promise.resolve();
   }
   async kickAll() {}
@@ -209,6 +210,11 @@ const harness = {
   throwNext: 0,
   /** The types of the sends `failNext` rejected, in order. */
   failed: [] as string[],
+  relay: null as BroadcastChannel | null,
+  connectClips() {
+    harness.relay = new BroadcastChannel('test-live-clips');
+    harness.relay.onmessage = ({ data }) => harness.meeting?.participants.emit('broadcastedMessage', data);
+  },
   addClient(size?: { width?: number; height?: number }) {
     harness.meeting?.participants.joined.toArray().forEach((participant) => participant.dispose());
     harness.meeting?.participants.set([new FakeParticipant('client', size)]);
@@ -217,8 +223,8 @@ const harness = {
     const client = harness.meeting?.participants.joined.toArray()[0];
     client?.setVideoSize(width, height);
   },
-  startClientAudio() {
-    const client = harness.meeting!.participants.joined.toArray()[0];
+  startClientAudio(coach = false) {
+    const client = coach ? harness.meeting!.self : harness.meeting!.participants.joined.toArray()[0];
     const context = new AudioContext();
     const tone = context.createOscillator();
     const output = context.createMediaStreamDestination();
@@ -233,8 +239,8 @@ const harness = {
     harness.meeting?.participants.joined.toArray().forEach((participant) => participant.dispose());
     harness.meeting?.participants.set([]);
   },
-  receive(type: string, payload: Record<string, unknown>) {
-    harness.meeting?.participants.emit('broadcastedMessage', { type, payload, timestamp: Date.now() });
+  receive(type: string, payload: Record<string, unknown>, peerId?: string) {
+    harness.meeting?.participants.emit('broadcastedMessage', { type, payload, peerId, timestamp: Date.now() });
   },
 };
 (window as unknown as { liveHarness: typeof harness }).liveHarness = harness;

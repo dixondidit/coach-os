@@ -17,9 +17,10 @@ type Harness = {
   unplugCamera: (id: string) => void;
   addClient: (size?: { width?: number; height?: number }) => void;
   resizeClientVideo: (width: number, height: number) => void;
-  startClientAudio: () => string;
+  startClientAudio: (coach?: boolean) => string;
+  connectClips: () => void;
   removeClient: () => void;
-  receive: (type: string, payload: Record<string, unknown>) => void;
+  receive: (type: string, payload: Record<string, unknown>, peerId?: string) => void;
 };
 const harness = (page: Page) => ({
   receive: (payload: Record<string, unknown>) => page.evaluate((payload) => (window as unknown as { liveHarness: Harness }).liveHarness.receive('signal-board', { sentAt: 'now', ...payload }), payload),
@@ -2216,4 +2217,199 @@ test('expanded controls stay clickable with a grabbed frame in short windows and
   await search.press('Escape');
   await page.getByRole('button', { name: 'Collapse' }).click();
   await expect(page.locator('.live-pane.live-expanded')).toHaveCount(0);
+});
+
+// Connect just the clip controls between two pages. The camera and mic are
+// synthetic, but both UIs, MediaRecorder, the ring and playback are real.
+async function pairClipPages(coach: Page, client: Page) {
+  await joinAsClient(client);
+  await client.setViewportSize({ width: 1024, height: 768 });
+  for (const page of [coach, client]) {
+    await page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.connectClips());
+  }
+}
+async function allowClips(coach: Page, client: Page) {
+  await coach.getByRole('button', { name: 'Ask to enable clips' }).click();
+  await client.getByRole('button', { name: 'Allow clips' }).click();
+  await expect(coach.getByText('Silent buffer on')).toBeVisible();
+  await expect(client.getByText('Silent video buffer on')).toBeVisible();
+}
+
+test('private clips keep client sets silent, mark during a set and review voiced coach demos only in the Cockpit', async ({ page, context }) => {
+  const requests: string[] = [];
+  await startAsCoach(page, requests, '/?view=live-coach&cockpit&dark');
+  const client = await context.newPage();
+  await pairClipPages(page, client);
+  await harness(page).resizeClientVideo(1280, 720);
+  await page.evaluate(() => {
+    const live = (window as unknown as { liveHarness: Harness }).liveHarness;
+    live.startClientAudio();
+    live.startClientAudio(true);
+  });
+  await page.keyboard.press('v');
+  await page.keyboard.press('r');
+  await expect(page.getByText('Recording silent set')).toHaveCount(0);
+  await allowClips(page, client);
+  await page.keyboard.press('r');
+  await expect(client.getByText('Recording your set without sound')).toBeVisible();
+  // Fill the complete lookback window, then capture the lead-out as well.
+  await page.waitForTimeout(2900);
+  await page.keyboard.press('v');
+  await expect(page.getByText('1/12', { exact: true })).toBeVisible();
+  await page.keyboard.press('r');
+  await expect(page.getByText('2/12', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Record my demo + mic' }).click();
+  await expect(client.getByText(/Recording coach video and voice/)).toBeVisible();
+  await page.waitForTimeout(1300);
+  await page.getByRole('button', { name: 'End session', exact: true }).click();
+
+  const tray = page.getByRole('region', { name: 'Private clip review' });
+  const items = tray.getByRole('article');
+  await expect(items).toHaveCount(3);
+  await expect(items.nth(0)).toContainText('Client set · silent');
+  await expect(items.nth(1)).toContainText(/Client moment · (2\.[5-9]|3\.0)s/);
+  await expect(items.nth(2)).toContainText('Coach demo · voice');
+  await expect(client.getByRole('button', { name: 'Stop and erase clips' })).toHaveCount(0);
+  await tray.getByRole('button', { name: 'Play moment' }).click();
+  await expect.poll(() => tray.getByRole('slider').inputValue()).not.toEqual('0');
+  for (const [index, audio] of [0, 1].entries()) {
+    const player = tray.locator('video').nth(index);
+    await expect.poll(() => player.evaluate((v: HTMLVideoElement) =>
+      Number.isFinite(v.duration) && v.duration > 0 && !v.seeking && v.currentTime === 0)).toBe(true);
+    const decoded = await player.evaluate(async (video: HTMLVideoElement) => {
+      await video.play();
+      const stream = (video as HTMLVideoElement & { captureStream(): MediaStream }).captureStream();
+      return [stream.getAudioTracks().length, video.videoWidth, video.videoHeight];
+    });
+    expect(decoded).toEqual(audio ? [1, 640, 480] : [0, 1280, 720]);
+    await expect.poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0);
+  }
+  const note = items.first().getByRole('textbox');
+  await note.fill('Check balance');
+  await tray.getByRole('button', { name: 'Accept observation' }).first().click();
+  await expect(items.first().getByText('Accepted ✓')).toBeVisible();
+  await note.fill('Check stance');
+  await expect(items.first().getByText('Accept observation')).toBeVisible();
+  await items.first().getByRole('button', { name: 'Discard clip' }).click();
+  await expect(items).toHaveCount(2);
+  await expect(items.first().getByRole('textbox')).toHaveValue('');
+  await tray.getByRole('button', { name: 'Erase all clips' }).click();
+  await expect(tray).toHaveCount(0);
+  expect(requests.filter(path => path.startsWith('POST'))).toEqual(['POST /api/live-sessions', 'POST /api/live-sessions/live-1/end']);
+});
+
+test('private clips require this peer and grant, erase on revoke or camera loss, and fail closed on a lost stop', async ({ page, context }) => {
+  await startAsCoach(page);
+  const client = await context.newPage();
+  await pairClipPages(page, client);
+  const ask = page.getByRole('button', { name: 'Ask to enable clips' });
+  await ask.click();
+
+  await client.getByRole('button', { name: 'Decline' }).click();
+  await expect(ask).toBeVisible();
+  await ask.click();
+  await page.evaluate(() => {
+    const live = (window as unknown as { liveHarness: Harness }).liveHarness;
+    const [old, current] = live.broadcasts.filter(b => b.type === 'private-clips' && b.payload.action === 'ask');
+    live.receive('private-clips', { id: old.payload.id, action: 'allow' }, 'client');
+    live.receive('private-clips', { id: current.payload.id, action: 'allow' }, 'another-peer');
+  });
+  await expect(page.getByText('Waiting for permission…')).toBeVisible();
+  await client.getByRole('button', { name: 'Allow clips' }).click();
+  await page.getByRole('button', { name: 'Record my demo + mic' }).click();
+  await expect(page.getByText(/Turn on your camera and mic/)).toBeVisible();
+  await page.keyboard.press('r');
+  await expect(client.getByText('Recording your set without sound')).toBeVisible();
+  await client.getByRole('button', { name: 'Stop and erase clips' }).click();
+  await expect(ask).toBeVisible();
+  await allowClips(page, client);
+  await expect(page.getByText('0/12', { exact: true })).toBeVisible();
+  await harness(page).resizeClientVideo(720, 1280);
+  await expect(ask).toBeVisible();
+  await expect(client.getByRole('button', { name: 'Stop and erase clips' })).toHaveCount(0);
+  await allowClips(page, client);
+  await page.keyboard.press('r');
+  await expect(client.getByText('Recording your set without sound')).toBeVisible();
+  await harness(client).throwNext(1);
+  await client.getByRole('button', { name: 'Stop and erase clips' }).click();
+  await page.getByRole('button', { name: 'End session', exact: true }).click();
+  await expect(page.getByText(/Session ended/)).toBeVisible();
+  await expect(page.getByText(/could not be confirmed/)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Private clip review' })).toHaveCount(0);
+});
+
+test('private clips expire and a failed video encoder leaves stereo archiving intact', async ({ page, context }) => {
+  await openCoach(page, [], '/?view=live-coach');
+  const recording = { enabled: true, revision: 4, engine: 'openai-stereo' };
+  await page.route('**/api/live-sessions', route => route.fulfill({
+    json: { session: { id: 'live-1', startedAt: 1 }, token: 'fixture', recording },
+  }));
+  await page.route('**/api/session-recording-settings?*', route => route.fulfill({ json: { recording } }));
+  let upload: FormData | undefined;
+  await page.route('**/api/session-jobs', async route => {
+    const request = route.request();
+    upload = await new Response(new Uint8Array(request.postDataBuffer()!), { headers: request.headers() }).formData();
+    await route.fulfill({ json: { sessionId: 'audio-only', audioArchived: true } });
+  });
+  await startCall(page);
+  const client = await context.newPage();
+  await pairClipPages(page, client);
+  await page.evaluate(() => {
+    const live = (window as unknown as { liveHarness: Harness }).liveHarness;
+    live.startClientAudio();
+    live.startClientAudio(true);
+  });
+  await expect(page.getByText(/recording stereo/)).toBeVisible();
+  await expect(client.getByRole('button', { name: 'Allow clips' })).toHaveCount(0);
+  await allowClips(page, client);
+  await page.keyboard.press('r');
+  await expect(client.getByText('Recording your set without sound')).toBeVisible();
+  await page.waitForTimeout(1200);
+  await page.getByRole('button', { name: 'Stop and erase clips' }).click();
+  await expect(page.getByText(/recording stereo/)).toBeVisible();
+  await allowClips(page, client);
+  await page.evaluate(() => {
+    window.MediaRecorder = class extends MediaRecorder {
+      constructor(stream: MediaStream, options?: MediaRecorderOptions) {
+        if (stream.getVideoTracks().length) throw new Error('No encoder');
+        super(stream, options);
+      }
+    };
+  });
+  await page.keyboard.press('r');
+  await expect(page.getByText(/Video recording unavailable/)).toBeVisible();
+  await page.waitForTimeout(500);
+  await page.keyboard.press('v');
+  await expect(page.getByText('1/12', { exact: true })).toBeVisible();
+  await page.clock.install();
+  await page.getByRole('button', { name: 'End session', exact: true }).click();
+  await expect(page.getByText(/Audio archived/)).toBeVisible();
+  expect(upload?.get('audioLayout')).toBe('stereo-coach-client');
+  const file = upload?.get('file') as File;
+  expect(file.type).toMatch(/^audio\//);
+  expect(file.size).toBeGreaterThan(1000);
+  const tray = page.getByRole('region', { name: 'Private clip review' });
+  await expect(tray.getByRole('article')).toHaveCount(1);
+  await page.clock.fastForward(601_000);
+  await expect(tray).toHaveCount(0);
+});
+
+test('private clips lose permission on rejoin and stop when permission updates disappear', async ({ page, context }) => {
+  await startAsCoach(page);
+  const client = await context.newPage();
+  await pairClipPages(page, client);
+  await allowClips(page, client);
+  await page.getByRole('textbox', { name: 'Custom time' }).pressSequentially('vr');
+  await expect(page.getByText('Silent buffer on')).toBeVisible();
+  await harness(page).run('removeClient');
+  await expect(client.getByRole('button', { name: 'Stop and erase clips' })).toHaveCount(0);
+  await harness(page).run('addClient');
+  await allowClips(page, client);
+  await harness(client).failNext(10);
+  await page.getByRole('button', { name: 'Silent set (R)' }).click();
+  // The call and video remain live but the client stops answering status pings.
+  await expect(page.getByText(/Clip permission expired/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Ask to enable clips' })).toBeVisible();
+  await expect(client.getByRole('button', { name: 'Stop and erase clips' })).toHaveCount(0);
+  await expect(page.locator('.live-remote')).toHaveJSProperty('paused', false);
 });

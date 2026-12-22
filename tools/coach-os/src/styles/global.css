@@ -505,14 +505,14 @@
   .live-pane { grid-column: auto; }
   .cockpit-rail-rest { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
 }
-.client-cockpit:has(.live-pane:not(.live-expanded) .live-stage) { max-width: min(116rem, 100%); }
+.client-cockpit:has(.live-pane:not(.live-expanded) :is(.live-stage, .live-review)) { max-width: min(116rem, 100%); }
 @container cockpit (min-width: 960px) {
-  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) {
+  .cockpit-grid:has(.live-pane:not(.live-expanded) :is(.live-stage, .live-review)) {
     grid-template-columns: minmax(340px, 1fr) clamp(600px, 58%, 700px);
   }
 }
 @container cockpit (min-width: 1220px) {
-  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) {
+  .cockpit-grid:has(.live-pane:not(.live-expanded) :is(.live-stage, .live-review)) {
     grid-template-columns: minmax(524px, 1fr) clamp(680px, 56%, 1040px);
   }
 }
@@ -529,35 +529,35 @@
 }
 /* Until the Cockpit can hold the program beside a two-column live call, give the live call its own full-width row. */
 @container cockpit (min-width: 580px) and (width < 960px) {
-  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) {
+  .cockpit-grid:has(.live-pane:not(.live-expanded) :is(.live-stage, .live-review)) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) > .cockpit-rail {
+  .cockpit-grid:has(.live-pane:not(.live-expanded) :is(.live-stage, .live-review)) > .cockpit-rail {
     display: grid;
     position: static;
     max-height: none;
     overflow: visible;
     order: -1;
   }
-  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) .cockpit-agenda-slot {
+  .cockpit-grid:has(.live-pane:not(.live-expanded) :is(.live-stage, .live-review)) .cockpit-agenda-slot {
     display: contents;
     grid-column: auto;
     grid-row: auto;
   }
-  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) .cockpit-agenda {
+  .cockpit-grid:has(.live-pane:not(.live-expanded) :is(.live-stage, .live-review)) .cockpit-agenda {
     position: static;
     max-height: none;
     overflow: visible;
   }
-  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) .cockpit-agenda > .live-pane:not(.live-expanded) {
+  .cockpit-grid:has(.live-pane:not(.live-expanded) :is(.live-stage, .live-review)) .cockpit-agenda > .live-pane:not(.live-expanded) {
     min-height: 0;
     overflow: visible;
   }
-  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) .cockpit-rail-rest {
+  .cockpit-grid:has(.live-pane:not(.live-expanded) :is(.live-stage, .live-review)) .cockpit-rail-rest {
     grid-column: auto;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .cockpit-grid:has(.live-pane:not(.live-expanded) .live-stage) .last-session {
+  .cockpit-grid:has(.live-pane:not(.live-expanded) :is(.live-stage, .live-review)) .last-session {
     grid-column: auto;
   }
 }
@@ -875,6 +875,15 @@ html[data-run-import-active] .run-import-install { opacity: .82; }
 .live-waiting, .live-camera-off { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 12px; text-align: center; font-size: 13px; color: #d8e0de; }
 .live-camera-off { background: rgba(11, 15, 14, .85); }
 .live-status { position: absolute; left: 8px; top: 8px; border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 650; color: #fff; background: rgba(0, 0, 0, .65); }
+.live-clip-status { position: absolute; bottom: 8px; left: 8px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; max-width: calc(100% - 16px); border-radius: 8px; padding: 4px 8px; color: white; background: #101519ed; font-size: 12px; font-weight: 650; }
+.live-clip-status span::before { content: '●'; margin-right: 5px; color: #ff7777; }
+.live-clip-status button { cursor: pointer; padding: 5px 8px; border-radius: 6px; color: #201212; background: white; }
+.live-review { margin: 12px 0; }
+.live-clip-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 8px; }
+.live-clip { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 10px; font-size: 13px; border: 1px solid var(--today-border, var(--coach-border)); border-radius: 10px; }
+.live-clip :is(img, video) { width: 100%; max-height: 42vh; object-fit: contain; border-radius: 6px; background: #0b0f0e; }
+.live-clip textarea { min-width: 0; padding: 6px; border: 1px solid var(--coach-border); border-radius: 6px; color: var(--coach-ink); background: var(--coach-card); }
+.live-clip .live-signal-row input[type=range] { flex: 1; }
 .live-controls { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .live-camera { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; min-width: 0; }
 .live-camera .ledger-button { padding-inline: 6px; }
