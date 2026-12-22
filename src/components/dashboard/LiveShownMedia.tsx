@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { brandingFromDocument } from '../../lib/coachBranding';
 import type { AnatomyPlayback, LiveShape, ShownMedia } from '../../lib/realtimeProtocol';
 import AnatomyRigPlayer from '../anatomy/AnatomyRigPlayer';
@@ -26,11 +26,12 @@ export const IMAGE_RETRY_MS = 1500;
  * in the top left corner; an ad hoc image has none. The coach's `marks` (#602)
  * are drawn over an image, never mirrored; a video or 3D demo draws none.
  */
-export default function LiveShownMedia({ media, marks, sentAt, onPlayback }: {
+export default function LiveShownMedia({ media, marks, sentAt, onPlayback, sideBoard }: {
   media: Exclude<ShownMedia, null>;
   marks: readonly LiveShape[];
   sentAt: string;
   onPlayback: (status: AnatomyPlayback) => void;
+  sideBoard?: ReactNode;
 }) {
   // The `<img>` is remounted for its retry, so the canvas follows whichever element is up.
   const [image, setImage] = useState<HTMLImageElement | null>(null);
@@ -47,7 +48,7 @@ export default function LiveShownMedia({ media, marks, sentAt, onPlayback }: {
   const { coachName } = brandingFromDocument();
   const label = media.name ? `${media.name} demo` : `Image from ${coachName}`;
   return (
-    <section className={`z-[5] bg-black ${media.kind === 'anatomy' ? 'min-h-0 flex-1 overflow-y-auto' : 'absolute inset-0'}`} aria-label={label}>
+    <section className={`z-[5] bg-black ${media.kind === 'anatomy' ? 'live-demo-media min-h-0 flex-1 overflow-y-auto' : 'absolute inset-0'}`} aria-label={label}>
       {media.kind === 'anatomy' ? (
         <AnatomyRigPlayer
           anatomyDemo={{
@@ -73,6 +74,7 @@ export default function LiveShownMedia({ media, marks, sentAt, onPlayback }: {
         <img key={load} ref={setImage} src={media.url} alt={label} className="absolute inset-0 h-full w-full object-contain" onError={() => setLoad(load === 'first' ? 'waiting' : 'failed')} />
       )}
       {media.kind === 'image' && marks.length > 0 && <TelestrationCanvas media={image} fit="contain" shapes={marks} />}
+      {sideBoard}
       {media.kind !== 'anatomy' && media.name && (
         <p
           className="absolute left-3 max-w-[45%] truncate rounded bg-black/70 px-2 py-0.5 text-sm font-semibold text-white"

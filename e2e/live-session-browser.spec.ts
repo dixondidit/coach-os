@@ -248,6 +248,12 @@ test('the board shows the count and timer under the picture, or on the right of 
   // The widest numbers fit at every screen size the board must serve.
   for (const { width, height, stacked } of boardViewports) {
     await page.setViewportSize({ width, height });
+    // Both phone orientations stack the numbers. Wait for the board itself
+    // to move before comparing button positions across the rotation.
+    if (stacked && width > height) {
+      await expect.poll(async () => (await box(page, 'Reps and timer')).x).toBeCloseTo(width * 0.6, 0);
+      expect((await box(page, 'Reps and timer')).height).toBeCloseTo(height, 0);
+    }
     for (const payload of [{ count: 999, timer: 'paused', remainingMs: 3_599_000, timerId: 1 }, { count: 0, timer: 'paused', remainingMs: 3_599_000, timerId: 1 }, { count: 999, timer: 'off', remainingMs: 0, timerId: 0 }]) {
       await live.receive(payload);
       const names = [payload.count ? 'Rep count' : null, payload.timer === 'off' ? null : 'Timer'].filter((item): item is string => !!item);
@@ -276,11 +282,6 @@ test('the board shows the count and timer under the picture, or on the right of 
       if (process.env.LIVE_BOARD_SHOTS) await page.screenshot({ path: `${process.env.LIVE_BOARD_SHOTS}/board-${width}x${height}-${payload.count ? 'count' : ''}${payload.timer === 'off' ? '' : 'timer'}.png` });
     }
   }
-
-  // A phone on its side: the board is the right 40%, full height.
-  const right = await box(page, 'Reps and timer');
-  expect(right.x).toBeCloseTo(844 * 0.6, 0);
-  expect(right.height).toBeCloseTo(390, 0);
 
   await live.receive({ count: 0, timer: 'off', remainingMs: 0, timerId: 0 });
   await expect(board).toHaveCount(0);
@@ -739,7 +740,7 @@ test('workout fullscreen keeps the canvas and paused position through rotation a
   await expand.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
-  expect((await canvas.boundingBox())!.height).toBeGreaterThan(inline.height);
+  await expect.poll(async () => (await canvas.boundingBox())!.height).toBeGreaterThan(inline.height);
   await dialog.getByRole('button', { name: 'Next position' }).click();
   const position = await dialog.getByRole('heading', { level: 4 }).innerText();
   await page.setViewportSize({ width: 844, height: 390 });
@@ -753,14 +754,18 @@ test('workout fullscreen keeps the canvas and paused position through rotation a
   await expect(dialog).toBeHidden();
 });
 
-test('live 3D uses the call picture and keeps cues and controls clear of the movement and board', async ({ page }) => {
+async function showLiveSquat(page: Page) {
   await routeSquat(page);
-  await page.setViewportSize({ width: 390, height: 844 });
   await joinAsClient(page);
   await page.evaluate(() => { document.documentElement.dataset.anatomyRigAssetBaseUrl = 'https://rig.example'; });
+  await harness(page).show({ kind: 'anatomy', motionId: 'squat', name: 'Squat' });
+  return page.locator('[data-anatomy-viewer] canvas');
+}
+
+test('live 3D uses the call picture and keeps cues and controls clear of the movement and board', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const canvas = await showLiveSquat(page);
   const live = harness(page);
-  await live.show({ kind: 'anatomy', motionId: 'squat', name: 'Squat' });
-  const canvas = page.locator('[data-anatomy-viewer] canvas');
   await expect(canvas).toBeVisible();
   expect((await canvas.boundingBox())!.height).toBeGreaterThan(422);
   await live.receive({ count: 7, timer: 'off', remainingMs: 0, timerId: 0 });
@@ -778,6 +783,60 @@ test('live 3D uses the call picture and keeps cues and controls clear of the mov
     }).toBe(true);
     await expect(page.getByRole('button', { name: 'Side R' })).toBeInViewport({ ratio: 0.95 });
   }
+});
+
+test('landscape 3D keeps the full movement height when reps, timer and agenda appear', async ({ page }) => {
+  const canvas = await showLiveSquat(page);
+  const live = harness(page);
+  await page.getByRole('button', { name: 'Pause' }).click();
+  for (const [width, height] of [[1366, 768], [1180, 820], [1024, 768]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => (await canvas.boundingBox())!.height).toBeGreaterThan(height - 84);
+    const before = (await canvas.boundingBox())!;
+    await live.receive({ count: 7, timer: 'off', remainingMs: 0, timerId: 0 });
+    await expect(page.getByRole('group', { name: 'Rep count' })).toContainText('7');
+    await live.agenda({ on: true, now: 'Bodyweight Squat', next: 'Push-Up', sentAt: 'now' });
+    await live.receive({ count: 999, timer: 'paused', remainingMs: 3_599_000, timerId: 1 });
+    await expect(page.getByRole('group', { name: 'Timer' })).toHaveText('59:59');
+    const board = await box(page, 'Reps and timer');
+    const cue = (await page.getByText(/Keep your (feet|heels)/).boundingBox())!;
+    expect(board.x).toBeGreaterThanOrEqual(before.x + before.width - 1);
+    expect(board.y + board.height).toBeLessThanOrEqual(cue.y);
+    for (const name of ['Rep count', 'Timer', 'Agenda']) expect(inside(await box(page, name), board)).toBe(true);
+    expect(await canvas.boundingBox()).toEqual(before);
+    await live.receive({ count: 0, timer: 'off', remainingMs: 0, timerId: 0 });
+    await live.agenda({ on: false, now: '', next: '', sentAt: 'now' });
+  }
+});
+
+test.describe('tablet with a keyboard', () => {
+  test.use({ hasTouch: true });
+
+  test('idle 3D call controls return on pointer movement, tap and keyboard focus without shifting the rig', async ({ page }) => {
+    await page.clock.install();
+    await page.setViewportSize({ width: 1180, height: 820 });
+    const canvas = await showLiveSquat(page);
+    await page.getByRole('button', { name: 'Pause' }).click();
+    const area = await canvas.boundingBox();
+    const controls = page.getByRole('group', { name: 'Call controls' });
+    await page.clock.fastForward(4500);
+    await expect(controls).toHaveCSS('opacity', '0');
+    await expect(controls).toHaveCSS('pointer-events', 'none');
+    await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+    await page.mouse.move(30, 250);
+    await expect(controls).toHaveCSS('opacity', '1');
+    await page.clock.fastForward(4500);
+    await expect(controls).toHaveCSS('opacity', '0');
+    await canvas.tap();
+    await expect(controls).toHaveCSS('opacity', '1');
+    expect(await canvas.boundingBox()).toEqual(area);
+    await page.clock.fastForward(4500);
+    await page.getByRole('button', { name: 'Mic on' }).focus();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Camera on' })).toBeFocused();
+    await page.clock.fastForward(4500);
+    await expect(controls).toHaveCSS('opacity', '1');
+  });
 });
 
 test('client reports an unavailable movement and a late selection cannot undo Hide', async ({ page }) => {
