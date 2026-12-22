@@ -17,5 +17,5 @@ if (db && !user.impersonating) Astro.locals.cfContext.waitUntil(trackVisit(db, u
 ---
 
 <DashboardLayout title="Sessions">
-  {user?.email ? <SessionRecaps branding={tenant.branding} client:load impersonating={Boolean(user.impersonating)} initialPublicationId={Astro.url.searchParams.get('session') || ''} /> : <UnauthorizedView />}
+  {user?.email ? <SessionRecaps showAppointments branding={tenant.branding} client:load impersonating={Boolean(user.impersonating)} initialPublicationId={Astro.url.searchParams.get('session') || ''} /> : <UnauthorizedView />}
 </DashboardLayout>

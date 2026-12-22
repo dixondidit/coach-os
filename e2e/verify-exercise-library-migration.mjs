@@ -40,7 +40,7 @@ function queryJson(sql) {
 
 try {
   const files = migrationFiles(path.join(rootDir, 'db/migrations'));
-  assert.deepEqual(files, ['0001_initial.sql', '0002_exercise_anatomy_demos.sql', '0003_logged_sets_rpm.sql', '0004_client_video_exercise_context.sql', '0005_session_recap_reads.sql']);
+  assert.deepEqual(files, ['0001_initial.sql', '0002_exercise_anatomy_demos.sql', '0003_logged_sets_rpm.sql', '0004_client_video_exercise_context.sql', '0005_session_recap_reads.sql', '0006_session_appointments.sql']);
 
   const applyInitial = execWrangler(['d1', 'migrations', 'apply', 'coach-os-db', '--local', '--persist-to', persistDir]);
   assert.equal(applyInitial.status, 0, applyInitial.stderr || applyInitial.stdout);
@@ -53,12 +53,14 @@ try {
   assert.ok(dbPath.endsWith('.sqlite'));
 
   const tables = queryJson("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations' ORDER BY name");
-  assert.equal(tables.length, 48, `expected 48 Core + Intake tables, got ${tables.length}: ${tables.map((r) => r.name).join(', ')}`);
+  assert.equal(tables.length, 50, `expected 50 Core + Intake tables, got ${tables.length}: ${tables.map((r) => r.name).join(', ')}`);
   assert.equal(tables.some((r) => r.name === 'contacts' || r.name === 'postcard_visits'), false);
   assert.ok(tables.some((r) => r.name === 'intake_links'));
   assert.ok(tables.some((r) => r.name === 'exercise_anatomy_demos'));
 
   assert.ok(tables.some((r) => r.name === 'session_recap_reads'));
+  assert.ok(tables.some((r) => r.name === 'session_appointments'));
+  assert.ok(tables.some((r) => r.name === 'session_appointment_requests'));
   const loggedSetColumns = queryJson("PRAGMA table_info('logged_sets')");
   assert.ok(loggedSetColumns.some((c) => c.name === 'rpm'), 'logged_sets must include rpm column');
 
@@ -111,7 +113,7 @@ try {
   ]);
   assert.notEqual(fencedInsert.status, 0, 'anatomy demo fence trigger must block fenced poster assets');
 
-  console.log('✅ Open-source D1 squashed + anatomy migration verified (48 tables, 4 views, 5 instruction markers, triggers active).');
+  console.log('✅ Open-source D1 migrations verified (50 tables, 4 views, 5 instruction markers, triggers active).');
 } finally {
   rmSync(workDir, { recursive: true, force: true });
 }

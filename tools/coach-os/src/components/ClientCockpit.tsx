@@ -11,6 +11,7 @@ import { DayRunsCard, RunFormDialog } from './ClientRunForm';
 import { RecentRhythmCard } from './ClientProgress';
 import LiveSessionPane from './LiveSessionPane';
 import SessionAgendaCard from './SessionAgendaCard';
+import UpcomingAppointments from './UpcomingAppointments';
 import WorkoutCompletionCard from './WorkoutCompletionCard';
 
 /**
@@ -240,6 +241,7 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
             Last session <strong>{formatMonthDay(lastSession.date)} ↗</strong>
           </a>}
           <div className="cockpit-rail-rest">
+            <UpcomingAppointments email={email} active={active} />
             <ClientFileCard email={email} />
             <RecentRhythmCard email={email} active={active} onOpenProgress={onOpenProgress} />
             <WorkoutCompletionCard email={email} compact onOpenWorkout={(completed) => setDate(completed)} />

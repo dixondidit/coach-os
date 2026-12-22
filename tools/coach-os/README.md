@@ -12,6 +12,27 @@ npm run db:upgrade   # Apply transactional SQLite migrations to COACH_OS_DB_PATH
 npm run sync:pull    # Pull snapshots from production Worker API into coach.db
 ```
 
+## Session schedule
+
+Open **Schedule** in Studio to book one session or a series of 2 to 52 weekly
+sessions. The week uses `COACH_DEFAULT_TIME_ZONE`. Each booking keeps the wall
+time in the zone you select. If a clock change skips or repeats that time,
+choose another start. A conflict on any date leaves the entire booking unchanged.
+
+**Move** and **Cancel** can apply to one session or to that session and the
+rest of the series. The latter skips later appointments that were moved or
+cancelled individually. Workouts, private agendas and ad hoc calls stay separate.
+Clients see their next session on the dashboard and up to eight in **Sessions**,
+in their browser's time zone.
+
+The Worker stores bookings in D1 (migration `0006_session_appointments.sql`).
+Studio uses its existing service connection to `/api/admin/appointments`.
+The signed-in client's `GET /api/communication/appointments?id=<id>` returns
+only their own occurrence, or 404 for an unknown or other client's ID.
+Use a fresh lookup to check `clientEmail`, `startsAt` and `endsAt` (Unix seconds),
+`status` (`scheduled` or `cancelled`) and `revision` before relying on a time
+window. A move or cancellation keeps the ID and increments the revision.
+
 ## Live transcript timing
 
 Session Review seeks in seconds from the beginning of the local recording. The

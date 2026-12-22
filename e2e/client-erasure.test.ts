@@ -1,3 +1,4 @@
+import { d1 } from './support/transactional-d1';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -33,38 +34,6 @@ function database(withCustomLeads = false) {
     sqlite.exec('CREATE TABLE IF NOT EXISTS custom_leads (name TEXT NOT NULL, email TEXT NOT NULL, created_at INTEGER);');
   }
   return sqlite;
-}
-
-/** Enough of D1 for these modules: numbered parameters and batches as one transaction. */
-function d1(sqlite: DatabaseSync): any {
-  const wrap = (sql: string, values: SQLInputValue[] = []) => {
-    const run = () => {
-      const statement = sqlite.prepare(sql);
-      if (statement.columns().length) return { results: statement.all(...values).map((row) => ({ ...row })), meta: { changes: 0 } };
-      return { results: [], meta: { changes: Number(statement.run(...values).changes) } };
-    };
-    return {
-      bind: (...next: SQLInputValue[]) => wrap(sql, next),
-      first: async () => run().results[0] ?? null,
-      all: async () => run(),
-      run: async () => run(),
-      runSync: run,
-    };
-  };
-  return {
-    prepare: (sql: string) => wrap(sql),
-    batch: async (statements: Array<{ runSync: () => unknown }>) => {
-      sqlite.exec('BEGIN');
-      try {
-        const results = statements.map((statement) => statement.runSync());
-        sqlite.exec('COMMIT');
-        return results;
-      } catch (error) {
-        sqlite.exec('ROLLBACK');
-        throw error;
-      }
-    },
-  };
 }
 
 /** One client's rows in every table that names a client, with their videos and images. */
@@ -105,6 +74,8 @@ function seed(sqlite: DatabaseSync, email: string, n: number, options: { include
   run("INSERT INTO workout_checks (client_email, workout_date, occurrence_key, round, checked, exercise_name, changed_at) VALUES (?, '2026-11-01', 'occ', 1, 1, 'Split squat', 'now')", email);
   run("INSERT INTO logged_sets (client_email, workout_date, occurrence_key, round, reps, exercise_name, changed_at) VALUES (?, '2026-11-01', 'occ', 1, 8, 'Split squat', 'now')", email);
   run("INSERT INTO client_runs (id, client_email, run_date, distance_meters, duration_seconds, avg_hr, avg_cadence, client_note, source, created_at, updated_at) VALUES (?, ?, '2026-11-01', 5000, 1500, 150, 172, 'Easy run', 'manual', 1, 1)", `run-${n}`, email);
+  run("INSERT INTO session_appointments (id, client_email, starts_at, ends_at, time_zone, status, series_index, series_length) VALUES (?, ?, 1, 2, 'UTC', 'scheduled', 0, 1)", `appointment-${n}`, email);
+  run("INSERT INTO session_appointment_requests (request_id, attempt_id, client_email, payload, appointment_id) VALUES (?, ?, ?, '{}', ?)", `request-${n}`, `attempt-${n}`, email, `appointment-${n}`);
   run("INSERT INTO live_sessions (id, client_email, meeting_id, started_at) VALUES (?, ?, 'meeting', 1)", `live-${n}`, email);
   run("INSERT INTO client_reminders (client_email, local_date, kind, claimed_at, outcome, sent) VALUES (?, '2026-11-01', 'workout', 1, 'sent', 1)", email);
   run("INSERT INTO client_habits (client_email, habit, weekdays, updated_at) VALUES (?, 'cars', 127, 1)", email);

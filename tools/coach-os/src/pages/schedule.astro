@@ -1,0 +1,18 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Schedule from '../components/Schedule';
+import { coachTimeZone } from '../lib/coachConfig';
+import { coachDay, isDateKey } from '../lib/dateKeys';
+import { listActiveSessionClients } from '../lib/sessionClientRegistry';
+
+const timeZone = coachTimeZone();
+const today = coachDay(new Date(), timeZone);
+const date = Astro.url.searchParams.get('date');
+const email = Astro.url.searchParams.get('email');
+const clients = listActiveSessionClients();
+---
+
+<Layout title="Schedule">
+  <Schedule client:load clients={clients} timeZone={timeZone} today={today}
+    initialDate={isDateKey(date) ? date : today} preferredClient={clients.find(client => client.email === email)?.email} />
+</Layout>

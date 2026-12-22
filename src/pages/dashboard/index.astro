@@ -4,6 +4,7 @@ export const prerender = false;
 import { env } from 'cloudflare:workers';
 import { marked } from 'marked';
 import { trackVisit } from '../../utils/tracking';
+import UpcomingSessions from '../../components/dashboard/UpcomingSessions';
 import DashboardLayout from '../../layouts/DashboardLayout.astro';
 import UnauthorizedView from '../../components/dashboard/UnauthorizedView.astro';
 import WeeklyManager from '../../components/dashboard/WeeklyManager';
@@ -31,6 +32,7 @@ const tenant = getWorkerTenantConfig();
 let clientData: ClientDashboardProfile | null = null;
 let notesHtml = '';
 let paused = false;
+let activeClient = false;
 let coachNote: Awaited<ReturnType<typeof latestCoachNote>> = null;
 const db = env.DB;
 
@@ -45,6 +47,7 @@ if (db && user.email && !user.impersonating) {
 let loadFailed = false;
 try {
     const target = await resolveClientDashboardTarget(db, user.email);
+    activeClient = target.exists && !target.archived;
     paused = target.paused === true;
     clientData = target.archived ? null : target.clientData;
     if (clientData?.coachNotes) {
@@ -91,6 +94,7 @@ if (db && clientData?.trainingPlan) {
 <DashboardLayout title="Workout">
     {import.meta.env.DEV && <ClientSwitcher />}
     {clientData && <LiveSessionBanner branding={tenant.branding} client:load />}
+    {activeClient && <UpcomingSessions client:load compact impersonating={user.impersonating} />}
     {clientData ? (
         <WeeklyManager 
             client:load 
@@ -109,6 +113,8 @@ if (db && clientData?.trainingPlan) {
             coachNote={coachNote}
             owner={user.impersonating ? undefined : user.email}
         />
+    ) : activeClient ? (
+        <p class="px-4 py-8 text-center text-dash-muted">No workouts published yet.</p>
     ) : loadFailed ? (
         <div class="max-w-2xl mx-auto text-center py-12" role="alert">
             <h2 class="text-2xl font-bold text-dash-ink mb-4">Your workouts couldn't load</h2>
