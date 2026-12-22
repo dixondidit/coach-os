@@ -1,0 +1,682 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src blob:; base-uri 'none'; form-action 'none'">
+<title>Movement review · Private trial</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: auto; max-width: 880px; padding: 0 20px 48px; color: #193832; background: #f4f5ef; font: 16px/1.5 system-ui, sans-serif }
+  header, .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap }
+  header { position: sticky; top: 0; z-index: 2; background: #f4f5ef; padding: 16px 0; border-bottom: 1px solid #bbc9bf }
+  header strong { margin-right: auto }
+  h1, h2, p { margin: 12px 0 }
+  h1 { font-size: clamp(26px, 4vw, 36px); letter-spacing: -1px }
+  h2 { font-size: 19px }
+  small, label { display: block; font-weight: 600; margin: 8px 0 }
+  #expires, #count { font-size: 14px; font-variant-numeric: tabular-nums; color: #47645d }
+  #long { border-top: 1px solid #cbd6cf; padding-top: 12px; margin-top: 12px }
+  #long select { flex: 1 }
+  #permission input { display: inline; width: auto; margin-right: 8px }
+  #capture.active { background: #9b3124 }
+  section, article { padding: 20px; margin-top: 20px; border: 1px solid #cbd6cf; border-radius: 14px; background: white }
+  input, select, textarea, button { font: inherit; padding: 10px 14px; border-radius: 8px; border: 1px solid #869a91; background: white; color: inherit }
+  input, textarea { display: block; width: 100%; margin: 8px 0 }
+  textarea { resize: vertical; font: 13px/1.4 monospace }
+  button { cursor: pointer; font-weight: 600 }
+  button:hover { filter: brightness(.92) }
+  button:disabled { opacity: .5; cursor: default }
+  .primary { background: #155c4b; border-color: transparent; color: white }
+  #erase { color: #942717; background: transparent; border-color: #bd8278 }
+  #state { font-weight: 700; color: #942717 }
+  video { display: block; width: 100%; max-height: 49vh; background: #152a26; border-radius: 8px; margin-bottom: 14px }
+  #stage { position: relative }
+  #stage.showDemo #client { position: absolute; width: 23%; right: 10px; bottom: 10px; margin: 0; border: 2px solid white }
+  article video { margin-top: 12px }
+  img { display: block; width: min(100%, 448px); border-radius: 8px; margin: 10px 0 }
+  [hidden] { display: none !important }
+</style>
+<header>
+  <strong>Movement review</strong>
+  <span id="expires"></span>
+  <span id="state" role="status">Camera off · Clips off</span>
+  <button id="erase" hidden>Stop &amp; erase all (Esc)</button>
+</header>
+<main>
+  <div id="setup">
+    <h1>Private capture trial</h1>
+    <section>
+      <h2>Practice on this device</h2>
+      <p>Try quick marks and full sets with a simulated client. Only a coach demo uses your camera and microphone, with your permission. Everything clears after 10 minutes.</p>
+      <button id="practice" class="primary">Start practice</button>
+    </section>
+    <h2>Pair two devices</h2>
+    <p>Open this file in Chrome on both devices on the same trusted network. Exchange pairing text privately with the other tester. Each invitation is for one trial.</p>
+    <section>
+      <h2>1 &nbsp; Coach</h2>
+      <p>Choose how to review this trial. The participant decides whether to start.</p>
+      <div class="row">
+        <select id="mode" aria-label="Review method" autocomplete="off">
+          <option value="notes" selected>Observations only</option>
+          <option value="mark">Quick marks, sets and demos</option>
+          <option value="auto">Find motion automatically</option>
+        </select>
+        <button id="invite" class="primary">Create invitation</button>
+      </div>
+    </section>
+    <section>
+      <h2>2 &nbsp; Participant</h2>
+      <label>Invitation from coach<textarea id="offer" autocomplete="off" spellcheck="false"></textarea></label>
+      <button id="join" class="primary">Create reply</button>
+    </section>
+  </div>
+  <section id="pair" hidden>
+    <h2 id="direction">Preparing connection…</h2>
+    <textarea id="out" readonly aria-label="Pairing text"></textarea>
+    <button id="copy">Copy pairing text</button>
+    <div id="reply" hidden>
+      <label>Reply from participant<textarea id="answer" autocomplete="off" spellcheck="false"></textarea></label>
+      <button id="connect" class="primary">Connect</button>
+    </div>
+  </section>
+  <section id="consent" hidden>
+    <h2 id="method"></h2>
+    <p id="terms"></p>
+    <p>The participant’s microphone stays off. Only the coach can review notes and permitted clips for up to 10 minutes. No uploads or publication. Stay connected through review. Either person can stop and erase everything at any time.</p>
+    <button id="allow" class="primary" hidden></button>
+  </section>
+  <section id="live" hidden>
+    <div id="stage">
+      <video id="client" autoplay playsinline muted disablepictureinpicture aria-label="Client"></video>
+      <video id="demo" hidden autoplay playsinline muted disablepictureinpicture aria-label="Coach preview"></video>
+    </div>
+    <div class="row">
+      <button id="mark" hidden>Mark client (M)</button>
+      <button id="finish" hidden>End &amp; review</button>
+      <span id="count" role="status"></span>
+    </div>
+    <div id="long" hidden>
+      <div class="row">
+        <select id="source" aria-label="Capture source" autocomplete="off">
+          <option value="set">Client set · silent</option>
+          <option value="demo">Coach demo · with voice</option>
+        </select>
+        <button id="capture" class="primary">Start capture (C)</button>
+      </div>
+      <label id="permission" hidden><input type="checkbox" autocomplete="off" id="permit">Allow my camera and microphone for this private demo. Keep others out of sight and earshot.</label>
+      <p id="hint">M saves about three seconds. Press C once to start a longer clip and again to stop.</p>
+    </div>
+    <form id="note" hidden autocomplete="off">
+      <label>Coach observation<input id="text" required maxlength="240" placeholder="What did you see?" spellcheck="false"></label>
+      <button>Keep for review</button>
+    </form>
+  </section>
+  <div id="review" hidden>
+    <h1>Private review</h1>
+    <p>Times are approximate. A coach demonstration alone cannot establish what the client practiced.</p>
+    <div id="items"></div>
+    <section><h2>Accepted observations</h2><p>Private rehearsal only. Nothing goes to a recap.</p><ul id="accepted"></ul></section>
+  </div>
+  <p id="message" role="alert"></p>
+  <button id="again" hidden>New trial</button>
+</main>
+<template id="item">
+  <article>
+    <strong></strong>
+    <video controls playsinline hidden controlslist="nodownload noremoteplayback" disablepictureinpicture></video>
+    <img alt="Silent replay of participant" hidden>
+    <button class="play" hidden>Play once</button>
+    <label><span>Coach observation</span><input maxlength="240" autocomplete="off" spellcheck="false"></label>
+    <div class="row"><button class="primary">Accept</button><button class="discard">Discard</button></div>
+  </article>
+</template>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const video = $('client');
+const methods = { notes: 'Observations only', mark: 'Quick marks, sets and demos', auto: 'Automatic motion' };
+const captureLabels = { set: 'Client set · silent', demo: 'Coach demo · with voice' };
+const peer = new RTCPeerConnection({ iceServers: [] });
+let coach = false, mode, channel, camera, start, lastBeat, timer, frameId, pairingTimeout;
+let practiceTimer, capture, recordingAt, recordingKind;
+let phase = 'setup';
+const items = [];
+const ring = [];
+const duration = 600_000;
+
+function erase(reason = 'Trial ended. All observations and clips erased.') {
+  if (phase === 'closed') return;
+  phase = 'closed';
+  clearInterval(timer);
+  clearTimeout(pairingTimeout);
+  abandonCapture();
+  stopVideo();
+  if (channel?.readyState === 'open') channel.send('erase');
+  peer.close();
+  for (const item of items) release(item);
+  items.length = 0;
+  $('items').replaceChildren();
+  $('accepted').replaceChildren();
+  for (const field of document.querySelectorAll('input, textarea')) field.value = '';
+  for (const id of ['setup', 'pair', 'consent', 'live', 'review', 'erase']) $(id).hidden = true;
+  $('state').textContent = 'Camera off · Clips off';
+  $('expires').textContent = '';
+  $('message').textContent = reason;
+  $('again').hidden = false;
+}
+
+$('again').onclick = () => location.reload();
+$('erase').onclick = () => erase();
+window.onpagehide = () => erase();
+window.onkeydown = event => {
+  if (event.key === 'Escape') erase();
+  if (phase !== 'live' || mode !== 'mark' || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+  const key = event.key.toLowerCase();
+  if (key === 'm' || (coach && key === 'c')) {
+    event.preventDefault();
+    $(key === 'm' ? 'mark' : 'capture').click();
+  }
+};
+
+function clock(ms) {
+  const seconds = Math.floor(Math.max(0, ms) / 1000);
+  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+function updateStatus() {
+  if (phase !== 'live') return;
+  const status = recordingKind ? '● Recording · ' + captureLabels[recordingKind] + ' · ' + clock(Date.now() - recordingAt)
+    : mode === 'notes' ? '● Live · Clips off' : mode === 'auto' ? '● Live · Auto clips on' : '● Live · Quick marks on';
+  if ($('state').textContent !== status) $('state').textContent = status;
+}
+
+function tick() {
+  const now = Date.now();
+  if (channel) {
+    if (now - lastBeat > 5000 || channel.readyState !== 'open') return erase();
+    channel.send('ping');
+  }
+  if (!start) return;
+  if (now - start >= duration) return erase();
+  $('expires').textContent = 'Clears in ' + clock(start + duration - now);
+  if (phase === 'live' && (!video.srcObject.active || camera?.muted ||
+      (coach && mode !== 'notes' && now - (lastSample || start) > 4000))) return erase();
+  updateStatus();
+}
+
+function watch(control) {
+  channel = control;
+  channel.onclose = () => erase();
+  channel.onerror = () => erase();
+  channel.onopen = () => {
+    clearTimeout(pairingTimeout);
+    lastBeat = Date.now();
+    timer = setInterval(tick, 500);
+    if (!coach) {
+      channel.send('supports-sets');
+    } else if (mode === 'mark') {
+      // Earlier trial files called short marks alone "mark". Never offer that
+      // older consent screen to a participant whose sets we might capture.
+      pairingTimeout = setTimeout(() => erase('Open the updated trial file on both devices.'), 5000);
+    } else {
+      channel.send(mode);
+      explain();
+    }
+  };
+  channel.onmessage = ({ data }) => {
+    if (phase === 'closed') return;
+    lastBeat = Date.now();
+    if (data === 'erase') return erase();
+    if (coach && phase === 'pair' && mode === 'mark' && data === 'supports-sets') {
+      clearTimeout(pairingTimeout);
+      channel.send(mode);
+      explain();
+    }
+    if (!coach && phase === 'pair' && Object.hasOwn(methods, data)) {
+      mode = data;
+      explain();
+    }
+    if (coach && phase === 'consent' && data === 'start') begin();
+    if (phase === 'live' && data === 'mark' && coach && mode === 'mark') selectMoment();
+    if (!coach && phase === 'live' && ['set', 'demo', 'stopped'].includes(data)) {
+      recordingKind = data === 'stopped' ? null : data;
+      recordingAt = Date.now();
+      updateStatus();
+    }
+    if (phase === 'live' && data === 'review' && !coach) review();
+    if (!coach && data === 'marked') $('count').textContent = 'Marked at ' + time(Date.now());
+  };
+}
+
+peer.onconnectionstatechange = () => {
+  if (['disconnected', 'failed'].includes(peer.connectionState)) erase();
+};
+
+async function pair(asCoach) {
+  coach = asCoach;
+  mode = $('mode').value;
+  phase = 'pair';
+  $('setup').hidden = true;
+  $('pair').hidden = $('erase').hidden = false;
+  $('copy').disabled = true;
+  try {
+    if (coach) {
+      peer.addTransceiver('video', { direction: 'recvonly' });
+      watch(peer.createDataChannel('trial'));
+    } else {
+      peer.ondatachannel = event => watch(event.channel);
+      await peer.setRemoteDescription({ type: 'offer', sdp: atob($('offer').value.trim()) });
+      peer.getTransceivers()[0].direction = 'sendonly';
+    }
+    await peer.setLocalDescription();
+    // Exchange complete descriptions once. No signalling service or relay.
+    if (peer.iceGatheringState !== 'complete') {
+      await new Promise(resolve => peer.onicegatheringstatechange = () => {
+        if (peer.iceGatheringState === 'complete') resolve();
+      });
+    }
+    $('out').value = btoa(peer.localDescription.sdp);
+    $('direction').textContent = coach ? 'Send this invitation to the participant' : 'Send this reply back to the coach';
+    $('reply').hidden = !coach;
+    $('copy').disabled = false;
+  } catch {
+    erase('Could not pair. Start again with a fresh invitation.');
+  }
+}
+$('invite').onclick = () => pair(true);
+$('join').onclick = () => pair(false);
+$('connect').onclick = async () => {
+  try {
+    await peer.setRemoteDescription({ type: 'answer', sdp: atob($('answer').value.trim()) });
+    pairingTimeout = setTimeout(() => erase('Could not reach the participant. Check the network and try again.'), 20000);
+    $('direction').textContent = 'Connecting on the local network…';
+    $('connect').disabled = true;
+  } catch { erase('Could not connect. Start again with a fresh invitation.'); }
+};
+$('copy').onclick = async () => {
+  $('out').select();
+  try {
+    await navigator.clipboard.writeText($('out').value);
+    $('copy').textContent = 'Copied';
+  } catch { $('copy').textContent = 'Copy the selected text manually'; }
+};
+
+function explain() {
+  phase = 'consent';
+  $('pair').hidden = true;
+  $('consent').hidden = false;
+  $('method').textContent = methods[mode];
+  $('terms').textContent = {
+    notes: 'Share live video with the coach. No clips or frame buffer.',
+    mark: 'Allow up to 12 private captures. M keeps a silent client moment including the preceding 2.75 seconds. The coach can also record your video silently from start to stop, or record a separate demo using the coach’s own camera and mic.',
+    auto: 'Allow the coach’s browser to keep the previous 1.5 seconds and save up to 12 short silent clips when it detects motion.',
+  }[mode];
+  $('allow').hidden = coach;
+  $('allow').textContent = mode === 'notes' ? 'Share camera without clips' :
+    mode === 'mark' ? 'Share camera and allow silent marks and sets' : 'Allow silent clips & share camera';
+  if (coach) $('message').textContent = 'Waiting for participant consent.';
+}
+
+$('allow').onclick = async () => {
+  if (phase !== 'consent') return;
+  $('allow').disabled = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { aspectRatio: 16 / 9 }, audio: false });
+    const track = stream.getVideoTracks()[0];
+    if (phase !== 'consent') return track.stop();
+    camera = track;
+    camera.onended = () => erase();
+    await peer.getSenders()[0].replaceTrack(camera);
+    if (phase !== 'consent') return;
+    channel.send('start');
+    begin();
+  } catch { erase('Camera unavailable. Trial erased.'); }
+};
+
+// A local canvas stands in for the participant when two devices cannot pair.
+$('practice').onclick = () => {
+  coach = true;
+  mode = 'mark';
+  $('setup').hidden = true;
+  $('erase').hidden = false;
+  const scene = document.createElement('canvas');
+  scene.width = 800;
+  scene.height = 450;
+  const brush = scene.getContext('2d');
+  const origin = performance.now();
+  function draw() {
+    const rep = (performance.now() - origin) / 3600;
+    const depth = (1 - Math.cos(rep * Math.PI * 2)) / 2;
+    const knee = [442 + 36 * depth, 402 - Math.sqrt(100 ** 2 - (22 + 36 * depth) ** 2)];
+    const hip = [knee[0] - 109 * Math.sin(.2 + 1.23 * depth), knee[1] - 109 * Math.cos(.2 + 1.23 * depth)];
+    const shoulder = [hip[0] + 14 + 54 * depth, hip[1] - 105 + 24 * depth];
+    function stroke(color, width, ...points) {
+      brush.strokeStyle = color;
+      brush.lineWidth = width;
+      brush.lineCap = brush.lineJoin = 'round';
+      brush.beginPath();
+      for (const point of points) brush.lineTo(...point);
+      brush.stroke();
+    }
+    brush.fillStyle = '#e6efeb';
+    brush.fillRect(0, 0, 800, 450);
+    brush.fillStyle = '#345e55';
+    brush.font = 'bold 22px system-ui';
+    brush.fillText('Simulated client   /   Rep ' + (Math.floor(rep) + 1), 24, 38);
+    stroke('#b6cec4', 8, [190, 420], [660, 420]);
+    stroke('#233e50', 35, hip, knee, [420, 402]);
+    stroke('#152a26', 17, [411, 408], [460, 408]);
+    stroke('#126851', 58, hip, shoulder);
+    stroke('#975736', 21, shoulder, [shoulder[0] + 125, shoulder[1] - 8]);
+    stroke('#975736', 50, [shoulder[0] + 10, shoulder[1] - 52], [shoulder[0] + 10, shoulder[1] - 45]);
+  }
+  draw();
+  practiceTimer = setInterval(draw, 40);
+  camera = scene.captureStream(25).getVideoTracks()[0];
+  timer = setInterval(tick, 500);
+  begin();
+};
+
+function begin() {
+  phase = 'live';
+  start = Date.now();
+  updateStatus();
+  $('message').textContent = '';
+  $('consent').hidden = true;
+  $('live').hidden = false;
+  $('mark').hidden = mode !== 'mark';
+  $('long').hidden = !coach || mode !== 'mark';
+  $('note').hidden = !coach || mode !== 'notes';
+  $('finish').hidden = !coach;
+  const track = camera ?? peer.getReceivers()[0].track;
+  video.srcObject = new MediaStream([track]);
+  if (coach && mode !== 'notes') frameId = video.requestVideoFrameCallback(sample);
+}
+
+// Quick marks and automatic suggestions only sample the client view.
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+let previous, streak = 0, lastSample = 0, lastMotion = 0;
+function sample() {
+  if (phase !== 'live') return;
+  const now = Date.now();
+  try {
+    if (now - lastSample >= 115) {
+      lastSample = now;
+      if (canvas.width !== 448) {
+        canvas.width = 448;
+        canvas.height = Math.round(448 * video.videoHeight / video.videoWidth);
+      }
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const frame = { at: now, jpeg: canvas.toDataURL('image/jpeg', .68) };
+      if (!frame.jpeg.startsWith('data:image/jpeg')) throw new Error();
+      ring.push(frame);
+      const lookback = mode === 'mark' ? 2750 : 1500;
+      while (ring[0].at < now - lookback) ring.shift();
+      const current = items.findLast(item => !item.blob);
+      if (current && now <= current.at + 3000 - lookback) current.frames.push(frame);
+      if (mode === 'auto') {
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let changed = 0;
+        // Sample green on a sparse grid. Require consecutive large changes.
+        if (previous) {
+          for (let i = 1; i < pixels.length; i += 4 * 17) {
+            if (Math.abs(pixels[i] - previous[i]) > 35) changed++;
+          }
+        }
+        previous = pixels;
+        streak = changed > (pixels.length / 68) * .018 ? streak + 1 : 0;
+        if (streak >= 2 && now - lastMotion > 3000) {
+          lastMotion = now;
+          selectMoment();
+        }
+      }
+    }
+    frameId = video.requestVideoFrameCallback(sample);
+  } catch { erase('Video sampling failed. Trial erased.'); }
+}
+
+function time(at) { return ((at - start) / 1000).toFixed(1) + ' s'; }
+function showCount(at) {
+  $('count').textContent = items.length + ' / 12 saved · ' + time(at);
+  if (items.length === 12) $('count').textContent += ' · Full. End capture to review.';
+}
+function selectMoment(text = '') {
+  const now = Date.now();
+  if (items.length + Number(!!capture) >= 12) return;
+  if (mode !== 'notes') {
+    if (!ring.length || now - ring.at(-1).at > 500) {
+      $('count').textContent = 'Waiting for video. Try again.';
+      return;
+    }
+    if (now - (items.findLast(item => !item.blob)?.at ?? 0) < 1500) return;
+    if (mode === 'mark') channel?.send('marked');
+  }
+  items.push({ at: now, frames: ring.slice(), text });
+  showCount(now);
+  updateControls();
+}
+$('mark').onclick = () => coach ? selectMoment() : channel.send('mark');
+$('note').onsubmit = event => {
+  event.preventDefault();
+  if ($('text').value.trim()) selectMoment($('text').value.trim());
+  $('text').value = '';
+};
+
+function updateControls() {
+  const demo = $('source').value === 'demo';
+  $('source').disabled = !!capture;
+  $('permission').hidden = !demo || !!capture;
+  $('capture').disabled = capture ? !!capture.end : items.length >= 12 || (demo && !$('permit').checked);
+  $('capture').classList.toggle('active', !!capture);
+  $('capture').textContent = !capture ? 'Start capture (C)' : capture.end ? 'Saving…' :
+    capture.recorder ? 'Stop capture (C)' : 'Cancel (C)';
+  $('finish').disabled = !!capture?.end;
+  $('mark').disabled = items.length + Number(!!capture) >= 12;
+  $('hint').textContent = capture
+    ? capture.recorder ? 'Stop capture to save this clip and keep going.' : 'Waiting for camera and microphone permission…'
+    : 'M saves about three seconds. Press C once to start a longer clip and again to stop.';
+}
+$('source').onchange = () => {
+  $('permit').checked = false;
+  updateControls();
+};
+$('permit').onchange = updateControls;
+
+function stopDemo() {
+  for (const track of $('demo').srcObject?.getTracks() ?? []) track.stop();
+  $('demo').srcObject = null;
+  $('demo').hidden = true;
+  $('stage').classList.remove('showDemo');
+}
+
+function abandonCapture() {
+  const take = capture;
+  capture = null;
+  if (!take) return;
+  clearTimeout(take.timeout);
+  if (take.recorder?.state === 'recording') take.recorder.stop();
+  stopDemo();
+  $('permit').checked = false;
+  recordingKind = null;
+  if (phase === 'live') {
+    channel?.send('stopped');
+    updateStatus();
+    updateControls();
+  }
+}
+
+async function startCapture() {
+  const kind = $('source').value;
+  if (!coach || mode !== 'mark' || phase !== 'live' || capture || items.length >= 12) return;
+  if (kind === 'demo' && !$('permit').checked) return;
+  const take = { kind };
+  capture = take;
+  updateControls();
+  try {
+    // Client capture never touches the microphone or stops the shared track.
+    let stream = new MediaStream(video.srcObject.getVideoTracks());
+    if (kind === 'demo') {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { aspectRatio: 16 / 9 }, audio: true });
+      if (capture !== take) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+      $('demo').srcObject = stream;
+      $('demo').hidden = false;
+      $('stage').classList.add('showDemo');
+      if (!stream.getAudioTracks().length) throw new Error('Missing microphone');
+      for (const track of stream.getTracks()) track.onended = () => {
+        if (capture === take && !take.end) erase('Coach device disconnected. Trial erased.');
+      };
+    }
+    const recorder = new MediaRecorder(stream, { videoBitsPerSecond: 1_500_000 });
+    take.recorder = recorder;
+    const chunks = [];
+    recorder.ondataavailable = event => {
+      if (capture === take && event.data.size) chunks.push(event.data);
+    };
+    recorder.onerror = () => {
+      if (capture === take) erase('Recording failed. Trial erased.');
+    };
+    recorder.onstop = () => {
+      if (capture !== take) return;
+      if (!take.end) return erase('Recording interrupted. Trial erased.');
+      if (!chunks.length) {
+        abandonCapture();
+        $('hint').textContent = 'No frames captured. Try a longer recording.';
+        if (take.review) finishTrial();
+        return;
+      }
+      const blob = new Blob(chunks, { type: recorder.mimeType });
+      items.push({ kind, at: take.at, end: take.end, blob, frames: [], text: '' });
+      abandonCapture();
+      showCount(take.end);
+      if (take.review) finishTrial();
+    };
+    recorder.start();
+    take.at = recordingAt = Date.now();
+    recordingKind = kind;
+    channel?.send(kind);
+    updateStatus();
+    updateControls();
+  } catch {
+    if (capture !== take) return;
+    abandonCapture();
+    $('hint').textContent = kind === 'demo' ? 'Could not start the camera and mic. Check permissions and try again.' :
+      'Could not record the client set. Quick marks are still available.';
+  }
+}
+
+function stopCapture(reviewAfter = false) {
+  const take = capture;
+  if (take.end) return;
+  if (!take.recorder) {
+    abandonCapture();
+    if (reviewAfter) finishTrial();
+    return;
+  }
+  take.end = Date.now();
+  take.review = reviewAfter;
+  if (take.recorder.state === 'inactive') return erase('Recording interrupted. Trial erased.');
+  take.recorder.stop();
+  stopDemo();
+  updateControls();
+  take.timeout = setTimeout(() => erase('Could not finish recording. Trial erased.'), 5000);
+}
+$('capture').onclick = () => capture ? stopCapture() : startCapture();
+
+function stopVideo() {
+  clearInterval(practiceTimer);
+  if (frameId != null) video.cancelVideoFrameCallback(frameId);
+  camera?.stop();
+  video.srcObject = null;
+  canvas.width = 0;
+  previous = null;
+  ring.length = 0;
+}
+function finishTrial() {
+  channel?.send('review');
+  review();
+}
+$('finish').onclick = () => capture ? stopCapture(true) : finishTrial();
+
+function release(item) {
+  item.frames.length = 0;
+  if (item.player) {
+    item.player.pause();
+    URL.revokeObjectURL(item.player.src);
+    item.player.removeAttribute('src');
+    item.player.load();
+  }
+  item.blob = null;
+}
+
+function review() {
+  phase = 'review';
+  stopVideo();
+  $('live').hidden = true;
+  $('state').textContent = 'Camera off · Private review';
+  if (!coach) {
+    $('message').textContent = 'Stay connected while the coach reviews. You can erase the trial at any time.';
+    return;
+  }
+  $('review').hidden = false;
+  if (!items.length) $('items').textContent = 'No moments saved.';
+  items.sort((a, b) => a.at - b.at);
+  for (const item of items) {
+    const row = $('item').content.firstElementChild.cloneNode(true);
+    const input = row.querySelector('input');
+    const accept = row.querySelector('.primary');
+    const accepted = document.createElement('li');
+    const source = captureLabels[item.kind] ?? (mode === 'mark' ? 'Quick client mark' : methods[mode]);
+    const span = time(item.at) + (item.end ? ' to ' + time(item.end) : '');
+    const label = status => row.querySelector('strong').textContent = source + ' · ' + span + ' · ' + status;
+    if (item.blob) {
+      item.player = row.querySelector('video');
+      item.player.src = URL.createObjectURL(item.blob);
+      item.player.hidden = false;
+    }
+    if (item.kind === 'demo') row.querySelector('label span').textContent = 'What did you demonstrate or explain?';
+    label('Unconfirmed');
+    input.value = item.text;
+    accept.disabled = !input.value.trim();
+    input.oninput = () => {
+      accepted.remove();
+      label('Unconfirmed');
+      accept.disabled = !input.value.trim();
+      accept.textContent = 'Accept';
+    };
+    accept.onclick = () => {
+      accepted.textContent = (item.kind === 'demo' ? 'Coach demo · ' : '') + input.value.trim();
+      $('accepted').append(accepted);
+      label('Confirmed by coach');
+      accept.textContent = 'Accepted';
+      accept.disabled = true;
+    };
+    const image = row.querySelector('img');
+    const play = row.querySelector('.play');
+    if (item.frames.length) {
+      image.hidden = play.hidden = false;
+      image.src = item.frames[0].jpeg;
+      play.onclick = async () => {
+        play.disabled = true;
+        for (let i = 0; i < item.frames.length && row.isConnected; i++) {
+          image.src = item.frames[i].jpeg;
+          const delay = (item.frames[i + 1]?.at ?? item.frames[i].at + 125) - item.frames[i].at;
+          await new Promise(resolve => setTimeout(resolve, delay));
+        }
+        play.disabled = false;
+      };
+    }
+    row.querySelector('.discard').onclick = () => {
+      items.splice(items.indexOf(item), 1);
+      release(item);
+      accepted.remove();
+      row.remove();
+    };
+    $('items').append(row);
+  }
+}
+</script>
+</html>
