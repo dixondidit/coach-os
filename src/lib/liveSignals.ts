@@ -100,6 +100,8 @@ export type SignalHotkey =
   | { kind: 'end' }
   | { kind: 'help' }
   | { kind: 'grab' }
+  | { kind: 'moment' }
+  | { kind: 'recordSet' }
   | { kind: 'search' }
   | { kind: 'hide' }
   | { kind: 'agenda' }
@@ -154,6 +156,13 @@ export const LIVE_SHORTCUT_GROUPS: readonly LiveShortcutGroup[] = [
     ],
   },
   {
+    heading: 'Private clips · with permission',
+    shortcuts: [
+      { keys: ['V'], label: 'Keep a 3-second client moment', kind: 'moment' },
+      { keys: ['R'], label: 'Start a silent client set or stop recording', kind: 'recordSet' },
+    ],
+  },
+  {
     heading: 'Client agenda line',
     shortcuts: [
       { keys: ['O'], label: 'Show or hide client agenda line', kind: 'agenda' },
@@ -190,6 +199,8 @@ export function signalHotkey(key: string, modified: boolean): SignalHotkey | nul
     case 'h': case 'H': return { kind: 'end' };
     case '?': return { kind: 'help' };
     case 'g': case 'G': return { kind: 'grab' };
+    case 'v': case 'V': return { kind: 'moment' };
+    case 'r': case 'R': return { kind: 'recordSet' };
     case 's': case 'S': return { kind: 'search' };
     case 'x': case 'X': return { kind: 'hide' };
     case 'o': case 'O': return { kind: 'agenda' };

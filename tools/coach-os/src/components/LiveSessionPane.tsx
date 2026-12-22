@@ -60,6 +60,9 @@ import {
 import TelestrationCanvas from '../../../../src/components/dashboard/TelestrationCanvas';
 import CoachDialog from './CoachDialog';
 import LiveAgendaRow from './LiveAgendaRow';
+import { ClipControls, ClipReviewTray } from './LiveClips';
+import { useLiveClips, type ClipReview } from './useLiveClips';
+import { CLIP_REVIEW_MINUTES } from '../../../../src/lib/liveClipConsent';
 import type { ShowOnCall } from './DayLedgerView';
 import LiveFrameTray, { type LibraryDay, type ShowFrame } from './LiveFrameTray';
 import LiveShowRow from './LiveShowRow';
@@ -240,7 +243,7 @@ type StageProps = {
   active: boolean;
   expanded: boolean;
   onExpand: (expanded: boolean) => void;
-  onEnd: () => void;
+  onEnd: (review?: Promise<ClipReview | null>) => void;
   onDropped: () => void;
   ending: boolean;
   error: string | null;
@@ -407,6 +410,8 @@ function Stage({
 
   const blocked = useCallback(() => setSoundBlocked(true), []);
   const client = clients[0];
+  const clips = useLiveClips(active && joined && clients.length === 1 ? client : null, remoteVideo, joinedAtRef);
+  const endCall = () => onEnd(clips.actions.current?.finish());
   const status = !joined ? 'Connecting' : client ? `Live ${clock(elapsed)}` : 'Client not here yet';
 
   useEffect(() => {
@@ -785,6 +790,7 @@ function Stage({
 
   const hasExercises = exercises.length > 0;
   const canHandleHotkey = (hotkey: SignalHotkey): boolean => {
+    if (hotkey.kind === 'moment' || hotkey.kind === 'recordSet') return clips.phase === 'on' && !ending;
     if (hotkey.kind === 'help') return false;
     if (hotkey.kind === 'camera') return !camera.pending && !ending;
     if (hotkey.kind === 'mic' || hotkey.kind === 'expand' || hotkey.kind === 'fit') return true;
@@ -810,6 +816,8 @@ function Stage({
     } else if (hotkey.kind === 'end') setConfirmEnd(true);
     else if (hotkey.kind === 'quiet') toggleQuiet();
     else if (hotkey.kind === 'grab') void grab();
+    else if (hotkey.kind === 'moment') clips.actions.current?.mark();
+    else if (hotkey.kind === 'recordSet') clips.actions.current?.record('set');
     else if (hotkey.kind === 'search') searchRef.current?.focus();
     // Always sent, so a Hide that did not arrive can be sent again.
     else if (hotkey.kind === 'hide') hide();
@@ -946,6 +954,12 @@ function Stage({
             {recordingActive ? ' · recording stereo' : session.transcribeOnEnd ? ' · recording stopped' : ''}
             {quiet && <strong className="block">Client quiet here</strong>}
           </span>
+          {clips.phase === 'on' && (
+            <div className="live-clip-status">
+              <span role="status">{clips.state.recording === 'demo' ? 'Recording demo + mic' : clips.state.recording === 'set' ? 'Recording silent set' : 'Silent buffer on'}</span>
+              <button type="button" onClick={() => clips.actions.current?.erase()}>Stop and erase clips</button>
+            </div>
+          )}
         </div>
       </div>
       <div className="live-rail">
@@ -988,8 +1002,9 @@ function Stage({
               {revoking ? 'Retrying…' : 'Retry Cloudflare revoke'}
             </button>
           )}
-          <button type="button" className="ledger-button" data-small data-danger aria-keyshortcuts="H" title="End session (H, asks to confirm)" disabled={ending} onClick={onEnd}>{ending ? 'Ending…' : 'End session'}</button>
+          <button type="button" className="ledger-button" data-small data-danger aria-keyshortcuts="H" title="End session (H, asks to confirm)" disabled={ending} onClick={endCall}>{ending ? 'Ending…' : 'End session'}</button>
         </div>
+        {joined && clients.length === 1 && remoteVideo && (!ending || clips.phase === 'finishing') && <ClipControls clips={clips} />}
         {!client && <ExerciseAgenda />}
         {client && (
           <section className="live-signal" aria-label="On the client's screen">
@@ -1093,7 +1108,7 @@ function Stage({
                 disabled={ending}
                 onClick={() => {
                   setConfirmEnd(false);
-                  onEnd();
+                  endCall();
                 }}
               >
                 {ending ? 'Ending…' : 'End session'}
@@ -1174,6 +1189,23 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
   const clientTrackRef = useRef<MediaStreamTrack | null>(null);
 
   const normalizedEmail = email.trim().toLowerCase();
+  const [review, setReview] = useState<(ClipReview & { email: string; expiry: number }) | null>(null);
+  useEffect(() => {
+    if (!review) return;
+    const remove = () => setReview(null);
+    const check = () => {
+      if (review.email !== normalizedEmail || Date.now() >= review.expiry) remove();
+    };
+    check();
+    const timer = window.setTimeout(remove, Math.max(0, review.expiry - Date.now()));
+    window.addEventListener('pagehide', remove);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', remove);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [review, normalizedEmail]);
   activeEmailRef.current = normalizedEmail;
   useEffect(() => {
     mountedRef.current = true;
@@ -1486,6 +1518,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
   }, [pendingRemoteRevokes, revoking, submitRemoteRevoke]);
 
   const start = async () => {
+    setReview(null);
     setError(null);
     setRecordingNote(null);
     setPhase('starting');
@@ -1559,7 +1592,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
     }
   };
 
-  const end = async () => {
+  const end = async (clipReview?: Promise<ClipReview | null>) => {
     if (!session) return;
     // Set now, not on render: leave() fires roomLeft, and onDropped must see that this was on purpose.
     phaseRef.current = 'ending';
@@ -1567,6 +1600,12 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
     setError(null);
     setCloseoutId(null);
     const finalizePromise = finalizeAndUploadRecording();
+    if (clipReview) {
+      const result = await clipReview.catch(() => ({ clips: [], note: 'Clip review unavailable.' }));
+      if (result && mountedRef.current && activeEmailRef.current === normalizedEmail) {
+        setReview({ ...result, email: normalizedEmail, expiry: Date.now() + CLIP_REVIEW_MINUTES * 60_000 });
+      }
+    }
     // The host preset may not allow kicking; leaving still ends the coach side.
     try { await meeting?.participants.kickAll(); } catch { /* keep going */ }
     try { await meeting?.leave(); } catch { /* keep going */ }
@@ -1611,7 +1650,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
         <div className="live-head">
           <h2>
             Live session
-            <small>Recording: {showConsent == null ? 'Unknown' : showConsent ? 'On' : 'Off'}</small>
+            <small>Audio recording: {showConsent == null ? 'Unknown' : showConsent ? 'On' : 'Off'}</small>
           </h2>
           <button
             type="button"
@@ -1633,7 +1672,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
               active={active}
               expanded={expanded}
               onExpand={setExpanded}
-              onEnd={() => void end()}
+              onEnd={review => void end(review)}
               onDropped={onDropped}
               ending={phase === 'ending'}
               error={error}
@@ -1657,6 +1696,13 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
             {phase === 'ended' && unclosed.length === 0 && <p className="live-note" role="status">Session ended. {closeoutId &&
               <a className="text-coach-accent" href={`?view=sessions&session=${encodeURIComponent(closeoutId)}&tab=closeout`}>Open closeout →</a>}</p>}
             {recordingNote && <p className="live-note" role="status">{recordingNote}</p>}
+            {review?.email === normalizedEmail && review.note && <p className="live-note" role="status">{review.note}</p>}
+            {review?.email === normalizedEmail && review.clips.length > 0 && (
+              <ClipReviewTray active={active} clips={review.clips} expiry={review.expiry} remove={clip => {
+                const remaining = clip ? review.clips.filter(item => item !== clip) : [];
+                setReview(remaining.length ? { ...review, clips: remaining } : null);
+              }} />
+            )}
             {pendingRemoteRevokes.length > 0 && (
               <div className="live-recovery" role="alert">
                 <p className="live-error">Cloudflare transcription revoke for {pendingRemoteRevokes.length === 1 ? 'a previous session' : `${pendingRemoteRevokes.length} previous sessions`} was not confirmed.</p>

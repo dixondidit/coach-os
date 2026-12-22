@@ -14,6 +14,7 @@ import type { AgendaShown } from '../../lib/liveAgendaLine';
 import { playChime, primeChime } from '../../lib/liveChime';
 import { formatCountdown, receivedTimer, TIMER_END_SHOW_MS, type LocalTimer } from '../../lib/liveSignals';
 import LiveShownMedia from './LiveShownMedia';
+import LiveClipConsent from './LiveClipConsent';
 import TelestrationCanvas from './TelestrationCanvas';
 
 /** How long the control bar stays up without a tap. */
@@ -444,6 +445,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
           className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-col items-center gap-2 px-4"
           style={{ paddingTop: 'calc(env(safe-area-inset-top) + 0.75rem)' }}
         >
+          {remotes.length === 1 && <LiveClipConsent key={remotes[0].id} peerId={remotes[0].id} />}
           {blocked && (
             <button
               type="button"
