@@ -103,6 +103,7 @@ self.addEventListener('activate', (event) => {
 // the cached /offline page. Cached files are served only offline.
 function isAnatomyCandidatePath(pathname) {
   return pathname.endsWith('.glb')
+    || /\/motions\/geometry-[a-f0-9]{64}\.bin$/.test(pathname)
     || pathname.endsWith('/muscle-mask.png')
     || pathname.endsWith('/motions/manifest.json');
 }
@@ -111,30 +112,32 @@ function isNetworkFirstAnatomyAsset(url, baseUrl) {
   return url.pathname.endsWith('/manifest.json') || baseUrl.endsWith('/latest');
 }
 
-async function anatomyAsset(request, url) {
+async function anatomyAsset(event, url) {
+  const { request } = event;
   const baseUrl = await resolveAnatomyAssetBaseUrl();
   if (!baseUrl || !url.href.startsWith(`${baseUrl}/`)) {
     return fetch(request);
   }
   const cache = await caches.open(ANATOMY_CACHE);
-  if (isNetworkFirstAnatomyAsset(url, baseUrl)) {
-    try {
-      const response = await fetch(request);
-      if (response.ok && response.type !== 'opaque') {
-        await cache.put(request, response.clone());
-      }
-      return response;
-    } catch (error) {
+  const networkFirst = isNetworkFirstAnatomyAsset(url, baseUrl);
+  if (!networkFirst) {
+    const cached = await cache.match(request, { ignoreVary: true });
+    if (cached) return cached;
+  }
+  let response;
+  try {
+    response = await fetch(request);
+  } catch (error) {
+    if (networkFirst) {
       const cached = await cache.match(request, { ignoreVary: true });
       if (cached) return cached;
-      throw error;
     }
+    throw error;
   }
-  const cached = await cache.match(request, { ignoreVary: true });
-  if (cached) return cached;
-  const response = await fetch(request);
   if (response.ok && response.type !== 'opaque') {
-    await cache.put(request, response.clone());
+    // Stream to the player while the offline copy is written. Storage quota
+    // errors must not interrupt a successful download.
+    event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
   }
   return response;
 }
@@ -146,7 +149,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) {
     if ((anatomyAssetBaseUrl && url.href.startsWith(`${anatomyAssetBaseUrl}/`))
       || (!anatomyAssetBaseUrl && isAnatomyCandidatePath(url.pathname))) {
-      event.respondWith(anatomyAsset(request, url));
+      event.respondWith(anatomyAsset(event, url));
     }
     return;
   }

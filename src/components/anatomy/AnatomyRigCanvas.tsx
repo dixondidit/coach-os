@@ -16,11 +16,10 @@ import {
   type MotionEntry,
   type MotionManifest,
 } from 'anatomy-rig-viewer';
-import type { CameraPreset } from 'anatomy-rig-viewer/registry';
+import type { CameraPreset, MotionRegistry } from 'anatomy-rig-viewer/registry';
 import {
   ANATOMY_CAMERA_LABELS,
   ANATOMY_CAMERA_PRESETS,
-  anatomyRigManifestUrl,
   anatomySeekTime,
   resolveAnatomyPhaseTime,
   type AnatomyDemoSpec,
@@ -39,6 +38,7 @@ export type AnatomyRigCanvasHandle = {
 type Props = {
   anatomyDemo: AnatomyDemoSpec;
   assetBaseUrl: string;
+  registry: MotionRegistry | null;
   workout?: boolean;
   compact?: boolean;
   darkSurface?: boolean;
@@ -57,6 +57,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   {
     anatomyDemo,
     assetBaseUrl,
+    registry,
     workout = false,
     compact = false,
     darkSurface = false,
@@ -98,7 +99,6 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   const pausedByVisibility = useRef(false);
   const userPausedRef = useRef(false);
 
-  const manifestUrl = useMemo(() => anatomyRigManifestUrl(assetBaseUrl), [assetBaseUrl]);
   const live = Boolean(liveSelection);
   const darkStage = workout || live;
   const backgroundColor = darkStage ? '#182337' : '#f5f6f8';
@@ -120,10 +120,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   // changes when a coach switches movements in a call.
   useEffect(() => {
     const stage = stageRef.current;
-    if (!stage || !manifestUrl) {
-      onUnavailableRef.current('Missing manifest URL');
-      return;
-    }
+    if (!stage || !registry) return;
 
     let viewer: MovementViewer | undefined;
     function dispose() {
@@ -162,10 +159,13 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
         autoPlay: false,
       });
       viewerRef.current = viewer;
-      void viewer.loadManifest(manifestUrl, assetBaseUrl).then(
+      // The viewer takes a URL. Reuse the page's validated manifest without
+      // a second network request, including on network-first asset hosts.
+      const url = URL.createObjectURL(new Blob([JSON.stringify(registry.manifest)], { type: 'application/json' }));
+      void viewer.loadManifest(url, assetBaseUrl).then(
         (loaded) => { if (viewer) setManifest(loaded); },
         (error) => { if (viewer) unavailable(error); },
-      );
+      ).finally(() => URL.revokeObjectURL(url));
     } catch (error) {
       unavailable(error);
     }
@@ -175,7 +175,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
       release();
       dispose();
     };
-  }, [instanceId, manifestUrl, assetBaseUrl, darkStage, backgroundColor]);
+  }, [instanceId, registry, assetBaseUrl, darkStage, backgroundColor]);
 
   // Hide the previous figure before paint. A superseded load must never
   // attach its figure, publish a frame or fail the next selection.

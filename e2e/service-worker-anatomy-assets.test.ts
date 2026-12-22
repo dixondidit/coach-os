@@ -29,6 +29,7 @@ function createSwHarness(options: { fetchImpl?: (input: RequestInfo | URL) => Pr
   const listeners = new Map<string, (event: unknown) => void>();
   const store = new Map<string, FakeCache>();
   const caches = {
+    match: async (key: string, { cacheName }: { cacheName: string }) => store.get(cacheName)?.match(key),
     open: async (name: string) => {
       let cache = store.get(name);
       if (!cache) {
@@ -60,22 +61,20 @@ function createSwHarness(options: { fetchImpl?: (input: RequestInfo | URL) => Pr
     listeners.get('message')?.({ data });
   }
 
+  const pending: Promise<unknown>[] = [];
   async function dispatchFetch(url: string, method = 'GET'): Promise<Response | null> {
     const request = new Request(url, { method });
     let respondedWith: Promise<Response> | null = null;
-    const pending: Promise<unknown>[] = [];
     listeners.get('fetch')?.({
       request,
       respondWith: (promise: Promise<Response>) => { respondedWith = promise; },
       waitUntil: (promise: Promise<unknown>) => { pending.push(promise); },
     });
     if (!respondedWith) return null;
-    const response = await (respondedWith as Promise<Response>);
-    await Promise.all(pending);
-    return response;
+    return respondedWith;
   }
 
-  return { postMessage, dispatchFetch, fetchCalls, store };
+  return { postMessage, dispatchFetch, fetchCalls, store, pending };
 }
 
 test('sw.js caches .glb and muscle-mask.png cache-first after configure-anatomy-assets', async () => {
@@ -107,6 +106,38 @@ test('sw.js caches .glb and muscle-mask.png cache-first after configure-anatomy-
   assert.equal(harness.fetchCalls.length, 3);
   assert.ok(harness.store.get('anatomy-assets-v1')?.entries.has(glbUrl));
   assert.ok(harness.store.get('anatomy-assets-v1')?.entries.has(maskUrl));
+});
+
+test('the player can consume the response while an offline write is still pending or out of space', async () => {
+  const harness = createSwHarness();
+  harness.postMessage({ type: 'configure-anatomy-assets', assetBaseUrl: configuredAssetBase });
+  const cache = new FakeCache();
+  harness.store.set('anatomy-assets-v1', cache);
+  let writeFinished = false;
+  cache.put = async () => {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    writeFinished = true;
+    throw new Error('quota exceeded');
+  };
+  const url = `${configuredAssetBase}/motions/squat.glb`;
+  const response = await harness.dispatchFetch(url);
+  assert.equal(writeFinished, false);
+  assert.equal(await response?.text(), `body:${url}`);
+  assert.equal(harness.pending.length, 1);
+  await Promise.all(harness.pending);
+  assert.equal(writeFinished, true);
+});
+
+test('a restarted worker serves the shared body from its configured cache before the page reconfigures it', async () => {
+  const harness = createSwHarness();
+  const url = `${configuredAssetBase}/motions/geometry-${'a'.repeat(64)}.bin`;
+  const cache = new FakeCache();
+  harness.store.set('anatomy-assets-v1', cache);
+  await cache.put('/__anatomy-rig-config__', new Response(configuredAssetBase));
+  await cache.put(url, new Response('body'));
+  assert.equal(await harness.dispatchFetch('https://unrelated.example/file.bin'), null);
+  assert.equal(await (await harness.dispatchFetch(url))?.text(), 'body');
+  assert.deepEqual(harness.fetchCalls, []);
 });
 
 test('sw.js handles manifest.json and /latest/ network-first with cached offline fallback, and isolates origins', async () => {

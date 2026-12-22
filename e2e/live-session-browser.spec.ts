@@ -703,13 +703,18 @@ test('Show searches the configured Anatomy Rig on demand and can send a motion o
 });
 
 // Exercise the real viewer and its resize observer with a tiny local glTF.
-async function routeSquat(page: Page) {
+async function routeSquat(page: Page, geometry?: string) {
   const muscles = { primary: [], secondary: [] };
   const headers = { 'access-control-allow-origin': '*' };
+  const animation = Buffer.from(new Float32Array([0, 4, 0, 1, 0, 0, 0, 0]).buffer);
+  if (geometry) {
+    await page.route(`https://rig.example/motions/${geometry}`, route => route.fulfill({ headers, body: animation }));
+  }
   await page.route('https://rig.example/motions/manifest.json', route => route.fulfill({ headers, json: {
-    muscle_zones: [],
+    schema_version: '2.0.0', base_figure: 'base.glb', muscle_zones: [],
+    ...(geometry && { shared_geometry: `motions/${geometry}`, muscle_mask: 'muscle-mask.png' }),
     motions: [{
-      id: 'squat', name: 'Squat', glb: 'motions/squat.glb', duration_s: 4, loop: true, muscles,
+      id: 'squat', name: 'Squat', description: 'Squat', glb: 'motions/squat.glb', fps: 24, duration_s: 4, loop: true, muscles,
       recommended_views: ['front', 'side_right'],
       phases: [
         { t: 0, label: 'Stand', cue: 'Keep your feet shoulder-width apart.', active_muscles: muscles },
@@ -719,7 +724,7 @@ async function routeSquat(page: Page) {
   } }));
   await page.route('https://rig.example/motions/squat.glb', route => route.fulfill({ headers, json: {
     asset: { version: '2.0' }, scenes: [{ nodes: [0] }], nodes: [{ name: 'pelvis' }],
-    buffers: [{ uri: 'data:application/octet-stream;base64,' + Buffer.from(new Float32Array([0, 4, 0, 1, 0, 0, 0, 0]).buffer).toString('base64'), byteLength: 32 }],
+    buffers: [{ uri: geometry ?? 'data:application/octet-stream;base64,' + animation.toString('base64'), byteLength: 32 }],
     bufferViews: [{ buffer: 0, byteLength: 32 }],
     accessors: [
       { bufferView: 0, componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [4] },
@@ -728,6 +733,38 @@ async function routeSquat(page: Page) {
     animations: [{ samplers: [{ input: 0, output: 1 }], channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }] }],
   } }));
 }
+
+test('3D starts the clip and shared body before the texture finishes and retries a failed catalog', async ({ page }) => {
+  const body = `geometry-${'a'.repeat(64)}.bin`;
+  await routeSquat(page, body);
+  const requests: string[] = [];
+  page.on('request', request => {
+    if (request.url().startsWith('https://rig.example/')) requests.push(new URL(request.url()).pathname);
+  });
+  await page.route('**/motions/manifest.json', route => route.fulfill({ status: 503 }), { times: 1 });
+  let release!: () => void;
+  const mask = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/muscle-mask.png', async route => {
+    await mask;
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*' }, contentType: 'image/png',
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+    });
+  });
+  await joinAsClient(page);
+  await page.evaluate(() => { document.documentElement.dataset.anatomyRigAssetBaseUrl = 'https://rig.example'; });
+  expect(requests).toEqual([]);
+  await harness(page).show({ kind: 'anatomy', motionId: 'squat', name: 'Squat' });
+  await page.getByRole('button', { name: 'Retry 3D view' }).click();
+  const expected = ['/motions/manifest.json', '/motions/manifest.json', '/motions/squat.glb', `/motions/${body}`, '/muscle-mask.png'].sort();
+  try {
+    await expect.poll(() => [...requests].sort()).toEqual(expected);
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+  expect([...requests].sort()).toEqual(expected);
+});
 
 test('workout fullscreen keeps the canvas and paused position through rotation and Escape', async ({ page }) => {
   await routeSquat(page);
