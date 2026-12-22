@@ -22,6 +22,7 @@ test.beforeEach(async ({ page }) => {
 const admin = { 'CF-Access-Client-Id': serviceIdentity.id, 'CF-Access-Client-Secret': serviceIdentity.secret };
 const planUrl = 'http://127.0.0.1:4324/api/admin/save-plan';
 const ENDPOINT = '/api/feedback/logged-sets';
+const clientDarkBackground = 'rgb(0, 0, 0)';
 
 // Day keys as the dashboard computes them (local time); the browser runs on this same clock.
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -200,7 +201,7 @@ test('a signed-in client logs one value or one per set, sees last time, and the 
     await expect(scope.getByRole('button', { name: 'Each set' })).toHaveAttribute('aria-pressed', 'false');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.emulateMedia({ colorScheme: 'dark' });
-    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+    await expect(page.locator('body.dashboard-shell')).toHaveCSS('background-color', clientDarkBackground);
     await expect(sheet).toHaveCSS('background-color', 'rgb(18, 19, 24)');
     await expect(sheet.getByRole('heading')).toHaveCSS('color', 'rgb(255, 255, 255)');
     await shot(page, '2-sheet-current-dark.png');
@@ -395,6 +396,12 @@ test('impersonation and the Coach OS preview show logged numbers and last time, 
   await page.goto(`/builder/${encodeURIComponent(email)}?view=dashboard`);
   const frame = page.frameLocator(`iframe[title="${name}'s client dashboard"]`);
   await expect(frame.getByRole('heading', { name: 'Logged sets session' })).toBeVisible();
+  // The preview follows the client's system theme independently of the coach workspace.
+  await expect(frame.locator('body')).toHaveCSS('background-color', 'rgb(245, 246, 248)');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(frame.locator('body')).toHaveCSS('background-color', clientDarkBackground);
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(23, 32, 50)');
+  await page.emulateMedia({ colorScheme: 'light' });
   await expect(frame.getByRole('table', { name: 'Goblet Squat plan and logged' }).locator('tbody td:nth-child(3)')).toHaveText(['30 × 10', '30 × 10', '30 × 10']);
   await expect(frame.getByRole('region', { name: 'Squat', exact: true }).getByText('last 25 × 10', { exact: true })).toBeVisible();
   await expect(frame.getByRole('button', { name: 'Log Goblet Squat' })).toHaveCount(0);

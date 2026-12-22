@@ -55,7 +55,7 @@ test('dashboard conversation round trip keeps private notes private and review d
 
   // Client Messages uses the cobalt Ledger theme, 16px iOS inputs, and >=44px touch targets (#480).
   const coachAccent = 'rgb(119, 229, 197)';
-  const coachAccentSoft = 'rgb(12, 38, 32)';
+  const coachAccentSoft = 'rgb(40, 72, 88)';
   const clientStyles = await client.evaluate((workspaceColors) => {
     const h1 = document.querySelector('h1')!;
     const list = document.querySelector('.comm-client-list')!;

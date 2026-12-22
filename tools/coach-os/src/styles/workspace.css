@@ -1,103 +1,136 @@
-/* Coach OS surfaces and portaled dialogs share the same colors. */
+/* The coach document owns the palette, including dialogs mounted outside
+   .workspace-shell. The client dashboard iframe has its own stylesheet. */
 html[data-workspace] {
   color-scheme: dark;
-  --coach-surface: #000;
-  --coach-card: #000;
-  --coach-ink: #fff;
-  --coach-muted: #b9c2c2;
-  --coach-faint: #98a4a4;
-  --coach-border: #2b3333;
+  --coach-surface: #172032;
+  --coach-card: #222e43;
+  --coach-border: #3b4e66;
+  --coach-control: #8096b2;
+  --coach-ink: #f0f5fc;
+  --coach-muted: #becde1;
+  --coach-faint: #a6b8d1;
   --coach-accent: #77e5c5;
+  --coach-on-accent: #000;
   --coach-highlight: var(--coach-accent);
   --coach-accent-hover: #a0f7df;
-  --coach-accent-soft: #0c2620;
+  --coach-accent-soft: #284858;
   --coach-focus: #96f9dc;
-  --color-gray-50: #101313;
-  --color-gray-100: #161a1a;
-  --color-gray-200: #2b3333;
-  --color-gray-300: #454e4e;
-  --color-gray-400: #98a4a4;
-  --color-gray-500: #a5b1b1;
-  --color-gray-600: #bac4c4;
-  --color-gray-700: #d1dada;
-  --color-gray-800: #f0f5f5;
-  --color-gray-900: #fff;
+  --coach-warning: #ffd087;
+  --coach-error: #ffaaaa;
+  --coach-error-border: #995665;
   --today-border: var(--coach-border);
   --today-ink: var(--coach-ink);
+  --today-muted: var(--coach-muted);
   --today-accent: var(--coach-accent);
   --today-accent-soft: var(--coach-accent-soft);
-  background: black;
+  background: var(--coach-surface);
   accent-color: var(--coach-accent);
+
+  /* Neutral utilities still used by Build, Sessions, Library and Media. */
+  --color-gray-50: var(--coach-surface);
+  --color-gray-100: var(--coach-border);
+  --color-gray-200: var(--coach-border);
+  --color-gray-300: var(--coach-border);
+  --color-gray-400: var(--coach-faint);
+  --color-gray-500: var(--coach-muted);
+  --color-gray-600: var(--coach-muted);
+  --color-gray-700: var(--coach-ink);
+  --color-gray-800: var(--coach-ink);
+  --color-gray-900: var(--coach-ink);
+  --color-slate-50: var(--coach-surface);
+  --color-slate-100: var(--coach-surface);
+  --color-slate-200: var(--coach-border);
+  --color-slate-300: var(--coach-border);
+  --color-slate-400: var(--coach-faint);
+  --color-slate-500: var(--coach-muted);
+  --color-slate-600: var(--coach-muted);
+
+  /* Tint the light status backgrounds, including hover and opacity variants. */
+  --color-green-50: var(--coach-accent-soft);
+  --color-green-100: var(--coach-accent-soft);
+  --color-teal-50: var(--coach-accent-soft);
+  --color-emerald-50: var(--coach-accent-soft);
+  --color-emerald-100: var(--coach-accent-soft);
+  --color-violet-50: #352f51;
+  --color-violet-100: #423862;
+  --color-violet-200: #79639e;
+  --color-violet-900: var(--coach-ink);
+  --color-amber-50: #403329;
+  --color-amber-100: #4e3e2f;
+  --color-amber-200: #715635;
+  --color-red-50: #432733;
+  --color-red-100: #562f39;
+  --color-rose-50: var(--color-red-50);
+
+  :is(.bg-coach-accent, .bg-coach-ink, .bg-gray-900).text-white,
+  .hover\:bg-coach-accent:enabled:hover { color: var(--coach-on-accent); }
+  button:disabled:is(.disabled\:opacity-30, .disabled\:opacity-40, .disabled\:opacity-45, .disabled\:opacity-50) { opacity: .65; }
+  button:disabled:is(.disabled\:bg-slate-300, .disabled\:bg-slate-400, .disabled\:bg-coach-border) {
+    background: var(--coach-border);
+    color: var(--coach-muted);
+  }
+  :is(.bg-green-50, .bg-green-100, .bg-teal-50, .bg-emerald-50, .bg-emerald-100) { border-color: var(--coach-border); }
+  :is(.text-green-600, .text-green-700, .text-green-800, .text-teal-700, .text-emerald-600, .text-emerald-700, .text-emerald-800, .text-emerald-900) { color: var(--coach-accent); }
+  :is(.bg-blue-50, .bg-blue-100, .bg-cyan-50) { background: #253e60; border-color: #51729d; }
+  :is(.text-blue-600, .text-blue-700, .text-blue-800, .text-blue-900, .text-cyan-700) { color: #adceff; }
+  :is(.text-violet-700, .text-violet-800, .text-violet-950) { color: #dccaff; }
+  .bg-orange-50 { background: var(--color-amber-50); border-color: var(--color-amber-200); }
+  :is(.text-amber-600, .text-amber-700, .text-amber-800, .text-amber-900, .text-amber-950, .text-orange-700) { color: var(--coach-warning); }
+  :is(.bg-red-50, .bg-rose-50, .bg-red-100) { border-color: var(--coach-error-border); }
+  :is(.text-red-600, .text-red-700, .text-red-800, .text-red-900, .text-rose-700),
+  :is(.hover\:text-red-500, .hover\:text-red-600):hover { color: var(--coach-error); }
+  .coach-dialog--drawer { border-left: 1px solid var(--coach-border); }
+  dialog::backdrop { background: rgb(0 0 0 / 65%); }
+
+  :where(a, button, summary, input, select, textarea, [tabindex="0"]):focus-visible {
+    outline: 2px solid var(--coach-focus);
+    outline-offset: 2px;
+  }
+  :where(input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color]), textarea, select) {
+    background-color: var(--coach-surface);
+    border-color: var(--coach-control);
+    color: var(--coach-ink);
+    &::placeholder { color: var(--coach-muted); opacity: 1; }
+    &:disabled { border-color: var(--coach-border); color: var(--coach-faint); }
+    &[aria-invalid=true] { border-color: var(--coach-error); }
+  }
 }
 
-html[data-workspace] {
-  :is(.today-workspace, .program-peek, .client-cockpit, .client-progress) {
-    --today-warm: #ffd087;
-    --today-draft: #c4a5ff;
-    --progress-none: #1c2424;
-    --progress-rule: var(--coach-border);
+/* Keep utility variants (hover, focus, disabled) above the neutral defaults. */
+@layer utilities {
+  html[data-workspace] {
+    :where(.bg-white, .bg-slate-950) { background-color: var(--coach-card); }
+    :where(.text-slate-100, .text-slate-700, .text-slate-800, .text-slate-900) { color: var(--coach-ink); }
+    :where(.text-slate-200, .text-slate-300) { color: var(--coach-muted); }
   }
-  :is(.coach-shell-header, .bg-white, .today-board, .today-panel, .today-add-client, .today-restore,
-      .cockpit-card, .live-pane.live-expanded, .agenda-ref, .agenda-date, .agenda-note textarea,
-      .ledger-button, .program-peek, .progress-range, .progress-card, .progress-retry, .progress-chip,
-      .runs-block, .run-dialog, .run-field input, .run-field textarea, .run-field select) {
-    background-color: #000;
-  }
-  :is(.coach-shell-secondary a, .ledger-button, .coach-dialog) { color: white; }
-  :is(.coach-shell-secondary a:hover, .today-client:hover, .today-client-edit:hover, .today-add-client:hover,
-      .today-client-actions a:hover, .today-queue a:hover, .today-attention a:hover, .cockpit-day:hover,
-      .agenda-ref:hover, .ledger-button:hover, .progress-range button[aria-pressed=true], .peek-close:hover) {
-    color: white;
-    background: var(--coach-accent-soft);
-  }
-  .today-dot { background: #000; border-color: #536363; }
-  .today-day[data-state=some] .today-dot { background: linear-gradient(90deg, var(--coach-accent) 50%, #000 50%); }
-  .today-day[data-state=recorded] .today-dot { background: var(--coach-accent); color: #000; }
-  .today-day[data-draft] .today-dot { background: #241733; border-color: var(--today-draft); }
-  .today-day[data-today] .today-dot { box-shadow: 0 0 0 2px #000, 0 0 0 4px var(--coach-accent); }
-  :is(.ledger-row, .agenda-items li, .agenda-note textarea) { border-color: var(--coach-border); }
-  :is(.ledger-chip, .ledger-chip[data-tone=live], .ledger-video-badge, .ledger-video-badge:hover) {
-    color: var(--coach-accent);
-    background: var(--coach-accent-soft);
-    border-color: #254d42;
-  }
-  :is(.agenda-save[data-state=saved], .run-link, .runs-eyebrow, .run-pace-preview) { color: var(--coach-accent); }
-  :is(.ledger-chip[data-tone=warn], .ledger-alert, .agenda-other, .ledger-tag) { background: #251a08; color: #ffd087; border-color: #634118; }
-  :is(.live-error, .live-recovery, .ledger-button[data-danger], .run-form-error, .today-sync-error, .today-restore-error) {
-    color: #ff9999;
-    background: #230f11;
-    border-color: #702c33;
-  }
-  :is(.ledger-button[data-primary], .today-sync-button, .agenda-date[aria-pressed=true]) {
-    background: var(--coach-accent);
-    color: black;
-  }
-  :is(.bg-coach-accent, .bg-coach-ink, .bg-gray-900).text-white { color: #000; }
-  :is(.bg-green-50, .bg-green-100, .bg-teal-50, .bg-emerald-50) { background: #0c2620; border-color: #254d42; }
-  :is(.text-green-600, .text-green-700, .text-green-800, .text-teal-700, .text-emerald-700) { color: var(--coach-accent); }
-  :is(.bg-blue-50, .bg-blue-100, .bg-cyan-50, .bg-violet-50) { background: #0c1b30; border-color: #243b56; }
-  :is(.text-blue-600, .text-blue-700, .text-blue-800, .text-blue-900, .text-cyan-700, .text-violet-700, .text-violet-800, .text-violet-950) { color: #9ccaff; }
-  :is(.bg-amber-50, .bg-orange-50, .bg-amber-100) { background: #251a08; border-color: #634118; }
-  :is(.text-amber-600, .text-amber-700, .text-amber-800, .text-amber-900, .text-orange-700) { color: #ffd087; }
-  :is(.bg-red-50, .bg-rose-50, .bg-red-100) { background: #230f11; border-color: #702c33; }
-  :is(.text-red-600, .text-red-700, .text-red-800, .text-red-900, .text-rose-700) { color: #ff9999; }
-  .coach-dialog--drawer { border-left: 1px solid var(--coach-border); }
-  .live-shortcuts-hint kbd, .live-shortcuts-list kbd { background: #161a1a; border-color: #454e4e; }
-  dialog::backdrop { background: rgb(0 0 0 / 65%); }
 }
+
+/* Map the shared anatomy controls here so the stage and posters retain their own colors. */
+html[data-workspace] :is([data-anatomy-viewer], [data-anatomy-fallback], .live-demo-controls) {
+  --color-dash-ink: var(--coach-ink);
+  --color-dash-accent: var(--coach-accent);
+  --color-dash-accent-deep: var(--coach-accent-hover);
+  --color-dash-accent-tint: var(--coach-accent-soft);
+  --color-dash-ground: var(--coach-surface);
+  --color-dash-line: var(--coach-border);
+  --color-dash-line-soft: var(--coach-accent-soft);
+  :is(span, p).text-dash-muted { color: var(--coach-muted); }
+  .bg-dash-accent, .hover\:bg-dash-accent:hover { color: var(--coach-on-accent); }
+}
+html[data-workspace] [data-anatomy-fallback] { background: var(--coach-card); }
 
 /* Shared Messages styles expose their own palette. The embedded client preview keeps its tenant theme. */
-.workspace-shell .communication {
-  --comm-ink: white;
-  --comm-btn-ink: white;
+html[data-workspace] .communication {
+  --comm-ink: var(--coach-ink);
+  --comm-btn-ink: var(--coach-ink);
   --comm-muted: var(--coach-muted);
   --comm-time: var(--coach-faint);
   --comm-excerpt: var(--coach-muted);
-  --comm-surface: black;
+  --comm-surface: var(--coach-card);
   --comm-hover: var(--coach-accent-soft);
   --comm-border: var(--coach-border);
-  --comm-control-border: #454e4e;
-  --comm-input-border: #596565;
+  --comm-control-border: var(--coach-border);
+  --comm-input-border: var(--coach-control);
   --comm-divider-heading: var(--coach-border);
   --comm-divider-list: var(--coach-border);
   --comm-divider-message: var(--coach-border);
@@ -106,6 +139,7 @@ html[data-workspace] {
   --comm-focus: var(--coach-focus);
   --comm-unread: var(--coach-accent);
   --comm-active-bar: var(--coach-accent);
+  --comm-coach-bar: var(--coach-control);
   --comm-accent-tint: var(--coach-accent-soft);
   --comm-pressed-bg: var(--coach-accent-soft);
   --comm-pressed-ink: var(--coach-accent);
@@ -114,26 +148,30 @@ html[data-workspace] {
   --comm-form-check-bg: var(--coach-accent-soft);
   --comm-form-check-border: var(--coach-border);
   --comm-notice-ink: var(--coach-accent);
-  --comm-error-bg: #230f11;
+  --comm-error-bg: var(--color-red-50);
+  --comm-error-border: var(--coach-error);
+  --comm-image-loading: var(--coach-surface);
+  --comm-image-failed: var(--coach-surface);
 }
-.workspace-shell .communication :is(.comm-primary, .comm-markup .comm-primary) { color: black; }
-.workspace-shell .communication .comm-markup { background: black; }
-.workspace-shell .communication .comm-markup-draft { background: #251a08; }
+html[data-workspace] .communication .comm-primary { color: var(--coach-on-accent); }
+html[data-workspace] .communication .comm-primary:enabled:hover { background: var(--coach-accent-hover); }
+html[data-workspace] .communication :is(.comm-markup, .comm-markup-fit, textarea, select) { background: var(--coach-surface); }
+html[data-workspace] .communication :is(.comm-error, .comm-voiceover-live) { color: var(--coach-error); }
+html[data-workspace] .communication .comm-markup-draft { background: var(--color-amber-50); }
 
-.workspace-strip { position: sticky; top: 0; z-index: 30; background: black; border-bottom: 1px solid var(--coach-border); }
+.workspace-strip { position: sticky; top: 0; z-index: 30; background: var(--coach-card); border-bottom: 1px solid var(--coach-border); }
 .workspace-identity, .workspace-modes { display: flex; align-items: center; max-width: 72rem; margin: auto; padding-inline: 16px; }
 .workspace-identity { gap: 18px; padding-block: 8px; font-size: 13px; font-weight: 600; }
-.workspace-identity > select { width: fit-content; field-sizing: content; max-width: min(38%, 22rem); min-width: 0; text-overflow: ellipsis; font-size: 20px; font-weight: 740; background: black; }
+.workspace-identity > select { width: fit-content; field-sizing: content; max-width: min(38%, 22rem); min-width: 0; text-overflow: ellipsis; font-size: 20px; font-weight: 740; background: var(--coach-card); }
 .workspace-identity > button, .settings-head button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; cursor: pointer; margin: 0; }
 .workspace-identity > :is([data-testid=dashboard-visits], [data-state=on]), .last-session strong { color: var(--coach-accent); }
-.workspace-identity > [data-state=off], .workspace-identity > [data-state=unknown] { color: #ffd087; }
+.workspace-identity > [data-state=off], .workspace-identity > [data-state=unknown] { color: var(--coach-warning); }
 .workspace-identity .settings-link { margin-left: auto; }
 .workspace-modes { gap: 24px; }
 .workspace-modes button { height: 42px; font-size: 14px; font-weight: 650; color: var(--coach-muted); border-bottom: 2px solid transparent; cursor: pointer; }
-.workspace-modes button:hover, .workspace-modes button[aria-pressed=true] { color: white; }
+.workspace-modes button:hover, .workspace-modes button[aria-pressed=true] { color: var(--coach-ink); }
 .workspace-modes button[aria-pressed=true] { border-color: var(--coach-accent); }
 .workspace-modes button span { margin-left: 5px; color: var(--coach-accent); font-variant-numeric: tabular-nums; }
-.workspace-shell :focus-visible { outline: 2px solid var(--coach-focus); outline-offset: 2px; }
 .settings-head, .settings-row, .last-session, .cockpit-foot, .workspace-shell .cockpit-dayhead {
   display: flex;
   align-items: center;
@@ -156,7 +194,7 @@ html[data-workspace] {
 .settings-body .recording-settings h2 { display: none; }
 .last-session { font-weight: 600; font-size: 14px; }
 .cockpit-foot { flex-wrap: wrap; border-bottom: 0; border-top: 1px solid var(--coach-border); }
-.cockpit-foot strong { color: white; }
+.cockpit-foot strong { color: var(--coach-ink); }
 .workspace-shell .cockpit-dayhead { flex-wrap: wrap; border-bottom: 0; }
 .workspace-shell .cockpit-dayhead h2 { margin: 0; font-size: 18px; }
 .workspace-shell .cockpit-card > .ledger-status { padding: 0 14px 12px; }
@@ -165,7 +203,7 @@ html[data-workspace] {
 .workspace-shell .cockpit-agenda:has(.live-pane.live-expanded) { position: static; }
 .client-build { height: calc(100dvh - var(--client-strip-height, 94px)); }
 .build-rail:not([hidden]) { display: contents; }
-.build-actions { position: sticky; top: 0; z-index: 12; padding-block: 6px; background: black; border-bottom: 1px solid var(--coach-border); }
+.build-actions { position: sticky; top: 0; z-index: 12; padding-block: 6px; background: var(--coach-card); border-bottom: 1px solid var(--coach-border); }
 .build-actions button { justify-content: center; }
 @container cockpit (580px <= width < 860px) {
   .last-session { grid-column: 2; }
@@ -198,13 +236,13 @@ html[data-workspace] {
   .build-week > div:first-child { flex-wrap: wrap; border: 0; padding-inline: 0; }
 }
 
-.today-inbox { border-block: 1px solid var(--coach-border); background: #0b1010; }
+.today-inbox { border-block: 1px solid var(--coach-border); background: var(--coach-surface); }
 .today-inbox h2 button { font-size: 14px; font-weight: 650; padding: 6px 0; }
 .today-inbox button[aria-pressed=true] { outline: 1px solid var(--coach-accent); border-radius: 6px; }
 .today-inbox .today-queue[hidden] { display: none; }
 .today-inbox .today-queue { max-height: 34dvh; overflow-y: auto; }
 .today-inbox .today-queue a { grid-template-columns: minmax(120px, 1fr) minmax(0, 2.5fr) auto; align-items: center; overflow-wrap: anywhere; }
-.today-inbox .today-queue strong { color: white; }
+.today-inbox .today-queue strong { color: var(--coach-ink); }
 .today-inbox .today-queue b { color: var(--coach-accent); }
 .today-roster .paused-control { grid-column: 1 / -1; padding: 8px 16px; color: var(--coach-muted); font-size: 13px; }
 .today-roster .paused-control summary { cursor: pointer; }
@@ -216,27 +254,13 @@ html[data-workspace] {
 }
 
 html[data-workspace] {
-  --color-slate-50: #101313;
-  --color-slate-100: #161a1a;
-  --color-slate-200: #2b3333;
-  --color-slate-300: #454e4e;
-  --color-slate-400: #98a4a4;
-  --color-slate-500: #a5b1b1;
-  --color-slate-600: #bac4c4;
-  --color-slate-700: #d1dada;
-  --color-slate-800: #f0f5f5;
-  --color-slate-900: #fff;
-  :is(.library-editor, .library-tile, .coach-shell-secondary > div) { background: var(--coach-card); }
-  :is(.library-thumbnail, .library-tile__status) { background: #141919; color: var(--coach-muted); }
-  .library-tile__status--draft { background: #251a08; color: #ffd087; }
-  .library-tile__status--guide { background: #0c1b30; color: #9ccaff; }
   .library-list { gap: 4px; }
   .library-tile--list { border-radius: 6px; }
   .library-tile--list .library-thumbnail { border-color: var(--coach-border); }
   .library-tile--list .library-tile__content { display: grid; gap: 4px; padding: 7px 12px; }
   .library-tile--list :is(.library-tile__classification, .library-tile__statuses) { margin: 0; }
   .progress-svg g[role=button] { cursor: pointer; }
-  .progress-svg g[role=button]:is(:hover,:focus-visible) rect { stroke: white; stroke-width: 2; }
+  .progress-svg g[role=button]:is(:hover,:focus-visible) rect { stroke: var(--coach-ink); stroke-width: 2; }
   .comm-context { padding: 9px 0; margin-bottom: 12px; }
   .comm-context > summary { cursor: pointer; color: var(--coach-muted); }
   .comm-context[open] > summary { margin-bottom: 10px; }

@@ -142,7 +142,7 @@ export default function CoachMediaPreview({
       <div
         role="tablist"
         aria-label={`Demo views for ${exerciseName}`}
-        className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/15 bg-slate-900 px-3 py-2"
+        className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-coach-border bg-coach-card px-3 py-2"
       >
         {visual.tabs.map((tab) => {
           const active = tab.key === activeTab?.key;
@@ -155,8 +155,8 @@ export default function CoachMediaPreview({
               onClick={() => setSelectedTabKey(tab.key)}
               className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-bold transition-colors ${
                 active
-                  ? 'bg-white text-slate-900'
-                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  ? 'bg-coach-accent text-coach-on-accent'
+                  : 'bg-coach-surface text-coach-muted hover:bg-coach-accent-soft'
               }`}
             >
               {tab.label}
