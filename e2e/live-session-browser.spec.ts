@@ -701,6 +701,85 @@ test('Show searches the configured Anatomy Rig on demand and can send a motion o
   await expect.poll(async () => (await harness(page).shows()).at(-1)).toMatchObject({ kind: 'off' });
 });
 
+// Exercise the real viewer and its resize observer with a tiny local glTF.
+async function routeSquat(page: Page) {
+  const muscles = { primary: [], secondary: [] };
+  const headers = { 'access-control-allow-origin': '*' };
+  await page.route('https://rig.example/motions/manifest.json', route => route.fulfill({ headers, json: {
+    muscle_zones: [],
+    motions: [{
+      id: 'squat', name: 'Squat', glb: 'motions/squat.glb', duration_s: 4, loop: true, muscles,
+      recommended_views: ['front', 'side_right'],
+      phases: [
+        { t: 0, label: 'Stand', cue: 'Keep your feet shoulder-width apart.', active_muscles: muscles },
+        { t: 2, label: 'Bottom', cue: 'Keep your heels down.', active_muscles: muscles },
+      ],
+    }],
+  } }));
+  await page.route('https://rig.example/motions/squat.glb', route => route.fulfill({ headers, json: {
+    asset: { version: '2.0' }, scenes: [{ nodes: [0] }], nodes: [{ name: 'pelvis' }],
+    buffers: [{ uri: 'data:application/octet-stream;base64,' + Buffer.from(new Float32Array([0, 4, 0, 1, 0, 0, 0, 0]).buffer).toString('base64'), byteLength: 32 }],
+    bufferViews: [{ buffer: 0, byteLength: 32 }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [4] },
+      { bufferView: 0, byteOffset: 8, componentType: 5126, count: 2, type: 'VEC3' },
+    ],
+    animations: [{ samplers: [{ input: 0, output: 1 }], channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }] }],
+  } }));
+}
+
+test('workout fullscreen keeps the canvas and paused position through rotation and Escape', async ({ page }) => {
+  await routeSquat(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?view=workout-demo');
+  await page.getByRole('button', { name: 'Pause' }).click();
+  const canvas = await page.locator('canvas').elementHandle();
+  const inline = (await canvas.boundingBox())!;
+  const expand = page.getByRole('button', { name: 'View fullscreen' });
+  await expand.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  expect((await canvas.boundingBox())!.height).toBeGreaterThan(inline.height);
+  await dialog.getByRole('button', { name: 'Next position' }).click();
+  const position = await dialog.getByRole('heading', { level: 4 }).innerText();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(dialog.getByRole('button', { name: 'Exit fullscreen' })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(expand).toBeFocused();
+  await expect(page.getByRole('heading', { level: 4 })).toHaveText(position);
+  expect(await canvas.evaluate(el => el === document.querySelector('canvas'))).toBe(true);
+  await expand.click();
+  await dialog.getByRole('button', { name: 'Exit fullscreen' }).click();
+  await expect(dialog).toBeHidden();
+});
+
+test('live 3D uses the call picture and keeps cues and controls clear of the movement and board', async ({ page }) => {
+  await routeSquat(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await joinAsClient(page);
+  await page.evaluate(() => { document.documentElement.dataset.anatomyRigAssetBaseUrl = 'https://rig.example'; });
+  const live = harness(page);
+  await live.show({ kind: 'anatomy', motionId: 'squat', name: 'Squat' });
+  const canvas = page.locator('[data-anatomy-viewer] canvas');
+  await expect(canvas).toBeVisible();
+  expect((await canvas.boundingBox())!.height).toBeGreaterThan(422);
+  await live.receive({ count: 7, timer: 'off', remainingMs: 0, timerId: 0 });
+  for (const [width, height] of [[390, 844], [320, 568], [844, 390], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => {
+      const stage = (await canvas.boundingBox())!;
+      const areas = await Promise.all([
+        page.getByText(/Keep your (feet|heels)/), page.getByLabel('Self-view', { exact: true }),
+        page.getByRole('button', { name: 'Leave' }), page.getByRole('region', { name: 'Reps and timer' }),
+      ].map(locator => locator.boundingBox()));
+      // The WebGL canvas rounds the fractional grid dimensions to whole pixels.
+      return areas.every(area => area && (area.y >= stage.y + stage.height - 1 || area.y + area.height <= stage.y + 1
+        || area.x >= stage.x + stage.width - 1 || area.x + area.width <= stage.x + 1));
+    }).toBe(true);
+    await expect(page.getByRole('button', { name: 'Side R' })).toBeInViewport({ ratio: 0.95 });
+  }
+});
+
 test('client reports an unavailable movement and a late selection cannot undo Hide', async ({ page }) => {
   await joinAsClient(page);
   const live = harness(page);

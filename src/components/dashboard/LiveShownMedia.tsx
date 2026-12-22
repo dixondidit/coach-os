@@ -20,8 +20,8 @@ export const IMAGE_RETRY_MS = 1500;
 /**
  * What the coach shows in the client's call picture (#601): a library demo or an
  * ad hoc image, or interactive 3D anatomy (#632), in place of his video.
- * Render it inside the picture's positioned box, under the self tile and the
- * controls, so it never covers the rep count and timer (#600). The link comes
+ * Render it inside the picture so it never covers the rep count and timer
+ * (#600). Interactive 3D gets its own space between the call controls. The link comes
  * signed in the message; the coach alone hides it. An Exercise's name sits small
  * in the top left corner; an ad hoc image has none. The coach's `marks` (#602)
  * are drawn over an image, never mirrored; a video or 3D demo draws none.
@@ -47,26 +47,22 @@ export default function LiveShownMedia({ media, marks, sentAt, onPlayback }: {
   const { coachName } = brandingFromDocument();
   const label = media.name ? `${media.name} demo` : `Image from ${coachName}`;
   return (
-    <section className="absolute inset-0 z-[5] bg-black" aria-label={label}>
+    <section className={`z-[5] bg-black ${media.kind === 'anatomy' ? 'min-h-0 flex-1 overflow-y-auto' : 'absolute inset-0'}`} aria-label={label}>
       {media.kind === 'anatomy' ? (
-        <div className="absolute inset-0 flex items-center justify-center p-2">
-          <div className="w-full max-w-3xl">
-            <AnatomyRigPlayer
-              anatomyDemo={{
-                motionId: media.motionId,
-                cameraPreset: media.cameraPreset ?? null,
-                defaultPhase: media.defaultPhase ?? null,
-                playbackConfig: {},
-                poster: null,
-              }}
-              liveSelection={sentAt}
-              onPlayback={onPlayback}
-              compact
-              darkSurface
-              title={label}
-            />
-          </div>
-        </div>
+        <AnatomyRigPlayer
+          anatomyDemo={{
+            motionId: media.motionId,
+            cameraPreset: media.cameraPreset ?? null,
+            defaultPhase: media.defaultPhase ?? null,
+            playbackConfig: {},
+            poster: null,
+          }}
+          liveSelection={sentAt}
+          onPlayback={onPlayback}
+          compact
+          darkSurface
+          title={label}
+        />
       ) : media.kind === 'video' ? (
         // Pointer events pass through, so a tap still brings the controls back; the coach controls the demo.
         <iframe src={demoPlayerUrl(media.url)} title={label} tabIndex={-1} className="pointer-events-none absolute inset-0 h-full w-full border-0" allow="autoplay; encrypted-media" />
@@ -77,7 +73,7 @@ export default function LiveShownMedia({ media, marks, sentAt, onPlayback }: {
         <img key={load} ref={setImage} src={media.url} alt={label} className="absolute inset-0 h-full w-full object-contain" onError={() => setLoad(load === 'first' ? 'waiting' : 'failed')} />
       )}
       {media.kind === 'image' && marks.length > 0 && <TelestrationCanvas media={image} fit="contain" shapes={marks} />}
-      {media.name && (
+      {media.kind !== 'anatomy' && media.name && (
         <p
           className="absolute left-3 max-w-[45%] truncate rounded bg-black/70 px-2 py-0.5 text-sm font-semibold text-white"
           style={{ top: 'calc(env(safe-area-inset-top) + 0.75rem)', marginLeft: 'env(safe-area-inset-left)' }}

@@ -407,6 +407,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   // While the coach draws on the client's video, it fills the screen, whole (contain), so every mark lands where he put it.
   // While he shows a demo or image, that takes the picture instead; marks then belong to a shown image and are drawn on it (#602).
   const marked = marks.length > 0 && !shown;
+  const anatomy = shown?.kind === 'anatomy';
   const pill = 'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full px-1.5 text-sm font-semibold whitespace-nowrap @lg:min-h-12 @lg:min-w-12 @lg:px-3 ';
   const MicIcon = audioOn ? Mic : MicOff;
   const CameraIcon = videoOn ? Video : VideoOff;
@@ -419,9 +420,11 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   const numbers = count > 0 || showTimer;
   const board = numbers || agendaUp;
   const both = count > 0 && showTimer;
-  // Even upright, a tablet has room for one row of cues below the picture.
-  const stacked = side || (portrait && !wide);
-  const boardHeight = wide ? 'min(18%, 10rem)' : portrait ? '44%' : '30%';
+  // The shorter board under a 3D demo uses a single row like a tablet.
+  const stacked = side || (portrait && !wide && !anatomy);
+  // Leave space for the interactive demo and its controls on portrait phones.
+  const boardHeight = anatomy && !wide ? 'clamp(7.5rem, 20%, 10rem)'
+    : wide ? 'min(18%, 10rem)' : portrait ? '44%' : '30%';
   const number = 'font-extrabold leading-none tabular-nums';
 
   // The screen is the picture (the call, everything on it, the controls) and, while a count, timer or agenda line is up,
@@ -434,7 +437,14 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
       onPointerDown={showControls}
       onFocusCapture={showControls}
     >
-      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div
+        className={`relative min-h-0 min-w-0 flex-1 overflow-hidden ${anatomy ? 'flex flex-col' : ''}`}
+        style={anatomy ? {
+          paddingTop: 'env(safe-area-inset-top)',
+          paddingLeft: 'env(safe-area-inset-left)',
+          paddingRight: board && side ? undefined : 'env(safe-area-inset-right)',
+        } : undefined}
+      >
         {remotes.length === 0 ? (
           <p className="absolute inset-0 flex items-center justify-center text-sm text-white/70">Waiting for {coachName} to join</p>
         ) : (
@@ -442,8 +452,8 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
         )}
 
         <div
-          className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-col items-center gap-2 px-4"
-          style={{ paddingTop: 'calc(env(safe-area-inset-top) + 0.75rem)' }}
+          className={`pointer-events-none z-30 flex flex-col items-center gap-2 px-4 ${anatomy ? 'max-h-[45%] overflow-y-auto empty:hidden' : 'absolute inset-x-0 top-0'}`}
+          style={anatomy ? undefined : { paddingTop: 'calc(env(safe-area-inset-top) + 0.75rem)' }}
         >
           {remotes.length === 1 && <LiveClipConsent key={remotes[0].id} peerId={remotes[0].id} />}
           {blocked && (
@@ -462,21 +472,27 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
           {error && <p className="rounded-lg bg-black/80 px-3 py-1 text-sm ring-1 ring-white/40" role="alert">{error}</p>}
         </div>
 
-        <video
-          ref={selfRef}
-          autoPlay
-          playsInline
-          muted
-          aria-label={marked ? `Your video, marked up by ${coachName}` : 'Self-view'}
-          className={marked ? 'absolute inset-0 h-full w-full bg-black object-contain' : `${PIP_CLASS} ${showSelf ? '' : 'invisible'}`}
-          style={{ ...(marked ? {} : pipStyle(portrait)), transform: mirror ? 'scaleX(-1)' : undefined }}
-        />
+        {/* During a 3D demo the self-view and call controls sit outside the figure. */}
+        <div className={anatomy ? 'flex min-h-11 shrink-0 items-center justify-between gap-3 py-1 pl-4 pr-2' : 'contents'}>
+          {anatomy && <p className="truncate text-sm font-semibold">{shown.name}</p>}
+          <video
+            ref={selfRef}
+            autoPlay
+            playsInline
+            muted
+            aria-label={marked ? `Your video, marked up by ${coachName}` : 'Self-view'}
+            className={marked ? 'absolute inset-0 h-full w-full bg-black object-contain'
+              : anatomy ? `h-12 shrink-0 rounded-md object-cover ring-1 ring-white/40 sm:h-16 ${showSelf ? '' : 'hidden'}`
+              : `${PIP_CLASS} ${showSelf ? '' : 'invisible'}`}
+            style={{ ...(marked ? {} : anatomy ? { aspectRatio: pipAspect(portrait) } : pipStyle(portrait)), transform: mirror ? 'scaleX(-1)' : undefined }}
+          />
+        </div>
         {marked && <TelestrationCanvas media={selfVideo} fit="contain" shapes={marks} mirrored={mirror} />}
         {shown && <LiveShownMedia sentAt={shownAt} onPlayback={reportPlayback} media={shown} marks={marks} />}
 
         <div
-          className="@container absolute inset-x-0 bottom-0 z-30 flex justify-center transition-opacity duration-200"
-          style={{
+          className={`@container z-30 flex justify-center ${anatomy ? 'shrink-0' : 'absolute inset-x-0 bottom-0 transition-opacity duration-200'}`}
+          style={anatomy ? { paddingBottom: board && !side ? undefined : 'env(safe-area-inset-bottom)' } : {
             opacity: controls ? 1 : 0,
             pointerEvents: controls ? 'auto' : 'none',
             paddingBottom: board && !side ? '1rem' : 'calc(env(safe-area-inset-bottom) + 1rem)',
@@ -498,9 +514,11 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
             {cameraCount > 1 && (
               <button type="button" className={pill + 'bg-white/15'} onClick={flip}>Flip</button>
             )}
-            <button type="button" className={pill + 'bg-white/15'} onClick={() => setFit(fit === 'cover' ? 'contain' : 'cover')}>
-              {fit === 'cover' ? 'Fit' : 'Fill'}
-            </button>
+            {!anatomy && (
+              <button type="button" className={pill + 'bg-white/15'} onClick={() => setFit(fit === 'cover' ? 'contain' : 'cover')}>
+                {fit === 'cover' ? 'Fit' : 'Fill'}
+              </button>
+            )}
             {!marked && (
               <button type="button" className={pill + 'bg-white/15'} title={previewLabel} onClick={() => setShowSelf(!showSelf)}>
                 <PreviewIcon size={20} aria-hidden />
@@ -525,7 +543,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
           style={{
             containerType: 'size',
             ...(side
-              ? { width: '40%', paddingRight: 'env(safe-area-inset-right)' }
+              ? { width: anatomy ? '32%' : '40%', paddingRight: 'env(safe-area-inset-right)' }
               : { height: boardHeight, paddingBottom: 'env(safe-area-inset-bottom)' }),
           }}
         >

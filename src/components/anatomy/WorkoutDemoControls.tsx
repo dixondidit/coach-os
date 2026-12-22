@@ -15,6 +15,7 @@ type Props = {
   camera: CameraPreset;
   onCamera: (camera: CameraPreset) => void;
   scrubber: ReactNode;
+  expandButton?: ReactNode;
   renderMuscles?: () => ReactNode;
 };
 
@@ -24,7 +25,7 @@ const select = 'mt-1 h-11 w-full rounded-lg border border-dash-line bg-dash-grou
 
 export default function WorkoutDemoControls({
   motion, frame, onTogglePlay, onPause, onSeek,
-  speed, speedOptions, onSpeed, camera, onCamera, scrubber, renderMuscles,
+  speed, speedOptions, onSpeed, camera, onCamera, scrubber, expandButton, renderMuscles,
 }: Props) {
   const tipsId = useId();
   const settingsId = useId();
@@ -46,12 +47,13 @@ export default function WorkoutDemoControls({
         aria-live={frame.playing ? 'off' : 'polite'}
         aria-atomic="true"
       >
-        <h4 className="min-w-0 text-[15px] leading-5 font-bold wrap-anywhere">{frame.phaseLabel}</h4>
+        <h4 className="min-w-0 flex-1 text-[15px] leading-5 font-bold wrap-anywhere">{frame.phaseLabel}</h4>
         {canStep && (
           <span className="shrink-0 text-xs font-semibold text-dash-muted tabular-nums">
             <span className="sr-only">Position </span>{index + 1} / {phases.length}
           </span>
         )}
+        {expandButton}
       </div>
 
       <div className="mt-1 grid grid-cols-[1fr_auto_1fr] items-center @min-[17.5rem]:px-1">
