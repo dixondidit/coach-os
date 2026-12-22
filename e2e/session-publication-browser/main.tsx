@@ -4,6 +4,7 @@ import { RecordingProvider } from '../../tools/coach-os/src/components/Recording
 import SessionReviewWorkspace from '../../tools/coach-os/src/components/SessionReviewWorkspace';
 import SessionRecaps, { LatestSessionRecap } from '../../src/components/dashboard/SessionRecaps';
 import LiveSessionCall from '../../src/components/dashboard/LiveSessionCall';
+import AnatomyRigPlayer from '../../src/components/anatomy/AnatomyRigPlayer';
 import SessionAgendaCard from '../../tools/coach-os/src/components/SessionAgendaCard';
 import LiveSessionPane from '../../tools/coach-os/src/components/LiveSessionPane';
 import DayLedgerView, { type ShowOnCall } from '../../tools/coach-os/src/components/DayLedgerView';
@@ -111,7 +112,14 @@ function LiveCoach() {
   );
 }
 
-if (view === 'live-client') {
+if (view === 'workout-demo') {
+  root.render(
+    <main className="mx-auto max-w-3xl px-8">
+      <AnatomyRigPlayer workout title="Squat" assetBaseUrl="https://rig.example"
+        anatomyDemo={{ motionId: 'squat', cameraPreset: null, defaultPhase: null, playbackConfig: {}, poster: null }} />
+    </main>
+  );
+} else if (view === 'live-client') {
   root.render(<LiveSessionCall />);
 } else if (view === 'live-coach') {
   root.render(<RecordingProvider email="browser.fixture@example.com"><LiveCoach /></RecordingProvider>);

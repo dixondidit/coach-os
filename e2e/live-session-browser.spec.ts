@@ -248,6 +248,12 @@ test('the board shows the count and timer under the picture, or on the right of 
   // The widest numbers fit at every screen size the board must serve.
   for (const { width, height, stacked } of boardViewports) {
     await page.setViewportSize({ width, height });
+    // Both phone orientations stack the numbers. Wait for the board itself
+    // to move before comparing button positions across the rotation.
+    if (stacked && width > height) {
+      await expect.poll(async () => (await box(page, 'Reps and timer')).x).toBeCloseTo(width * 0.6, 0);
+      expect((await box(page, 'Reps and timer')).height).toBeCloseTo(height, 0);
+    }
     for (const payload of [{ count: 999, timer: 'paused', remainingMs: 3_599_000, timerId: 1 }, { count: 0, timer: 'paused', remainingMs: 3_599_000, timerId: 1 }, { count: 999, timer: 'off', remainingMs: 0, timerId: 0 }]) {
       await live.receive(payload);
       const names = [payload.count ? 'Rep count' : null, payload.timer === 'off' ? null : 'Timer'].filter((item): item is string => !!item);
@@ -276,11 +282,6 @@ test('the board shows the count and timer under the picture, or on the right of 
       if (process.env.LIVE_BOARD_SHOTS) await page.screenshot({ path: `${process.env.LIVE_BOARD_SHOTS}/board-${width}x${height}-${payload.count ? 'count' : ''}${payload.timer === 'off' ? '' : 'timer'}.png` });
     }
   }
-
-  // A phone on its side: the board is the right 40%, full height.
-  const right = await box(page, 'Reps and timer');
-  expect(right.x).toBeCloseTo(844 * 0.6, 0);
-  expect(right.height).toBeCloseTo(390, 0);
 
   await live.receive({ count: 0, timer: 'off', remainingMs: 0, timerId: 0 });
   await expect(board).toHaveCount(0);
@@ -699,6 +700,180 @@ test('Show searches the configured Anatomy Rig on demand and can send a motion o
   await expect(page.getByText('Client could not play this movement')).toBeVisible();
   await page.keyboard.press('x');
   await expect.poll(async () => (await harness(page).shows()).at(-1)).toMatchObject({ kind: 'off' });
+});
+
+// Exercise the real viewer and its resize observer with a tiny local glTF.
+async function routeSquat(page: Page, geometry?: string) {
+  const muscles = { primary: [], secondary: [] };
+  const headers = { 'access-control-allow-origin': '*' };
+  const animation = Buffer.from(new Float32Array([0, 4, 0, 1, 0, 0, 0, 0]).buffer);
+  if (geometry) {
+    await page.route(`https://rig.example/motions/${geometry}`, route => route.fulfill({ headers, body: animation }));
+  }
+  await page.route('https://rig.example/motions/manifest.json', route => route.fulfill({ headers, json: {
+    schema_version: '2.0.0', base_figure: 'base.glb', muscle_zones: [],
+    ...(geometry && { shared_geometry: `motions/${geometry}`, muscle_mask: 'muscle-mask.png' }),
+    motions: [{
+      id: 'squat', name: 'Squat', description: 'Squat', glb: 'motions/squat.glb', fps: 24, duration_s: 4, loop: true, muscles,
+      recommended_views: ['front', 'side_right'],
+      phases: [
+        { t: 0, label: 'Stand', cue: 'Keep your feet shoulder-width apart.', active_muscles: muscles },
+        { t: 2, label: 'Bottom', cue: 'Keep your heels down.', active_muscles: muscles },
+      ],
+    }],
+  } }));
+  await page.route('https://rig.example/motions/squat.glb', route => route.fulfill({ headers, json: {
+    asset: { version: '2.0' }, scenes: [{ nodes: [0] }], nodes: [{ name: 'pelvis' }],
+    buffers: [{ uri: geometry ?? 'data:application/octet-stream;base64,' + animation.toString('base64'), byteLength: 32 }],
+    bufferViews: [{ buffer: 0, byteLength: 32 }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [4] },
+      { bufferView: 0, byteOffset: 8, componentType: 5126, count: 2, type: 'VEC3' },
+    ],
+    animations: [{ samplers: [{ input: 0, output: 1 }], channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }] }],
+  } }));
+}
+
+test('3D starts the clip and shared body before the texture finishes and retries a failed catalog', async ({ page }) => {
+  const body = `geometry-${'a'.repeat(64)}.bin`;
+  await routeSquat(page, body);
+  const requests: string[] = [];
+  page.on('request', request => {
+    if (request.url().startsWith('https://rig.example/')) requests.push(new URL(request.url()).pathname);
+  });
+  await page.route('**/motions/manifest.json', route => route.fulfill({ status: 503 }), { times: 1 });
+  let release!: () => void;
+  const mask = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/muscle-mask.png', async route => {
+    await mask;
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*' }, contentType: 'image/png',
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+    });
+  });
+  await joinAsClient(page);
+  await page.evaluate(() => { document.documentElement.dataset.anatomyRigAssetBaseUrl = 'https://rig.example'; });
+  expect(requests).toEqual([]);
+  await harness(page).show({ kind: 'anatomy', motionId: 'squat', name: 'Squat' });
+  await page.getByRole('button', { name: 'Retry 3D view' }).click();
+  const expected = ['/motions/manifest.json', '/motions/manifest.json', '/motions/squat.glb', `/motions/${body}`, '/muscle-mask.png'].sort();
+  try {
+    await expect.poll(() => [...requests].sort()).toEqual(expected);
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+  expect([...requests].sort()).toEqual(expected);
+});
+
+test('workout fullscreen keeps the canvas and paused position through rotation and Escape', async ({ page }) => {
+  await routeSquat(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?view=workout-demo');
+  await page.getByRole('button', { name: 'Pause' }).click();
+  const canvas = await page.locator('canvas').elementHandle();
+  const inline = (await canvas.boundingBox())!;
+  const expand = page.getByRole('button', { name: 'View fullscreen' });
+  await expand.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  await expect.poll(async () => (await canvas.boundingBox())!.height).toBeGreaterThan(inline.height);
+  await dialog.getByRole('button', { name: 'Next position' }).click();
+  const position = await dialog.getByRole('heading', { level: 4 }).innerText();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(dialog.getByRole('button', { name: 'Exit fullscreen' })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(expand).toBeFocused();
+  await expect(page.getByRole('heading', { level: 4 })).toHaveText(position);
+  expect(await canvas.evaluate(el => el === document.querySelector('canvas'))).toBe(true);
+  await expand.click();
+  await dialog.getByRole('button', { name: 'Exit fullscreen' }).click();
+  await expect(dialog).toBeHidden();
+});
+
+async function showLiveSquat(page: Page) {
+  await routeSquat(page);
+  await joinAsClient(page);
+  await page.evaluate(() => { document.documentElement.dataset.anatomyRigAssetBaseUrl = 'https://rig.example'; });
+  await harness(page).show({ kind: 'anatomy', motionId: 'squat', name: 'Squat' });
+  return page.locator('[data-anatomy-viewer] canvas');
+}
+
+test('live 3D uses the call picture and keeps cues and controls clear of the movement and board', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const canvas = await showLiveSquat(page);
+  const live = harness(page);
+  await expect(canvas).toBeVisible();
+  expect((await canvas.boundingBox())!.height).toBeGreaterThan(422);
+  await live.receive({ count: 7, timer: 'off', remainingMs: 0, timerId: 0 });
+  for (const [width, height] of [[390, 844], [320, 568], [844, 390], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => {
+      const stage = (await canvas.boundingBox())!;
+      const areas = await Promise.all([
+        page.getByText(/Keep your (feet|heels)/), page.getByLabel('Self-view', { exact: true }),
+        page.getByRole('button', { name: 'Leave' }), page.getByRole('region', { name: 'Reps and timer' }),
+      ].map(locator => locator.boundingBox()));
+      // The WebGL canvas rounds the fractional grid dimensions to whole pixels.
+      return areas.every(area => area && (area.y >= stage.y + stage.height - 1 || area.y + area.height <= stage.y + 1
+        || area.x >= stage.x + stage.width - 1 || area.x + area.width <= stage.x + 1));
+    }).toBe(true);
+    await expect(page.getByRole('button', { name: 'Side R' })).toBeInViewport({ ratio: 0.95 });
+  }
+});
+
+test('landscape 3D keeps the full movement height when reps, timer and agenda appear', async ({ page }) => {
+  const canvas = await showLiveSquat(page);
+  const live = harness(page);
+  await page.getByRole('button', { name: 'Pause' }).click();
+  for (const [width, height] of [[1366, 768], [1180, 820], [1024, 768]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => (await canvas.boundingBox())!.height).toBeGreaterThan(height - 84);
+    const before = (await canvas.boundingBox())!;
+    await live.receive({ count: 7, timer: 'off', remainingMs: 0, timerId: 0 });
+    await expect(page.getByRole('group', { name: 'Rep count' })).toContainText('7');
+    await live.agenda({ on: true, now: 'Bodyweight Squat', next: 'Push-Up', sentAt: 'now' });
+    await live.receive({ count: 999, timer: 'paused', remainingMs: 3_599_000, timerId: 1 });
+    await expect(page.getByRole('group', { name: 'Timer' })).toHaveText('59:59');
+    const board = await box(page, 'Reps and timer');
+    const cue = (await page.getByText(/Keep your (feet|heels)/).boundingBox())!;
+    expect(board.x).toBeGreaterThanOrEqual(before.x + before.width - 1);
+    expect(board.y + board.height).toBeLessThanOrEqual(cue.y);
+    for (const name of ['Rep count', 'Timer', 'Agenda']) expect(inside(await box(page, name), board)).toBe(true);
+    expect(await canvas.boundingBox()).toEqual(before);
+    await live.receive({ count: 0, timer: 'off', remainingMs: 0, timerId: 0 });
+    await live.agenda({ on: false, now: '', next: '', sentAt: 'now' });
+  }
+});
+
+test.describe('tablet with a keyboard', () => {
+  test.use({ hasTouch: true });
+
+  test('idle 3D call controls return on pointer movement, tap and keyboard focus without shifting the rig', async ({ page }) => {
+    await page.clock.install();
+    await page.setViewportSize({ width: 1180, height: 820 });
+    const canvas = await showLiveSquat(page);
+    await page.getByRole('button', { name: 'Pause' }).click();
+    const area = await canvas.boundingBox();
+    const controls = page.getByRole('group', { name: 'Call controls' });
+    await page.clock.fastForward(4500);
+    await expect(controls).toHaveCSS('opacity', '0');
+    await expect(controls).toHaveCSS('pointer-events', 'none');
+    await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+    await page.mouse.move(30, 250);
+    await expect(controls).toHaveCSS('opacity', '1');
+    await page.clock.fastForward(4500);
+    await expect(controls).toHaveCSS('opacity', '0');
+    await canvas.tap();
+    await expect(controls).toHaveCSS('opacity', '1');
+    expect(await canvas.boundingBox()).toEqual(area);
+    await page.clock.fastForward(4500);
+    await page.getByRole('button', { name: 'Mic on' }).focus();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Camera on' })).toBeFocused();
+    await page.clock.fastForward(4500);
+    await expect(controls).toHaveCSS('opacity', '1');
+  });
 });
 
 test('client reports an unavailable movement and a late selection cannot undo Hide', async ({ page }) => {

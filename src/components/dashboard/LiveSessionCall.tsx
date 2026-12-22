@@ -17,7 +17,7 @@ import LiveShownMedia from './LiveShownMedia';
 import LiveClipConsent from './LiveClipConsent';
 import TelestrationCanvas from './TelestrationCanvas';
 
-/** How long the control bar stays up without a tap. */
+/** How long the control bar stays up after interaction. */
 export const CONTROLS_IDLE_MS = 4000;
 /** A phone on its side: too short for the board under the picture, so it goes on the right. */
 export const BOARD_SIDE_QUERY = '(orientation: landscape) and (max-height: 500px)';
@@ -189,6 +189,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   const portrait = useMediaQuery('(orientation: portrait)');
   const side = useMediaQuery(BOARD_SIDE_QUERY);
   const wide = useMediaQuery('(min-width: 600px)');
+  const landscape = useMediaQuery('(orientation: landscape) and (min-width: 768px) and (min-height: 501px)');
   const [controls, setControls] = useState(true);
   const [blocked, setBlocked] = useState(false);
   const [unlock, setUnlock] = useState(0);
@@ -201,6 +202,8 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   // Changes once a second while a timer runs, so the board redraws only when its number does.
   const [, setShownSecond] = useState('');
   const [shown, setShown] = useState<ShownMedia>(null);
+  const anatomy = shown?.kind === 'anatomy';
+  const landscapeDemo = anatomy && landscape;
   const shownRef = useRef<ShownMedia>(null);
   const [shownAt, setShownAt] = useState('');
   const latestShow = useRef('');
@@ -228,7 +231,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   useEffect(() => {
     showControls();
     return () => window.clearTimeout(idleTimer.current);
-  }, [showControls]);
+  }, [showControls, anatomy]);
 
   // The browser can also exit fullscreen with Escape or a swipe.
   useEffect(() => {
@@ -419,22 +422,78 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
   const numbers = count > 0 || showTimer;
   const board = numbers || agendaUp;
   const both = count > 0 && showTimer;
-  // Even upright, a tablet has room for one row of cues below the picture.
-  const stacked = side || (portrait && !wide);
-  const boardHeight = wide ? 'min(18%, 10rem)' : portrait ? '44%' : '30%';
+  // The shorter board under a 3D demo uses a single row like a tablet.
+  const stacked = landscapeDemo || side || (portrait && !wide && !anatomy);
+  // Leave space for the interactive demo and its controls on portrait phones.
+  const boardHeight = anatomy && !wide ? 'clamp(7.5rem, 20%, 10rem)'
+    : wide ? 'min(18%, 10rem)' : portrait ? '44%' : '30%';
   const number = 'font-extrabold leading-none tabular-nums';
 
-  // The screen is the picture (the call, everything on it, the controls) and, while a count, timer or agenda line is up,
-  // the board: under the picture, or on the right of a phone on its side. Nothing in the picture can cover the board.
+  // The same board stays visible while a demo loads, plays or falls back.
+  const signalBoard = board && (
+    <section
+      aria-label="Reps and timer"
+      className={landscapeDemo ? 'live-demo-board' : `shrink-0 bg-black ${side ? 'border-l border-white/25' : 'border-t border-white/25'}`}
+      style={landscapeDemo ? undefined : {
+        containerType: 'size',
+        ...(side
+          ? { width: anatomy ? '32%' : '40%', paddingRight: 'env(safe-area-inset-right)' }
+          : { height: boardHeight, paddingBottom: 'env(safe-area-inset-bottom)' }),
+      }}
+    >
+      <div className={`flex h-full w-full ${stacked ? 'flex-col' : 'flex-row'}`}>
+        {agendaUp && (
+          // Beside the numbers it takes the left end (the top of a tall board); alone, the whole board.
+          <div className="flex min-h-0 min-w-0" style={{ containerType: 'size', flex: numbers ? `0 0 ${stacked ? '34%' : '42%'}` : '1 1 auto' }}>
+            <AgendaLineView now={agenda.now} next={agenda.next} />
+          </div>
+        )}
+        {numbers && (
+          // The numbers size by their own box, so with no agenda line they look as they did before it.
+          <div className="min-h-0 min-w-0 flex-1" style={{ containerType: 'size' }}>
+            <div className={`flex h-full w-full items-center justify-center ${stacked ? 'flex-col gap-[6cqh]' : 'flex-row gap-[6cqw]'}`}>
+              {count > 0 && (
+                <div role="group" aria-label="Rep count" className={`flex flex-col items-center ${number}`} style={{ fontSize: boardFontSize(stacked, both, 'count') }}>
+                  <span>{count}</span>
+                  <span className="mt-[0.08em] text-[max(0.7rem,0.14em)] font-semibold tracking-[0.3em] text-white/70">REPS</span>
+                </div>
+              )}
+              {showTimer && (
+                <div
+                  role="group"
+                  aria-label="Timer"
+                  data-state={ended ? 'ended' : timer?.state}
+                  className={`${number} ${ended ? 'rounded-[0.08em] bg-white px-[0.1em] text-black' : 'text-[#ffd60a]'} ${timer?.state === 'paused' ? 'opacity-60' : ''}`}
+                  style={{ fontSize: boardFontSize(stacked, both, 'timer') }}
+                >
+                  {timer ? formatCountdown(timer.state === 'running' ? timer.endsAt - Date.now() : timer.remainingMs) : '0:00'}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+
   return (
     <div
       ref={stageRef}
       className={`fixed inset-0 flex overflow-hidden bg-black text-white ${side ? 'flex-row' : 'flex-col'}`}
       style={{ height: '100dvh' }}
       onPointerDown={showControls}
+      onPointerMove={anatomy ? showControls : undefined}
       onFocusCapture={showControls}
     >
-      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div
+        className={`relative min-h-0 min-w-0 flex-1 overflow-hidden ${landscapeDemo ? 'live-demo-wide' : anatomy ? 'flex flex-col' : ''}`}
+        style={anatomy ? {
+          paddingTop: 'env(safe-area-inset-top)',
+          paddingLeft: 'env(safe-area-inset-left)',
+          paddingRight: board && side ? undefined : 'env(safe-area-inset-right)',
+          paddingBottom: landscapeDemo ? 'env(safe-area-inset-bottom)' : undefined,
+        } : undefined}
+      >
         {remotes.length === 0 ? (
           <p className="absolute inset-0 flex items-center justify-center text-sm text-white/70">Waiting for {coachName} to join</p>
         ) : (
@@ -442,8 +501,8 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
         )}
 
         <div
-          className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-col items-center gap-2 px-4"
-          style={{ paddingTop: 'calc(env(safe-area-inset-top) + 0.75rem)' }}
+          className={`pointer-events-none z-30 flex flex-col items-center gap-2 px-4 ${anatomy ? 'col-span-full max-h-[45dvh] overflow-y-auto empty:hidden' : 'absolute inset-x-0 top-0'}`}
+          style={anatomy ? undefined : { paddingTop: 'calc(env(safe-area-inset-top) + 0.75rem)' }}
         >
           {remotes.length === 1 && <LiveClipConsent key={remotes[0].id} peerId={remotes[0].id} />}
           {blocked && (
@@ -462,23 +521,42 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
           {error && <p className="rounded-lg bg-black/80 px-3 py-1 text-sm ring-1 ring-white/40" role="alert">{error}</p>}
         </div>
 
-        <video
-          ref={selfRef}
-          autoPlay
-          playsInline
-          muted
-          aria-label={marked ? `Your video, marked up by ${coachName}` : 'Self-view'}
-          className={marked ? 'absolute inset-0 h-full w-full bg-black object-contain' : `${PIP_CLASS} ${showSelf ? '' : 'invisible'}`}
-          style={{ ...(marked ? {} : pipStyle(portrait)), transform: mirror ? 'scaleX(-1)' : undefined }}
-        />
+        {/* During a 3D demo the self-view and call controls sit outside the figure. */}
+        <div className={anatomy && !landscapeDemo ? 'flex min-h-11 shrink-0 items-center justify-between gap-3 py-1 pl-4 pr-2' : 'contents'}>
+          {anatomy && (
+            <p className={`text-sm font-semibold ${landscapeDemo ? 'col-start-1 row-start-2 mr-2 ml-4 line-clamp-3 wrap-anywhere' : 'truncate'}`}>
+              {shown.name}
+            </p>
+          )}
+          <video
+            ref={selfRef}
+            autoPlay
+            playsInline
+            muted
+            aria-label={marked ? `Your video, marked up by ${coachName}` : 'Self-view'}
+            className={marked ? 'absolute inset-0 h-full w-full bg-black object-contain'
+              : anatomy ? `h-12 shrink-0 rounded-md object-cover ring-1 ring-white/40 sm:h-16 ${landscapeDemo ? 'col-start-3 row-start-2 mr-2 justify-self-end' : ''} ${showSelf ? '' : 'hidden'}`
+              : `${PIP_CLASS} ${showSelf ? '' : 'invisible'}`}
+            style={{ ...(marked ? {} : anatomy ? { aspectRatio: pipAspect(portrait) } : pipStyle(portrait)), transform: mirror ? 'scaleX(-1)' : undefined }}
+          />
+        </div>
         {marked && <TelestrationCanvas media={selfVideo} fit="contain" shapes={marks} mirrored={mirror} />}
-        {shown && <LiveShownMedia sentAt={shownAt} onPlayback={reportPlayback} media={shown} marks={marks} />}
+        {shown && (
+          <LiveShownMedia
+            sentAt={shownAt}
+            onPlayback={reportPlayback}
+            media={shown}
+            marks={marks}
+            sideBoard={landscapeDemo && signalBoard}
+          />
+        )}
 
         <div
-          className="@container absolute inset-x-0 bottom-0 z-30 flex justify-center transition-opacity duration-200"
-          style={{
-            opacity: controls ? 1 : 0,
-            pointerEvents: controls ? 'auto' : 'none',
+          role={anatomy ? 'group' : undefined}
+          aria-label={anatomy ? 'Call controls' : undefined}
+          className={`@container z-30 flex justify-center transition-opacity duration-200 ${anatomy ? 'col-start-2 row-start-2 shrink-0' : 'absolute inset-x-0 bottom-0'}
+            ${controls ? '' : 'pointer-events-none opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100'}`}
+          style={landscapeDemo ? undefined : anatomy ? { paddingBottom: board && !side ? undefined : 'env(safe-area-inset-bottom)' } : {
             paddingBottom: board && !side ? '1rem' : 'calc(env(safe-area-inset-bottom) + 1rem)',
             paddingLeft: 'env(safe-area-inset-left)',
             paddingRight: board && side ? undefined : 'env(safe-area-inset-right)',
@@ -498,9 +576,11 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
             {cameraCount > 1 && (
               <button type="button" className={pill + 'bg-white/15'} onClick={flip}>Flip</button>
             )}
-            <button type="button" className={pill + 'bg-white/15'} onClick={() => setFit(fit === 'cover' ? 'contain' : 'cover')}>
-              {fit === 'cover' ? 'Fit' : 'Fill'}
-            </button>
+            {!anatomy && (
+              <button type="button" className={pill + 'bg-white/15'} onClick={() => setFit(fit === 'cover' ? 'contain' : 'cover')}>
+                {fit === 'cover' ? 'Fit' : 'Fill'}
+              </button>
+            )}
             {!marked && (
               <button type="button" className={pill + 'bg-white/15'} title={previewLabel} onClick={() => setShowSelf(!showSelf)}>
                 <PreviewIcon size={20} aria-hidden />
@@ -518,51 +598,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
         </div>
       </div>
 
-      {board && (
-        <section
-          aria-label="Reps and timer"
-          className={`shrink-0 bg-black ${side ? 'border-l border-white/25' : 'border-t border-white/25'}`}
-          style={{
-            containerType: 'size',
-            ...(side
-              ? { width: '40%', paddingRight: 'env(safe-area-inset-right)' }
-              : { height: boardHeight, paddingBottom: 'env(safe-area-inset-bottom)' }),
-          }}
-        >
-          <div className={`flex h-full w-full ${stacked ? 'flex-col' : 'flex-row'}`}>
-            {agendaUp && (
-              // Beside the numbers it takes the left end (the top of a tall board); alone, the whole board.
-              <div className="flex min-h-0 min-w-0" style={{ containerType: 'size', flex: numbers ? `0 0 ${stacked ? '34%' : '42%'}` : '1 1 auto' }}>
-                <AgendaLineView now={agenda.now} next={agenda.next} />
-              </div>
-            )}
-            {numbers && (
-              // The numbers size by their own box, so with no agenda line they look as they did before it.
-              <div className="min-h-0 min-w-0 flex-1" style={{ containerType: 'size' }}>
-                <div className={`flex h-full w-full items-center justify-center ${stacked ? 'flex-col gap-[6cqh]' : 'flex-row gap-[6cqw]'}`}>
-                  {count > 0 && (
-                    <div role="group" aria-label="Rep count" className={`flex flex-col items-center ${number}`} style={{ fontSize: boardFontSize(stacked, both, 'count') }}>
-                      <span>{count}</span>
-                      <span className="mt-[0.08em] text-[max(0.7rem,0.14em)] font-semibold tracking-[0.3em] text-white/70">REPS</span>
-                    </div>
-                  )}
-                  {showTimer && (
-                    <div
-                      role="group"
-                      aria-label="Timer"
-                      data-state={ended ? 'ended' : timer?.state}
-                      className={`${number} ${ended ? 'rounded-[0.08em] bg-white px-[0.1em] text-black' : 'text-[#ffd60a]'} ${timer?.state === 'paused' ? 'opacity-60' : ''}`}
-                      style={{ fontSize: boardFontSize(stacked, both, 'timer') }}
-                    >
-                      {timer ? formatCountdown(timer.state === 'running' ? timer.endsAt - Date.now() : timer.remainingMs) : '0:00'}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
+      {!landscapeDemo && signalBoard}
     </div>
   );
 }

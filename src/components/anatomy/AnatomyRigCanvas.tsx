@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
 import {
   MovementViewer,
@@ -15,11 +16,10 @@ import {
   type MotionEntry,
   type MotionManifest,
 } from 'anatomy-rig-viewer';
-import type { CameraPreset } from 'anatomy-rig-viewer/registry';
+import type { CameraPreset, MotionRegistry } from 'anatomy-rig-viewer/registry';
 import {
   ANATOMY_CAMERA_LABELS,
   ANATOMY_CAMERA_PRESETS,
-  anatomyRigManifestUrl,
   anatomySeekTime,
   resolveAnatomyPhaseTime,
   type AnatomyDemoSpec,
@@ -29,6 +29,7 @@ import {
   touchAnatomyContext,
 } from '../../lib/anatomyWebglPool';
 import WorkoutDemoControls from './WorkoutDemoControls';
+import WorkoutDemoFrame from './WorkoutDemoFrame';
 
 export type AnatomyRigCanvasHandle = {
   captureSnapshot: (options?: CaptureSnapshotOptions) => Promise<Blob>;
@@ -37,6 +38,7 @@ export type AnatomyRigCanvasHandle = {
 type Props = {
   anatomyDemo: AnatomyDemoSpec;
   assetBaseUrl: string;
+  registry: MotionRegistry | null;
   workout?: boolean;
   compact?: boolean;
   darkSurface?: boolean;
@@ -55,6 +57,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   {
     anatomyDemo,
     assetBaseUrl,
+    registry,
     workout = false,
     compact = false,
     darkSurface = false,
@@ -96,8 +99,9 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   const pausedByVisibility = useRef(false);
   const userPausedRef = useRef(false);
 
-  const manifestUrl = useMemo(() => anatomyRigManifestUrl(assetBaseUrl), [assetBaseUrl]);
-  const backgroundColor = workout ? '#182337' : '#f5f6f8';
+  const live = Boolean(liveSelection);
+  const darkStage = workout || live;
+  const backgroundColor = darkStage ? '#182337' : '#f5f6f8';
 
   useImperativeHandle(ref, () => ({
     captureSnapshot: async (options?: CaptureSnapshotOptions) => {
@@ -116,10 +120,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   // changes when a coach switches movements in a call.
   useEffect(() => {
     const stage = stageRef.current;
-    if (!stage || !manifestUrl) {
-      onUnavailableRef.current('Missing manifest URL');
-      return;
-    }
+    if (!stage || !registry) return;
 
     let viewer: MovementViewer | undefined;
     function dispose() {
@@ -153,15 +154,18 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     stage.addEventListener('webglcontextlost', lost, true);
     try {
       viewer = new MovementViewer(stage, {
-        theme: workout ? 'dark' : 'style-a2',
+        theme: darkStage ? 'dark' : 'style-a2',
         backgroundColor,
         autoPlay: false,
       });
       viewerRef.current = viewer;
-      void viewer.loadManifest(manifestUrl, assetBaseUrl).then(
+      // The viewer takes a URL. Reuse the page's validated manifest without
+      // a second network request, including on network-first asset hosts.
+      const url = URL.createObjectURL(new Blob([JSON.stringify(registry.manifest)], { type: 'application/json' }));
+      void viewer.loadManifest(url, assetBaseUrl).then(
         (loaded) => { if (viewer) setManifest(loaded); },
         (error) => { if (viewer) unavailable(error); },
-      );
+      ).finally(() => URL.revokeObjectURL(url));
     } catch (error) {
       unavailable(error);
     }
@@ -171,7 +175,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
       release();
       dispose();
     };
-  }, [instanceId, manifestUrl, assetBaseUrl, workout, backgroundColor]);
+  }, [instanceId, registry, assetBaseUrl, darkStage, backgroundColor]);
 
   // Hide the previous figure before paint. A superseded load must never
   // attach its figure, publish a frame or fail the next selection.
@@ -474,7 +478,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
         step={0.05}
         value={Math.min(currentTime, Math.max(0.1, duration))}
         onChange={(event) => handleSeek(Number(event.target.value))}
-        className={`flex-1 accent-dash-accent ${workout ? 'h-8 min-w-0' : 'min-w-[110px]'}`}
+        className={`flex-1 accent-dash-accent ${workout || live ? 'h-8 min-w-0' : 'min-w-[110px]'}`}
       />
       <span className={`tabular-nums text-[11px] font-medium ${controlMuted}`}>
         {currentTime.toFixed(1)}s / {duration.toFixed(1)}s
@@ -484,7 +488,13 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
 
   function renderStandardControls() {
     return (
-      <div className="space-y-2.5 border-t border-dash-line/60 px-3 py-2.5 text-xs">
+      <div className={`px-3 text-xs ${live ? 'space-y-1 py-1.5' : 'space-y-2.5 border-t border-dash-line/60 py-2.5'}`}>
+        {frame?.phaseLabel && !loading && (
+          <div key={frame.phaseLabel} className={live ? 'anatomy-cue' : ''}>
+            <p className="text-sm font-bold">{frame.phaseLabel}</p>
+            {frame.cue && <p className={`mt-0.5 text-[13px] leading-4 ${controlMuted}`}>{frame.cue}</p>}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -585,15 +595,18 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     );
   }
 
-  return (
+  const inlineHeight = compact ? 'h-56 sm:h-64'
+    : workout ? 'h-[clamp(16rem,42dvh,27rem)] sm:min-h-80' : 'h-64 sm:h-80';
+  const renderPlayer = (expanded = false, expandButton?: ReactNode) => (
     <div
       ref={rootRef}
       data-anatomy-viewer
       data-anatomy-motion={anatomyDemo.motionId}
-      className={`overflow-hidden rounded-xl border ${surfacePanel}`}
+      className={`overflow-hidden ${live || expanded ? 'anatomy-fill' : `rounded-xl border ${surfacePanel}`}`}
+      style={{ backgroundColor: live || expanded ? backgroundColor : undefined }}
       onPointerDown={() => touchAnatomyContext(instanceId)}
     >
-      <div className={`relative w-full ${compact ? 'h-56 sm:h-64' : 'h-64 sm:h-80'}`} style={{ backgroundColor }}>
+      <div className={`relative w-full ${live || expanded ? 'anatomy-stage' : inlineHeight}`} style={{ backgroundColor }}>
         <div
           ref={stageRef}
           style={{ visibility: loading ? 'hidden' : 'visible' }}
@@ -601,36 +614,37 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
           className="h-full w-full"
         />
         {loading && (
-          <div className={`pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-semibold ${workout ? 'text-slate-100' : 'bg-[#f5f6f8]/80 text-dash-muted'}`}>
+          <div className={`pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-semibold ${darkStage ? 'text-slate-100' : 'bg-[#f5f6f8]/80 text-dash-muted'}`}>
             Loading 3D motion…
-          </div>
-        )}
-        {!workout && frame?.phaseLabel && !loading && (
-          <div className="pointer-events-none absolute left-2.5 top-2.5 max-w-[85%] rounded-lg border border-dash-line bg-white/92 px-2.5 py-1 shadow-xs backdrop-blur-xs">
-            <p className="text-[11px] font-bold text-dash-ink">{frame.phaseLabel}</p>
-            {frame.cue && <p className="text-[11px] leading-snug text-dash-muted">{frame.cue}</p>}
           </div>
         )}
       </div>
 
-      {!workout ? (!liveSelection || !loading) && renderStandardControls() : motion && frame && !loading && (
-        <WorkoutDemoControls
-          motion={motion}
-          frame={frame}
-          onTogglePlay={togglePlay}
-          onPause={pauseForReview}
-          onSeek={handleSeek}
-          speed={speed}
-          speedOptions={speedOptions}
-          onSpeed={handleSpeed}
-          camera={cameraPreset}
-          onCamera={handleCamera}
-          scrubber={scrubber}
-          renderMuscles={hasMuscles ? renderMuscles : undefined}
-        />
-      )}
+      <div className={live || expanded ? `anatomy-panel ${surfacePanel}` : undefined}>
+        {!workout ? (!live || !loading) && renderStandardControls() : motion && frame && !loading && (
+          <WorkoutDemoControls
+            motion={motion}
+            frame={frame}
+            onTogglePlay={togglePlay}
+            onPause={pauseForReview}
+            onSeek={handleSeek}
+            speed={speed}
+            speedOptions={speedOptions}
+            onSpeed={handleSpeed}
+            camera={cameraPreset}
+            onCamera={handleCamera}
+            scrubber={scrubber}
+            expandButton={expandButton}
+            renderMuscles={hasMuscles ? renderMuscles : undefined}
+          />
+        )}
+      </div>
     </div>
   );
+
+  return workout && !compact
+    ? <WorkoutDemoFrame title={title || 'Exercise demo'}>{renderPlayer}</WorkoutDemoFrame>
+    : renderPlayer();
 });
 
 export default AnatomyRigCanvas;

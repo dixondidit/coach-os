@@ -5,13 +5,17 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
+import { preload } from 'react-dom';
 import type { CaptureSnapshotOptions } from 'anatomy-rig-viewer';
+import type { MotionRegistry } from 'anatomy-rig-viewer/registry';
+import { loadAnatomyRegistry } from '../../lib/anatomyManifestCache';
 import {
   ANATOMY_CAMERA_LABELS,
   anatomyRigAssetBaseUrlFromDocument,
@@ -135,6 +139,35 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
     if (unsupported) onPlayback?.('failed');
   }, [unsupported, onPlayback]);
 
+  // Fetch the catalog alongside the lazy viewer. Start only the selected
+  // clip while the viewer initializes WebGL and loads its muscle texture.
+  const [catalog, setCatalog] = useState<{ base: string; registry: MotionRegistry } | null>(null);
+  const registry = catalog?.base === resolvedBaseUrl ? catalog.registry : null;
+  const prepareMotion = useEffectEvent((loaded: MotionRegistry) => {
+    const motion = loaded.getMotion(anatomyDemo.motionId);
+    if (motion) {
+      const options = { as: 'fetch', crossOrigin: 'anonymous' } as const;
+      preload(loaded.resolveMotionGlbUrl(resolvedBaseUrl, motion.id), options);
+      const { manifest } = loaded;
+      if ('shared_geometry' in manifest && typeof manifest.shared_geometry === 'string'
+        && /^motions\/geometry-[a-f0-9]{64}\.bin$/.test(manifest.shared_geometry)) {
+        preload(loaded.resolveAssetUrl(resolvedBaseUrl, manifest.shared_geometry), options);
+      }
+    }
+    setCatalog({ base: resolvedBaseUrl, registry: loaded });
+  });
+  const catalogFailed = useEffectEvent(unavailable);
+  useEffect(() => {
+    if (!webglReady || !resolvedBaseUrl || registry || unavailableReason || evicted) return;
+    let canceled = false;
+    void loadAnatomyRegistry(resolvedBaseUrl).then((loaded) => {
+      if (!canceled) prepareMotion(loaded);
+    }).catch((error) => {
+      if (!canceled) catalogFailed(error instanceof Error ? error.message : 'Unable to load the motion catalog');
+    });
+    return () => { canceled = true; };
+  }, [webglReady, resolvedBaseUrl, registry, unavailableReason, evicted]);
+
   const staticPreviewUrl = evictedSnapshot || posterUrl || null;
   const fallbackHeight = compact ? 'min-h-[220px]' : 'min-h-[260px]';
   const cameraLabel = anatomyDemo.cameraPreset ? ANATOMY_CAMERA_LABELS[anatomyDemo.cameraPreset] : '3/4';
@@ -223,6 +256,7 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
           ref={canvasRef}
           anatomyDemo={anatomyDemo}
           assetBaseUrl={resolvedBaseUrl}
+          registry={registry}
           workout={workout}
           compact={compact}
           darkSurface={darkSurface}

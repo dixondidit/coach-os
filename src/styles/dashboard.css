@@ -67,6 +67,94 @@
     }
 }
 
+/* Both the workout dialog and live call size the rig to the remaining space.
+   Keep this in the dashboard stylesheet since the viewer loads lazily. */
+.anatomy-fill {
+    container: anatomy / size;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    height: 100%;
+}
+.anatomy-stage {
+    grid-area: 1 / 1;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+}
+.anatomy-panel {
+    grid-area: 2 / 1;
+    max-height: 52cqh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+/* Keep the camera framing steady when the live cue changes length. */
+.anatomy-cue {
+    height: 5.5rem;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+}
+@container anatomy (min-width: 29rem) and (min-aspect-ratio: 3/2) {
+    .anatomy-panel {
+        grid-area: 1 / 2;
+        align-self: center;
+        width: min(21rem, 46cqw);
+        max-height: 100%;
+        margin-right: clamp(0.5rem, 2cqw, 2rem);
+        border-radius: 0.875rem;
+    }
+    .anatomy-cue {
+        height: auto;
+        min-height: 6.5rem;
+    }
+}
+
+/* The call bar and self-view share a fixed header, so waking the controls
+   never resizes the movement or moves the scrubber under a pointer. */
+.live-demo-wide {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(66%, 50rem) minmax(0, 1fr);
+    grid-template-rows: auto 4.5rem minmax(0, 1fr);
+    align-items: center;
+}
+/* The board belongs to the call, even if WebGL fails. Share its grid with
+   the player so the board and cues sit together in the right column. */
+.live-demo-wide .live-demo-media {
+    grid-area: 3 / 1 / 4 / -1;
+    align-self: stretch;
+    container-type: size;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(21rem, 36%);
+    grid-template-rows: 1fr auto auto 1fr;
+    padding-right: clamp(0.5rem, 2vw, 2rem);
+    background: #182337;
+}
+.live-demo-wide .anatomy-fill {
+    grid-area: 1 / 1 / -1 / -1;
+    grid-template: subgrid / subgrid;
+    container-type: normal;
+}
+.live-demo-wide :is(.anatomy-stage, [data-anatomy-fallback]) {
+    grid-area: 1 / 1 / -1 / 2;
+}
+.live-demo-board {
+    grid-area: 2 / 2;
+    z-index: 1;
+    height: min(12rem, 40cqh);
+    margin-bottom: 0.75rem;
+    border-radius: 0.875rem;
+    background: #0f172a;
+}
+.live-demo-wide .anatomy-panel {
+    grid-area: 3 / 2;
+    max-height: calc(60cqh - 0.75rem);
+    border-radius: 0.875rem;
+}
+.live-demo-wide .anatomy-cue {
+    height: auto;
+    min-height: 6.5rem;
+}
+
 /* The dashboard shell uses cobalt for its focus rings. */
 .dashboard-shell :focus-visible {
 	outline-color: var(--dash-link, var(--color-dash-accent));
