@@ -104,6 +104,7 @@ export type SignalHotkey =
   | { kind: 'recordSet' }
   | { kind: 'search' }
   | { kind: 'hide' }
+  | { kind: 'presentation'; key: string }
   | { kind: 'agenda' }
   | { kind: 'exerciseStep'; delta: 1 | -1 }
   | { kind: 'agendaStep'; delta: 1 | -1 };
@@ -152,6 +153,9 @@ export const LIVE_SHORTCUT_GROUPS: readonly LiveShortcutGroup[] = [
       { keys: [']'], label: 'Show next exercise agenda demo', kind: 'exerciseStep' },
       { keys: ['S'], label: 'Search exercises to show', kind: 'search' },
       { keys: ['X'], label: 'Hide what is shown on client screen', kind: 'hide' },
+      { keys: ['Z', 'P', 'D'], label: 'Move, point or draw on a 3D demo', kind: 'presentation' },
+      { keys: ['K'], label: 'Play or pause the 3D demo', kind: 'presentation' },
+      { keys: [',', '.'], label: 'Step the 3D demo back or forward a frame', kind: 'presentation' },
       { keys: ['G'], label: 'Grab a frame from client video', kind: 'grab' },
     ],
   },
@@ -203,6 +207,8 @@ export function signalHotkey(key: string, modified: boolean): SignalHotkey | nul
     case 'r': case 'R': return { kind: 'recordSet' };
     case 's': case 'S': return { kind: 'search' };
     case 'x': case 'X': return { kind: 'hide' };
+    case 'z': case 'Z': case 'p': case 'P': case 'd': case 'D': case 'k': case 'K':
+    case ',': case '.': return { kind: 'presentation', key };
     case 'o': case 'O': return { kind: 'agenda' };
     case '[': return { kind: 'exerciseStep', delta: -1 };
     case ']': return { kind: 'exerciseStep', delta: 1 };

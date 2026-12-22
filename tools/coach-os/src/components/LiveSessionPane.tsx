@@ -1,5 +1,8 @@
 import { useRecording } from './RecordingSettings';
 import { useLiveCamera } from './useLiveCamera';
+import { usePresentationVideo, type Presentation } from './usePresentationVideo';
+import LiveAnatomyPresentation from './LiveAnatomyPresentation';
+import LiveDrawingTools from './LiveDrawingTools';
 import { ExerciseAgenda, ExerciseAgendaContext } from './ExerciseAgenda';
 import type { AgendaExercise } from '../lib/sessionAgendaStore';
 import { useContext, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
@@ -97,14 +100,6 @@ import {
 
 const CONSENT_POLL_INTERVAL_MS = 10_000;
 
-/** The marks the coach can draw over the client's video (#582); text stays in frame markup, where there is time to type. */
-const LIVE_TOOLS: { tool: LiveTool; label: string }[] = [
-  { tool: 'arrow', label: 'Arrow' },
-  { tool: 'line', label: 'Line' },
-  { tool: 'ellipse', label: 'Circle' },
-  { tool: 'pen', label: 'Freehand' },
-];
-
 /** The Show row's notes for a show or Hide whose broadcast failed twice; a join resend that arrives clears them. */
 const SHOW_UNSENT = "That did not reach the client's screen";
 const HIDE_UNSENT = 'The hide did not reach the client';
@@ -124,7 +119,7 @@ function hotkeyBelongsElsewhere(target: EventTarget | null, key: string): boolea
 }
 
 /** The real SDK allows five broadcasts a second; a retry waits past that window rather than spend itself inside it. */
-const AGENDA_RETRY_MS = 1100;
+const BROADCAST_RETRY_MS = 1100;
 const NO_SEED: AgendaSeed = {};
 const shownKey = (agenda: AgendaLine) => JSON.stringify(agendaShown(agenda));
 type RecordingPref = { enabled: boolean; revision: number };
@@ -298,6 +293,9 @@ function Stage({
   const [quiet, setQuiet] = useState(false);
   const toggleQuiet = () => setQuiet((value) => !value);
   const camera = useLiveCamera(meeting.self);
+  const { select: selectVideo, publish, pending: pendingVideo, restoring, error: videoError, setError: setVideoError } = usePresentationVideo(meeting.self, ending);
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null);
+  const demoShortcut = useRef<(key: string) => void>(null);
   const [fit, setFit] = useState<'contain' | 'cover'>('contain');
   const [remoteAspect, setRemoteAspect] = useState<number | null>(null);
   const [stageImageAspect, setStageImageAspect] = useState<{ url: string; aspect: number } | null>(null);
@@ -324,6 +322,10 @@ function Stage({
   const unsentRef = useRef(false);
   // What the client's picture shows in place of the coach's video (#601); shownRef is the latest, for sends and retries.
   const [shown, setShown] = useState<ShownMedia>(null);
+  const demo = shown?.kind === 'anatomy' ? shown : null;
+  useEffect(() => {
+    if (demo && panel) panel.closest('.live-rail')?.scrollTo({ top: 0 });
+  }, [demo, panel]);
   const shownRef = useRef<ShownMedia>(null);
   // Bumped by every show and Hide, so a demo that is still loading cannot replace a later choice.
   const showSeq = useRef(0);
@@ -504,6 +506,7 @@ function Stage({
     setShowSettled(false);
     // Each send has its own number: two Hides both send null, so the value cannot tell them apart.
     const seq = ++sendSeq.current;
+    const prepared = selectVideo(next);
     const join = joinSeq.current;
     // Still the latest send, to the client who was here when it started; after a rejoin the join resend takes over.
     const latest = () => sendSeq.current === seq && joinSeq.current === join;
@@ -520,13 +523,20 @@ function Stage({
         if (!latest()) return false;
         // A join resend got it there in the meantime.
         if (arrivedSeq.current === seq) return true;
-        if (retry) return new Promise<void>((resolve) => window.setTimeout(resolve, 400)).then(() => (latest() ? send(false) : false));
+        if (retry) return new Promise<void>((resolve) => window.setTimeout(resolve, BROADCAST_RETRY_MS)).then(() => (latest() ? send(false) : false));
         setShowNote(next ? SHOW_UNSENT : HIDE_UNSENT);
         throw error;
       },
     );
+    if (prepared) return prepared.then(ok => ok && latest() ? send(true) : false);
     return send(true);
-  }, [broadcast, clearMarks, newShow]);
+  }, [broadcast, clearMarks, newShow, selectVideo]);
+
+  const presentationFailed = useCallback((media: Presentation) => {
+    if (shownRef.current !== media) return;
+    setVideoError('Could not present this 3D demo. Check the movement and video connection, then try again.');
+    void sendShown(null).catch(() => {});
+  }, [sendShown, setVideoError]);
 
   /**
    * Runs one show: says what is on its way, notes why it could not be fetched,
@@ -556,6 +566,7 @@ function Stage({
     demo.kind === 'anatomy'
       ? runShow('Showing 3D anatomy', async () => ({
           kind: 'anatomy',
+          presented: true,
           motionId: demo.motionId,
           ...(demo.cameraPreset ? { cameraPreset: demo.cameraPreset } : {}),
           ...(demo.defaultPhase ? { defaultPhase: demo.defaultPhase } : {}),
@@ -606,7 +617,7 @@ function Stage({
   }, [onShowFrameChange, joined, clientId, showImage]);
 
   // A client who joins or rejoins gets what is shown, nothing included: after this pane reloads, that clears a picture the client still shows.
-  // The whole mark set, empty included, follows only once that picture has arrived and nothing has been shown or hidden since,
+  // Except for presentations (marks are in the video), the whole mark set, empty included, follows only once that picture has arrived and nothing has been shown or hidden since,
   // so marks meant for a still never land on the client's own camera, and a client that missed a Clear loses its stale marks.
   // An arrived resend also settles a show or Hide whose own send failed, as the client now has it: the Hide button and the unsent note go.
   // Until one arrives drawing is off, because a client who just rejoined is back on live video whatever was shown before.
@@ -616,8 +627,18 @@ function Stage({
     setShowSettled(false);
     const join = ++joinSeq.current;
     newShow(shownRef.current);
+    let waitingForVideo = false;
     const send = async () => {
+      if (waitingForVideo) return;
       const seq = sendSeq.current;
+      const preparation = pendingVideo.current;
+      if (preparation) {
+        waitingForVideo = true;
+        const ready = await preparation.ready;
+        waitingForVideo = false;
+        if (!ready) return;
+      }
+      if (seq !== sendSeq.current || join !== joinSeq.current) return;
       const message = shownMediaMessage(shownRef.current, new Date(shownAt.current));
       if (!message) return;
       try { await broadcast(message); } catch { return; }
@@ -626,12 +647,12 @@ function Stage({
       setShowSettled(true);
       setHiding(false);
       setShowNote((note) => (note === SHOW_UNSENT || note === HIDE_UNSENT ? null : note));
-      void broadcast(telestrationMessage(marksRef.current)).catch(() => {});
+      if (!preparation) void broadcast(telestrationMessage(marksRef.current)).catch(() => {});
     };
     void send();
     const again = window.setTimeout(() => void send(), 2000);
     return () => window.clearTimeout(again);
-  }, [clientId, joined, broadcast, newShow]);
+  }, [clientId, joined, broadcast, newShow, pendingVideo]);
 
   const grab = async () => {
     if (!remoteVideo) return;
@@ -694,7 +715,7 @@ function Stage({
         () => {
           if (agendaRef.current !== next) return;
           if (arrived()) setAgendaUnsent(false);
-          else if (retry) window.setTimeout(() => { if (agendaRef.current === next && !arrived()) send(false); }, AGENDA_RETRY_MS);
+          else if (retry) window.setTimeout(() => { if (agendaRef.current === next && !arrived()) send(false); }, BROADCAST_RETRY_MS);
           else setAgendaUnsent(true);
         },
       );
@@ -792,7 +813,8 @@ function Stage({
   const canHandleHotkey = (hotkey: SignalHotkey): boolean => {
     if (hotkey.kind === 'moment' || hotkey.kind === 'recordSet') return clips.phase === 'on' && !ending;
     if (hotkey.kind === 'help') return false;
-    if (hotkey.kind === 'camera') return !camera.pending && !ending;
+    if (hotkey.kind === 'presentation') return !!demo && !ending;
+    if (hotkey.kind === 'camera') return !demo && !restoring && !camera.pending && !ending;
     if (hotkey.kind === 'mic' || hotkey.kind === 'expand' || hotkey.kind === 'fit') return true;
     if (hotkey.kind === 'quiet') return Boolean(clientId || quiet);
     if (hotkey.kind === 'note') return Boolean(focusLiveNote);
@@ -821,6 +843,7 @@ function Stage({
     else if (hotkey.kind === 'search') searchRef.current?.focus();
     // Always sent, so a Hide that did not arrive can be sent again.
     else if (hotkey.kind === 'hide') hide();
+    else if (hotkey.kind === 'presentation') demoShortcut.current?.(hotkey.key);
     else if (hotkey.kind === 'agenda') sendAgenda({ ...agendaRef.current, on: !agendaRef.current.on });
     else if (hotkey.kind === 'exerciseStep') {
       const index = exercises.findIndex(item => item.id === step?.id);
@@ -886,13 +909,14 @@ function Stage({
   const activeImageAspect = surface === 'image' && shownImageUrl && stageImageAspect?.url === shownImageUrl
     ? stageImageAspect.aspect
     : null;
-  const stageAspect = activeImageAspect ?? (client ? remoteAspect : null) ?? DEFAULT_STAGE_ASPECT;
-  const stageFit: 'contain' | 'cover' = surface === 'image' ? 'contain' : fit;
+  const stageAspect = demo ? 1 : activeImageAspect ?? (client ? remoteAspect : null) ?? DEFAULT_STAGE_ASPECT;
+  const stageFit: 'contain' | 'cover' = surface === 'image' || demo ? 'contain' : fit;
   const orientation = stageOrientation(stageAspect);
 
   return (
     <div
       className="live-stage"
+      data-presenting={demo ? '' : undefined}
       data-orientation={orientation}
       data-fit={stageFit}
       style={{ '--live-aspect': String(stageAspect) } as CSSProperties}
@@ -937,7 +961,11 @@ function Stage({
               }}
             />
           ))}
-          {client && (
+          {demo && !ending && (
+            <LiveAnatomyPresentation media={demo} panel={panel} publishing={joined && !camera.pending && !restoring}
+              publish={publish} onFailure={presentationFailed} shortcut={demoShortcut} />
+          )}
+          {client && !demo && (
             <TelestrationCanvas
               // A new surface is a new canvas, which drops a stroke still in progress on the old one.
               key={surface === 'image' && shown?.kind === 'image' ? `image:${shown.url}` : surface ?? 'off'}
@@ -963,6 +991,23 @@ function Stage({
         </div>
       </div>
       <div className="live-rail">
+        {demo && (
+          <section className="live-demo-panel" aria-label="Present 3D demo">
+            <div className="live-demo-heading">
+              <strong>{demo.name}</strong>
+              <button type="button" className="ledger-button" data-small aria-keyshortcuts="X" onClick={hide}>Hide</button>
+            </div>
+            {client && (
+              <p role="status" className={playback === 'failed' || showNote ? 'live-error' : 'live-hint'}>
+                {showNote ?? (playback === 'failed' ? 'No video confirmation from the client'
+                  : playback === 'started' ? 'Client video confirmed'
+                  : showSettled ? 'Waiting for client video' : 'Preparing movement…')}
+              </p>
+            )}
+            <div ref={setPanel} />
+          </section>
+        )}
+        {videoError && <p className="live-error" role="alert">{videoError}</p>}
         {soundBlocked && !quiet && (
           <button type="button" className="ledger-button" data-small onClick={() => {
             // Safari only lets play() start sound inside the click itself.
@@ -976,7 +1021,7 @@ function Stage({
             title="Toggle client sound on this device only (Q)" disabled={!client && !quiet} onClick={toggleQuiet}>
             Client sound {quiet ? 'off' : 'on'}{client && ' (Q)'}
           </button>
-          <div className="live-camera" aria-busy={camera.pending}>
+          {!demo && !restoring && <div className="live-camera" aria-busy={camera.pending}>
             <button type="button" className="ledger-button" data-small aria-pressed={camera.on} aria-keyshortcuts="C" title="Toggle camera (C)" disabled={camera.pending || ending} onClick={camera.toggle}>{camera.on ? 'Camera on' : 'Camera off'}</button>
             <select className="ledger-button" data-small aria-label="Camera source" title={`${camera.label} · Your choice is saved in this browser`}
               value={camera.selected?.device.deviceId ?? ''} onChange={event => camera.select(event.currentTarget.value)}
@@ -984,8 +1029,8 @@ function Stage({
               {!camera.selected && <option value="" disabled>{camera.label}</option>}
               {camera.options.map(({ device, name }) => <option key={device.deviceId} value={device.deviceId}>{name}</option>)}
             </select>
-          </div>
-          {camera.listFailed && <button type="button" className="ledger-button" data-small onClick={camera.retry}>Retry camera list</button>}
+          </div>}
+          {!demo && camera.listFailed && <button type="button" className="ledger-button" data-small onClick={camera.retry}>Retry camera list</button>}
           {camera.error && <p className="live-error" role="alert">{camera.error}</p>}
           <button type="button" className="ledger-button" data-small aria-keyshortcuts="F" title="Toggle Fill / Fit frame (F)" onClick={() => setFit(fit === 'contain' ? 'cover' : 'contain')}>{fit === 'contain' ? 'Fill frame' : 'Fit frame'}</button>
           <button type="button" className="ledger-button" data-small aria-keyshortcuts="E" title={expanded ? 'Collapse stage (E or Esc)' : 'Expand stage (E)'} onClick={() => onExpand(!expanded)}>{expanded ? 'Collapse' : 'Expand'}</button>
@@ -1041,11 +1086,9 @@ function Stage({
             <ExerciseAgenda onShow={showExercise} currentId={showSettled && step?.media === shown ? step?.id : undefined} />
             <LiveShowRow
               shown={shown}
-              playback={playback}
-              settled={showSettled}
               busy={showBusy}
               hiding={hiding}
-              note={showNote}
+              note={demo ? null : showNote}
               searchRef={searchRef}
               onImage={onImage}
               onShowDemo={(exercise) => void showDemo(exercise.name, exercise.demo).catch(() => {})}
@@ -1064,23 +1107,12 @@ function Stage({
             />
           </section>
         )}
-        {client && (
+        {client && !demo && (
           <div className="live-draw" role="toolbar" aria-label="Draw on the call" aria-disabled={drawOff || undefined}>
             <button type="button" className="ledger-button" data-small data-primary disabled={!remoteVideo} onClick={() => void grab()}>Grab frame</button>
-            <span role="group" aria-label="Drawing tool">
-              {LIVE_TOOLS.map((item) => (
-                <button key={item.tool} type="button" className="ledger-button" data-small aria-pressed={tool === item.tool} disabled={drawOff} onClick={() => setTool(item.tool)}>{item.label}</button>
-              ))}
-            </span>
-            <span role="group" aria-label="Colour">
-              {MARKUP_COLOURS.map((item) => (
-                <button key={item.value} type="button" className="ledger-button live-colour" data-small aria-pressed={colour === item.value} disabled={drawOff} aria-label={item.name} title={item.name} onClick={() => setColour(item.value)}>
-                  <span style={{ background: item.value }} />
-                </button>
-              ))}
-            </span>
-            <button type="button" className="ledger-button" data-small disabled={!marks.length} onClick={() => sendMarks(marksRef.current.slice(0, -1))}>Undo</button>
-            <button type="button" className="ledger-button" data-small disabled={!marks.length && !unsent} onClick={() => sendMarks([])}>Clear</button>
+            <LiveDrawingTools tool={tool} setTool={setTool} colour={colour} setColour={setColour} disabled={drawOff}
+              canUndo={!!marks.length} canClear={!!marks.length || unsent}
+              onUndo={() => sendMarks(marksRef.current.slice(0, -1))} onClear={() => sendMarks([])} />
             {drawOff && <span className="live-hint live-draw-off">{!showSettled ? "Drawing waits until the client's screen has changed." : shown?.kind === 'image' ? 'Drawing is off while the client sees the image. Press Draw on it to mark it.' : 'Drawing is off while the client sees the demo.'}</span>}
             {drawNote && <span className={drawNote.error ? 'live-error' : 'live-note'} role={drawNote.error ? 'alert' : 'status'}>{drawNote.text}</span>}
           </div>

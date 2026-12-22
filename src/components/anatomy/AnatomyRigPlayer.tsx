@@ -24,7 +24,7 @@ import {
 } from '../../lib/anatomyDemo';
 import { supportsWebGL } from '../../lib/anatomyWebglPool';
 import { useDashboardRuntime } from '../../lib/dashboardRuntime';
-import type { AnatomyRigCanvasHandle } from './AnatomyRigCanvas';
+import type { AnatomyRigCanvasHandle, AnatomyPresentation } from './AnatomyRigCanvas';
 
 // Only loaded in the browser when an interactive 3D slot opens, keeping `three`
 // completely out of Worker SSR bundles (`dist/server/`).
@@ -46,6 +46,7 @@ type Props = {
   darkSurface?: boolean;
   title?: string;
   liveSelection?: string;
+  presentation?: AnatomyPresentation;
   onPlayback?: (status: 'started' | 'failed') => void;
   onCapturePoster?: (blob: Blob) => void | Promise<void>;
   capturingPoster?: boolean;
@@ -88,6 +89,7 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
     darkSurface = false,
     title,
     liveSelection,
+    presentation,
     onPlayback,
     onCapturePoster,
     capturingPoster = false,
@@ -250,8 +252,9 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
     >
       <Suspense fallback={renderStaticFallback('Loading 3D viewer…')}>
         <LazyAnatomyRigCanvas
-          key={liveSelection ? `${resolvedBaseUrl}:${attempt}` : resetKey}
+          key={liveSelection || presentation ? `${resolvedBaseUrl}:${attempt}` : resetKey}
           liveSelection={liveSelection}
+          presentation={presentation}
           onPlaybackStarted={onPlayback ? playbackStarted : undefined}
           ref={canvasRef}
           anatomyDemo={anatomyDemo}

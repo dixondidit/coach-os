@@ -1,24 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { drawLiveShapes, frameRect, isLiveMark, toFrame, type FrameRect, type VideoFit } from '../../lib/liveTelestration';
 import type { LiveShape, LiveTool } from '../../lib/realtimeProtocol';
 
 /**
- * A transparent canvas laid exactly over a `<video>` or `<img>` (#582, #602):
+ * A transparent canvas laid exactly over a video, image or 3D stage:
  * it draws live telestration marks where they belong on the frame or picture,
  * and, given `draw`, turns pointer drags on it into new marks. Render it as a
  * sibling of the media inside the same positioned parent; it follows the
  * element's box, its intrinsic size and its fit. `mirrored` flips it with a
  * mirrored self view, so a mark stays on the same body part.
  */
-export default function TelestrationCanvas({ media, fit, shapes, mirrored = false, draw, label }: {
-  media: HTMLVideoElement | HTMLImageElement | null;
+export default function TelestrationCanvas({ media, fit, shapes, mirrored = false, draw, label, canvasRef, laser }: {
+  media: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | null;
   fit: VideoFit;
   shapes: readonly LiveShape[];
   mirrored?: boolean;
-  draw?: { tool: LiveTool; colour: string; onShape: (shape: LiveShape) => void };
+  draw?: { tool: LiveTool; colour: string; onStart?: () => void; onShape: (shape: LiveShape) => void };
+  canvasRef?: RefObject<HTMLCanvasElement | null>;
+  laser?: string;
   label?: string;
 }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const localCanvas = useRef<HTMLCanvasElement>(null);
+  const canvas = canvasRef ?? localCanvas;
   const drawing = useRef<LiveShape | null>(null);
   const [measured, setLayout] = useState<{ media: HTMLElement; box: { left: number; top: number; width: number; height: number }; rect: FrameRect } | null>(null);
   // A layout counts only for the element it was measured on, so a new element is never drawn on through the old one's box.
@@ -31,7 +34,7 @@ export default function TelestrationCanvas({ media, fit, shapes, mirrored = fals
       const box = { left: media.offsetLeft, top: media.offsetTop, width: media.offsetWidth, height: media.offsetHeight };
       const size = media instanceof HTMLImageElement
         ? { width: media.naturalWidth, height: media.naturalHeight }
-        : { width: media.videoWidth, height: media.videoHeight };
+        : media instanceof HTMLCanvasElement ? box : { width: media.videoWidth, height: media.videoHeight };
       const rect = frameRect(box, size, fit);
       setLayout((previous) => {
         if (!rect) return null;
@@ -74,10 +77,35 @@ export default function TelestrationCanvas({ media, fit, shapes, mirrored = fals
     const bounds = event.currentTarget.getBoundingClientRect();
     return toFrame({ x: event.clientX - bounds.left, y: event.clientY - bounds.top }, layout.rect);
   };
-  const handlers = draw ? {
+  const pointLaser = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    redraw();
+    const context = event.currentTarget.getContext('2d');
+    if (!context || !laser) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    context.save();
+    context.scale(event.currentTarget.width / bounds.width, event.currentTarget.height / bounds.height);
+    context.beginPath();
+    context.arc(event.clientX - bounds.left, event.clientY - bounds.top, 7, 0, 2 * Math.PI);
+    context.shadowBlur = 10;
+    context.shadowColor = laser;
+    context.fillStyle = laser;
+    context.fill();
+    context.lineWidth = 2;
+    context.strokeStyle = '#fff';
+    context.stroke();
+    context.restore();
+  };
+  const handlers = laser ? {
+    onPointerMove: pointLaser,
+    onPointerDown: pointLaser,
+    onPointerLeave: redraw,
+    onPointerCancel: redraw,
+    onPointerUp: (event: React.PointerEvent<HTMLCanvasElement>) => { if (event.pointerType !== 'mouse') redraw(); },
+  } : draw ? {
     onPointerDown: (event: React.PointerEvent<HTMLCanvasElement>) => {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       event.preventDefault();
+      draw.onStart?.();
       try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* not capturable */ }
       const point = at(event);
       drawing.current = draw.tool === 'pen' ? { tool: 'pen', colour: draw.colour, points: [point] } : { tool: draw.tool, colour: draw.colour, from: point, to: point };
@@ -113,9 +141,9 @@ export default function TelestrationCanvas({ media, fit, shapes, mirrored = fals
         width: layout.box.width,
         height: layout.box.height,
         transform: mirrored ? 'scaleX(-1)' : undefined,
-        pointerEvents: draw ? 'auto' : 'none',
-        touchAction: draw ? 'none' : undefined,
-        cursor: draw ? 'crosshair' : undefined,
+        pointerEvents: draw || laser ? 'auto' : 'none',
+        touchAction: draw || laser ? 'none' : undefined,
+        cursor: laser ? 'none' : draw ? 'crosshair' : undefined,
       }}
       {...handlers}
     />

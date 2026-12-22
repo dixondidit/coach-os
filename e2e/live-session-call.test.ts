@@ -140,6 +140,7 @@ test('cheat sheet documents every SignalHotkey kind and matches signalHotkey', (
     'recordSet',
     'search',
     'hide',
+    'presentation',
     'agenda',
     'exerciseStep',
     'agendaStep',

@@ -71,7 +71,7 @@ class FakeParticipant extends Emitter {
   audioTrack: MediaStreamTrack | undefined = undefined;
   videoTrack: MediaStreamTrack | undefined = undefined;
   private camera: { stream: MediaStream; stop: () => void } | null = null;
-  private elements = new Set<HTMLVideoElement>();
+  protected elements = new Set<HTMLVideoElement>();
   private size: { width: number; height: number };
   constructor(public id: string, size: { width?: number; height?: number } = {}) {
     super();
@@ -119,8 +119,31 @@ class FakeSelf extends FakeParticipant {
   private cameraId = harness.preferredCamera;
   async enableAudio() { this.audioEnabled = true; this.emit('audioUpdate', { audioEnabled: true }); }
   async disableAudio() { this.audioEnabled = false; this.emit('audioUpdate', { audioEnabled: false }); }
-  async enableVideo() { this.videoEnabled = true; this.emit('videoUpdate', { videoEnabled: true }); }
-  async disableVideo() { this.videoEnabled = false; this.emit('videoUpdate', { videoEnabled: false }); }
+  // Synthetic camera streams have random canvas device IDs. Only expose the
+  // raw custom track, so camera selection still uses the fixture device list.
+  rawVideoTrack?: MediaStreamTrack;
+  async enableVideo(track?: MediaStreamTrack) {
+    if (this.videoEnabled) return;
+    if (track && harness.failCamera) { harness.failCamera = false; return; }
+    this.videoEnabled = true;
+    if (!track) {
+      if (this.cameraId === 'virtual') this.setVideoSize(1280, 720);
+      else this.setVideoSize(640, 480);
+      return;
+    }
+    this.cameraId = ''; // A custom video track has no matching camera device.
+    this.videoTrack = track;
+    this.rawVideoTrack = track;
+    this.elements.forEach(element => { element.srcObject = new MediaStream([track]); });
+    this.emit('videoUpdate', { videoEnabled: true, videoTrack: track });
+  }
+  async disableVideo() {
+    this.videoEnabled = false;
+    this.rawVideoTrack = undefined;
+    this.dispose();
+    this.elements.forEach(element => { element.srcObject = null; });
+    this.emit('videoUpdate', { videoEnabled: false });
+  }
   async getVideoDevices() { return harness.cameras; }
   getCurrentDevices() { return { video: harness.cameras.find((device) => device.deviceId === this.cameraId) }; }
   async setDevice(device: { deviceId: string }) {

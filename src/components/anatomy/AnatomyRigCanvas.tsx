@@ -9,6 +9,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
+import { StepBack, StepForward } from 'lucide-react';
 import {
   MovementViewer,
   type CaptureSnapshotOptions,
@@ -20,6 +22,7 @@ import type { CameraPreset, MotionRegistry } from 'anatomy-rig-viewer/registry';
 import {
   ANATOMY_CAMERA_LABELS,
   ANATOMY_CAMERA_PRESETS,
+  anatomyPhaseIndex,
   anatomySeekTime,
   resolveAnatomyPhaseTime,
   type AnatomyDemoSpec,
@@ -35,6 +38,19 @@ export type AnatomyRigCanvasHandle = {
   captureSnapshot: (options?: CaptureSnapshotOptions) => Promise<Blob>;
 };
 
+export type AnatomyStage = {
+  canvas: HTMLCanvasElement;
+  pause: () => void;
+  togglePlay: () => void;
+  step: (frames: number) => void;
+};
+
+export type AnatomyPresentation = {
+  controls: HTMLElement | null;
+  onStage: (stage: AnatomyStage | null) => void;
+  onViewChange: () => void;
+};
+
 type Props = {
   anatomyDemo: AnatomyDemoSpec;
   assetBaseUrl: string;
@@ -44,6 +60,7 @@ type Props = {
   darkSurface?: boolean;
   title?: string;
   liveSelection?: string;
+  presentation?: AnatomyPresentation;
   onPlaybackStarted?: () => void;
   onUnavailable: (reason: string) => void;
   onEvicted: (snapshotDataUrl: string | null) => void;
@@ -63,6 +80,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     darkSurface = false,
     title,
     liveSelection,
+    presentation,
     onPlaybackStarted,
     onUnavailable,
     onEvicted,
@@ -100,7 +118,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   const userPausedRef = useRef(false);
 
   const live = Boolean(liveSelection);
-  const darkStage = workout || live;
+  const darkStage = workout || live || !!presentation;
   const backgroundColor = darkStage ? '#182337' : '#f5f6f8';
 
   useImperativeHandle(ref, () => ({
@@ -320,6 +338,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     const viewer = viewerRef.current;
     if (!viewer || loading) return;
     touchAnatomyContext(instanceId);
+    if (!viewer.isPlaying()) presentation?.onViewChange();
     const nowPlaying = viewer.togglePlay();
     userPausedRef.current = !nowPlaying;
     pausedByVisibility.current = false;
@@ -339,7 +358,8 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     const viewer = viewerRef.current;
     if (!viewer || !motion) return;
     touchAnatomyContext(instanceId);
-    if (workout) pauseForReview();
+    if (workout || presentation) pauseForReview();
+    presentation?.onViewChange();
     viewer.seek(anatomySeekTime(nextTime, motion.duration_s));
     const nextState = viewer.getFrameState();
     if (nextState) setFrame(nextState);
@@ -357,9 +377,32 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     const viewer = viewerRef.current;
     if (!viewer) return;
     touchAnatomyContext(instanceId);
+    presentation?.onViewChange();
     viewer.setCameraPreset(preset);
     setCameraPreset(preset);
   };
+
+  const step = (frames: number) => {
+    presentation?.onViewChange();
+    pauseForReview();
+    viewerRef.current?.stepFrame(frames);
+  };
+
+  const onStage = presentation?.onStage;
+  useLayoutEffect(() => {
+    const viewer = viewerRef.current;
+    const canvas = stageRef.current?.querySelector('canvas');
+    if (!onStage || loading || !viewer || !canvas || motion?.id !== anatomyDemo.motionId) return;
+    onStage({
+      canvas, togglePlay, step,
+      pause: () => {
+        pauseForReview();
+        // Stop orbit damping and preset transitions at the pose being marked.
+        viewer.restoreCameraView({ ...viewer.getCameraView(), preset: null });
+      },
+    });
+    return () => onStage(null);
+  }, [onStage, loading, motion, anatomyDemo.motionId, presentation?.onViewChange]);
 
   const handleToggleAutoMuscles = () => {
     const viewer = viewerRef.current;
@@ -427,6 +470,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
             key={id}
             type="button"
             aria-pressed={manualMuscles.has(id)}
+            data-highlighted={active || undefined}
             onClick={() => handleToggleMuscle(id)}
             className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
               active
@@ -445,6 +489,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
             key={id}
             type="button"
             aria-pressed={manualMuscles.has(id)}
+            data-highlighted={active || undefined}
             onClick={() => handleToggleMuscle(id)}
             className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
               active
@@ -462,7 +507,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
           onClick={handleClearMuscles}
           className={`text-[11px] font-semibold underline ${controlMuted}`}
         >
-          Clear
+          {presentation ? 'Clear muscle highlights' : 'Clear'}
         </button>
       )}
     </div>
@@ -475,10 +520,10 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
         aria-label="Scrub 3D animation"
         min={0}
         max={Math.max(0.1, duration)}
-        step={0.05}
+        step={presentation ? 'any' : 0.05}
         value={Math.min(currentTime, Math.max(0.1, duration))}
         onChange={(event) => handleSeek(Number(event.target.value))}
-        className={`flex-1 accent-dash-accent ${workout || live ? 'h-8 min-w-0' : 'min-w-[110px]'}`}
+        className={`flex-1 accent-dash-accent ${workout || live || presentation ? 'h-8 min-w-0' : 'min-w-[110px]'}`}
       />
       <span className={`tabular-nums text-[11px] font-medium ${controlMuted}`}>
         {currentTime.toFixed(1)}s / {duration.toFixed(1)}s
@@ -489,13 +534,22 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   function renderStandardControls() {
     return (
       <div className={`px-3 text-xs ${live ? 'space-y-1 py-1.5' : 'space-y-2.5 border-t border-dash-line/60 py-2.5'}`}>
-        {frame?.phaseLabel && !loading && (
+        {presentation && motion && motion.phases.length > 0 ? (
+          <div>
+            <select aria-label="Movement phase" value={anatomyPhaseIndex(motion.phases, currentTime)}
+              onChange={event => handleSeek(motion.phases[Number(event.target.value)].t)}>
+              {motion.phases.map((phase, i) => <option key={i} value={i}>{phase.label}</option>)}
+            </select>
+            <p className="mt-1 h-12 overflow-auto text-[13px] leading-4 text-dash-muted">{frame?.cue}</p>
+          </div>
+        ) : frame?.phaseLabel && !loading && (
           <div key={frame.phaseLabel} className={live ? 'anatomy-cue' : ''}>
             <p className="text-sm font-bold">{frame.phaseLabel}</p>
             {frame.cue && <p className={`mt-0.5 text-[13px] leading-4 ${controlMuted}`}>{frame.cue}</p>}
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2">
+          {presentation && <button type="button" aria-label="Previous frame" title="Previous frame (,)" onClick={() => step(-1)}><StepBack size={17} /></button>}
           <button
             type="button"
             onClick={togglePlay}
@@ -503,6 +557,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
           >
             {isPlaying ? 'Pause' : 'Play'}
           </button>
+          {presentation && <button type="button" aria-label="Next frame" title="Next frame (.)" onClick={() => step(1)}><StepForward size={17} /></button>}
           {scrubber}
           {!compact && (
             <div className="flex items-center gap-1" role="group" aria-label="Playback speed">
@@ -566,7 +621,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
         </div>
 
         {/* Phase quick-jump chips */}
-        {!compact && motion && motion.phases.length > 0 && (
+        {!presentation && !compact && motion && motion.phases.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Movement phases">
             <span className={`text-[11px] font-semibold ${controlMuted}`}>Phases:</span>
             {motion.phases.map((phase) => {
@@ -590,7 +645,12 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
           </div>
         )}
 
-        {!compact && hasMuscles && renderMuscles()}
+        {!compact && hasMuscles && (presentation ? (
+          <details>
+            <summary className="cursor-pointer py-2 font-semibold">Muscle highlights</summary>
+            {renderMuscles()}
+          </details>
+        ) : renderMuscles())}
       </div>
     );
   }
@@ -602,13 +662,15 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
       ref={rootRef}
       data-anatomy-viewer
       data-anatomy-motion={anatomyDemo.motionId}
-      className={`overflow-hidden ${live || expanded ? 'anatomy-fill' : `rounded-xl border ${surfacePanel}`}`}
+      className={`overflow-hidden ${presentation ? 'h-full' : live || expanded ? 'anatomy-fill' : `rounded-xl border ${surfacePanel}`}`}
       style={{ backgroundColor: live || expanded ? backgroundColor : undefined }}
       onPointerDown={() => touchAnatomyContext(instanceId)}
     >
-      <div className={`relative w-full ${live || expanded ? 'anatomy-stage' : inlineHeight}`} style={{ backgroundColor }}>
+      <div className={`relative w-full ${presentation ? 'h-full' : live || expanded ? 'anatomy-stage' : inlineHeight}`} style={{ backgroundColor }}>
         <div
           ref={stageRef}
+          onPointerDownCapture={presentation?.onViewChange}
+          onWheelCapture={presentation?.onViewChange}
           style={{ visibility: loading ? 'hidden' : 'visible' }}
           aria-label={title ? `${title} 3D anatomy viewer` : `3D anatomy viewer (${anatomyDemo.motionId})`}
           className="h-full w-full"
@@ -620,7 +682,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
         )}
       </div>
 
-      <div className={live || expanded ? `anatomy-panel ${surfacePanel}` : undefined}>
+      {presentation ? presentation.controls && !loading && createPortal(renderStandardControls(), presentation.controls) : <div className={live || expanded ? `anatomy-panel ${surfacePanel}` : undefined}>
         {!workout ? (!live || !loading) && renderStandardControls() : motion && frame && !loading && (
           <WorkoutDemoControls
             motion={motion}
@@ -638,7 +700,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
             renderMuscles={hasMuscles ? renderMuscles : undefined}
           />
         )}
-      </div>
+      </div>}
     </div>
   );
 

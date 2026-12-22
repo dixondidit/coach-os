@@ -120,7 +120,7 @@ export const SHOWN_ANATOMY_PHASE_MAX_LENGTH = 120;
 export const SHOWN_MEDIA_URL_MAX_LENGTH = 4096;
 export type ShownMedia =
   | { kind: 'image' | 'video'; url: string; name: string }
-  | { kind: 'anatomy'; motionId: string; cameraPreset?: CameraPreset | null; defaultPhase?: string | null; name: string }
+  | { kind: 'anatomy'; motionId: string; cameraPreset?: CameraPreset | null; defaultPhase?: string | null; name: string; presented?: true }
   | null;
 
 /**
@@ -198,7 +198,9 @@ export function callPayload(message: CallMessage): Record<string, string | numbe
       if (!media) return { kind: 'off', url: '', name: '', sentAt };
       if (media.kind === 'anatomy') {
         return {
-          kind: 'anatomy',
+          // A client that predates presentations should keep showing the
+          // coach's video instead of covering it with an independent player.
+          kind: media.presented ? 'presentation' : 'anatomy',
           url: '',
           motionId: media.motionId,
           cameraPreset: media.cameraPreset ?? '',
@@ -254,7 +256,7 @@ export function shownMediaMessage(media: ShownMedia, now: Date = new Date()): Ca
       const defaultPhase = typeof media.defaultPhase === 'string' && media.defaultPhase.trim()
         ? media.defaultPhase.trim().slice(0, SHOWN_ANATOMY_PHASE_MAX_LENGTH)
         : null;
-      shown = { kind: 'anatomy', motionId, cameraPreset, defaultPhase, name };
+      shown = { kind: 'anatomy', motionId, cameraPreset, defaultPhase, name, ...(media.presented && { presented: true }) };
     } else {
       const url = showableUrl(media.kind, media.url);
       if (!url) return null;
@@ -372,7 +374,7 @@ export function parseCallMessage(event: unknown): CallMessage | null {
       if (typeof url !== 'string') return null;
       return { type: SHOWN_MEDIA_TYPE, payload: { media: null, sentAt } };
     }
-    if (kind === 'anatomy') {
+    if (kind === 'anatomy' || kind === 'presentation') {
       const { motionId, cameraPreset, defaultPhase } = fields;
       if (typeof motionId !== 'string' || !isMotionSlug(motionId)) return null;
       const resolvedCamera = typeof cameraPreset === 'string' && isCameraPreset(cameraPreset) ? cameraPreset : null;
@@ -383,7 +385,7 @@ export function parseCallMessage(event: unknown): CallMessage | null {
       return {
         type: SHOWN_MEDIA_TYPE,
         payload: {
-          media: { kind: 'anatomy', motionId, cameraPreset: resolvedCamera, defaultPhase: resolvedPhase, name },
+          media: { kind: 'anatomy', motionId, cameraPreset: resolvedCamera, defaultPhase: resolvedPhase, name, ...(kind === 'presentation' && { presented: true }) },
           sentAt,
         },
       };

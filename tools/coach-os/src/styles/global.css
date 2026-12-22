@@ -872,6 +872,42 @@ html[data-run-import-active] .run-import-install { opacity: .82; }
 /* The self tile never takes the pointer, so a stroke passes under it to the picture, and it fades while the pointer is on the stage (#604). */
 .live-self { position: absolute; right: 8px; bottom: 8px; width: 28%; aspect-ratio: 4 / 3; object-fit: cover; border: 1px solid rgba(255, 255, 255, .5); border-radius: 6px; background: #000; transform: scaleX(-1); pointer-events: none; transition: opacity .15s; }
 .live-videos:hover .live-self { opacity: .12; }
+/* Only the rig and its ink are sent. Keep the client's existing video element
+   (and therefore their audio, clip capture and frame grabs) in the corner. */
+.live-presentation { position: absolute; inset: 0; background: #182337; }
+.live-stage[data-presenting] .live-self { display: none; }
+.live-stage[data-presenting] .live-remote {
+  position: absolute; z-index: 1; right: 8px; top: 8px; width: min(24%, 170px); height: auto;
+  max-height: 32%; border-radius: 7px; box-shadow: 0 0 0 1px #ffffff55; pointer-events: none;
+}
+.live-stage[data-presenting] .live-camera-off { inset: 8px 8px auto auto; z-index: 1; padding: 4px; max-width: 32%; pointer-events: none; }
+.live-stage[data-presenting] .live-status { pointer-events: none; }
+.live-demo-panel { padding: 10px; border-radius: 10px; border: 1px solid var(--coach-border); background: var(--coach-card); }
+.live-demo-heading { display: flex; gap: 6px; align-items: center; justify-content: space-between; font-size: 14px; line-height: 1.25; overflow-wrap: anywhere; }
+.live-demo-modes { display: flex; padding: 3px; gap: 2px; margin: 9px 0; border-radius: 9px; background: var(--coach-surface); }
+.live-demo-modes button {
+  display: flex; align-items: center; justify-content: center; gap: 4px; padding: 7px 2px; flex: 1;
+  border-radius: 7px; font-size: 12px; font-weight: 650; color: var(--coach-muted); cursor: pointer;
+}
+.live-demo-modes button[aria-pressed=true] { color: white; background: #07695f; }
+.live-demo-modes button:disabled { opacity: .55; cursor: wait; }
+.live-demo-controls { margin-top: 8px; }
+.live-demo-controls > div { padding: 8px 0 0; border-color: var(--coach-border); }
+.live-demo-controls button { cursor: pointer; min-height: 30px; }
+.live-demo-controls select {
+  width: 100%; height: 32px; border: 1px solid var(--coach-border); border-radius: 6px;
+  padding: 0 6px; background: var(--coach-surface); color: var(--coach-ink); font-size: 13px; font-weight: 600;
+}
+.live-demo-controls [aria-label="Playback speed"] { width: 100%; }
+.live-demo-controls [aria-label="Playback speed"] button { flex: 1; }
+.live-demo-controls [aria-label="Camera views"] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.live-demo-controls [aria-label="Camera views"] > span { display: none; }
+.live-demo-controls button[aria-pressed=true], .live-demo-controls .bg-dash-accent { background: #07695f; color: white; border-color: #07695f; }
+.live-demo-controls [data-highlighted]:not([aria-pressed=true]) { color: var(--coach-accent); background: var(--coach-accent-soft); border-color: var(--coach-accent); }
+.live-demo-controls [aria-label="Scrub 3D animation"] { flex: 1 0 40%; }
+.live-demo-controls :is(.text-dash-muted, .text-dash-ink) { color: var(--coach-muted); }
+.live-demo-controls button.bg-dash-ground { background: var(--coach-surface); color: var(--coach-ink); border-color: var(--coach-border); }
+.live-demo-controls button.bg-dash-ground:hover { background: var(--coach-accent-soft); }
 .live-waiting, .live-camera-off { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 12px; text-align: center; font-size: 13px; color: #d8e0de; }
 .live-camera-off { background: rgba(11, 15, 14, .85); }
 .live-status { position: absolute; left: 8px; top: 8px; border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 650; color: #fff; background: rgba(0, 0, 0, .65); }
