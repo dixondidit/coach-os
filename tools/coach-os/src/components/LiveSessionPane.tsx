@@ -909,7 +909,9 @@ function Stage({
   const activeImageAspect = surface === 'image' && shownImageUrl && stageImageAspect?.url === shownImageUrl
     ? stageImageAspect.aspect
     : null;
-  const stageAspect = demo ? 1 : activeImageAspect ?? (client ? remoteAspect : null) ?? DEFAULT_STAGE_ASPECT;
+  // Keep one landscape frame when docking, expanding or rotating. The viewer
+  // fits the entire motion to it and marks stay in the same coordinates.
+  const stageAspect = demo ? 4 / 3 : activeImageAspect ?? (client ? remoteAspect : null) ?? DEFAULT_STAGE_ASPECT;
   const stageFit: 'contain' | 'cover' = surface === 'image' || demo ? 'contain' : fit;
   const orientation = stageOrientation(stageAspect);
 

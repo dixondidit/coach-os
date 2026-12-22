@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './support/react-browser-test';
+import { anatomyMotion, figureBounds } from './support/anatomy-motion';
 import { savePlanFixture } from './support/plan-fixture';
 import { serviceIdentity } from './support/service-identity';
 
@@ -359,5 +360,71 @@ test.describe('Anatomy Rig Viewer integration (#632)', () => {
     await page.goto(`${CLIENT_URL}/dashboard/library?view=exercises&impersonate=${encodeURIComponent(email)}`);
     await expect(page.locator('canvas')).toHaveCount(0);
     expect(pageErrors).toEqual([]);
+  });
+
+  test('workout and Exercise Library fullscreen keep moving figures in view next to the controls', async ({ page, request }) => {
+    test.slow();
+    const email = 'landscape-demo@example.com';
+    const clips = [
+      { id: 'standing-squat', name: 'Standing squat', width: 1180, height: 820, floor: false },
+      { id: 'floor-push-up', name: 'Floor push-up', width: 1366, height: 768, floor: true },
+    ];
+    const nodes = clips.map(({ id, name }) => ({
+      kind: 'prescription', occurrenceId: id, name, perRound: [{ reps: '8', load: '', rpe: '' }],
+      uniform: true, notes: '', anatomyDemo: {
+        motionId: id, cameraPreset: 'front', defaultPhase: null, playbackConfig: {}, poster: null,
+      },
+    }));
+    const saved = await savePlanFixture(request, `${ADMIN_URL}/api/admin/save-plan`, {
+      headers: { 'CF-Access-Client-Id': serviceIdentity.id, 'CF-Access-Client-Secret': serviceIdentity.secret },
+      data: { email, data: JSON.stringify({ email, name: 'Demo Client', joined: '2026-01-01',
+        trainingPlan: [{ date: todayLocalKey(), title: 'Demo', nodes }] }) },
+    });
+    expect(saved.status(), await saved.text()).toBe(200);
+    // The dashboard's service worker fetches these assets on the page's behalf.
+    await page.context().route('https://anatomy-assets.example/**', route => {
+      const headers = { 'access-control-allow-origin': '*' };
+      const clip = clips.find(({ id }) => route.request().url().endsWith(id + '.glb'));
+      if (clip) return route.fulfill({ headers, json: anatomyMotion(clip.floor) });
+      return route.fulfill({ headers, json: {
+        ...MOCK_MANIFEST, motions: clips.map(({ id, name, floor }) => ({
+          ...MOCK_MANIFEST.motions[0], id, name, glb: `motions/${id}.glb`, duration_s: 4,
+          phases: MOCK_MANIFEST.motions[0].phases.map((phase, i) => ({
+            ...phase, t: i * 2, cue: floor ? 'Keep your back straight.' : phase.cue,
+          })),
+        })),
+      } });
+    });
+    for (const { name, width, height, floor } of clips) {
+      await page.setViewportSize({ width, height });
+      const path = floor ? '/dashboard/library?view=exercises&' : '/dashboard?';
+      await page.goto(`${CLIENT_URL}${path}impersonate=${encodeURIComponent(email)}`);
+      await page.locator('astro-island:not([ssr])').getByRole('button', { name: 'Show details for ' + name }).click();
+      await page.getByRole('button', { name: 'View fullscreen' }).click({ timeout: 20_000 });
+      const dialog = page.getByRole('dialog', { name });
+      const canvas = dialog.locator('canvas');
+      await expect(dialog.getByRole('button', { name: 'Pause' })).toBeVisible();
+      await dialog.getByRole('button', { name: 'Demo settings' }).click();
+      const time = dialog.getByLabel('Scrub 3D animation');
+      const initial = await time.inputValue();
+      await expect.poll(() => time.inputValue()).not.toBe(initial);
+      await time.press('Home');
+      await expect(dialog.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+      const box = (await canvas.boundingBox())!;
+      expect(box.height).toBeGreaterThan(height - 2);
+      expect(box.width).toBeGreaterThan(width * .7);
+      await expect.poll(async () => {
+        const figure = await figureBounds(canvas);
+        return floor ? figure.width / box.width : figure.height / box.height;
+      }).toBeGreaterThan(.75);
+      const figure = await figureBounds(canvas);
+      expect(figure.left).toBeGreaterThan(2);
+      expect(figure.top).toBeGreaterThan(2);
+      expect(figure.left + figure.width).toBeLessThan(box.width - 2);
+      expect(figure.top + figure.height).toBeLessThan(box.height - 2);
+      if (process.env.LIVE_LAYOUT_SHOTS) await page.screenshot({ path: `${process.env.LIVE_LAYOUT_SHOTS}/${floor ? 'library' : 'workout'}.png` });
+      await dialog.getByRole('button', { name: 'Exit fullscreen' }).click();
+      await expect(dialog).toBeHidden();
+    }
   });
 });

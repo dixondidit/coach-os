@@ -70,7 +70,7 @@
 /* Both the workout dialog and live call size the rig to the remaining space.
    Keep this in the dashboard stylesheet since the viewer loads lazily. */
 .anatomy-fill {
-    container: anatomy / size;
+    container-type: size;
     display: grid;
     grid-template-rows: minmax(0, 1fr) auto;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -94,18 +94,36 @@
     overflow-y: auto;
     overflow-wrap: anywhere;
 }
-@container anatomy (min-width: 29rem) and (min-aspect-ratio: 3/2) {
-    .anatomy-panel {
-        grid-area: 1 / 2;
-        align-self: center;
-        width: min(21rem, 46cqw);
-        max-height: 100%;
-        margin-right: clamp(0.5rem, 2cqw, 2rem);
-        border-radius: 0.875rem;
+
+/* Fullscreen workouts and Library demos keep the title, exit and playback
+   controls in one column so the stage can use the entire safe height. */
+@media (orientation: landscape) and (min-width: 568px) {
+    .anatomy-fullscreen[open] {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) min(19rem, 46%);
+        grid-template-rows: auto minmax(0, 1fr);
     }
-    .anatomy-cue {
-        height: auto;
-        min-height: 6.5rem;
+    .anatomy-fullscreen > header {
+        grid-area: 1 / 2;
+        z-index: 1;
+    }
+    .anatomy-fullscreen > div {
+        display: contents;
+    }
+    .anatomy-fullscreen .anatomy-fill {
+        grid-area: 1 / 1 / -1 / -1;
+        grid-template: subgrid / subgrid;
+        container-type: normal;
+    }
+    .anatomy-fullscreen .anatomy-stage {
+        grid-area: 1 / 1 / -1 / 2;
+    }
+    .anatomy-fullscreen .anatomy-panel {
+        grid-area: 2 / 2;
+        align-self: center;
+        max-height: 100%;
+        margin-right: 0.75rem;
+        border-radius: 0.875rem;
     }
 }
 
@@ -113,21 +131,40 @@
    never resizes the movement or moves the scrubber under a pointer. */
 .live-demo-wide {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) min(66%, 50rem) minmax(0, 1fr);
+    /* Leave room for both the self-view and the private clip tap target. */
+    grid-template-columns: minmax(0, 1fr) min(66%, 50rem, 100% - 15rem) minmax(9.25rem, 1fr);
     grid-template-rows: auto 4.5rem minmax(0, 1fr);
     align-items: center;
+}
+.live-demo-wide :is(.live-demo-media, .live-demo-feed) {
+    grid-area: 3 / 1 / 4 / -1;
+    align-self: stretch;
+    container-type: size;
+    background: #182337;
+}
+/* The incoming 4:3 frame includes the coach's drawings. Use the space
+   beside it for the board and contain every pixel even on narrower screens. */
+.live-demo-feed {
+    display: flex;
+    align-items: center;
+}
+.live-demo-feed video {
+    height: 100%;
+}
+.live-demo-feed .live-demo-board {
+    order: 2;
+    flex: none;
+    width: clamp(10rem, 100cqw - 100cqh * 4 / 3 - 0.75rem, 19rem);
+    height: min(24rem, 94cqh);
+    margin: 0 0.75rem 0 0;
 }
 /* The board belongs to the call, even if WebGL fails. Share its grid with
    the player so the board and cues sit together in the right column. */
 .live-demo-wide .live-demo-media {
-    grid-area: 3 / 1 / 4 / -1;
-    align-self: stretch;
-    container-type: size;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) min(21rem, 36%);
+    grid-template-columns: minmax(0, 1fr) min(19rem, 40%);
     grid-template-rows: 1fr auto auto 1fr;
-    padding-right: clamp(0.5rem, 2vw, 2rem);
-    background: #182337;
+    padding-right: 0.75rem;
 }
 .live-demo-wide .anatomy-fill {
     grid-area: 1 / 1 / -1 / -1;
@@ -140,19 +177,32 @@
 .live-demo-board {
     grid-area: 2 / 2;
     z-index: 1;
-    height: min(12rem, 40cqh);
+    height: min(16rem, 44cqh);
     margin-bottom: 0.75rem;
     border-radius: 0.875rem;
     background: #0f172a;
 }
+.live-demo-board [data-agenda=next] {
+    font-size: clamp(0.75rem, 0.65em, 1rem);
+}
+@container (min-height: 4rem) {
+    .live-demo-board [data-agenda=now] {
+        font-size: min(9cqw, 22cqh, 1.5rem);
+        white-space: normal;
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+    }
+}
 .live-demo-wide .anatomy-panel {
     grid-area: 3 / 2;
-    max-height: calc(60cqh - 0.75rem);
+    max-height: calc(56cqh - 0.75rem);
     border-radius: 0.875rem;
 }
 .live-demo-wide .anatomy-cue {
     height: auto;
-    min-height: 6.5rem;
+    min-height: min(6.5rem, 16cqh);
 }
 
 /* The dashboard shell uses cobalt for its focus rings. */
