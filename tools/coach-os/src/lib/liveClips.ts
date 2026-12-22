@@ -31,6 +31,7 @@ export function captureClips(
 ) {
   const clientTrack = client.videoTrack;
   if (!client.videoEnabled || !live(clientTrack)) throw new Error('Client camera unavailable.');
+  const hasClientVideo = () => client.videoEnabled && client.videoTrack === clientTrack && live(clientTrack);
   const canvas = document.createElement('canvas');
   const context = canvas.getContext('2d');
   if (!context) throw new Error('Video buffer unavailable.');
@@ -84,9 +85,7 @@ export function captureClips(
   // Sample only the raw remote video, including when a demo or drawing
   // covers it. Keep a bounded, low-resolution ring independent of the encoder.
   const sample = () => {
-    if (!client.videoEnabled || client.videoTrack !== clientTrack || !live(clientTrack)) {
-      return abort('Client video changed. Clips erased.');
-    }
+    if (!hasClientVideo()) return abort('Client video changed. Clips erased.');
     if (recording?.kind === 'demo' && !drain) {
       const [camera, mic] = recording.tracks;
       if (!coach.videoEnabled || !coach.audioEnabled || camera !== coach.videoTrack || mic !== coach.audioTrack || !live(camera) || !live(mic)) {
@@ -149,7 +148,7 @@ export function captureClips(
       report('Recording interrupted. Clip discarded.');
     }
   }
-  function record(kind: 'set' | 'demo') {
+  const record = (kind: 'set' | 'demo') => {
     if (closed || drain) return;
     if (recording) return stopRecording();
     if (full()) return;
@@ -160,7 +159,7 @@ export function captureClips(
       }
       tracks = [coach.videoTrack, coach.audioTrack];
     } else {
-      if (!live(clientTrack) || clientTrack !== client.videoTrack || !client.videoEnabled) return abort('Client video changed. Clips erased.');
+      if (!hasClientVideo()) return abort('Client video changed. Clips erased.');
       tracks = [clientTrack];
     }
     try {
@@ -196,7 +195,7 @@ export function captureClips(
       release();
       report('Video recording unavailable. You can still mark moments.');
     }
-  }
+  };
   function close() {
     closed = true;
     window.clearInterval(interval);
@@ -205,7 +204,7 @@ export function captureClips(
     canvas.width = 0;
   }
   return {
-    mark, record,
+    mark, record, hasClientVideo,
     discard() {
       close();
       pending = null;

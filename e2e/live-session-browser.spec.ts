@@ -2538,13 +2538,51 @@ async function pairClipPages(coach: Page, client: Page) {
   for (const page of [coach, client]) {
     await page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.connectClips());
   }
+  await expect(coach.getByRole('button', { name: 'Enable clips', exact: true })).toBeVisible();
+  await expect(clipIndicator(client)).toHaveCount(0);
 }
-async function allowClips(coach: Page, client: Page) {
-  await coach.getByRole('button', { name: 'Ask to enable clips' }).click();
-  await client.getByRole('button', { name: 'Allow clips' }).click();
+const clipIndicator = (client: Page) => client.getByRole('button', { name: /^Private clips/ });
+async function enableClips(coach: Page, client: Page) {
+  await coach.getByRole('button', { name: 'Enable clips', exact: true }).click();
   await expect(coach.getByText('Silent buffer on')).toBeVisible();
-  await expect(client.getByText('Silent video buffer on')).toBeVisible();
+  await expect(clipIndicator(client)).toHaveAccessibleName(/Silent video buffer on/);
 }
+
+test('private clips stay visible and stoppable over a fullscreen demo after call controls fade', async ({ page, context }) => {
+  await startAsCoach(page);
+  const client = await context.newPage();
+  await pairClipPages(page, client);
+  await client.setViewportSize({ width: 390, height: 844 });
+  await client.getByRole('button', { name: 'Fullscreen', exact: true }).click();
+  await harness(client).show({ kind: 'presentation', name: 'Squat', motionId: 'squat', sentAt: '2026-01-01T00:00:03.000Z' });
+  const stage = client.locator(':fullscreen');
+  const demo = stage.getByLabel('Live 3D demo');
+  await expect(demo).toBeVisible();
+  const before = await demo.boundingBox();
+  await enableClips(page, client);
+  const dot = clipIndicator(client);
+  await expect(stage.getByRole('group', { name: 'Call controls' })).toHaveCSS('opacity', '0', { timeout: 7000 });
+  await expect(dot).toBeInViewport({ ratio: 1 });
+  const target = (await dot.boundingBox())!;
+  expect(target.width).toBeGreaterThanOrEqual(44);
+  expect(target.height).toBeGreaterThanOrEqual(44);
+  expect(target.x + target.width).toBeLessThanOrEqual((await stage.getByLabel('Self-view', { exact: true }).boundingBox())!.x);
+  await expect(dot).toHaveAttribute('aria-expanded', 'false');
+  await expect(client.getByRole('button', { name: 'Stop and erase clips' })).toHaveCount(0);
+  expect(await demo.boundingBox()).toEqual(before);
+  if (process.env.LIVE_LAYOUT_SHOTS) await client.screenshot({ path: `${process.env.LIVE_LAYOUT_SHOTS}/clips-dot.png` });
+  await dot.click();
+  const details = stage.getByRole('region', { name: 'Private clip details' });
+  await expect(details).toContainText('10 minutes');
+  expect(await demo.boundingBox()).toEqual(before);
+  await page.keyboard.press('r');
+  await expect(details).toContainText('Recording your set without sound');
+  if (process.env.LIVE_LAYOUT_SHOTS) await client.screenshot({ path: `${process.env.LIVE_LAYOUT_SHOTS}/clips-details.png` });
+  await details.getByRole('button', { name: 'Stop and erase clips' }).click();
+  await expect(dot).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Enable clips', exact: true })).toBeVisible();
+  await expect(demo).toBeVisible();
+});
 
 test('private clips keep client sets silent, mark during a set and review voiced coach demos only in the Cockpit', async ({ page, context }) => {
   const requests: string[] = [];
@@ -2560,9 +2598,9 @@ test('private clips keep client sets silent, mark during a set and review voiced
   await page.keyboard.press('v');
   await page.keyboard.press('r');
   await expect(page.getByText('Recording silent set')).toHaveCount(0);
-  await allowClips(page, client);
+  await enableClips(page, client);
   await page.keyboard.press('r');
-  await expect(client.getByText('Recording your set without sound')).toBeVisible();
+  await expect(clipIndicator(client)).toHaveAccessibleName(/Recording your set without sound/);
   // Fill the complete lookback window, then capture the lead-out as well.
   await page.waitForTimeout(2900);
   await page.keyboard.press('v');
@@ -2570,7 +2608,7 @@ test('private clips keep client sets silent, mark during a set and review voiced
   await page.keyboard.press('r');
   await expect(page.getByText('2/12', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Record my demo + mic' }).click();
-  await expect(client.getByText(/Recording coach video and voice/)).toBeVisible();
+  await expect(clipIndicator(client)).toHaveAccessibleName(/Recording coach video and voice/);
   await page.waitForTimeout(1300);
   await page.getByRole('button', { name: 'End session', exact: true }).click();
 
@@ -2580,7 +2618,8 @@ test('private clips keep client sets silent, mark during a set and review voiced
   await expect(items.nth(0)).toContainText('Client set · silent');
   await expect(items.nth(1)).toContainText(/Client moment · (2\.[5-9]|3\.0)s/);
   await expect(items.nth(2)).toContainText('Coach demo · voice');
-  await expect(client.getByRole('button', { name: 'Stop and erase clips' })).toHaveCount(0);
+  await expect(clipIndicator(client)).toHaveCount(0);
+  await expect(client.getByRole('region', { name: 'Private clip review' })).toHaveCount(0);
   await tray.getByRole('button', { name: 'Play moment' }).click();
   await expect.poll(() => tray.getByRole('slider').inputValue()).not.toEqual('0');
   for (const [index, audio] of [0, 1].entries()) {
@@ -2607,46 +2646,128 @@ test('private clips keep client sets silent, mark during a set and review voiced
   await tray.getByRole('button', { name: 'Erase all clips' }).click();
   await expect(tray).toHaveCount(0);
   expect(requests.filter(path => path.startsWith('POST'))).toEqual(['POST /api/live-sessions', 'POST /api/live-sessions/live-1/end']);
+  await startCall(page);
+  await expect(page.getByRole('button', { name: 'Enable clips', exact: true })).toBeVisible();
+  await expect(clipIndicator(client)).toHaveCount(0);
 });
 
-test('private clips require this peer and grant, erase on revoke or camera loss, and fail closed on a lost stop', async ({ page, context }) => {
+test('private clips wait for a visible indicator on the current peer before sampling any frames', async ({ page, context }) => {
+  await page.clock.install();
   await startAsCoach(page);
   const client = await context.newPage();
   await pairClipPages(page, client);
-  const ask = page.getByRole('button', { name: 'Ask to enable clips' });
-  await ask.click();
-
-  await client.getByRole('button', { name: 'Decline' }).click();
-  await expect(ask).toBeVisible();
-  await ask.click();
+  const enable = page.getByRole('button', { name: 'Enable clips', exact: true });
+  const samples = () => page.evaluate(() => Number(document.body.dataset.samples));
   await page.evaluate(() => {
-    const live = (window as unknown as { liveHarness: Harness }).liveHarness;
-    const [old, current] = live.broadcasts.filter(b => b.type === 'private-clips' && b.payload.action === 'ask');
-    live.receive('private-clips', { id: old.payload.id, action: 'allow' }, 'client');
-    live.receive('private-clips', { id: current.payload.id, action: 'allow' }, 'another-peer');
+    document.body.dataset.samples = '0';
+    const encode = HTMLCanvasElement.prototype.toDataURL;
+    HTMLCanvasElement.prototype.toDataURL = function (...args) {
+      if (args[0] === 'image/jpeg') document.body.dataset.samples = String(Number(document.body.dataset.samples) + 1);
+      return encode.apply(this, args);
+    };
   });
-  await expect(page.getByText('Waiting for permission…')).toBeVisible();
-  await client.getByRole('button', { name: 'Allow clips' }).click();
+
+  // Even with the call connected, an invisible dot must never start the buffer.
+  const hide = await client.addStyleTag({ content: 'button[aria-label^="Private clips"] span { opacity: 0 }' });
+  await enable.click();
+  await expect(page.getByText(/Could not confirm the client indicator/)).toBeVisible();
+  await hide.evaluate(style => { style.parentNode?.removeChild(style); });
+
+  // Lose the first receipt. Neither the previous activation nor another peer
+  // can start this one, even if they echo its timestamp.
+  await harness(client).failNext(1);
+  await enable.click();
+  await expect(clipIndicator(client)).toHaveAccessibleName(/Starting video buffer/);
+  const activation = await page.evaluate(() => {
+    const live = (window as unknown as { liveHarness: Harness }).liveHarness;
+    const [old, current] = live.broadcasts.filter(b => b.type === 'private-clips' && b.payload.action === 'enable');
+    const reply = { ...current.payload, action: 'indicator-on' };
+    live.receive('private-clips', { ...reply, id: old.payload.id }, 'client');
+    live.receive('private-clips', { ...reply, sentAt: Number(current.payload.sentAt) - 1 }, 'client');
+    live.receive('private-clips', reply, 'another-peer');
+    live.receive('private-clips', { ...reply, action: 'allow' }, 'client');
+    return current.payload;
+  });
+  await page.keyboard.press('r');
+  await page.clock.runFor(500);
+  await expect(page.getByText('Waiting for the client indicator…')).toBeVisible();
+  expect(await samples()).toBe(0);
+  await page.clock.fastForward(7100);
+  await expect(page.getByText(/Could not confirm the client indicator/)).toBeVisible();
+  await expect(clipIndicator(client)).toHaveCount(0);
+  await page.evaluate(payload => {
+    (window as unknown as { liveHarness: Harness }).liveHarness.receive('private-clips', { ...payload, action: 'indicator-on' }, 'client');
+  }, activation);
+  await expect(enable).toBeVisible();
+  expect(await samples()).toBe(0);
+  await enableClips(page, client);
+  await expect.poll(samples).toBeGreaterThan(0);
+});
+
+test('private clips erase on withdrawal or camera loss and fail closed on a lost stop at call end', async ({ page, context }) => {
+  await startAsCoach(page);
+  const client = await context.newPage();
+  await pairClipPages(page, client);
+  const enable = page.getByRole('button', { name: 'Enable clips', exact: true });
+  const dot = clipIndicator(client);
+  await enableClips(page, client);
   await page.getByRole('button', { name: 'Record my demo + mic' }).click();
   await expect(page.getByText(/Turn on your camera and mic/)).toBeVisible();
   await page.keyboard.press('r');
-  await expect(client.getByText('Recording your set without sound')).toBeVisible();
+  await expect(dot).toHaveAccessibleName(/Recording your set without sound/);
+  await page.waitForTimeout(500);
+  await page.keyboard.press('v');
+  await expect(page.getByText('1/12', { exact: true })).toBeVisible();
+  await dot.click();
   await client.getByRole('button', { name: 'Stop and erase clips' }).click();
-  await expect(ask).toBeVisible();
-  await allowClips(page, client);
+  await expect(enable).toBeVisible();
+  await expect(dot).toHaveCount(0);
+  const old = await page.evaluate(() => (window as unknown as { liveHarness: Harness }).liveHarness.broadcasts
+    .find(b => b.type === 'private-clips' && b.payload.action === 'enable')!.payload);
+  await client.evaluate(payload => (window as unknown as { liveHarness: Harness }).liveHarness.receive('private-clips', payload, 'coach'), old);
+  await expect(dot).toHaveCount(0);
+
+  await enableClips(page, client);
   await expect(page.getByText('0/12', { exact: true })).toBeVisible();
+  await client.getByRole('button', { name: 'Camera on', exact: true }).click();
+  await expect(enable).toBeVisible();
+  await expect(dot).toHaveCount(0);
+  await client.getByRole('button', { name: 'Camera off', exact: true }).click();
+  await expect(dot).toHaveCount(0);
+  await enableClips(page, client);
   await harness(page).resizeClientVideo(720, 1280);
-  await expect(ask).toBeVisible();
-  await expect(client.getByRole('button', { name: 'Stop and erase clips' })).toHaveCount(0);
-  await allowClips(page, client);
+  await expect(enable).toBeVisible();
+  await expect(dot).toHaveCount(0);
+  await enableClips(page, client);
   await page.keyboard.press('r');
-  await expect(client.getByText('Recording your set without sound')).toBeVisible();
+  await expect(dot).toHaveAccessibleName(/Recording your set without sound/);
+  await dot.click();
   await harness(client).throwNext(1);
   await client.getByRole('button', { name: 'Stop and erase clips' }).click();
   await page.getByRole('button', { name: 'End session', exact: true }).click();
   await expect(page.getByText(/Session ended/)).toBeVisible();
   await expect(page.getByText(/could not be confirmed/)).toBeVisible();
   await expect(page.getByRole('region', { name: 'Private clip review' })).toHaveCount(0);
+});
+
+test('private clips are erased if the camera changes during the final status check', async ({ page, context }) => {
+  await startAsCoach(page);
+  const client = await context.newPage();
+  await pairClipPages(page, client);
+  await enableClips(page, client);
+  await page.waitForTimeout(500);
+  await page.keyboard.press('v');
+  await expect(page.getByText('1/12', { exact: true })).toBeVisible();
+  // Change the track in the same task, after sampling stops and before the
+  // other page can reply to the final check.
+  await page.getByRole('button', { name: 'End session', exact: true }).evaluate(button => {
+    (button as HTMLButtonElement).click();
+    (window as unknown as { liveHarness: Harness }).liveHarness.resizeClientVideo(720, 1280);
+  });
+  await expect(page.getByText(/Session ended/)).toBeVisible();
+  await expect(page.getByText(/Clips erased/)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Private clip review' })).toHaveCount(0);
+  await expect(clipIndicator(client)).toHaveCount(0);
 });
 
 test('private clips expire and a failed video encoder leaves stereo archiving intact', async ({ page, context }) => {
@@ -2671,14 +2792,14 @@ test('private clips expire and a failed video encoder leaves stereo archiving in
     live.startClientAudio(true);
   });
   await expect(page.getByText(/recording stereo/)).toBeVisible();
-  await expect(client.getByRole('button', { name: 'Allow clips' })).toHaveCount(0);
-  await allowClips(page, client);
+  await enableClips(page, client);
   await page.keyboard.press('r');
-  await expect(client.getByText('Recording your set without sound')).toBeVisible();
+  await expect(clipIndicator(client)).toHaveAccessibleName(/Recording your set without sound/);
   await page.waitForTimeout(1200);
   await page.getByRole('button', { name: 'Stop and erase clips' }).click();
+  await expect(clipIndicator(client)).toHaveCount(0);
   await expect(page.getByText(/recording stereo/)).toBeVisible();
-  await allowClips(page, client);
+  await enableClips(page, client);
   await page.evaluate(() => {
     window.MediaRecorder = class extends MediaRecorder {
       constructor(stream: MediaStream, options?: MediaRecorderOptions) {
@@ -2701,26 +2822,30 @@ test('private clips expire and a failed video encoder leaves stereo archiving in
   expect(file.size).toBeGreaterThan(1000);
   const tray = page.getByRole('region', { name: 'Private clip review' });
   await expect(tray.getByRole('article')).toHaveCount(1);
-  await page.clock.fastForward(601_000);
+  await page.clock.fastForward(590_000);
+  await expect(tray).toBeVisible();
+  await page.clock.fastForward(11_000);
   await expect(tray).toHaveCount(0);
 });
 
-test('private clips lose permission on rejoin and stop when permission updates disappear', async ({ page, context }) => {
+test('private clips stay off on rejoin and erase if the indicator stops answering', async ({ page, context }) => {
   await startAsCoach(page);
   const client = await context.newPage();
   await pairClipPages(page, client);
-  await allowClips(page, client);
+  await enableClips(page, client);
   await page.getByRole('textbox', { name: 'Custom time' }).pressSequentially('vr');
   await expect(page.getByText('Silent buffer on')).toBeVisible();
   await harness(page).run('removeClient');
-  await expect(client.getByRole('button', { name: 'Stop and erase clips' })).toHaveCount(0);
+  await expect(clipIndicator(client)).toHaveCount(0);
   await harness(page).run('addClient');
-  await allowClips(page, client);
+  await expect(page.getByRole('button', { name: 'Enable clips', exact: true })).toBeVisible();
+  await expect(clipIndicator(client)).toHaveCount(0);
+  await enableClips(page, client);
   await harness(client).failNext(10);
   await page.getByRole('button', { name: 'Silent set (R)' }).click();
   // The call and video remain live but the client stops answering status pings.
-  await expect(page.getByText(/Clip permission expired/)).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByRole('button', { name: 'Ask to enable clips' })).toBeVisible();
-  await expect(client.getByRole('button', { name: 'Stop and erase clips' })).toHaveCount(0);
+  await expect(page.getByText(/Lost contact with the clip indicator/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Enable clips', exact: true })).toBeVisible();
+  await expect(clipIndicator(client)).toHaveCount(0);
   await expect(page.locator('.live-remote')).toHaveJSProperty('paused', false);
 });

@@ -1,32 +1,34 @@
-// Only control messages cross the 1:1 call. Every request has a fresh id.
-// An "allow" also answers a periodic status ping. A lost stop message
-// therefore expires the grant, and a lost connection can't enable review.
+// Only control messages cross the 1:1 call. Each coach activation has a new id.
+// The client echoes the coach's send time when the indicator is visible.
+// This bounds the lease even for delayed replies, without comparing clocks.
+// Verbal consent happens outside the app.
 export const CLIP_MESSAGE = 'private-clips';
-export const CLIP_REQUEST_MS = 45_000;
 export const CLIP_PING_MS = 2_000;
 export const CLIP_LEASE_MS = 7_000;
 export const CLIP_REVIEW_MINUTES = 10;
 
-const actions = ['ask', 'allow', 'buffer', 'set', 'demo', 'off', 'finish', 'review'] as const;
+const actions = ['enable', 'indicator-on', 'buffer', 'set', 'demo', 'off', 'finish', 'review'] as const;
 export type ClipAction = typeof actions[number];
-export type ClipMessage = { id: string; action: ClipAction };
+export type ClipMessage = { id: string; action: ClipAction; sentAt: number };
 
 export function readClipMessage(event: unknown, peerId: string): ClipMessage | null {
   if (!event || typeof event !== 'object') return null;
   const message = event as { type?: unknown; peerId?: unknown; payload?: Partial<ClipMessage> };
   if (message.type !== CLIP_MESSAGE || !peerId || message.peerId !== peerId) return null;
-  const { id, action } = message.payload ?? {};
+  const { id, action, sentAt } = message.payload ?? {};
   if (typeof id !== 'string' || !id || id.length > 64 || !action || !actions.includes(action)) return null;
-  return { id, action };
+  if (typeof sentAt !== 'number' || !Number.isSafeInteger(sentAt)) return null;
+  return { id, action, sentAt };
 }
 
 // RealtimeKit can throw synchronously at the broadcast rate limit.
 export async function sendClipMessage(
   participants: { broadcastMessage(type: string, payload: ClipMessage): Promise<void> },
-  id: string, action: ClipAction,
+  id: string, action: ClipAction, sentAt = Date.now(),
 ) {
+  const payload = { id, action, sentAt };
   try {
-    await participants.broadcastMessage(CLIP_MESSAGE, { id, action });
+    await participants.broadcastMessage(CLIP_MESSAGE, payload);
     return true;
   } catch {
     // Call controls share a five-per-second limit. A burst of rep counts
@@ -34,7 +36,7 @@ export async function sendClipMessage(
     if (action === 'finish' || action === 'review') {
       await new Promise(resolve => window.setTimeout(resolve, 1100));
       try {
-        await participants.broadcastMessage(CLIP_MESSAGE, { id, action });
+        await participants.broadcastMessage(CLIP_MESSAGE, payload);
         return true;
       } catch { /* no confirmation means no review */ }
     }
