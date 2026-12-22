@@ -65,7 +65,7 @@ import CoachDialog from './CoachDialog';
 import LiveAgendaRow from './LiveAgendaRow';
 import { ClipControls, ClipReviewTray } from './LiveClips';
 import { useLiveClips, type ClipReview } from './useLiveClips';
-import { CLIP_REVIEW_MINUTES } from '../../../../src/lib/liveClipConsent';
+import { CLIP_REVIEW_MINUTES } from '../../../../src/lib/liveClipProtocol';
 import type { ShowOnCall } from './DayLedgerView';
 import LiveFrameTray, { type LibraryDay, type ShowFrame } from './LiveFrameTray';
 import LiveShowRow from './LiveShowRow';

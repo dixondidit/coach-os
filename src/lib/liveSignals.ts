@@ -160,7 +160,7 @@ export const LIVE_SHORTCUT_GROUPS: readonly LiveShortcutGroup[] = [
     ],
   },
   {
-    heading: 'Private clips · with permission',
+    heading: 'Private clips · when enabled',
     shortcuts: [
       { keys: ['V'], label: 'Keep a 3-second client moment', kind: 'moment' },
       { keys: ['R'], label: 'Start a silent client set or stop recording', kind: 'recordSet' },

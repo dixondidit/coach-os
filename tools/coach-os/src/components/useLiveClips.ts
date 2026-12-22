@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useRealtimeKitMeeting, type RTKParticipant } from '@cloudflare/realtimekit-react';
 import {
-  CLIP_LEASE_MS, CLIP_PING_MS, CLIP_REQUEST_MS, readClipMessage, sendClipMessage,
-} from '../../../../src/lib/liveClipConsent';
+  CLIP_LEASE_MS, CLIP_PING_MS, readClipMessage, sendClipMessage,
+} from '../../../../src/lib/liveClipProtocol';
 import { captureClips, emptyCapture, type Clip } from '../lib/liveClips';
 
 export type ClipReview = { clips: Clip[]; note: string };
 type Actions = {
-  ask: () => void;
+  enable: () => void;
   erase: () => void;
   mark: () => void;
   record: (kind: 'set' | 'demo') => void;
@@ -17,7 +17,7 @@ type Actions = {
 export function useLiveClips(client: RTKParticipant | null, video: HTMLVideoElement | null, joinedAt: RefObject<number>) {
   const { meeting } = useRealtimeKitMeeting();
   const actions = useRef<Actions | null>(null);
-  const [phase, setPhase] = useState<'off' | 'asking' | 'on' | 'finishing'>('off');
+  const [phase, setPhase] = useState<'off' | 'enabling' | 'on' | 'finishing'>('off');
   const [state, setState] = useState(emptyCapture);
 
   useEffect(() => {
@@ -29,12 +29,16 @@ export function useLiveClips(client: RTKParticipant | null, video: HTMLVideoElem
     let expiry = 0;
     let timer = 0;
     let ping = 0;
+    let lastPing = 0;
     let confirm: ((ok: boolean) => void) | null = null;
+    const unavailable = 'Could not confirm the client indicator. Clips off.';
 
-    const renew = (ms: number) => {
-      expiry = Date.now() + ms;
+    const renew = (until: number) => {
+      expiry = until;
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => stop('Clip permission expired. Clips erased.'), ms);
+      timer = window.setTimeout(() => stop(capture
+        ? 'Lost contact with the clip indicator. Clips erased.'
+        : unavailable), expiry - Date.now());
     };
     const stop = (note: string) => {
       if (id) void sendClipMessage(participants, id, 'off');
@@ -56,18 +60,19 @@ export function useLiveClips(client: RTKParticipant | null, video: HTMLVideoElem
     };
     const sendStatus = () => {
       if (!valid()) return erase();
-      void sendClipMessage(participants, id, status);
+      lastPing = Date.now();
+      void sendClipMessage(participants, id, status, lastPing);
     };
     const receive = (event: unknown) => {
       const message = readClipMessage(event, client.id);
       if (!message || message.id !== id) return;
-      if (message.action === 'off' || !valid()) return stop(capture ? 'Permission withdrawn. Clips erased.' : 'Clips declined.');
+      if (message.action === 'off' || !valid()) return capture ? erase() : stop(unavailable);
       if (confirm) {
         if (message.action === 'review') confirm(true);
         return;
       }
-      if (message.action !== 'allow') return;
-      renew(CLIP_LEASE_MS);
+      if (message.action !== 'indicator-on' || message.sentAt !== lastPing) return;
+      renew(lastPing + CLIP_LEASE_MS);
       if (capture) return;
       try {
         capture = captureClips(video, client, self, joinedAt.current, next => {
@@ -81,43 +86,45 @@ export function useLiveClips(client: RTKParticipant | null, video: HTMLVideoElem
         sendStatus();
         ping = window.setInterval(sendStatus, CLIP_PING_MS);
       } catch {
-        stop('Clips unavailable. Check the client camera and ask again.');
+        stop('Clips unavailable. Check the client camera and try again.');
       }
     };
     actions.current = {
-      ask() {
+      enable() {
         if (id) return;
         id = crypto.randomUUID();
         setState(emptyCapture);
-        setPhase('asking');
-        renew(CLIP_REQUEST_MS);
+        setPhase('enabling');
+        lastPing = Date.now();
+        renew(lastPing + CLIP_LEASE_MS);
+        if (!valid()) return erase();
         const request = id;
-        void sendClipMessage(participants, id, 'ask').then(sent => {
-          if (!sent && request === id) stop('Could not request permission. Try again.');
+        void sendClipMessage(participants, id, 'enable', lastPing).then(sent => {
+          if (!sent && request === id) stop('Could not start the client indicator. Try again.');
         });
       },
       erase,
       mark() { if (valid() && !confirm) capture?.mark(); },
       record(kind) { if (valid() && !confirm) capture?.record(kind); },
       async finish() {
-        if (!capture || !valid()) {
+        if (!capture || !valid() || !capture.hasClientVideo()) {
           stop('');
           return null;
         }
-        // Stop sampling immediately. Only hand off to review if the same
-        // client confirms their grant before teardown. Bound the wait so a
-        // missing peer or a broken encoder can never strand the live session.
+        // Stop sampling immediately. Require a final reply from the same
+        // active indicator so a lost stop or disconnect cannot enable review.
         setPhase('finishing');
         window.clearInterval(ping);
         const request = id;
         const confirmed = new Promise<boolean>(resolve => { confirm = resolve; });
         const recording = capture.finish();
-        renew(2500);
+        renew(Math.min(expiry, Date.now() + 2500));
         void sendClipMessage(participants, id, 'finish');
         const [ok, clips] = await Promise.all([confirmed, recording]);
-        const keep = ok && request === id;
+        // Sampling no longer watches for a camera change while the encoder drains.
+        const keep = ok && request === id && valid() && capture?.hasClientVideo();
         stop('');
-        if (!keep) return { clips: [], note: 'Clip permission could not be confirmed at the end. Clips erased.' };
+        if (!keep) return { clips: [], note: 'Clip status could not be confirmed at the end. Clips erased.' };
         return clips.length ? { clips, note: '' } : null;
       },
     };

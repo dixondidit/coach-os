@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CLIP_REVIEW_MINUTES } from '../../../../src/lib/liveClipConsent';
+import { CLIP_REVIEW_MINUTES } from '../../../../src/lib/liveClipProtocol';
 import { MAX_CLIPS, MAX_CLIP_MIB, type Clip } from '../lib/liveClips';
 import type { LiveClips } from './useLiveClips';
 
@@ -15,14 +15,15 @@ export function ClipControls({ clips }: { clips: LiveClips }) {
     <section className="live-signal" aria-label="Private clips">
       <div className="live-signal-row">
         <h3>Private clips</h3>
-        {phase === 'off' && <button type="button" className="ledger-button" data-small onClick={() => actions.current?.ask()}>Ask to enable clips</button>}
-        {phase === 'asking' && <>
-          <span className="live-hint">Waiting for permission…</span>
-          <button type="button" className="ledger-button" data-small onClick={() => actions.current?.erase()}>Cancel request</button>
+        {phase === 'off' && <button type="button" className="ledger-button" data-small onClick={() => actions.current?.enable()}>Enable clips</button>}
+        {phase === 'enabling' && <>
+          <span className="live-hint">Waiting for the client indicator…</span>
+          <button type="button" className="ledger-button" data-small onClick={() => actions.current?.erase()}>Cancel</button>
         </>}
         {phase === 'on' && <span className="live-readout" aria-live="polite">{count}/{MAX_CLIPS}</span>}
-        {phase === 'finishing' && <span className="live-hint">Checking permission…</span>}
+        {phase === 'finishing' && <span className="live-hint">Checking clip status…</span>}
       </div>
+      {phase === 'off' && <p className="live-hint">Get verbal consent before enabling clips for this call.</p>}
       {phase === 'on' && <>
         <div className="live-signal-row">
           <button type="button" className="ledger-button" data-small aria-keyshortcuts="V" title="Keep up to 2.75 seconds before and 0.25 seconds after the mark" disabled={count >= MAX_CLIPS} onClick={() => actions.current?.mark()}>Mark 3s (V)</button>

@@ -14,7 +14,7 @@ import type { AgendaShown } from '../../lib/liveAgendaLine';
 import { playChime, primeChime } from '../../lib/liveChime';
 import { formatCountdown, receivedTimer, TIMER_END_SHOW_MS, type LocalTimer } from '../../lib/liveSignals';
 import LiveShownMedia from './LiveShownMedia';
-import LiveClipConsent from './LiveClipConsent';
+import LiveClipIndicator from './LiveClipIndicator';
 import TelestrationCanvas from './TelestrationCanvas';
 
 /** How long the control bar stays up after interaction. */
@@ -536,7 +536,6 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
           className={`pointer-events-none z-30 flex flex-col items-center gap-2 px-4 ${anatomy ? 'col-span-full max-h-[45dvh] overflow-y-auto empty:hidden' : 'absolute inset-x-0 top-0'}`}
           style={anatomy ? undefined : { paddingTop: 'calc(env(safe-area-inset-top) + 0.75rem)' }}
         >
-          {remotes.length === 1 && <LiveClipConsent key={remotes[0].id} peerId={remotes[0].id} />}
           {blocked && (
             <button
               type="button"
@@ -631,6 +630,10 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
       </div>
 
       {!landscapeDemo && signalBoard}
+      <LiveClipIndicator
+        peer={remotes.length === 1 ? remotes[0] : null}
+        besidePreview={anatomy && showSelf && !(board && side)}
+      />
     </div>
   );
 }
