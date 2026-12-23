@@ -18,6 +18,7 @@ interface Env {
 	TURNSTILE_SECRET_KEY: string;
 	PUBLIC_TURNSTILE_SITE_KEY: string;
 	DB: import("@cloudflare/workers-types").D1Database;
+	VIDEO_REPLAYS?: import("@cloudflare/workers-types").R2Bucket;
 	CF_ACCESS_TEAM_DOMAIN: string;
 	CF_ACCESS_AUDIENCE_TAG: string;
 	CF_ACCESS_LIBRARY_AUDIENCE_TAG?: string;

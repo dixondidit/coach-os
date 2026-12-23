@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { prepareVideoReplays } from '../lib/clientVideoReplays';
 import { archiveClientVideos, archiveRunSummary, clientVideosDir, resolveSessionDataDir } from '../lib/clientVideoArchive';
 import { applyCoachDefaults } from '../lib/coachDefaults';
 import { libraryServiceHeaders } from '../lib/libraryApi';
@@ -17,11 +18,18 @@ if (!apiUrl) {
   process.exit(1);
 }
 
-const result = await archiveClientVideos({
+const options = {
   apiUrl,
   headers: libraryServiceHeaders(),
   videosDir: clientVideosDir(resolveSessionDataDir()),
-  log: line => console.log(line),
-});
+  log: (line: string) => console.log(line),
+};
+const result = await archiveClientVideos(options);
 console.log(archiveRunSummary(result));
 if (result.error || result.failed > 0) process.exitCode = 1;
+
+if (process.env.COACH_OS_VIDEO_REPLAYS === 'true') {
+  const { prepared, failed } = await prepareVideoReplays(options);
+  console.log(`Exercise playback copies: ${prepared} prepared, ${failed} failed`);
+  if (failed) process.exitCode = 1;
+}

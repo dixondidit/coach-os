@@ -9,11 +9,12 @@ import type { ClientLibraryExercise } from '../../lib/clientExerciseLibrary';
 type Props = {
     exercises: ClientLibraryExercise[];
     assignedIds: number[];
+    extendedHistory?: boolean;
     view?: string;
     guides?: readonly ClientDashboardGuide[];
 };
 
-export default function ClientExerciseLibrary({ exercises: initialExercises, assignedIds, view, guides }: Props) {
+export default function ClientExerciseLibrary({ exercises: initialExercises, assignedIds, view, guides, extendedHistory }: Props) {
     const runtime = useDashboardRuntime();
     const guideCount = anchorableGuides(guides ?? runtime.guides).length;
     const browsing = view === 'exercises';
@@ -122,7 +123,7 @@ export default function ClientExerciseLibrary({ exercises: initialExercises, ass
                 </div>
             )}
 
-            {expired.length > 0 && <p role="status" className="mb-3 text-sm text-dash-muted">This video has expired. Videos are available for up to 90 days.</p>}
+            {expired.length > 0 && <p role="status" className="mb-3 text-sm text-dash-muted">This video has expired.</p>}
             {/* Exercise List */}
             {!browsing && !shown.length ? null : shown.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-dash-control bg-white px-6 py-12 text-center">
@@ -145,7 +146,7 @@ export default function ClientExerciseLibrary({ exercises: initialExercises, ass
                             rowToggle
                             myVideos={ex.videos?.length ? {
                                 count: ex.videos.length,
-                                panel: <ExerciseVideos exerciseName={ex.name} videos={ex.videos} onExpired={id => setExpired(ids => [...ids, id])} />,
+                                panel: <ExerciseVideos extendedHistory={extendedHistory} exerciseName={ex.name} videos={ex.videos} onExpired={id => setExpired(ids => [...ids, id])} />,
                             } : undefined}
                             // A library entry is an Exercise, not a prescribed one:
                             // it carries no reps, load or rounds, so the row shows

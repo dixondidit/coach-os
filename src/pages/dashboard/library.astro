@@ -12,6 +12,7 @@ import type { ClientLibraryExercise } from '../../lib/clientExerciseLibrary';
 
 const { user } = Astro.locals;
 const db = env.DB;
+const extendedHistory = Boolean(env.VIDEO_REPLAYS);
 
 if (!user || !user.email) {
     return Astro.redirect('/');
@@ -29,7 +30,7 @@ let exercises: ClientLibraryExercise[] = [];
 let assignedIds: number[] = [];
 
 try {
-    if (db) ({ exercises, assignedIds } = await loadClientLibrary(db, user.email));
+    if (db) ({ exercises, assignedIds } = await loadClientLibrary(db, user.email, extendedHistory));
 } catch (e) {
     console.error("Library Fetch Error:", e);
 }
@@ -43,6 +44,7 @@ try {
             view={Astro.url.searchParams.get('view') || ''}
             exercises={exercises} 
             assignedIds={assignedIds}
+            extendedHistory={extendedHistory}
         />
     ) : (
         <UnauthorizedView />

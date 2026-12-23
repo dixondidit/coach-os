@@ -35,6 +35,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     );
     return json(await eraseClient({
       db: env.DB,
+      replays: env.VIDEO_REPLAYS,
       stream,
       images,
       email,

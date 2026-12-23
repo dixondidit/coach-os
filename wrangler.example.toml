@@ -52,5 +52,10 @@ database_name = "coach-os-db"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "db/migrations"
 
+# Optional private Standard bucket for Library playback. See docs/deployment.md.
+# [[r2_buckets]]
+# binding = "VIDEO_REPLAYS"
+# bucket_name = "replace-with-private-playback-bucket"
+
 [limits]
 cpu_ms = 30000

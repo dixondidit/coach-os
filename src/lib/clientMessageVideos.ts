@@ -8,7 +8,8 @@ import { MediaProviderRequestError } from './cloudflareManagementTransport';
 import { MediaWorkflowError } from './mediaImageWorkflow';
 import { CommunicationError, communicationMessage, clientCommunicationMessage, resolveSendContext, sendCommunication } from './clientCommunication';
 import { CLIENT_SUBMISSION_KIND, COACH_REPLY_KIND } from './clientSubmissionKind';
-import { CLIENT_VIDEO_LIMITS, COACH_VIDEO_LIMITS, videoProblem } from './clientVideoLimits';
+import { replayAvailable } from './clientVideoReplays';
+import { CLIENT_VIDEO_RETENTION_DAYS, CLIENT_VIDEO_ARCHIVE_WARNING_DAYS, CLIENT_VIDEO_LIMITS, COACH_VIDEO_LIMITS, videoProblem } from './clientVideoLimits';
 import {
   clientVideoView,
   coachVideoView,
@@ -34,8 +35,7 @@ import type { ProgramDay } from './programGroups';
  * the media tables.
  */
 
-export const CLIENT_VIDEO_RETENTION_DAYS = 90;
-export const CLIENT_VIDEO_ARCHIVE_WARNING_DAYS = 14;
+export { CLIENT_VIDEO_RETENTION_DAYS, CLIENT_VIDEO_ARCHIVE_WARNING_DAYS } from './clientVideoLimits';
 /** ADR 0013's Stream upload window. Long enough to finish a large clip over a weak connection. */
 export const CLIENT_VIDEO_UPLOAD_WINDOW_MS = 2 * 60 * 60 * 1000;
 /** ADR 0017's signed-delivery lifetime. */
@@ -185,7 +185,7 @@ export async function markClientVideoUploaded(db: D1Database, email: string, mes
  * already established who is asking; `email` is the client the video must
  * belong to. Anything else is refused the same way, whether or not it exists.
  */
-export async function signClientVideoPlayback(options: { db: D1Database; stream: ClientVideoStream; email: string; messageId: string; now?: number }) {
+export async function signClientVideoPlayback(options: { db: D1Database; stream: ClientVideoStream | (() => ClientVideoStream); email: string; messageId: string; now?: number }) {
   const now = options.now ?? Date.now();
   const row = await videoFor(options.db, options.email, options.messageId);
   if (!row) throw new CommunicationError('Forbidden', 403);
@@ -193,11 +193,12 @@ export async function signClientVideoPlayback(options: { db: D1Database; stream:
   if (deletion <= now) throw new CommunicationError('This video has expired', 410);
   if (row.status !== 'ready' || !row.preview_url) throw new CommunicationError('This video is still processing', 409);
   const expiresAt = Math.min(Math.floor(deletion / 1000), Math.floor(now / 1000) + PLAYBACK_LIFETIME_SECONDS);
-  return { delivery: await options.stream.signPlayback({ providerAssetId: row.stream_uid, previewUrl: row.preview_url, expiresAt, autoplay: true }) };
+  const stream = typeof options.stream === 'function' ? options.stream() : options.stream;
+  return { delivery: await stream.signPlayback({ providerAssetId: row.stream_uid, previewUrl: row.preview_url, expiresAt, autoplay: true }) };
 }
 
 /** Read only playable client submissions. The exercise keys stay on the server. */
-export async function loadLibrarySubmissions(db: D1Database, email: string, now = Date.now()): Promise<LibrarySubmission[]> {
+export async function loadLibrarySubmissions(db: D1Database, email: string, now = Date.now(), replays = false): Promise<LibrarySubmission[]> {
   const result = await db.prepare(`
     SELECT v.message_id, m.created_at, v.duration_seconds, v.width, v.height,
       v.exercise_name, v.exercise_stable_id, v.workout_date, v.occurrence_id, v.set_round, v.set_side,
@@ -208,9 +209,11 @@ export async function loadLibrarySubmissions(db: D1Database, email: string, now 
     FROM client_message_videos v
     JOIN client_messages m ON m.id = v.message_id AND m.sender = 'client'
     JOIN client_conversations c ON c.id = m.conversation_id AND c.client_email = v.client_email
+    ${replays ? 'LEFT JOIN client_video_replays r ON r.message_id = v.message_id' : ''}
     WHERE v.client_email = ?1 AND ${activeClientCondition('?1')}
-      AND v.status = 'ready' AND NULLIF(trim(v.preview_url), '') IS NOT NULL AND v.stream_uid != ''
-      AND v.scheduled_deletion_at > ?2 AND v.created_at > ?3
+      AND ((v.status = 'ready' AND NULLIF(trim(v.preview_url), '') IS NOT NULL AND v.stream_uid != ''
+            AND v.scheduled_deletion_at > ?2 AND v.created_at > ?3)
+        ${replays ? `OR ${replayAvailable('?2')}` : ''})
     ORDER BY m.created_at DESC, m.id DESC
   `).bind(email.trim().toLowerCase(), now, now - RETENTION_MS).all<Pick<ClientVideoRow,
     'message_id' | 'created_at' | 'duration_seconds' | 'width' | 'height' |

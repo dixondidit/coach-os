@@ -6,21 +6,23 @@ import { MessageVideoFrame, videoDuration } from './MessageVideo';
 
 type Props = {
   exerciseName: string;
+  extendedHistory?: boolean;
   videos: LibraryVideo[];
   onExpired: (messageId: string) => void;
 };
 
-type Player = { messageId: string; url?: string; error?: string };
+type Player = { messageId: string; url?: string; mp4?: boolean; error?: string };
 
 const dateFormat: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
 
-export default function ExerciseVideos({ exerciseName, videos, onExpired }: Props) {
+export default function ExerciseVideos({ exerciseName, videos, onExpired, extendedHistory }: Props) {
   const { apiFetch } = useDashboardRuntime();
   const [player, setPlayer] = useState<Player | null>(null);
 
   async function play(messageId: string) {
     setPlayer({ messageId });
     const url = new URL(`/api/communication/videos/${encodeURIComponent(messageId)}/playback`, window.location.origin);
+    if (extendedHistory) url.searchParams.set('library', '1');
     const impersonate = new URL(window.location.href).searchParams.get('impersonate');
     if (impersonate) url.searchParams.set('impersonate', impersonate);
     try {
@@ -29,10 +31,12 @@ export default function ExerciseVideos({ exerciseName, videos, onExpired }: Prop
         onExpired(messageId);
         return;
       }
-      const data = await response.json() as { delivery?: { iframeUrl?: string } };
-      const src = data.delivery?.iframeUrl;
+      const { delivery } = await response.json() as { delivery?: { iframeUrl?: string; mp4?: boolean } };
+      const replay = new URL('replay', url);
+      if (impersonate) replay.searchParams.set('impersonate', impersonate);
+      const src = delivery?.mp4 ? replay.href : delivery?.iframeUrl;
       if (!response.ok || !src) throw new Error();
-      setPlayer(current => current?.messageId === messageId ? { messageId, url: src } : current);
+      setPlayer(current => current?.messageId === messageId ? { messageId, url: src, mp4: delivery?.mp4 } : current);
     } catch (failure) {
       const error = isSignedOut(failure) ? failure.message : 'Video unavailable. Tap to try again.';
       setPlayer(current => current?.messageId === messageId ? { messageId, error } : current);
@@ -41,7 +45,7 @@ export default function ExerciseVideos({ exerciseName, videos, onExpired }: Prop
 
   return (
     <section aria-label={`My videos for ${exerciseName}`} className="border-t border-dash-line-soft bg-dash-ground px-4 py-3">
-      <p className="mb-2 text-xs text-dash-muted">Available for up to 90 days after you send them.</p>
+      <p className="mb-2 text-xs text-dash-muted">Available for up to {extendedHistory ? 'two years' : '90 days'} after you send them.</p>
       <ol className="divide-y divide-dash-line-soft rounded-lg border border-dash-line bg-white">
         {videos.map(video => {
           const active = player?.messageId === video.messageId ? player : null;
@@ -68,7 +72,12 @@ export default function ExerciseVideos({ exerciseName, videos, onExpired }: Prop
                 </span>
               </button>
               {active?.error && <p role="alert" className="px-3 pb-3 text-sm">{active.error}</p>}
-              {active?.url && <MessageVideoFrame src={active.url} aspect={video.aspect} title={`${exerciseName} submitted ${submitted}`} />}
+              {active?.url && (active.mp4
+                ? <video src={active.url} controls playsInline autoPlay aria-label={`${exerciseName} submitted ${submitted}`}
+                    className="block w-full rounded-lg bg-black" style={{ aspectRatio: String(video.aspect ?? 9 / 16), maxHeight: '70vh' }}
+                    onError={() => setPlayer(current => current === active
+                      ? { messageId: video.messageId, error: 'Video unavailable. Tap to try again.' } : current)} />
+                : <MessageVideoFrame src={active.url} aspect={video.aspect} title={`${exerciseName} submitted ${submitted}`} />)}
             </li>
           );
         })}
