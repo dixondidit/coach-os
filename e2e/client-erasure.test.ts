@@ -76,6 +76,7 @@ function seed(sqlite: DatabaseSync, email: string, n: number, options: { include
   run("INSERT INTO client_runs (id, client_email, run_date, distance_meters, duration_seconds, avg_hr, avg_cadence, client_note, source, created_at, updated_at) VALUES (?, ?, '2026-11-01', 5000, 1500, 150, 172, 'Easy run', 'manual', 1, 1)", `run-${n}`, email);
   run("INSERT INTO session_appointments (id, client_email, starts_at, ends_at, time_zone, status, series_index, series_length) VALUES (?, ?, 1, 2, 'UTC', 'scheduled', 0, 1)", `appointment-${n}`, email);
   run("INSERT INTO session_appointment_requests (request_id, attempt_id, client_email, payload, appointment_id) VALUES (?, ?, ?, '{}', ?)", `request-${n}`, `attempt-${n}`, email, `appointment-${n}`);
+  run("INSERT INTO session_appointment_calls (appointment_id, revision, client_email, wait_id, wait_until, session_id) VALUES (?, 1, ?, ?, 2, ?)", `appointment-${n}`, email, `wait-${n}`, `live-${n}`);
   run("INSERT INTO live_sessions (id, client_email, meeting_id, started_at) VALUES (?, ?, 'meeting', 1)", `live-${n}`, email);
   run("INSERT INTO client_reminders (client_email, local_date, kind, claimed_at, outcome, sent) VALUES (?, '2026-11-01', 'workout', 1, 'sent', 1)", email);
   run("INSERT INTO client_habits (client_email, habit, weekdays, updated_at) VALUES (?, 'cars', 127, 1)", email);

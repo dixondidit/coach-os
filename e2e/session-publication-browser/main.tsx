@@ -3,6 +3,10 @@ import { createRoot } from 'react-dom/client';
 import { RecordingProvider } from '../../tools/coach-os/src/components/RecordingSettings';
 import SessionReviewWorkspace from '../../tools/coach-os/src/components/SessionReviewWorkspace';
 import SessionRecaps, { LatestSessionRecap } from '../../src/components/dashboard/SessionRecaps';
+import LiveSessionBanner from '../../src/components/dashboard/LiveSessionBanner';
+import UpcomingSessions from '../../src/components/dashboard/UpcomingSessions';
+import { useAppointments } from '../../src/lib/useAppointments';
+import type { Appointment } from '../../src/lib/appointmentTime';
 import LiveSessionCall from '../../src/components/dashboard/LiveSessionCall';
 import AnatomyRigPlayer from '../../src/components/anatomy/AnatomyRigPlayer';
 import SessionAgendaCard from '../../tools/coach-os/src/components/SessionAgendaCard';
@@ -60,7 +64,8 @@ function LiveCoach() {
   (window as unknown as { setAgendaSeed: (names: string[], day?: string) => void }).setAgendaSeed = (names, day = localDateStamp()) => setAgendaSeed({ [day]: names });
   const [showOnCall, setShowOnCall] = React.useState<ShowOnCall | null>(null);
   const onShowOnCallChange = React.useCallback((show: ShowOnCall | null) => setShowOnCall(() => show), []);
-  const pane = <LiveSessionPane email="browser.fixture@example.com" clientName="Browser Fixture" active={active} onShowOnCallChange={onShowOnCallChange} agendaSeed={agendaSeed} />;
+  const schedule = useAppointments<Appointment>(params.has('scheduled') ? '/api/appointments?email=browser.fixture%40example.com' : null);
+  const pane = <LiveSessionPane schedule={schedule} email="browser.fixture@example.com" clientName="Browser Fixture" active={active} onShowOnCallChange={onShowOnCallChange} agendaSeed={agendaSeed} />;
   const recent: LedgerDay = {
     ...LEDGER_DAY, date: '2026-12-06', heading: 'Sun 6 Dec', state: 'recorded',
     nodes: LEDGER_DAY.nodes.map(node => ({ ...node, name: 'Curl', demo: { kind: 'anatomy', motionId: 'curl', cameraPreset: 'front' } })),
@@ -119,7 +124,10 @@ if (view === 'workout-demo') {
         anatomyDemo={{ motionId: 'squat', cameraPreset: null, defaultPhase: null, playbackConfig: {}, poster: null }} />
     </main>
   );
-} else if (view === 'live-client') {
+} else if (location.pathname === '/dashboard') {
+  document.body.className = 'dashboard-shell';
+  root.render(<main className="mx-auto max-w-3xl"><LiveSessionBanner /><UpcomingSessions compact /></main>);
+} else if (view === 'live-client' || location.pathname === '/dashboard/session') {
   root.render(<LiveSessionCall />);
 } else if (view === 'live-coach') {
   root.render(<RecordingProvider email="browser.fixture@example.com"><LiveCoach /></RecordingProvider>);

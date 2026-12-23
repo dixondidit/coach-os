@@ -1,3 +1,6 @@
+import { joinWindowOpen, type Appointment } from '../../../../src/lib/appointmentTime';
+import type { useAppointments } from '../../../../src/lib/useAppointments';
+import { coachTimeZone } from '../lib/dateKeys';
 import { useRecording } from './RecordingSettings';
 import { useLiveCamera } from './useLiveCamera';
 import { usePresentationVideo, type Presentation } from './usePresentationVideo';
@@ -129,10 +132,10 @@ function clock(seconds: number): string {
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-/** Posts to a Coach OS route and returns its JSON, or throws the route's own error text. */
-async function postJson<T>(url: string, body?: unknown): Promise<T> {
+/** Writes to a Coach OS route and returns its JSON, or throws the route's own error text. */
+async function sendJson<T>(url: string, body?: unknown, method: 'POST' | 'PATCH' = 'POST'): Promise<T> {
   const response = await fetch(url, {
-    method: 'POST',
+    method,
     headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
@@ -1157,10 +1160,11 @@ function Stage({
 
 const withId = (ids: string[], id: string) => (ids.includes(id) ? ids : [...ids, id]);
 
-export default function LiveSessionPane({ email, clientName, active, onShowOnCallChange, libraryDay = null, agendaSeed = NO_SEED }: {
+export default function LiveSessionPane({ email, clientName, active, schedule, onShowOnCallChange, libraryDay = null, agendaSeed = NO_SEED }: {
   email: string;
   clientName: string;
   active: boolean;
+  schedule?: ReturnType<typeof useAppointments<Appointment>>;
   /** Hears the Day Ledger's "Show on call" sender while a call is joined (#582). */
   onShowOnCallChange?: (show: ShowOnCall | null) => void;
   /** The Cockpit day on screen, whose library demos a grabbed frame can be compared with. */
@@ -1551,7 +1555,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
     await submitRemoteRevoke(target.sessionId, target.revision, target.sessionOnly);
   }, [pendingRemoteRevokes, revoking, submitRemoteRevoke]);
 
-  const start = async () => {
+  const start = async (slot?: Appointment) => {
     setReview(null);
     setError(null);
     setRecordingNote(null);
@@ -1560,7 +1564,8 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
     let started: LiveSessionStartResponse | null = null;
     let client: Awaited<ReturnType<typeof initMeeting>>;
     try {
-      started = await postJson<LiveSessionStartResponse>('/api/live-sessions', { email });
+      const appointment = slot && { id: slot.id, revision: slot.revision };
+      started = await sendJson<LiveSessionStartResponse>('/api/live-sessions', { email, appointment });
       setSession(started.session);
       if (started.recording) {
         refreshRecording();
@@ -1568,6 +1573,10 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
       client = await initMeeting(liveSessionClientOptions(started.token));
       if (!client) throw new Error('The call could not be set up');
       await client.join();
+      if (slot) {
+        if (!client.self.roomJoined) throw new Error('Could not join the scheduled call.');
+        await sendJson('/api/live-sessions', { sessionId: started.session.id }, 'PATCH');
+      }
 
       // Only start local dual-channel stereo capture when session_recording_preferences is On.
       // Install recorderRef and recordingActive BEFORE awaiting start() so track updates,
@@ -1613,6 +1622,8 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
       setPhase('idle');
       // Turn the camera and microphone back off.
       client?.self.cleanUpTracks();
+      if (client?.self.roomJoined) void client.leave().catch(() => {});
+      if (slot) schedule?.reload();
       if (recorderRef.current) {
         await recorderRef.current.recorder.discard().catch(() => {});
         recorderRef.current = null;
@@ -1621,7 +1632,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
       // The client's banner is already up: close the session so they are not invited into an empty room.
       if (started) {
         const id = started.session.id;
-        void postJson(`/api/live-sessions/${encodeURIComponent(id)}/end`).catch(() => setUnclosed((ids) => withId(ids, id)));
+        void sendJson(`/api/live-sessions/${encodeURIComponent(id)}/end`).catch(() => setUnclosed((ids) => withId(ids, id)));
       }
     }
   };
@@ -1650,8 +1661,9 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
 
   const closeSession = async (id: string) => {
     try {
-      await postJson(`/api/live-sessions/${encodeURIComponent(id)}/end`);
+      await sendJson(`/api/live-sessions/${encodeURIComponent(id)}/end`);
       setUnclosed((ids) => ids.filter((other) => other !== id));
+      schedule?.reload();
     } catch (err) {
       setUnclosed((ids) => withId(ids, id));
       setError(`You left the call, but the session is not closed yet: ${err instanceof Error ? err.message : 'request failed'}`);
@@ -1675,6 +1687,7 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
 
   // In a call, reflect active local capture; otherwise what the next Start will use.
   const inCall = (phase === 'live' || phase === 'ending') && meeting;
+  const openSlots = schedule?.appointments?.filter(row => joinWindowOpen(row, schedule.now ?? 0)) ?? [];
   const showConsent = inCall ? recordingActive : ready ? pref?.enabled : null;
   const classes = `cockpit-card live-pane${expanded && inCall ? ' live-expanded' : ''}`;
 
@@ -1775,8 +1788,19 @@ export default function LiveSessionPane({ email, clientName, active, onShowOnCal
                 {closing ? 'Closing…' : 'Close the session again'}
               </button>
             )}
-            <button type="button" className="ledger-button" data-primary disabled={phase === 'starting'} onClick={() => void start()}>
-              {phase === 'starting' ? 'Connecting…' : `Start live session with ${clientName.split(' ')[0] || 'client'}`}
+            {openSlots.map(slot => {
+              const time = new Date(slot.startsAt * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: coachTimeZone() });
+              const existing = slot.liveSessionId;
+              return <div key={slot.id} className="mb-2 flex flex-wrap items-center gap-2">
+                {!!slot.waiting && <strong role="status" className="text-sm text-coach-accent">Client waiting</strong>}
+                <button type="button" className="ledger-button" data-primary={!existing || undefined} disabled={phase === 'starting'}
+                  onClick={() => existing ? void closeSession(existing) : void start(slot)}>
+                  {existing ? `End open ${time} call` : `Start ${time} appointment`}
+                </button>
+              </div>;
+            })}
+            <button type="button" className="ledger-button" data-primary={!openSlots.length || undefined} disabled={phase === 'starting'} onClick={() => void start()}>
+              {phase === 'starting' ? 'Connecting…' : openSlots.length ? 'Start unscheduled call' : `Start live session with ${clientName.split(' ')[0] || 'client'}`}
             </button>
             <p className="cockpit-quiet">FaceTime and Google Meet still work as before.</p>
             {error && <p className="live-error" role="alert">{error}</p>}

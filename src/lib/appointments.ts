@@ -22,9 +22,13 @@ function unavailable(error: unknown) {
   return json({ error: 'Schedule unavailable. Try again in a moment.' }, 503);
 }
 
-// The signed-in email is the only client selector. A join decision must read
-// this row again and check its current status, revision and time window.
-export async function clientAppointments({ db, identity, url, now = nowSeconds() }: Context & { url: URL }) {
+export function clientAppointment(db: D1Database, email: string, id: string) {
+  return db.prepare(`SELECT ${windowColumns} FROM session_appointments
+    WHERE client_email = ? AND id = ?`).bind(email, id).first<AppointmentWindow>();
+}
+
+export async function clientAppointments({ db, identity, url, now = nowSeconds(), configured = false }:
+  Context & { url: URL; configured?: boolean }) {
   const email = typeof identity?.email === 'string' ? identity.email.trim().toLowerCase() : '';
   if (!email) return json({ error: 'Unauthorized' }, 401);
   const inactive = await requireActiveClient(db, email);
@@ -32,14 +36,13 @@ export async function clientAppointments({ db, identity, url, now = nowSeconds()
   try {
     const id = url.searchParams.get('id');
     if (id !== null) {
-      const appointment = await db.prepare(`SELECT ${windowColumns} FROM session_appointments
-        WHERE client_email = ? AND id = ?`).bind(email, id).first<AppointmentWindow>();
+      const appointment = await clientAppointment(db, email, id);
       return appointment ? json({ appointment }) : notFound();
     }
     const { results } = await db.prepare(`SELECT ${windowColumns} FROM session_appointments
       WHERE client_email = ? AND status = 'scheduled' AND ends_at > ? ORDER BY starts_at LIMIT 8`)
       .bind(email, now).all<AppointmentWindow>();
-    return json({ appointments: results });
+    return json({ appointments: results, now, configured });
   } catch (error) { return unavailable(error); }
 }
 
@@ -68,10 +71,13 @@ export async function adminAppointments({ db, identity, serviceSub, url, timeZon
       }) });
     }
     const email = url.searchParams.get('email')?.trim().toLowerCase() ?? null;
-    const { results } = await db.prepare(`SELECT ${columns} FROM session_appointments
-      WHERE status = 'scheduled' AND ends_at > ? AND (? IS NULL OR client_email = ?) ORDER BY starts_at LIMIT 4`)
-      .bind(now, email, email).all<Appointment>();
-    return json({ appointments: results });
+    const { results } = await db.prepare(`SELECT a.*, coalesce(c.wait_until > ?1, 0) AS waiting, s.id AS liveSessionId
+      FROM (SELECT ${columns} FROM session_appointments
+        WHERE status = 'scheduled' AND ends_at > ?1 AND (?2 IS NULL OR client_email = ?2) ORDER BY starts_at LIMIT 4) a
+      LEFT JOIN session_appointment_calls c ON c.appointment_id = a.id AND c.revision = a.revision AND c.client_email = a.clientEmail
+      LEFT JOIN live_sessions s ON s.id = c.session_id AND s.status = 'active'
+      ORDER BY a.startsAt`).bind(now, email).all<Appointment>();
+    return json({ appointments: results, now });
   } catch (error) { return unavailable(error); }
 }
 

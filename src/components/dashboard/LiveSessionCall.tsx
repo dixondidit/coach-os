@@ -202,13 +202,46 @@ function RemoteView({ participant, objectFit, onBlocked, unlock, pip, portrait, 
   );
 }
 
-function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => void }) {
+/** Keep the phone awake in the preview and on the call, where supported. */
+export function useCallWakeLock(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled || !('wakeLock' in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    let released = false;
+    const acquire = async () => {
+      if (released || (lock && !lock.released)) return;
+      try {
+        const sentinel = await navigator.wakeLock.request('screen');
+        // Left while the request was pending: let the screen sleep again.
+        if (released) void sentinel.release().catch(() => {});
+        else lock = sentinel;
+      } catch {
+        // Denied or low battery: the call still works.
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void acquire();
+    };
+    void acquire();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      released = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      void lock?.release().catch(() => {});
+      lock = null;
+    };
+  }, [enabled]);
+}
+
+export function Stage({ onEnded, onFailed }: {
+  onEnded: () => void;
+  onFailed: (devices: { audio: boolean; video: boolean }) => void;
+}) {
   const { meeting } = useRealtimeKitMeeting();
   const remotes = useRealtimeKitSelector((m) => m.participants.joined.toArray());
   const stageRef = useRef<HTMLDivElement>(null);
   const selfRef = useRef<HTMLVideoElement>(null);
   const [selfVideo, setSelfVideo] = useState<HTMLVideoElement | null>(null);
-  const wakeLock = useRef<WakeLockSentinel | null>(null);
   const idleTimer = useRef<number>(0);
 
   const [audioOn, setAudioOn] = useState(meeting.self.audioEnabled);
@@ -284,8 +317,10 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
       if (state === 'ended' || state === 'kicked' || state === 'left') onEnded();
       // The SDK gave up reconnecting, without its own cleanup: release the camera and offer a fresh join.
       else if (state === 'failed' || state === 'rejected') {
+        // Cleanup can emit a second 'left' and dismiss the retry screen.
+        meeting.self.off('roomLeft', onRoomLeft);
         meeting.self.cleanUpTracks();
-        onFailed();
+        onFailed({ audio: audioOn, video: videoOn });
       }
     };
     const onAudio = (p: { audioEnabled: boolean }) => setAudioOn(p.audioEnabled);
@@ -325,7 +360,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
       meeting.self.off('videoUpdate', onVideo);
       meeting.participants.off('broadcastedMessage', onMessage);
     };
-  }, [meeting, onEnded, onFailed, refreshCameras]);
+  }, [meeting, onEnded, onFailed, refreshCameras, audioOn, videoOn]);
 
   useEffect(() => {
     if (remotes.length) return;
@@ -373,33 +408,7 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
     return () => window.removeEventListener('pagehide', leave);
   }, [meeting]);
 
-  // Keep the phone awake while joined; skipped silently where unsupported.
-  useEffect(() => {
-    if (!('wakeLock' in navigator)) return;
-    let released = false;
-    const acquire = async () => {
-      if (released || (wakeLock.current && !wakeLock.current.released)) return;
-      try {
-        const sentinel = await navigator.wakeLock.request('screen');
-        // Left while the request was pending: let the screen sleep again.
-        if (released) void sentinel.release().catch(() => {});
-        else wakeLock.current = sentinel;
-      } catch {
-        // Denied or low battery: the call still works.
-      }
-    };
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') void acquire();
-    };
-    void acquire();
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      released = true;
-      document.removeEventListener('visibilitychange', onVisible);
-      void wakeLock.current?.release().catch(() => {});
-      wakeLock.current = null;
-    };
-  }, []);
+  useCallWakeLock(true);
 
   const run = async (action: () => Promise<unknown>, failure: string) => {
     setError(null);
@@ -548,8 +557,9 @@ function Stage({ onEnded, onFailed }: { onEnded: () => void; onFailed: () => voi
               type="button"
               className="pointer-events-auto min-h-11 rounded-full bg-white px-5 text-sm font-semibold text-black"
               onClick={() => {
-                // Safari only lets play() start sound inside the tap itself, so play every element here.
-                const plays = [...document.querySelectorAll('audio')].filter((audio) => audio.srcObject).map((audio) => audio.play());
+                // Play the call audio inside the tap, leaving other dashboard audio alone.
+                const audio = stageRef.current?.querySelectorAll('audio') ?? [];
+                const plays = [...audio].filter(el => el.srcObject).map(el => el.play());
                 Promise.all(plays).then(() => setBlocked(false), () => setUnlock((n) => n + 1));
               }}
             >
