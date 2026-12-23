@@ -3,5 +3,13 @@
 Both the root Cloudflare Worker app (`package.json`) and Coach OS (`tools/coach-os/package.json`) maintain independent lockfiles and pin the runtime toolchain in `.nvmrc` and `engines`.
 
 - **Node / npm runtime**: verified cleanly in CI via `node scripts/check-runtime.mjs`.
-- **Production dependency audits**: `.github/workflows/dependency-audit.yml` runs `node scripts/audit-production.mjs .` and `node scripts/audit-production.mjs tools/coach-os` on pull requests, pushes to `main`, and on a daily schedule.
+- **Production dependency audits**: `.github/workflows/dependency-audit.yml` runs `node scripts/audit-production.mjs .` and `node scripts/audit-production.mjs tools/coach-os` for dependency, runtime and audit changes on pull requests and pushes to `main`. Daily and manual scans always check both trees. The check still reports on unrelated pull requests.
 - **Full installs**: Always run `npm ci --include=dev` in both package roots before building (`astro check` and `tsx` runtime tooling depend on the full locked dependency set).
+
+## Browser coverage
+
+The [PR workflow](../.github/workflows/pr-checks.yml) always scans proposed changes for private information and secrets. Documentation-only PRs skip builds and browsers. Code changes run the core journeys, logging, publication, sessions, catalogue, library and anatomy on disposable fixtures. [The planner](../scripts/ci-browser-scope.mjs) adds groups for affected features and changes to the tests themselves. The required **Core E2E Browser Suite** check summarizes all selected groups.
+
+Nightly and manual runs cover every group, including the large library performance test. To see the selection, run `node scripts/ci-browser-scope.mjs --full </dev/null` or pipe `git diff --name-only --no-renames -z origin/main...HEAD` into the script. Each group uses its own database. Reproduce one file with `node e2e/run.mjs --skip-node-checks e2e/workout-reuse.smoke.spec.ts`. Run session publication separately with `npm run test:session-publication:browser`. Failed groups retain traces and logs for seven days.
+
+A push that merges an up-to-date, already tested PR reuses the passing build and browser checks. Stale merges recheck affected groups. Direct pushes run the full selection.

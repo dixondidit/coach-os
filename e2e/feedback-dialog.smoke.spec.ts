@@ -84,8 +84,8 @@ test('the feedback dialog takes focus, keeps Tab inside, closes on Escape, annou
     await expect(dialog).toBeHidden();
     await openByKeyboard();
     expect(await dialog.evaluate(element => element.matches(':modal'))).toBe(true);
-    // Ledger cobalt translucent backdrop (40% tint, so the page shows through).
-    expect(await dialog.evaluate(element => getComputedStyle(element, '::backdrop').backgroundColor)).toMatch(/(\/|,) ?0\.4\)$/);
+    // SheetDialog's translucent backdrop (45% tint, so the page shows through).
+    expect(await dialog.evaluate(element => getComputedStyle(element, '::backdrop').backgroundColor)).toMatch(/(\/|,) ?0\.45\)$/);
     // Human-readable date, visible label, 16px textarea, >=44px action buttons, centered on desktop.
     await expect(dialog.getByText(`For ${readableToday}`)).toBeVisible();
     await expect(dialog.getByText(today)).toHaveCount(0);

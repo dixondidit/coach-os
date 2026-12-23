@@ -50,9 +50,9 @@ test('an up-to-date merge reruns a check its head never passed', async () => {
   assert.deepEqual([onlyBrowser.build, onlyBrowser.browser], [true, false]);
 });
 
-test('a stale merge of only docs rebuilds but skips the browser suites', async () => {
+test('a stale merge of only docs skips builds and browser suites', async () => {
   const plan = await planPush({ repo, sha, before, api: github({ behind: 2, files: ['docs/testing.md', 'MAP.md'] }).api });
-  assert.deepEqual([plan.build, plan.browser], [true, false]);
+  assert.deepEqual([plan.build, plan.browser], [false, false]);
 });
 
 test('a change too large for the compare API to list runs the browser suites', async () => {

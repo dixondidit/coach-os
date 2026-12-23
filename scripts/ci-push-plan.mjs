@@ -1,30 +1,19 @@
-// Decides which PR checks a push to main still needs. Workers Builds deploys
-// every push regardless of CI, so these are post-merge checks: they cannot
-// stop a deploy, only report a broken combination loudly.
-//
-// A pull request whose head already contained main merges to the exact tree
-// its own checks ran on, so a check that passed on that head has nothing new
-// to find. A head that was behind main merges into a tree no check has seen
-// (two green PRs can combine into a broken one), so the build runs, and the
-// browser suites run when the PR's change can reach them. A push with no
-// merged pull request behind it runs everything.
-//
-// Usage (in the plan job): GITHUB_REPOSITORY, GITHUB_SHA and PUSH_BEFORE set,
-// gh authenticated. Appends build=… and browser=… to $GITHUB_OUTPUT when set.
+// On a push to main, reuse checks only for an up-to-date, tested PR.
+// Verify direct pushes, stale merges and incomplete PR runs independently.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { needsBrowserTests } from './ci-browser-scope.mjs';
+import { browserSuites, needsBrowserTests } from './ci-browser-scope.mjs';
 
-export const BUILD_CHECK = 'Builds, types, and unit tests';
-export const BROWSER_CHECK = 'Browser regression tests';
+export const BUILD_CHECK = 'Build, Unit Tests & Demo Boot';
+export const BROWSER_CHECK = 'Core E2E Browser Suite';
 // GitHub's compare API lists at most 300 changed files.
 const COMPARE_FILE_LIMIT = 300;
 const NO_COMMIT = /^0+$/;
 
 /**
  * @param {{ repo: string, sha: string, before: string, api: (path: string) => Promise<any> }} input
- * @returns {Promise<{ build: boolean, browser: boolean, reasons: string[] }>}
+ * @returns {Promise<{ build: boolean, browser: boolean, reasons: string[], files?: string[] }>}
  */
 export async function planPush({ repo, sha, before, api }) {
   if (!before || NO_COMMIT.test(before)) {
@@ -46,18 +35,20 @@ export async function planPush({ repo, sha, before, api }) {
   ]);
   const behind = staleness.behind_by;
   const upToDate = behind === 0;
-  const files = (change.files ?? []).map((file) => file.filename);
-  const reachable = files.length >= COMPARE_FILE_LIMIT || needsBrowserTests(files);
+  const changed = change.files ?? [];
+  const files = changed.length >= COMPARE_FILE_LIMIT ? [] :
+    changed.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
+  const reachable = needsBrowserTests(files);
 
   const pr = `PR #${merged.number} (head ${short(head)})`;
   const reasons = [upToDate
     ? `${pr} already contained main, so main now has the tree its checks ran on.`
     : `${pr} was ${behind} commit${behind === 1 ? '' : 's'} behind main, so main now has a tree no check has seen.`];
 
-  const build = !(upToDate && buildPassed);
+  const build = reachable && !(upToDate && buildPassed);
   reasons.push(build
     ? `Build job runs${upToDate ? ' (it never passed on that head)' : ''}.`
-    : 'Build job skipped: it passed on that head.');
+    : 'Build skipped for documentation or an already tested head.');
 
   let browser;
   if (!reachable) {
@@ -70,7 +61,7 @@ export async function planPush({ repo, sha, before, api }) {
     browser = true;
     reasons.push(`Browser suites run${upToDate ? ' (they never passed on that head)' : ''}.`);
   }
-  return { build, browser, reasons };
+  return { build, browser, reasons, files };
 }
 
 async function passed(api, repo, sha, checkName) {
@@ -91,5 +82,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!repo || !sha) throw new Error('GITHUB_REPOSITORY and GITHUB_SHA must be set.');
   const plan = await planPush({ repo, sha, before, api: ghApi });
   for (const reason of plan.reasons) console.log(reason);
-  if (output) appendFileSync(output, `build=${plan.build}\nbrowser=${plan.browser}\n`);
+  const suites = plan.browser ? browserSuites(plan.files ?? []) : [];
+  if (output) appendFileSync(output, 'build=' + plan.build + '\nrun=' + plan.browser + '\nsuites=' + JSON.stringify(suites) + '\n');
 }

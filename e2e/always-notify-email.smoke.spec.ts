@@ -38,7 +38,7 @@ test.beforeEach(async ({ page }) => {
 function registerClient() {
   const root = process.cwd();
   execFileSync(path.join(root, 'node_modules/.bin/wrangler'), [
-    'd1', 'execute', 'coach-os-db', '--local', '--persist-to', path.join(root, '.e2e-state/d1'),
+    'd1', 'execute', 'coach-os-db', '--local', '--config', 'wrangler.example.toml', '--persist-to', path.join(root, '.e2e-state/d1'),
     '--command', `INSERT OR IGNORE INTO clients (email, name, status) VALUES ('${email}', '${name}', 'active')`,
   ], { cwd: root, env: { ...process.env, WRANGLER_LOG: 'error' }, stdio: 'ignore' });
   const mirror = new DatabaseSync(path.join(root, '.e2e-state/coach.db'));

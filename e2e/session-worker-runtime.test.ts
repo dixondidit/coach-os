@@ -46,8 +46,13 @@ test('heartbeat remains fresh independently and records graceful shutdown states
   const runtime = new SessionWorkerRuntime(directory, { heartbeatIntervalMs: 20 });
   await runtime.start();
   const first = JSON.parse(await readFile(join(directory, 'session-worker-health.json'), 'utf8')) as { lastSeenAt: number };
-  await new Promise((resolve) => setTimeout(resolve, 70));
-  const second = await readSessionWorkerHealth(directory, { staleAfterMs: 100 });
+  // Under CI load a timer can fire before the next heartbeat write has finished.
+  const deadline = Date.now() + 2_000;
+  let second;
+  do {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    second = await readSessionWorkerHealth(directory, { staleAfterMs: 100 });
+  } while (Date.now() < deadline && (second.status !== 'healthy' || (second.lastSeenAt || 0) <= first.lastSeenAt));
   assert.equal(second.status, 'healthy');
   assert.ok((second.lastSeenAt || 0) > first.lastSeenAt);
 

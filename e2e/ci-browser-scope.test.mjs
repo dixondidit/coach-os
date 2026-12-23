@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { needsBrowserTests } from '../scripts/ci-browser-scope.mjs';
+import { browserSuites, needsBrowserTests } from '../scripts/ci-browser-scope.mjs';
 
 test('a change of only docs, skills, old plans or saved output skips the browser suites', () => {
   assert.equal(needsBrowserTests([
@@ -34,4 +34,27 @@ test('any file the apps, tests or CI read runs the browser suites', () => {
 
 test('an empty change list runs the browser suites', () => {
   assert.equal(needsBrowserTests([]), true);
+});
+
+test('the core stays on code PRs and only affected extended groups join it', () => {
+  const names = files => browserSuites(files).map(suite => suite.name);
+  assert.deepEqual(names(['docs/testing.md']), []);
+  const core = names(['src/worker.ts']);
+  assert.ok(core.includes('logging') && core.includes('sessions'));
+  assert.deepEqual(names(['src/lib/mediaUploads.ts']), [...core, 'media']);
+  assert.deepEqual(names(['src/components/dashboard/Nav.tsx']), [...core, 'dashboard']);
+  assert.deepEqual(names(['e2e/always-notify-email.smoke.spec.ts']), [...core, 'messaging']);
+  assert.deepEqual(names(['src/lib/workoutHistory.ts']), [...core, 'planning', 'reuse', 'dashboard']);
+});
+
+test('full CI selects unique existing specs and isolates stateful cases', async () => {
+  const { existsSync } = await import('node:fs');
+  const all = browserSuites(['docs/testing.md'], true);
+  assert.deepEqual(browserSuites([]), all);
+  const specs = all.flatMap(suite => suite.specs.split(' ').filter(Boolean));
+  assert.equal(new Set(specs).size, specs.length);
+  for (const spec of specs) assert.ok(existsSync(new URL('../' + spec, import.meta.url)), spec);
+  for (const name of ['catalogue', 'library', 'reuse', 'performance']) {
+    assert.equal(all.find(suite => suite.name === name).specs.split(' ').length, 1);
+  }
 });

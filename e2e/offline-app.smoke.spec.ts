@@ -213,17 +213,29 @@ test('a new worker shows the update banner once, and the next reload clears it',
   // The phone still runs the previous deploy's worker. Playwright cannot route
   // a worker script's update fetch, so a different script URL stands in for
   // changed bytes; the browser treats either as a new worker.
-  await page.goto(`${app}/`);
-  await page.evaluate(async () => {
+  // Keep the installer open while a new dashboard tab starts under that
+  // registration. This avoids racing navigation away from the installing page.
+  const installer = await page.context().newPage();
+  await installer.goto(app);
+  await installer.evaluate(async () => {
     await navigator.serviceWorker.register('/sw.js?e2e-previous-deploy', { scope: '/' });
     await navigator.serviceWorker.ready;
   });
+  // ready can resolve before clients.claim() finishes. The dashboard only
+  // treats a controller change as an update if it started under the old worker.
+  await installer.waitForFunction(() =>
+    navigator.serviceWorker.controller?.scriptURL === new URL('/sw.js?e2e-previous-deploy', location.href).href
+    && navigator.serviceWorker.controller.state === 'activated');
 
   await page.goto(`${app}/dashboard/resources`);
   await expect(page.getByText('A new version is ready.')).toBeVisible();
   expect(await page.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toBe(`${app}/sw.js`);
 
-  await page.getByRole('button', { name: 'Reload' }).click();
+  await installer.close();
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.getByRole('button', { name: 'Reload' }).click(),
+  ]);
   await expect(page.getByRole('banner', { name: 'Dashboard header' })).toBeVisible();
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   // The server's worker is now the phone's, so a fresh update check finds nothing new.
