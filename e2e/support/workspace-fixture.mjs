@@ -73,11 +73,26 @@ export function seed(dbPath, sessionDir) {
     const { data, trainingPlan, loggedSets } = history(db, sessions, email, 'Sample');
     history(db, sessions, 'other@example.test', 'Other');
     db.exec('COMMIT');
+    // The inbox needs dates and titles. Older callers also fetch every exercise
+    // and the three recorded set choices per exercise with every list request.
+    const dates = trainingPlan.map(({ date, title }) => ({ date, title }));
+    const workouts = dates.map((day, i) => ({
+      ...day, exercises: trainingPlan[i].nodes[0].children.map(({ occurrenceId, name }) => ({ occurrenceId, name })),
+    }));
+    const videoWorkouts = workouts.map(day => ({
+      ...day, exercises: day.exercises.map((exercise, i) => ({
+        ...exercise, exerciseStableId: exercises[i].stableId,
+        sets: [1, 2, 3].map(round => ({ round, side: '', planned: '25 × 8', done: '25 × 8', ticked: true })),
+      })),
+    }));
     return ({ pathname, searchParams: params }) => {
       if (pathname === '/api/admin/library/snapshot') return library;
       assert.equal(params.get('email'), email);
       if (pathname === '/api/admin/client-plan') return { data };
-      if (pathname === '/api/admin/communication') return { conversations, hasMore: false, workouts: [] };
+      if (pathname === '/api/admin/communication') {
+        const choices = params.get('view') === 'inbox' ? { workouts: dates } : { workouts, videoWorkouts };
+        return { conversations, hasMore: false, ...choices };
+      }
       if (pathname === '/api/admin/appointments') return { appointments: [], now: Date.now() };
       if (pathname === '/api/admin/client-dashboard') {
         if (params.get('resource') === 'activity') return { latestVisitAt: null, visits: [], unread: 1 };

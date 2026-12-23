@@ -22,6 +22,10 @@ async function proxy(request: Request) {
     const value = incoming.searchParams.get(key);
     if (value) target.searchParams.set(key, value);
   }
+  // workoutDate by itself has a different meaning on the conversation route.
+  if (request.method === 'GET' && target.searchParams.get('view') === 'workout-exercises') {
+    target.searchParams.set('workoutDate', incoming.searchParams.get('workoutDate') ?? '');
+  }
   try {
     const response = await fetch(target, {
       method: request.method,

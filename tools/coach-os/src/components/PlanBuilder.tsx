@@ -55,6 +55,7 @@ type Props = {
     libraryChangeCount?: number;
     onDirtyChange?: (dirty: boolean) => void;
     publishedWorkouts?: ProgramDay[];
+    publishedWorkoutDates?: string[];
     /** Dates the client's dashboard showed a workout on when the workspace loaded. */
     publishedDates?: string[];
     draftOriginals?: ProgramDay[];
@@ -75,7 +76,7 @@ type Props = {
  * `useWorkoutTemplates`; `useClientResources`; and `LibraryRail` (#506).
  * `ClientSpace` imports it lazily when Build opens.
  */
-export default function PlanBuilder({ clientEmail, initialExercises, clientHistory, initialData, initialAssignedExercises, initialResources, draftSavedAt: initialDraftSavedAt, initialWeekStart, draftDates = [], clientFeedback = [], focusPanel, onPickDate, active = true, libraryChangeCount = 0, onDirtyChange, publishedWorkouts = [], publishedDates = [], draftOriginals = [], publishedNotes = '', publishedPlanHash, focusWorkoutDate = null, recordedHistory = null }: Props) {
+export default function PlanBuilder({ clientEmail, initialExercises, clientHistory, initialData, initialAssignedExercises, initialResources, draftSavedAt: initialDraftSavedAt, initialWeekStart, draftDates = [], clientFeedback = [], focusPanel, onPickDate, active = true, libraryChangeCount = 0, onDirtyChange, publishedWorkouts, publishedWorkoutDates, publishedDates = [], draftOriginals = [], publishedNotes = '', publishedPlanHash, focusWorkoutDate = null, recordedHistory = null }: Props) {
     // Default to today's day index if opening the current week (not a draft week)
     const [activeDayIndex, setActiveDayIndex] = useState(initialWeekStart ? 0 : weekIndexOf(todayKey()));
     const [mediaFixExercise, setMediaFixExercise] = useState<Exercise | null>(null);
@@ -125,6 +126,12 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
     const history = usePrescriptionHistory(clientHistory, initialExercises, recordedHistory);
 
     const trainingPlan = useMemo(() => initialData?.trainingPlan || [], [initialData]);
+    const historyWorkouts = useMemo(() => {
+        if (!publishedWorkoutDates) return publishedWorkouts ?? [];
+        // A saved draft can hide a past workout. Reuse the published original.
+        const byDate = new Map([...trainingPlan, ...draftOriginals].map(day => [day.date, day]));
+        return publishedWorkoutDates.flatMap(date => byDate.get(date) ?? []);
+    }, [publishedWorkoutDates, trainingPlan, draftOriginals, publishedWorkouts]);
     const draft = usePlanDraft({
         clientEmail,
         trainingPlan,
@@ -627,7 +634,7 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
                 onClose={() => setShowCoachNotes(false)}
             />}
             {showWorkoutHistory && <WorkoutHistoryDrawer
-                workouts={publishedWorkouts}
+                workouts={historyWorkouts}
                 destinations={draft.destinationDays}
                 recordedHint={history.hintFor}
                 onApply={copy.applyReuse}
