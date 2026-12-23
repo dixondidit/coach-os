@@ -6,7 +6,7 @@ import { db } from '../db';
 import { clientExercises, clientResources, exerciseAliases, exerciseAnatomyDemos, exerciseIdentities, exerciseMedia, exerciseMediaDetails, exercises, exerciseModalities, exerciseTags, feedback, history, libraryBaselines, libraryChangeFields, localDrafts, mediaAssets, modalities, tags } from '../db/schema';
 import { fetchLibrarySnapshot } from './libraryApi';
 import { productionD1 } from './productionD1';
-import { parseLibraryBaselineSnapshot, type LibraryBaselineSnapshot } from './libraryBaseline';
+import { parseLibraryBaselineSnapshot } from './libraryBaseline';
 import { prescriptionMediaFromSnapshot } from './planMediaPublication';
 import { prescriptionMediaType, type PrescriptionMediaSnapshot } from '../../../../src/lib/prescriptionMedia';
 import { prescriptionLeaves, type ProgramDay } from '../../../../src/lib/programGroups';
@@ -34,7 +34,14 @@ export async function loadPublishedClientData(email: string): Promise<any | null
 export const publishedPlanHash = (data: string | null) => data === null ? null : createHash('sha256').update(data).digest('hex');
 
 export async function loadClientWorkspace(email: string) {
-  const publishedData = await productionD1.loadPlan(email);
+  // These reads are independent. Only the Library can fall back to the mirror.
+  const [publishedData, published] = await Promise.all([
+    productionD1.loadPlan(email),
+    process.env.COACH_OS_LIBRARY_API_URL ? fetchLibrarySnapshot().catch(error => {
+      console.error('Failed to fetch current Library snapshot; using local baseline:', error);
+      return null;
+    }) : null,
+  ]);
   let currentClientData = publishedData ? JSON.parse(publishedData) : null;
   // Coach's local date, not UTC's, so an evening load keeps today's workout out of the past (#374).
   const today = coachDay();
@@ -52,8 +59,7 @@ export async function loadClientWorkspace(email: string) {
   ]);
   // Only a snapshot fetched now is authoritative. The stored baseline is merely
   // the last pull, so it supplies identities the mirror lacks and nothing more.
-  let baseline = latestBaselines[0] ? parseLibraryBaselineSnapshot(JSON.parse(latestBaselines[0].snapshotJson)) : null, published: LibraryBaselineSnapshot | null = null;
-  if (process.env.COACH_OS_LIBRARY_API_URL) try { baseline = published = await fetchLibrarySnapshot(); } catch (error) { console.error('Failed to fetch current Library snapshot; using local baseline:', error); }
+  const baseline = published ?? (latestBaselines[0] ? parseLibraryBaselineSnapshot(JSON.parse(latestBaselines[0].snapshotJson)) : null);
   const localIds = new Set(baseExercises.map(item => item.stableId));
   const sources = [...baseExercises, ...(baseline?.exercises.filter(item => !localIds.has(item.stableId)).map(item => ({ id: item.sourceId, stableId: item.stableId, name: item.canonicalName, isActive: item.isActive })) || [])];
   const drafts = new Set(changes.filter(item => item.field === 'newExercise').map(item => item.stableId));

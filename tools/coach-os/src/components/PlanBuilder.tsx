@@ -565,6 +565,7 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
             {/* RIGHT: Library & History Panel */}
             <div hidden={activeTab !== 'builder'} className="build-rail">
             <LibraryRail
+                active={active && activeTab === 'builder'}
                 clientEmail={clientEmail}
                 exercises={initialExercises}
                 clientHistory={clientHistory}

@@ -1,4 +1,6 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useDndMonitor } from '@dnd-kit/core';
+import { defaultRangeExtractor, observeElementOffset, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { AlertTriangle, ArrowLeftRight, Bookmark, Film, Filter, History, Plus, Search, Tag, Video, X } from 'lucide-react';
 import CoachMediaPreview, { hasCoachMediaPreview } from '../CoachMediaPreview';
 import AttentionSignal from '../AttentionSignal';
@@ -79,7 +81,67 @@ export function useClientLibrary(clientEmail: string, initialAssigned: number[],
     return { assigned, toggle };
 }
 
+function ExerciseList({ active, exercises, previewId, children }: {
+    active: boolean;
+    exercises: Exercise[];
+    previewId: number | null;
+    children: (exercise: Exercise) => ReactNode;
+}) {
+    const list = useRef<HTMLDivElement>(null);
+    const [focused, setFocused] = useState(-1);
+    const [dragging, setDragging] = useState(-1);
+    useDndMonitor({
+        onDragStart: ({ active }) => setDragging(exercises.findIndex(ex => active.id === `rail:${ex.id}`)),
+        onDragCancel: () => setDragging(-1),
+        onDragEnd: () => setDragging(-1),
+    });
+    const preview = previewId === null ? -1 : exercises.findIndex(ex => ex.id === previewId);
+    const rows = useVirtualizer({
+        count: exercises.length,
+        getScrollElement: () => list.current,
+        getItemKey: useCallback((index: number) => exercises[index]!.id, [exercises]),
+        estimateSize: () => 72,
+        gap: 8,
+        overscan: 6,
+        // Do not replace measured heights with zero when the workspace hides Build.
+        useCachedMeasurements: !active,
+        // A pending scroll-end callback can also read zero from a hidden list.
+        observeElementOffset: (instance, update) => observeElementOffset(instance, (offset, scrolling) => {
+            update(instance.options.useCachedMeasurements ? instance.scrollOffset ?? 0 : offset, scrolling);
+        }),
+        rangeExtractor: useCallback((range: Range) => {
+            // Keep the player, drag source and native Tab order intact even after scrolling away.
+            const indices = new Set(defaultRangeExtractor(range));
+            const pinned = [preview, dragging];
+            if (focused >= 0) pinned.push(focused - 1, focused, focused + 1);
+            for (const index of pinned) {
+                if (index >= 0 && index < range.count) indices.add(index);
+            }
+            return [...indices].sort((a, b) => a - b);
+        }, [preview, dragging, focused]),
+    });
+    useLayoutEffect(() => {
+        if (list.current) list.current.scrollTop = 0;
+    }, [exercises.length, exercises[0]?.id]);
+
+    return (
+        <div ref={list} role="list" aria-label="Exercises" className="flex-1 overflow-y-auto p-4">
+            <div className="relative" style={{ height: rows.getTotalSize() }}>
+                {rows.getVirtualItems().map(row => (
+                    <div key={row.key} data-index={row.index} ref={rows.measureElement}
+                        role="listitem" aria-posinset={row.index + 1} aria-setsize={exercises.length}
+                        onFocus={() => setFocused(row.index)} onBlur={() => setFocused(-1)}
+                        className="absolute w-full" style={{ top: row.start }}>
+                        {children(exercises[row.index]!)}
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+}
+
 type Props = {
+    active: boolean;
     clientEmail: string;
     exercises: Exercise[];
     clientHistory: HistoryRecord[];
@@ -105,7 +167,7 @@ type Props = {
  * toggles the client's own library. The Rail stays mounted (hidden below lg),
  * so its search and facets survive switching days and tabs.
  */
-export default function LibraryRail({ clientEmail, exercises, clientHistory, initialAssignedExercises, libraryChangeCount, instructionVocabularyChangeCount, swapName, onCancelSwap, onPick, onOpenHistory, onFixMedia, onError, children }: Props) {
+export default function LibraryRail({ active, clientEmail, exercises, clientHistory, initialAssignedExercises, libraryChangeCount, instructionVocabularyChangeCount, swapName, onCancelSwap, onPick, onOpenHistory, onFixMedia, onError, children }: Props) {
     const library = useClientLibrary(clientEmail, initialAssignedExercises, onError);
     const rail = useRailFilters(exercises, clientHistory, library.assigned);
     const [activePreviewId, setActivePreviewId] = useState<number | null>(null);
@@ -315,15 +377,14 @@ export default function LibraryRail({ clientEmail, exercises, clientHistory, ini
             </div>
 
             {/* Library List */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-2">
-                {rail.filtered.map(ex => {
+            <ExerciseList active={active} exercises={rail.filtered} previewId={activePreviewId}>
+                {ex => {
                     const isPreviewing = activePreviewId === ex.id;
                     const hasMedia = hasCoachMediaPreview(ex.exerciseMedia, ex.default_demo_url, ex.anatomyDemo);
                     const hasAnatomy = Boolean(ex.anatomyDemo?.motionId);
                     const isAssigned = library.assigned.has(ex.id);
                     return (
                         <RailDraggable
-                            key={ex.id}
                             id={String(ex.id)}
                             prescription={railPrescription(ex)}
                             className={`group flex flex-col p-3 rounded-xl border transition-all ${
@@ -407,8 +468,8 @@ export default function LibraryRail({ clientEmail, exercises, clientHistory, ini
                             )}
                         </RailDraggable>
                     );
-                })}
-            </div>
+                }}
+            </ExerciseList>
 
             {children}
         </div>

@@ -64,6 +64,36 @@ async function load(remote: RemoteExercise[] | 'unavailable') {
   } finally { globalThis.fetch = originalFetch; console.error = originalError; }
 }
 
+test('Build requests the published Library while the client plan is still pending', async t => {
+  const plan = Promise.withResolvers<Response>();
+  const requests: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: URL) => {
+    requests.push(input.pathname);
+    if (input.pathname === '/api/admin/client-plan') return plan.promise;
+    if (input.pathname === '/api/admin/library/snapshot') return Response.json({
+      version: 'synthetic', exercises: [remoteSquat({ canonicalName: 'Front Squat' })],
+      vocabulary: [], resolutions: [], unresolvedPrescriptions: [],
+    });
+    throw new Error(`Unexpected transport ${input.pathname}`);
+  });
+
+  const loading = loadClientWorkspace('client@example.test');
+  const started = requests.slice();
+  plan.resolve(Response.json({ data: JSON.stringify({ name: 'Sample', trainingPlan: [] }) }));
+  const workspace = await loading;
+  assert.deepEqual(started.sort(), ['/api/admin/client-plan', '/api/admin/library/snapshot']);
+  assert.equal(workspace.initialData.name, 'Sample');
+  assert.equal(workspace.initialExercises.find(item => item.id === 1)?.name, 'Front Squat');
+});
+
+test('a successful Library read cannot turn a failed client plan read into an empty plan', async t => {
+  t.mock.method(globalThis, 'fetch', async (input: URL) => {
+    if (input.pathname === '/api/admin/client-plan') return Response.json({ error: 'Plan unavailable' }, { status: 503 });
+    return Response.json({ version: 'synthetic', exercises: [], vocabulary: [], resolutions: [], unresolvedPrescriptions: [] });
+  });
+  await assert.rejects(loadClientWorkspace('client@example.test'), /Plan unavailable/);
+});
+
 test('a published rename replaces the stale local canonical name and aliases, keeping the local ID', async () => {
   const { squat } = await load([remoteSquat({ canonicalName: 'Front Squat', aliases: ['Squat'] })]);
   assert.equal(squat.name, 'Front Squat');
