@@ -4,13 +4,11 @@ import { logEvent } from './logEvent';
 const headers = { 'Cache-Control': 'private, no-store' };
 
 /**
- * SQL condition that is true when `key`, a numbered placeholder bound to a
- * lower-cased email, is a client the dashboard would show: registry rows with
- * none archived (an archived case variant wins), or, with no registry row, a
- * stored plan. requireActiveClient and the dashboard's unread badge both use
- * it, so the rule lives in one place.
+ * SQL condition for a lower-cased email the dashboard would show.
+ * Require registry rows with none archived (an archived case variant wins)
+ * or, with no registry row, a stored plan.
  */
-export const activeClientCondition = (key: `?${number}`) => `CASE
+export const activeClientCondition = (key: `?${number}` | 'v.client_email') => `CASE
   WHEN EXISTS (SELECT 1 FROM clients WHERE lower(email) = ${key})
     THEN NOT EXISTS (SELECT 1 FROM clients WHERE lower(email) = ${key} AND status = 'archived')
   ELSE EXISTS (SELECT 1 FROM client_plans WHERE lower(email) = ${key} AND data IS NOT NULL AND data != '')

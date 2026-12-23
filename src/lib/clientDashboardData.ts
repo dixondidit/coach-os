@@ -71,7 +71,7 @@ export async function loadClientWorkout(db: D1Database, target: ClientDashboardT
   };
 }
 
-export async function loadClientLibrary(db: D1Database, email: string) {
+export async function loadClientLibrary(db: D1Database, email: string, replays = false) {
   const planResult = await db.prepare('SELECT data FROM client_plans WHERE email = ?').bind(email).first<{data: string}>();
   const plan = JSON.parse(planResult?.data || '{}') as { trainingPlan?: ProgramDay[] };
   const assignedResult = await db.prepare('SELECT exercise_id FROM client_exercises WHERE client_email = ?').bind(email).all<{exercise_id: number}>();
@@ -106,10 +106,10 @@ export async function loadClientLibrary(db: D1Database, email: string) {
   const currentMedia = currentExerciseMediaByStableId(normalizedMedia.results || []);
   const [currentAnatomy, submissions] = await Promise.all([
     loadAllActiveAnatomyDemos(db),
-    loadLibrarySubmissions(db, email).catch(error => {
+    loadLibrarySubmissions(db, email, Date.now(), replays).catch(error => {
       // A video lookup failure must not take away the client's instructional demos.
       logEvent('client-library.videos-failed', {}, error);
-      return [];
+      return replays ? loadLibrarySubmissions(db, email).catch(() => []) : [];
     }),
   ]);
   const rows = (normalized.results || []).map(row => ({

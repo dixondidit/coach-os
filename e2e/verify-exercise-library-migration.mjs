@@ -40,7 +40,7 @@ function queryJson(sql) {
 
 try {
   const files = migrationFiles(path.join(rootDir, 'db/migrations'));
-  assert.deepEqual(files, ['0001_initial.sql', '0002_exercise_anatomy_demos.sql', '0003_logged_sets_rpm.sql', '0004_client_video_exercise_context.sql', '0005_session_recap_reads.sql', '0006_session_appointments.sql', '0007_appointment_calls.sql']);
+  assert.deepEqual(files, ['0001_initial.sql', '0002_exercise_anatomy_demos.sql', '0003_logged_sets_rpm.sql', '0004_client_video_exercise_context.sql', '0005_session_recap_reads.sql', '0006_session_appointments.sql', '0007_appointment_calls.sql', '0008_client_video_replays.sql']);
 
   const applyInitial = execWrangler(['d1', 'migrations', 'apply', 'coach-os-db', '--local', '--persist-to', persistDir]);
   assert.equal(applyInitial.status, 0, applyInitial.stderr || applyInitial.stdout);
@@ -53,7 +53,7 @@ try {
   assert.ok(dbPath.endsWith('.sqlite'));
 
   const tables = queryJson("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations' ORDER BY name");
-  assert.equal(tables.length, 51, `expected 51 Core + Intake tables, got ${tables.length}: ${tables.map((r) => r.name).join(', ')}`);
+  assert.equal(tables.length, 52, `expected 52 Core + Intake tables, got ${tables.length}: ${tables.map((r) => r.name).join(', ')}`);
   assert.equal(tables.some((r) => r.name === 'contacts' || r.name === 'postcard_visits'), false);
   assert.ok(tables.some((r) => r.name === 'intake_links'));
   assert.ok(tables.some((r) => r.name === 'exercise_anatomy_demos'));
@@ -65,6 +65,7 @@ try {
   const loggedSetColumns = queryJson("PRAGMA table_info('logged_sets')");
   assert.ok(loggedSetColumns.some((c) => c.name === 'rpm'), 'logged_sets must include rpm column');
 
+  assert.ok(tables.some((r) => r.name === 'client_video_replays'));
   const videoColumns = queryJson("PRAGMA table_info('client_message_videos')");
   for (const col of ['exercise_name', 'exercise_stable_id', 'workout_date', 'occurrence_id', 'set_round', 'set_side']) {
     assert.ok(videoColumns.some((c) => c.name === col), `client_message_videos must include ${col} column`);

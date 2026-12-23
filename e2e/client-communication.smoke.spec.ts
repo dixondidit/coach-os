@@ -1,9 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { savePlanFixture } from './support/plan-fixture';
 import { expect, test } from '@playwright/test';
 import { serviceIdentity } from './support/service-identity';
+import { prepareVideoReplays } from '../tools/coach-os/src/lib/clientVideoReplays';
 
 const serviceHeaders = { 'CF-Access-Client-Id': serviceIdentity.id, 'CF-Access-Client-Secret': serviceIdentity.secret };
 const admin = 'http://127.0.0.1:4324/api/admin/communication';
@@ -1126,4 +1128,128 @@ test('Library filters personal videos, plays only the tapped submission and keep
   expect(html).not.toContain(newer);
   expect(html).not.toContain('My videos');
   expect((await request.get(`${worker}/api/communication/videos/${newer}/playback?impersonate=${encodeURIComponent(other)}`)).status()).toBe(403);
+});
+
+test('mobile Library plays an archived MP4 through the Worker, seeks and rechecks access', async ({ browser }, testInfo) => {
+  const worker = 'http://127.0.0.1:4323';
+  const id = crypto.randomUUID();
+  const email = `replay-${id}@example.com`;
+  const other = `other-${id}@example.com`;
+  const sent = Date.now() - 140 * 86_400_000;
+  const db = openD1();
+  const context = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+  const videosDir = mkdtempSync(path.join(tmpdir(), 'replay-'));
+  try {
+    const page = await context.newPage();
+    // Record a synthetic moving square in Chromium. A trailing MP4 free box
+    // exercises a second upload part without keeping any video in Git.
+    const sample = await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 180;
+      const ctx = canvas.getContext('2d')!;
+      const stream = canvas.captureStream(15);
+      const recorder = new MediaRecorder(stream, { mimeType: 'video/mp4;codecs=avc1.42E01E' });
+      const recorded = new Promise<Blob>(resolve => { recorder.ondataavailable = event => resolve(event.data); });
+      recorder.start();
+      for (let frame = 0; frame < 70; frame++) {
+        ctx.fillStyle = '#012d4b';
+        ctx.fillRect(0, 0, 320, 180);
+        ctx.fillStyle = '#0adbd3';
+        ctx.fillRect(frame * 4, 74, 32, 32);
+        await new Promise(resolve => setTimeout(resolve, 67));
+      }
+      recorder.stop();
+      stream.getTracks().forEach(track => track.stop());
+      return Array.from(new Uint8Array(await (await recorded).arrayBuffer()));
+    });
+    const padding = Buffer.alloc(16 * 1024 * 1024);
+    padding.writeUInt32BE(padding.length);
+    padding.write('free', 4);
+    const clip = Buffer.concat([Buffer.from(sample), padding]);
+    for (const client of [email, other]) {
+      db.prepare("INSERT INTO clients (email, name) VALUES (?, 'Replay client')").run(client);
+    }
+    db.prepare('INSERT INTO client_conversations (id, client_email, title, updated_at) VALUES (?, ?, ?, ?)')
+      .run(id, email, 'Private thread', sent);
+    db.prepare("INSERT INTO client_messages (id, conversation_id, sender, body, created_at) VALUES (?, ?, 'client', '', ?)").run(id, id, sent);
+    db.prepare(`INSERT INTO client_message_videos (message_id, client_email, stream_uid, status, size_bytes, duration_seconds,
+      width, height, upload_expires_at, created_at, scheduled_deletion_at, archived_at, archive_size_bytes,
+      exercise_name, workout_date, occurrence_id, set_round, set_side)
+      VALUES (?, ?, ?, 'ready', 110000, 5, 320, 180, ?, ?, ?, ?, ?, 'Box squat', '2026-01-01', 'squat', 2, 'right')`)
+      .run(id, email, `private-stream-${id}`, sent, sent, sent + 90 * 86_400_000, sent, clip.length);
+
+    mkdirSync(path.join(videosDir, email), { recursive: true });
+    writeFileSync(path.join(videosDir, email, `${id}.mp4`), clip);
+    const options = { apiUrl: admin, headers: serviceHeaders, videosDir };
+    expect(await prepareVideoReplays(options)).toEqual({ prepared: 1, failed: 0 });
+    expect(await prepareVideoReplays(options)).toEqual({ prepared: 0, failed: 0 });
+    // Playback must continue without a reachable coach or the temporary fixture.
+    rmSync(videosDir, { recursive: true });
+    const { object_key: key } = db.prepare('SELECT object_key FROM client_video_replays WHERE message_id = ?').get(id)!;
+    const base = `${worker}/api/communication/videos/${id}`;
+    const replay = `${base}/replay`;
+    const reads: number[] = [];
+    page.on('response', response => { if (response.url() === replay) reads.push(response.status()); });
+    await context.addCookies([{ name: 'coach-os-mock-email', value: email, url: worker }]);
+    await page.goto(`${worker}/dashboard/library?view=exercises`);
+    const library = page.locator('astro-island[component-url*="ClientExerciseLibrary"]:not([ssr])');
+    const props = await library.getAttribute('props');
+    expect(props).not.toContain(String(key));
+    expect(props).not.toMatch(/private-stream|Private thread|archive_size|ticket|upload_id/);
+    await page.getByRole('button', { name: 'My videos for Box squat (1)' }).tap();
+    const list = page.getByRole('region', { name: 'My videos for Box squat' });
+    await expect(list).toContainText('Set 2 · Right');
+    await expect(list).toContainText('two years');
+    expect(reads).toEqual([]);
+    const play = list.getByRole('button', { name: /Play video/ });
+    const close = list.getByRole('button', { name: /Close video/ });
+    const video = list.locator('video');
+    await play.tap();
+    await expect(video).toHaveAttribute('src', replay);
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => !v.paused && v.currentTime > 0 && v.videoWidth)).toBe(320);
+    await video.evaluate(async (v: HTMLVideoElement) => {
+      const sought = new Promise(resolve => v.addEventListener('seeked', resolve, { once: true }));
+      v.currentTime = 2;
+      await sought;
+    });
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => !v.seeking && v.currentTime > 2.1)).toBe(true);
+    expect(reads).toContain(206);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    await page.screenshot({ path: testInfo.outputPath('mobile-replay.png'), style: 'astro-dev-toolbar { display: none }' });
+    await close.tap();
+    await page.route(replay, route => route.fulfill({ status: 503 }), { times: 1 });
+    await play.tap();
+    await expect(list.getByRole('alert')).toContainText('Video unavailable');
+    await play.tap();
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime > 0)).toBe(true);
+
+    const adminAttempt = await context.request.post(`${worker}/api/admin/communication/videos/replays`, { data: { action: 'claim' } });
+    expect(adminAttempt.status()).toBe(403);
+    const metadata = await context.request.head(replay);
+    expect(metadata.headers()['content-length']).toBe(String(clip.length));
+    expect(metadata.headers()['accept-ranges']).toBe('bytes');
+    const seek = { headers: { Range: 'bytes=211-382' } };
+    const part = await context.request.get(replay, seek);
+    expect(part.status()).toBe(206);
+    expect(part.headers()['content-range']).toBe(`bytes 211-382/${clip.length}`);
+    expect(part.headers()['cache-control']).toContain('no-store');
+    expect(await part.body()).toEqual(clip.subarray(211, 383));
+    expect((await context.request.get(`${base}/playback`)).status()).toBe(410);
+    expect((await context.request.get(`${replay}?impersonate=${other}`, seek)).status()).toBe(404);
+    db.prepare("UPDATE clients SET status = 'archived' WHERE email = ?").run(email);
+    expect((await context.request.get(replay, seek)).status()).toBe(404);
+    expect((await context.request.get(`${base}/playback?library=1`)).status()).toBe(403);
+
+    const erased = await context.request.post('http://127.0.0.1:4324/api/admin/clients/erasure', {
+      headers: serviceHeaders, data: { email, execute: true },
+    });
+    expect(erased.status(), await erased.text()).toBe(200);
+    expect((await erased.json()).tables.client_video_replays).toBe(1);
+    expect(db.prepare('SELECT 1 FROM client_video_replays WHERE object_key = ?').get(key)).toBeUndefined();
+  } finally {
+    rmSync(videosDir, { recursive: true, force: true });
+    await context.close();
+    db.close();
+  }
 });

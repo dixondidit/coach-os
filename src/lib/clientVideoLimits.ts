@@ -1,3 +1,6 @@
+export const CLIENT_VIDEO_RETENTION_DAYS = 90;
+export const CLIENT_VIDEO_ARCHIVE_WARNING_DAYS = 14;
+
 /**
  * Limits on a message video, shared by the browser check before upload and the
  * server check that repeats it. A client's form check (issue #278) may run two
