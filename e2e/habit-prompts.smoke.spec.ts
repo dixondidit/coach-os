@@ -21,7 +21,7 @@ test.use({ viewport: { width: 1280, height: 900 } });
 function production(sql: string) {
   const root = process.cwd();
   execFileSync(path.join(root, 'node_modules/.bin/wrangler'), [
-    'd1', 'execute', 'coach-os-db', '--local', '--persist-to', path.join(root, '.e2e-state/d1'), '--command', sql,
+    'd1', 'execute', 'coach-os-db', '--local', '--config', 'wrangler.example.toml', '--persist-to', path.join(root, '.e2e-state/d1'), '--command', sql,
   ], { cwd: root, env: { ...process.env, WRANGLER_LOG: 'error' }, stdio: 'ignore' });
 }
 

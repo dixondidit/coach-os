@@ -14,7 +14,7 @@ function storedRows(endpoint: string) {
   const root = process.cwd();
   // `--json` prints through Wrangler's logger, so a quieter WRANGLER_LOG would swallow the result.
   const output = execFileSync(path.join(root, 'node_modules/.bin/wrangler'), [
-    'd1', 'execute', 'coach-os-db', '--local', '--persist-to', path.join(root, '.e2e-state/d1'), '--json',
+    'd1', 'execute', 'coach-os-db', '--local', '--config', 'wrangler.example.toml', '--persist-to', path.join(root, '.e2e-state/d1'), '--json',
     '--command', `SELECT client_email, user_agent FROM push_subscriptions WHERE endpoint = '${endpoint.replace(/'/g, "''")}'`,
   ], { cwd: root, env: { ...process.env, WRANGLER_LOG: 'log' }, encoding: 'utf8' });
   return (JSON.parse(output) as Array<{ results: Array<{ client_email: string; user_agent: string | null }> }>)[0].results;

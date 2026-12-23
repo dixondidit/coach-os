@@ -88,7 +88,7 @@ function plantPublishedPlan(email: string, data: unknown) {
   const file = path.join(dir, 'plant.sql');
   writeFileSync(file, `INSERT OR REPLACE INTO client_plans (email, data, updated_at) VALUES ('${email.replace(/'/g, "''")}', '${JSON.stringify(data).replace(/'/g, "''")}', unixepoch());`);
   execFileSync(path.join(root, 'node_modules/.bin/wrangler'), [
-    'd1', 'execute', 'coach-os-db', '--local', '--persist-to', path.join(root, '.e2e-state/d1'), '--file', file, '--yes',
+    'd1', 'execute', 'coach-os-db', '--local', '--config', 'wrangler.example.toml', '--persist-to', path.join(root, '.e2e-state/d1'), '--file', file, '--yes',
   ], { cwd: root, env: { ...process.env, WRANGLER_LOG: 'error' }, stdio: 'pipe' });
 }
 

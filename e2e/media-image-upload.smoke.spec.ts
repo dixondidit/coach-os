@@ -270,7 +270,7 @@ test('Coach OS uploads, resumes, previews, and manages a private image without r
   });
   await page.goto('/media');
   await expect(page.getByRole('heading', { name: 'Media Catalogue' })).toBeVisible();
-  await page.getByRole('button', { name: 'Upload image' }).click();
+  await page.getByRole('button', { name: 'Upload image', exact: true }).click();
 
   await page.getByLabel('Image file').setInputFiles({
     name: 'browser-upload.png',
@@ -317,7 +317,7 @@ test('Coach OS uploads, resumes, previews, and manages a private image without r
   await previewDialog.getByRole('button', { name: 'Close media preview' }).click();
 
   await page.evaluate(() => window.dispatchEvent(new Event('offline')));
-  await expect(page.getByRole('button', { name: 'Upload image' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Upload image', exact: true })).toBeDisabled();
   await expect(updatedCard.getByRole('button', { name: 'Manage information' })).toBeDisabled();
   await expect(updatedCard.getByRole('button', { name: 'Preview image' })).toBeDisabled();
 });
