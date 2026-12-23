@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type NamedExoticComponent } from 'react';
 import ClientSettings, { type BuildPanel } from './ClientSettings';
 import DashboardVisits from './DashboardVisits';
 import { RecordingProvider } from './RecordingSettings';
 import type { Client } from '../lib/clientRecord';
 import type { DashboardVisit } from '../lib/dashboardVisits';
-import ClientCockpit from './ClientCockpit';
-import ClientMessages from './ClientMessages';
-import ClientProgress from './ClientProgress';
+import ClientCockpitView from './ClientCockpit';
+import ClientMessagesView from './ClientMessages';
+import ClientProgressView from './ClientProgress';
 import ClientDashboardPreview from './ClientDashboardPreview';
 import { canLeaveClientWorkspace } from '../lib/clientWorkspaceNavigation';
 
@@ -25,6 +25,10 @@ import { canLeaveClientWorkspace } from '../lib/clientWorkspaceNavigation';
  * when first opened. `?date=` carries a selected day: the
  * Cockpit opens on it, and Build moves to it on arrival.
  */
+
+const ClientCockpit = memo(ClientCockpitView);
+const ClientMessages = memo(ClientMessagesView);
+const ClientProgress = memo(ClientProgressView);
 
 type Mode = 'overview' | 'progress' | 'messages' | 'sessions' | 'dashboard' | 'build';
 
@@ -66,7 +70,7 @@ function Workspace(props: Props) {
     const [hasOpenedMessages, setHasOpenedMessages] = useState(props.initialMode === 'messages');
     const [hasOpenedDashboard, setHasOpenedDashboard] = useState(props.initialMode === 'dashboard');
     const [hasOpenedSessions, setHasOpenedSessions] = useState(props.initialMode === 'sessions');
-    const [SessionsComponent, setSessionsComponent] = useState<Sessions | null>(null);
+    const [SessionsComponent, setSessionsComponent] = useState<NamedExoticComponent<ComponentProps<Sessions>> | null>(null);
     const [sessionsError, setSessionsError] = useState<string | null>(null);
     const sessionsImportRef = useRef<Promise<void> | null>(null);
     const [hasOpenedBuilder, setHasOpenedBuilder] = useState(props.initialMode === 'build');
@@ -75,7 +79,7 @@ function Workspace(props: Props) {
     const [workspaceError, setWorkspaceError] = useState<string | null>(null);
     const workspaceRequestRef = useRef<Promise<void> | null>(null);
     const workspaceAbortRef = useRef<AbortController | null>(null);
-    const [BuilderComponent, setBuilderComponent] = useState<Builder | null>(null);
+    const [BuilderComponent, setBuilderComponent] = useState<NamedExoticComponent<WorkspaceData> | null>(null);
     const [builderImportError, setBuilderImportError] = useState<string | null>(null);
     const builderImportRef = useRef<Promise<void> | null>(null);
     const mountedRef = useRef(true);
@@ -169,7 +173,7 @@ function Workspace(props: Props) {
         if (BuilderComponent || builderImportRef.current) return builderImportRef.current;
         setBuilderImportError(null);
         const request = import('./PlanBuilder')
-            .then(module => { if (mountedRef.current) setBuilderComponent(() => module.default); })
+            .then(module => { if (mountedRef.current) setBuilderComponent(() => memo(module.default)); })
             .catch(error => { if (mountedRef.current) setBuilderImportError(error instanceof Error ? error.message : 'Could not load the program builder.'); })
             .finally(() => { builderImportRef.current = null; });
         builderImportRef.current = request;
@@ -179,7 +183,7 @@ function Workspace(props: Props) {
         if (SessionsComponent || sessionsImportRef.current) return sessionsImportRef.current;
         setSessionsError(null);
         const request = import('./SessionReviewWorkspace')
-            .then(module => { if (mountedRef.current) setSessionsComponent(() => module.default); })
+            .then(module => { if (mountedRef.current) setSessionsComponent(() => memo(module.default)); })
             .catch(error => { if (mountedRef.current) setSessionsError(error instanceof Error ? error.message : 'Could not load session reviews.'); })
             .finally(() => { sessionsImportRef.current = null; });
         sessionsImportRef.current = request;
@@ -209,21 +213,40 @@ function Workspace(props: Props) {
         setMode(nextMode);
     };
 
-    // Opens Build; a date moves it there with no context, so no aside shows.
-    const openBuild = (date?: string) => {
-        if (date) setWorkoutFocus({ date, revision: Date.now() });
-        openMode('build');
-    };
-    // Opens Build on a workout with the feedback or completion context shown above it.
-    const openWorkout = (date: string, context: string, label = 'Feedback') => {
-        setWorkoutFocus({ date, context, label, revision: Date.now() });
-        openMode('build');
-    };
-    // Opens Messages directly to a conversation and client video message (from Day Ledger video badges).
-    const openVideoInMessages = (target: { conversationId: string; messageId: string }) => {
-        setMessageFocus({ ...target, revision: Date.now() });
-        openMode('messages');
-    };
+    // A retained panel can skip unrelated workspace renders. Its event handlers
+    // still navigate with the latest committed date, mode and loader state.
+    const navigate = useRef(openMode);
+    useLayoutEffect(() => { navigate.current = openMode; });
+    const actions = useMemo(() => ({
+        openBuild(date?: string) {
+            if (date) setWorkoutFocus({ date, revision: Date.now() });
+            navigate.current('build');
+        },
+        openPlan: () => navigate.current('build'),
+        openWorkout(date: string, context: string, label = 'Feedback') {
+            setWorkoutFocus({ date, context, label, revision: Date.now() });
+            navigate.current('build');
+        },
+        openVideo(target: { conversationId: string; messageId: string }) {
+            setMessageFocus({ ...target, revision: Date.now() });
+            navigate.current('messages');
+        },
+        openDay(date: string) {
+            setCockpitFocus({ date });
+            setCockpitDate(date);
+            navigate.current('overview');
+        },
+        openSession(id: string) {
+            setSessionFocus({ id });
+            navigate.current('sessions');
+        },
+        openProgress: () => navigate.current('progress'),
+        agendaStored: () => setAgendaSaves(count => count + 1),
+        cockpitDirty: (dirty: boolean) => { cockpitDirtyRef.current = dirty; },
+        communicationDirty: (dirty: boolean) => { communicationDirtyRef.current = dirty; },
+        sessionsDirty: (dirty: boolean) => { sessionsDirtyRef.current = dirty; },
+        builderDirty: (dirty: boolean) => { builderDirtyRef.current = dirty; },
+    }), []);
 
     return (
         <div ref={rootRef} className="workspace-shell min-h-screen bg-coach-surface text-coach-ink">
@@ -243,7 +266,7 @@ function Workspace(props: Props) {
                 <nav className="workspace-modes" aria-label="Client workspace">
                     {SEGMENTS.map(({ mode: next, label }) => (
                         <button key={next} aria-label={label} aria-description={next === 'messages' && unread ? `${unread} unread` : undefined} aria-pressed={mode === next}
-                            onClick={() => next === 'build' && !hasOpenedBuilder ? openBuild(cockpitDate) : openMode(next)}>
+                            onClick={() => next === 'build' && !hasOpenedBuilder ? actions.openBuild(cockpitDate) : openMode(next)}>
                             {label}
                             {next === 'messages' && mode !== 'messages' && !!unread && <span aria-hidden="true">{unread}</span>}
                         </button>
@@ -261,26 +284,26 @@ function Workspace(props: Props) {
                     focusDay={cockpitFocus}
                     programmedThrough={props.programmedThrough}
                     lastSession={props.lastSession}
-                    onSession={id => { setSessionFocus({ id }); openMode('sessions'); }}
-                    onDirtyChange={(dirty) => { cockpitDirtyRef.current = dirty; }}
-                    onAgendaStored={() => setAgendaSaves((count) => count + 1)}
-                    onOpenBuild={openBuild}
-                    onOpenProgress={() => openMode('progress')}
-                    onOpenVideo={openVideoInMessages}
+                    onSession={actions.openSession}
+                    onDirtyChange={actions.cockpitDirty}
+                    onAgendaStored={actions.agendaStored}
+                    onOpenBuild={actions.openBuild}
+                    onOpenProgress={actions.openProgress}
+                    onOpenVideo={actions.openVideo}
                 />
             </div>}
 
             {hasOpenedProgress && <div hidden={mode !== 'progress'} aria-hidden={mode !== 'progress'}>
-                <ClientProgress openDay={date => { setCockpitFocus({ date }); setCockpitDate(date); openMode('overview'); }} email={props.clientEmail} clientName={clientName} active={mode === 'progress'} />
+                <ClientProgress openDay={actions.openDay} email={props.clientEmail} clientName={clientName} active={mode === 'progress'} />
             </div>}
 
             {hasOpenedMessages && <div hidden={mode !== 'messages'} aria-hidden={mode !== 'messages'}>
                 <ClientMessages
                     clientName={clientName}
                     email={props.clientEmail}
-                    onOpenBuild={() => openBuild()}
-                    onDirtyChange={(dirty) => { communicationDirtyRef.current = dirty; }}
-                    onOpenWorkout={openWorkout}
+                    onOpenBuild={actions.openPlan}
+                    onDirtyChange={actions.communicationDirty}
+                    onOpenWorkout={actions.openWorkout}
                     focusMessage={messageFocus}
                 />
             </div>}
@@ -288,7 +311,7 @@ function Workspace(props: Props) {
             {hasOpenedSessions && <div hidden={mode !== 'sessions'} aria-hidden={mode !== 'sessions'}>
                 {!SessionsComponent && !sessionsError && <div role="status" className="mx-auto mt-12 max-w-lg rounded-xl border border-coach-border bg-coach-card p-8 text-center text-coach-muted">Loading session reviews…</div>}
                 {sessionsError && <div role="alert" className="mx-auto mt-12 max-w-lg rounded-xl border border-red-200 bg-coach-card p-8 text-center"><p className="text-red-700">{sessionsError}</p><button type="button" onClick={() => void loadSessionsModule()} className="mt-4 rounded-lg bg-coach-accent px-4 py-2 font-semibold text-white hover:bg-coach-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus">Retry</button></div>}
-                {SessionsComponent && <SessionsComponent clientEmail={props.clientEmail} clientName={clientName} initialSessionId={sessionFocus?.id ?? props.initialSessionId} focusSession={sessionFocus} onSessionChange={setSessionId} active={mode === 'sessions'} agendaSaves={agendaSaves} onDirtyChange={dirty => { sessionsDirtyRef.current = dirty; }} />}
+                {SessionsComponent && <SessionsComponent clientEmail={props.clientEmail} clientName={clientName} initialSessionId={sessionFocus?.id ?? props.initialSessionId} focusSession={sessionFocus} onSessionChange={setSessionId} active={mode === 'sessions'} agendaSaves={agendaSaves} onDirtyChange={actions.sessionsDirty} />}
             </div>}
 
             {hasOpenedDashboard && <div hidden={mode !== 'dashboard'} aria-hidden={mode !== 'dashboard'}>
@@ -303,7 +326,7 @@ function Workspace(props: Props) {
                 {workoutFocus?.context !== undefined && <aside className="mx-auto my-3 max-w-6xl rounded-xl border border-coach-border bg-coach-card px-4 py-3 text-sm"><div className="flex items-center justify-between"><strong>{workoutFocus.label} · {workoutFocus.date}</strong><button onClick={() => setWorkoutFocus(null)} className="text-xs font-semibold text-coach-accent underline hover:text-coach-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus">Dismiss context</button></div><p className="mt-1 whitespace-pre-wrap text-coach-muted">{workoutFocus.context}</p></aside>}
                 {(!workspace || !BuilderComponent) && !workspaceError && !builderImportError && <div role="status" className="mx-auto mt-12 max-w-lg rounded-xl border border-coach-border bg-coach-card p-8 text-center text-coach-muted">Loading client workspace…</div>}
                 {(workspaceError || builderImportError) && <div role="alert" className="mx-auto mt-12 max-w-lg rounded-xl border border-red-200 bg-coach-card p-8 text-center"><p className="text-red-700">{workspaceError || builderImportError}</p><button type="button" onClick={() => { void loadWorkspace(); void loadBuilderModule(); }} className="mt-4 rounded-lg bg-coach-accent px-4 py-2 font-semibold text-white hover:bg-coach-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus">Retry</button></div>}
-                {workspace && BuilderComponent && (mode === 'build' || keepBuilderMounted) && <BuilderComponent {...workspace} active={mode === 'build'} focusPanel={focusPanel} onPickDate={setBuildDate} focusWorkoutDate={workoutFocus} onDirtyChange={(dirty: boolean) => { builderDirtyRef.current = dirty; }} />}
+                {workspace && BuilderComponent && (mode === 'build' || keepBuilderMounted) && <BuilderComponent {...workspace} active={mode === 'build'} focusPanel={focusPanel} onPickDate={setBuildDate} focusWorkoutDate={workoutFocus} onDirtyChange={actions.builderDirty} />}
             </div>}
         </div>
     );

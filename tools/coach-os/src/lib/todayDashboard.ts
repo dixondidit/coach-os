@@ -163,12 +163,21 @@ export function describeProgramme(todayKey: string, lastPrescribed: string | nul
   return { kind: 'ahead', through: lastPrescribed };
 }
 
+const shortDate = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+const monthDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+
+function formatDateKey(key: string, formatter: Intl.DateTimeFormat): string {
+  const date = parseDateKey(key);
+  // Preserve toLocaleDateString's fallback on malformed dates from the mirror.
+  return Number.isNaN(date.getTime()) ? 'Invalid Date' : formatter.format(date);
+}
+
 export function formatShortDate(key: string): string {
-  return parseDateKey(key).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  return formatDateKey(key, shortDate);
 }
 
 export function formatMonthDay(key: string): string {
-  return parseDateKey(key).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return formatDateKey(key, monthDay);
 }
 
 /** A dot's words, for its label and hover text: "Day A: Strength, some sets recorded", "workout", "rest", "draft, not published". */

@@ -451,6 +451,62 @@ test('Build drags rows to reorder, join a circuit, and leave it, refusing a drop
   ]);
 });
 
+test('the Rail keeps a large Library searchable, keyboard accessible and draggable across tab switches', async ({ page }) => {
+  const name = (index: number) => `Rail exercise ${String(index).padStart(3, '0')}`;
+  const exercises = Array.from({ length: 240 }, (_, id) => ({
+    id, name: name(id), stableId: null, aliases: [], modalityTerms: [],
+    tagTerms: id % 2 ? [{ name: 'Strength', governanceStatus: 'active' }] : [],
+    default_demo_url: id === 1 ? '/rail-demo.svg' : null,
+  }));
+  await page.route('**/rail-demo.svg', route => route.fulfill({
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"/>',
+  }));
+  await page.route('**/api/client-workspace?*', route => route.fulfill({ json: {
+    clientEmail, initialExercises: exercises, clientHistory: [], initialData: { name: 'Sample', trainingPlan: [] },
+    initialAssignedExercises: [], initialResources: [], publishedWorkouts: [], publishedDates: [],
+  } }));
+  await page.goto(`/builder/${encodeURIComponent(clientEmail)}?view=build`);
+  const rail = page.locator('.build-rail');
+  const card = (index: number) => rail.locator('div.group').filter({ hasText: name(index) });
+  await expect(card(1)).toBeVisible();
+  const mounted = await rail.getByTitle('Add to workout').count();
+  expect(mounted).toBeLessThan(exercises.length / 2);
+
+  // Follow the native tab order past the end of the initially mounted rows.
+  await card(mounted - 1).getByTitle('Add to workout').focus();
+  await page.keyboard.press('Tab');
+  await expect(card(mounted).getByTitle('Fix media')).toBeFocused();
+
+  const list = rail.getByRole('list', { name: 'Exercises' });
+  await list.evaluate(el => el.scrollTop = 0);
+  await card(1).getByTitle('View Demo').click();
+  const preview = card(1).getByRole('img');
+  await expect(preview).toBeVisible();
+  await expect.poll(async () => {
+    const image = await preview.boundingBox();
+    return (await card(2).boundingBox())!.y >= image!.y + image!.height;
+  }).toBe(true);
+  await list.evaluate(el => el.scrollTop = el.scrollHeight);
+  await expect(card(239)).toBeInViewport();
+  await expect(preview).toBeAttached();
+  await page.getByRole('button', { name: 'Progress', exact: true }).click();
+  await expect(page.locator('.client-progress')).toBeVisible();
+  await page.getByRole('button', { name: 'Build', exact: true }).click();
+  await expect(card(239)).toBeInViewport();
+  await fitBuildOnScreen(page);
+  await addNamedSection(page, 'Warm-up');
+  const section = page.getByRole('region', { name: 'Warm-up section' });
+  await drag(page, card(239), section, 'middle', async () => {
+    await list.evaluate(el => el.scrollTop = 0);
+    await expect(preview).toBeInViewport();
+    await expect(card(239)).toBeAttached();
+  });
+  await expect(section.getByText(name(239), { exact: true })).toBeVisible();
+
+  await findOnRail(page, name(180));
+  await expect(rail.getByTitle('Add to workout')).toHaveCount(1);
+});
+
 test('Rail search and opt-in facets compose without legacy modality exclusions', async ({ page, request }) => {
   await request.delete('/api/draft', { data: { email: clientEmail } });
   await page.addInitScript((email) => {

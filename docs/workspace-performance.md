@@ -1,8 +1,6 @@
 # Client workspace switching
 
-**Build caused the longest wait.** With 200 ms added to each service call, the median first visit took 676 ms on main and 466 ms after the fix. Starting the published plan and Library reads together saved one round trip. Both reads are fresh on workspace load. A plan failure still stops the editor, and a Library failure still falls back to the mirror.
-
-Build also rendered the editor when its data arrived after the coach had already switched away. Keeping the response and deferring that first render until Build is visible cut the idle median for a rapid switch through Build to Sessions from 303 to 73 ms. Once visible, the editor stays mounted with its draft. Ordinary returns to Build still took about 150 ms.
+**First visits and returns had different costs.** Opening Build for the first time took 676 ms on main with 200 ms added per service call. Starting the two independent reads together and drawing only the nearby exercises brought that median to 342 ms. On an ordinary return there was no workspace request. Reducing the browser work cut that idle median from 150 to 20 ms.
 
 ## Click to usable content
 
@@ -10,21 +8,41 @@ Linux x64 development VM, 6 vCPUs, 9.7 GiB RAM, Node 24.21.0, Chromium 153.0.801
 
 | Visit and tab | Idle main | Idle fixed | +200 ms main | +200 ms fixed |
 | --- | ---: | ---: | ---: | ---: |
-| First · Cockpit | 105 (96–112) | 106 (97–126) | 290 (284–304) | 287 (276–291) |
-| First · Build | 290 (281–314) | 293 (281–330) | 676 (665–684) | 466 (460–472) |
-| First · Sessions | 199 (152–211) | 198 (156–210) | 200 (154–210) | 157 (147–213) |
-| First · Messages | 77 (68–85) | 74 (68–93) | 273 (265–279) | 270 (264–278) |
-| First · Progress | 132 (129–140) | 131 (125–140) | 132 (128–140) | 132 (126–140) |
-| Repeat · Cockpit | 78 (75–82) | 75 (74–81) | 80 (75–85) | 76 (74–85) |
-| Repeat · Build | 150 (146–155) | 149 (144–159) | 151 (148–160) | 149 (148–156) |
-| Repeat · Sessions | 74 (70–79) | 73 (71–84) | 75 (70–79) | 75 (70–77) |
-| Repeat · Messages | 56 (54–59) | 55 (54–60) | 58 (54–60) | 58 (54–64) |
-| Repeat · Progress | 95 (92–98) | 98 (95–101) | 95 (91–99) | 95 (93–99) |
-| Rapid · Cockpit | 281 (249–300) | 89 (83–110) | 271 (260–294) | 269 (259–277) |
-| Rapid · Build | 318 (306–333) | 310 (302–325) | 692 (686–706) | 489 (479–517) |
-| Rapid · Sessions | 303 (233–352) | 73 (68–93) | 80 (64–96) | 77 (66–93) |
-| Rapid · Messages | 181 (173–195) | 71 (62–77) | 260 (248–266) | 260 (248–274) |
-| Rapid · Progress | 240 (235–263) | 103 (98–112) | 97 (95–102) | 97 (95–121) |
+| First · Cockpit | 105 (96–112) | 99 (70–122) | 290 (284–304) | 269 (260–286) |
+| First · Build | 290 (281–314) | 146 (134–174) | 676 (665–684) | 342 (328–363) |
+| First · Sessions | 199 (152–211) | 90 (68–120) | 200 (154–210) | 84 (71–107) |
+| First · Messages | 77 (68–85) | 42 (36–56) | 273 (265–279) | 242 (236–252) |
+| First · Progress | 132 (129–140) | 54 (45–74) | 132 (128–140) | 59 (49–89) |
+| Repeat · Cockpit | 78 (75–82) | 21 (17–30) | 80 (75–85) | 21 (16–28) |
+| Repeat · Build | 150 (146–155) | 20 (18–26) | 151 (148–160) | 21 (19–26) |
+| Repeat · Sessions | 74 (70–79) | 23 (18–34) | 75 (70–79) | 24 (19–30) |
+| Repeat · Messages | 56 (54–59) | 14 (10–22) | 58 (54–60) | 15 (11–21) |
+| Repeat · Progress | 95 (92–98) | 39 (32–49) | 95 (91–99) | 37 (30–49) |
+| Rapid · Cockpit | 281 (249–300) | 67 (61–96) | 271 (260–294) | 264 (252–283) |
+| Rapid · Build | 318 (306–333) | 165 (138–208) | 692 (686–706) | 347 (327–362) |
+| Rapid · Sessions | 303 (233–352) | 77 (63–89) | 80 (64–96) | 88 (63–107) |
+| Rapid · Messages | 181 (173–195) | 78 (49–89) | 260 (248–266) | 264 (245–276) |
+| Rapid · Progress | 240 (235–263) | 63 (52–68) | 97 (95–102) | 57 (52–70) |
+
+## What the hidden tabs did
+
+A separate instrumented run on the earlier fix (`5fb6cc2`) showed a switch from Sessions to Messages rendering all 560 draggable exercise cards and formatting 246 dates across the workspace. Only nine cards fit in the visible rail when Build was open. The rail contained 11,200 descendant elements. In a 32-second observation after the tabs settled there were no further fetches. A single quiet interval cannot rule out other background activity.
+
+The editor, session review and other visited panels stay mounted so drafts and ongoing work survive. Stable callbacks let React skip panels whose inputs are unchanged. Active flags, focus requests, agenda saves and panel state still update normally. Date labels reuse two formatters.
+
+The rail measures variable-height rows and keeps the active preview, drag source and focused controls mounted. At the same viewport the rail initially held 15 of the 560 cards, with 316 descendant elements. Search and facets still cover the full set. The tradeoff is a larger lazy download. Across all 18 first Build visits, decoded JavaScript grew from 223,364 to 269,859 bytes. The first visit still improved on loopback. Transfer time on a slower link will depend on bandwidth and compression.
+
+To isolate this part of the change, the same diagnostic was rerun on `5fb6cc2` immediately before the rendering work. That version already overlapped the service reads and deferred mounting an unopened editor. The table shows the nine idle returns per tab in ms. The last two columns compare renderer medians, which can extend past the first usable frame.
+
+| Return | Earlier fix | Final | Script | Style + layout |
+| --- | ---: | ---: | ---: | ---: |
+| Cockpit | 86 (76–123) | 21 (17–30) | 102.5 → 23.1 | 6.5 → 6.0 |
+| Build | 161 (157–174) | 20 (18–26) | 59.5 → 7.6 | 80.2 → 7.5 |
+| Sessions | 80 (77–95) | 23 (18–34) | 67.1 → 21.1 | 15.0 → 5.8 |
+| Messages | 62 (58–76) | 14 (10–22) | 55.8 → 7.0 | 3.7 → 2.9 |
+| Progress | 109 (104–118) | 39 (32–49) | 102.5 → 21.2 | 7.1 → 6.9 |
+
+As a separate check on visit order, a temporary variation ran all 20 directions between tabs with 200 ms added per service call. Each of two fresh contexts opened all five tabs and completed a warmup circuit. Starting at Progress, follow the circuit above in steps of one, three, two and four positions, five clicks per step size. Repeat that sequence three times per context. That gave six samples per direction and 120 returns per build. All 20 medians fell. Across the 120 clicks the median went from 70 ms (49–168) on `5fb6cc2` to 20 ms (8–45). Both runs made the same 240 API requests by route and count, including 96 upstream calls.
 
 ## Where the time went
 
@@ -43,25 +61,23 @@ Median first visit on main, in ms. The table follows the request that supplies e
 | Messages | 200 | | 52 | 5 | 203 | 202 | 0 | 201 |
 | Progress | 200 | | 109 | 11 | 15 | 14 | 5.2 | 0 |
 
-- **Build.** With 200 ms added, the Library request started 209 ms into the handler on main. The two services were the largest measured wait. The editor still has to process a 1.38 MB workspace and lay out its exercise list. At zero added delay the last script finished around 61 ms, overlapping the workspace response. On return no workspace request was made. The browser spent about 54 ms in script and 76 ms in style and layout on main.
-- **Rapid switches.** A run with concurrent reads alone cut delayed first Build to 464 ms but moved work into other tabs. Rapid Cockpit went from 271 to 307 ms and Messages from 260 to 301 ms. A browser test confirmed the editor mounted after the coach had left. Its mount-time vocabulary request appeared in all 36 idle bursts leaving Build on main and none after the fix. Deferring that initial hidden mount cut idle script time across the three clicks ending in Sessions from 321 to 92 ms. The wait before its list request started fell from 221 to 30 ms. With slower services the target can appear before Build's data even arrives, explaining some faster rapid results under delay.
-- **Cockpit and Progress.** On return with added delay, Cockpit showed the previous live workout at 80 ms on main. The new live week response ended at 305 ms. Progress read its local history again in 12 ms including about 5 ms in SQLite. These reads still run on activation.
-- **Sessions and Messages.** The Sessions list and detail were sequential, both local. The first list request started about 100 ms after the click. The first conversation list needed one service round trip. Returning showed the existing list without fetching it again. Activity badge requests can run separately.
-
-After the fix, the two delayed Build reads started 0.6 and 0.8 ms into the handler. With their waits overlapping, the median API duration fell from 442 to 239 ms. Node took 237 ms including 6.2 ms in SQLite. The last lazy script finished 15 ms after the click. Browser execution and style/layout took about 134 and 94 ms respectively. The rapid median ending on Build fell from 692 to 489 ms. Changes of a few ms and differences inside the wide first Sessions range are inconclusive.
+- **Build.** On main the second service call began 209 ms into the delayed handler. On the final build the plan and Library reads started at 0.8 and 0.9 ms. The median API time fell from 442 to 249 ms, including 244 ms in Node and 6.9 ms in SQLite. A plan failure still stops the editor. The concurrent Library read may finish in the background, and only a failed Library read can fall back to the mirror. The browser still receives a 1.38 MB workspace. With the added delay, the final lazy script finished at 29 ms and script execution and style/layout took 72 and 28 ms respectively.
+- **Rapid switches.** Rendering the editor after the coach left blocked the next tab. Studio now keeps the module and data ready and defers that first render until Build is visible. Its mount-time vocabulary request appeared in all 36 idle bursts leaving Build on main and two on the final build. In both, the workspace and builder script finished loading before the next click. In bursts ending on Sessions, idle script time fell from 321 to 63 ms and the list request started at 14 ms instead of 221 ms. When services were slow, the destination could appear before Build's response arrived even on main. The delayed ranges for rapid Messages and Sessions overlap, so no gain is clear there.
+- **Cockpit and Progress.** Both still refresh on activation. With added delay, the retained live workout was usable at 21 ms on return and the new week response finished at 241 ms. Progress read the local history again in 17 ms, including 5.9 ms in SQLite.
+- **Sessions and Messages.** The list and detail reads for Sessions were sequential and local. The first list request began at 17 ms on the final idle build, down from 100 ms. Messages still needed a service round trip for the first conversation list. Returning showed the existing list without fetching it again. Activity badge requests can run separately.
 
 ## Capacity and limits
 
-The guest was 99–100% idle immediately before each measured sequence. Utilization covers the whole guest including Chromium. Peak CPU and memory readings use approximately 250 ms samples. Node RSS includes both servers and the driver. The Node process averaged 0.2–0.3 CPU cores.
+The guest was 99–100% idle immediately before the main and final sequences. Utilization covers the whole guest including Chromium. Peak CPU and memory readings use approximately 250 ms samples. Node RSS includes both servers and the driver. The Node process averaged 0.2–0.3 CPU cores.
 
 | Run | CPU busy mean / peak | Node peak RSS | Minimum available RAM |
 | --- | ---: | ---: | ---: |
 | Idle main | 26% / 50% | 430 MiB | 7,995 MiB |
-| Idle fixed | 25% / 45% | 441 MiB | 8,061 MiB |
+| Idle fixed | 24% / 49% | 522 MiB | 8,060 MiB |
 | +200 ms main | 17% / 41% | 433 MiB | 8,018 MiB |
-| +200 ms fixed | 17% / 58% | 461 MiB | 8,007 MiB |
+| +200 ms fixed | 17% / 50% | 526 MiB | 8,013 MiB |
 
-There was no sustained whole-guest saturation in these runs. They isolate costs for one coach with synthetic history on loopback. Real networks, service processing, simultaneous users, live video, media-heavy libraries and other VM jobs can change the balance. A capacity decision would need correlated slow-click browser traces, server queue and event-loop delay, upstream wait, SQLite time, CPU contention and memory pressure from the affected environment. These results alone do not justify resizing.
+Peak Node RSS was higher on the final build. This includes the fixture services and test driver, and does not measure browser heap. The guest did not show sustained CPU or memory pressure. They isolate costs for one coach with synthetic history on loopback. Real networks, service processing, simultaneous users, live video, media-heavy libraries and other VM jobs can change the balance. A capacity decision would need correlated slow-click browser traces, server queue and event-loop delay, upstream wait, SQLite time, CPU contention and memory pressure from the affected environment. These results alone do not justify resizing.
 
 ## Reproduce
 
@@ -90,7 +106,7 @@ For the baseline, use the same two profiler files (`e2e/profile-workspace.mjs` a
 - Two synthetic clients with 52 weeks each, 156 published workouts of six exercises, 936 prescriptions, 2,808 checked and logged sets and 52 session reviews with 300 transcript segments apiece. The selected client has 25 conversations, one unread. The shared Library has 560 exercises without media. Today's date is UTC.
 - Headless Chromium at 1440 × 1000. Each lap uses seven fresh browser contexts. The server and browser processes stay up. Each condition starts with one full discarded lap. The clock excludes document loading and initial hydration.
 - First visits start from Cockpit, then open Build, Sessions, Messages and Progress in order. A separate context starts on Progress for the first Cockpit click. Repeat visits make a second circuit in the original workspace. Allow pending requests to finish between individual switches.
-- Each rapid sample starts a fresh workspace and schedules three mouse clicks 60 ms apart. The median observed gap was 60.3 ms on both builds (56–66 ms on main, 48–72 ms after the fix). The destination is a first visit. For Cockpit, Sessions and Progress, start with Build then Messages. For Build start with Messages then Sessions. For Messages start with Build then Sessions. Enter through Progress for the Cockpit destination and Cockpit for the others.
+- Each rapid sample starts a fresh workspace and schedules three mouse clicks 60 ms apart. The median observed gap was 60.3 ms on main (56–66 ms) and 60.4 ms after the fix (41–79 ms). The destination is a first visit. For Cockpit, Sessions and Progress, start with Build then Messages. For Build start with Messages then Sessions. For Messages start with Build then Sessions. Enter through Progress for the Cockpit destination and Cockpit for the others.
 - Measure from the last click's browser timestamp through a frame with visible content, checked again on the next animation frame. Require the live workout heading and exercise row, the editable workout title for today, the latest session's editable title, the first conversation button or a populated Progress grid and plotted point. Check the destination again after outstanding requests settle. A retained view can be usable before its refresh completes.
 
 ## Reading the output
