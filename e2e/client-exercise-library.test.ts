@@ -78,3 +78,62 @@ test('stableId and name keys stay separate, and active exercises appear once wit
     ['historical:*', 'Retired Row', true],
   ]);
 });
+
+function submission(id: string, name: string | null, stableId: string | null = null, occurrenceId: string | null = null) {
+  return {
+    exerciseName: name, exerciseStableId: stableId, occurrenceId,
+    video: { messageId: id, createdAt: 1000, durationSeconds: 12, aspect: null, workoutDate: occurrenceId ? '2026-09-01' : null, setLabel: null },
+  };
+}
+
+test('Library groups by stable identity and dated occurrence before falling back to unique names and aliases', () => {
+  const plan = [
+    day('2026-09-01', prescription('Old name', { exerciseStableId: 'ex:a', occurrenceId: 'lift' }), prescription('Retired lift', { exerciseStableId: 'ex:retired' })),
+    day('2026-09-08', prescription('Another lift', { exerciseStableId: 'ex:b', occurrenceId: 'lift' })),
+  ];
+  const a = { ...row(1, 'ex:a', 'New name'), normalizedAliases: ['old alias', 'shared'] };
+  const b = { ...row(2, 'ex:b', 'Another lift'), normalizedAliases: ['shared'] };
+  const cards = clientLibraryExercises(plan, [], [a, b], [
+    submission('direct', 'Another lift', null, 'lift'),
+    submission('tagged', 'Another lift', 'ex:a'),
+    submission('alias', ' Old Alias '),
+    submission('renamed', 'OLD NAME'),
+    submission('legacy', null, null, 'path:0.1'),
+    submission('ambiguous', 'Shared'),
+    submission('unattached', null),
+  ]);
+  assert.deepEqual(cards.map(card => [card.name, card.videos?.map(video => video.messageId)]), [
+    ['New name', ['direct', 'tagged', 'alias', 'renamed']],
+    ['Another lift', undefined],
+    ['Retired lift', ['legacy']],
+  ]);
+  assert.ok(cards[0].previousNames?.includes('Old name'));
+});
+
+test('a video can be the only history left without granting access to new demos or guessing between exercises', () => {
+  const hidden = { ...row(2, 'ex:other', 'Other'), default_demo_url: 'private.mp4', exerciseMedia: media('private') };
+  const cards = clientLibraryExercises([], [], [hidden, row(3, 'ex:a', 'Row'), row(4, 'ex:b', 'Row')], [
+    submission('tagged', 'Other', 'ex:other'),
+    submission('old', 'Removed lift', null, 'lost'),
+    submission('manual', '  REMOVED LIFT  '),
+    submission('missing', null, null, 'missing'),
+    submission('ambiguous', 'Row'),
+    submission('retired', 'Other', 'ex:retired'),
+  ]);
+  assert.deepEqual(cards.map(card => [card.name, card.videos?.map(video => video.messageId)]), [
+    ['Other', ['tagged']], ['Removed lift', ['old', 'manual']], ['Other', ['retired']],
+  ]);
+  assert.doesNotMatch(JSON.stringify(cards), /private|occurrenceId|exerciseName|exerciseStableId/);
+});
+
+test('a dated occurrence can identify the name-only snapshot even when a stable exercise has the same name', () => {
+  const plan = [
+    day('2026-09-01', prescription('Step up', { occurrenceId: 'legacy' })),
+    day('2026-09-08', prescription('Step up', { exerciseStableId: 'ex:step-up' })),
+  ];
+  const cards = clientLibraryExercises(plan, [], [], [
+    submission('direct', 'Step up', null, 'legacy'),
+    submission('unclear', 'Step up'),
+  ]);
+  assert.deepEqual(cards.map(card => card.videos?.map(video => video.messageId)), [['direct'], undefined]);
+});

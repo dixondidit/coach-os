@@ -1,17 +1,12 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import { marked } from 'marked';
-import type { AnatomyDemoSpec } from './anatomyDemo';
-import { normalizePrescriptionName } from './prescriptionResolution';
-import type { PrescriptionMediaSnapshot } from './prescriptionMedia';
-import { prescriptionLeaves, type Prescription, type ProgramDay } from './programGroups';
+import type { ProgramDay } from './programGroups';
+import { clientLibraryExercises, type ClientLibraryRow } from './clientExerciseLibrary';
+import { loadLibrarySubmissions } from './clientMessageVideos';
+import { logEvent } from './logEvent';
 import { loadAllActiveAnatomyDemos, loadCurrentAnatomyDemos, resolveCurrentAnatomyDemos } from './currentAnatomyDemo';
 import { currentExerciseMediaByStableId, loadCurrentExerciseMedia, resolveCurrentExerciseMedia, type CurrentExerciseMediaRow } from './currentExerciseMedia';
 import { loadExerciseGuideLinks, resolveExerciseGuideLinks } from './exerciseGuideDelivery';
-
-type DashboardLibraryExercise = {
-  id: number; stableId: string; name: string; tags: string | null; modality: string | null;
-  default_demo_url: string | null; exerciseMedia?: PrescriptionMediaSnapshot[]; anatomyDemo?: AnatomyDemoSpec | null; isHistoricalSnapshot?: boolean;
-};
 
 export type ClientDashboardProfile = { name?: string; email?: string; coachNotes?: string; trainingPlan?: ProgramDay[] };
 export type ClientDashboardTarget = { exists: boolean; paused?: boolean; archived: boolean; email: string; clientData: ClientDashboardProfile | null };
@@ -78,11 +73,7 @@ export async function loadClientWorkout(db: D1Database, target: ClientDashboardT
 
 export async function loadClientLibrary(db: D1Database, email: string) {
   const planResult = await db.prepare('SELECT data FROM client_plans WHERE email = ?').bind(email).first<{data: string}>();
-  const prescriptions: Prescription[] = [];
-  if (planResult?.data) {
-    const plan = JSON.parse(planResult.data) as { trainingPlan?: ProgramDay[] };
-    for (const day of plan.trainingPlan || []) for (const { prescription } of prescriptionLeaves(day)) if (prescription.name) prescriptions.push(prescription);
-  }
+  const plan = JSON.parse(planResult?.data || '{}') as { trainingPlan?: ProgramDay[] };
   const assignedResult = await db.prepare('SELECT exercise_id FROM client_exercises WHERE client_email = ?').bind(email).all<{exercise_id: number}>();
   const assignedIds = (assignedResult.results || []).map(row => row.exercise_id);
   const normalized = await db.prepare(`
@@ -92,7 +83,7 @@ export async function loadClientLibrary(db: D1Database, email: string) {
       (SELECT url FROM exercise_media WHERE exercise_media.exercise_id = exercises.id AND is_primary = 1 ORDER BY display_order LIMIT 1) AS default_demo_url,
       COALESCE((SELECT json_group_array(exercise_aliases.normalized_alias) FROM exercise_aliases WHERE exercise_aliases.exercise_id = exercises.id), '[]') AS aliases
     FROM exercises JOIN exercise_identities ON exercise_identities.exercise_id = exercises.id
-  `).all<DashboardLibraryExercise & {isActive: number; aliases: string}>();
+  `).all<Omit<ClientLibraryRow, 'normalizedAliases'> & { aliases: string }>();
   const normalizedMedia = await db.prepare(`
     SELECT exercise_media.exercise_id AS exerciseId, exercise_identities.stable_id AS exerciseStableId,
       exercise_media_details.stable_id AS exerciseMediaStableId, media_assets.stable_id AS mediaAssetStableId,
@@ -113,32 +104,19 @@ export async function loadClientLibrary(db: D1Database, email: string) {
     ORDER BY exercise_media.exercise_id, exercise_media.display_order, exercise_media.id
   `).all<CurrentExerciseMediaRow & {exerciseId: number}>();
   const currentMedia = currentExerciseMediaByStableId(normalizedMedia.results || []);
-  const currentAnatomy = await loadAllActiveAnatomyDemos(db);
+  const [currentAnatomy, submissions] = await Promise.all([
+    loadAllActiveAnatomyDemos(db),
+    loadLibrarySubmissions(db, email).catch(error => {
+      // A video lookup failure must not take away the client's instructional demos.
+      logEvent('client-library.videos-failed', {}, error);
+      return [];
+    }),
+  ]);
   const rows = (normalized.results || []).map(row => ({
-    ...row, exerciseMedia: currentMedia.get(row.stableId), anatomyDemo: currentAnatomy.get(row.stableId) ?? null, normalizedName: normalizePrescriptionName(row.name),
+    ...row, exerciseMedia: currentMedia.get(row.stableId), anatomyDemo: currentAnatomy.get(row.stableId) ?? null,
     normalizedAliases: JSON.parse(row.aliases) as string[],
   }));
-  const historicalStableIds = new Set(prescriptions.map(item => item.exerciseStableId).filter(Boolean));
-  const historicalNames = new Set(prescriptions.filter(item => !item.exerciseStableId).map(item => normalizePrescriptionName(item.name)));
-  const resolvedHistoricalNames = new Set<string>();
-  const exercises: DashboardLibraryExercise[] = rows.filter(row => {
-    const historical = historicalStableIds.has(row.stableId) || historicalNames.has(row.normalizedName) || row.normalizedAliases.some(alias => historicalNames.has(alias));
-    if (historical) { resolvedHistoricalNames.add(row.normalizedName); row.normalizedAliases.forEach(alias => resolvedHistoricalNames.add(alias)); }
-    return row.isActive === 1 && (assignedIds.includes(row.id) || historical);
-  }).map(({ isActive: _active, aliases: _aliases, normalizedName: _name, normalizedAliases: _aliasesNorm, ...row }) => {
-    const snapshot = prescriptions.find(item => item.exerciseStableId === row.stableId && item.exerciseMedia?.length)?.exerciseMedia;
-    const snapshotAnatomy = prescriptions.find(item => item.exerciseStableId === row.stableId && item.anatomyDemo)?.anatomyDemo ?? null;
-    const anatomyDemo = row.anatomyDemo ?? snapshotAnatomy;
-    return { ...row, exerciseMedia: row.exerciseMedia?.length ? row.exerciseMedia : snapshot, ...(anatomyDemo ? { anatomyDemo } : {}) };
-  });
-  for (const [index, prescription] of prescriptions.entries()) {
-    const normalizedName = normalizePrescriptionName(prescription.name);
-    const resolved = prescription.exerciseStableId ? rows.find(row => row.stableId === prescription.exerciseStableId)
-      : rows.find(row => row.normalizedName === normalizedName || row.normalizedAliases.includes(normalizedName));
-    if (resolved?.isActive === 1 || (!prescription.exerciseStableId && resolvedHistoricalNames.has(normalizedName))) continue;
-    const demo = prescription.demo?.images?.[0] || prescription.demo?.gif || prescription.demo?.video || null;
-    exercises.push({ id: -(index + 1), stableId: prescription.exerciseStableId || `historical:${index}`, name: prescription.name, tags: '[]', modality: null, default_demo_url: demo, exerciseMedia: prescription.exerciseMedia, ...(prescription.anatomyDemo ? { anatomyDemo: prescription.anatomyDemo } : {}), isHistoricalSnapshot: true });
-  }
+  const exercises = clientLibraryExercises(plan.trainingPlan ?? [], assignedIds, rows, submissions);
   return { exercises, assignedIds };
 }
 

@@ -38,8 +38,10 @@ type Props = {
   prescription: GuideLinkedPrescription;
   /** Draw the row as its own bordered card — for a list that is not already a ledger. */
   framed?: boolean;
-  /** Stretch the details toggle across the entire row (used in Library where opening the demo is the only row action). */
+  /** Stretch the details toggle across the Library row. */
   rowToggle?: boolean;
+  /** The Library's separate submission list. Opening either panel stops the other player. */
+  myVideos?: { count: number; panel: ReactNode };
   /**
    * What one row of a ramp is called. Inside a superset or circuit the rows
    * are the block's rounds; in a straight-set block a client calls them sets.
@@ -93,9 +95,10 @@ type Props = {
  * by set takes the place of the prescription (mock 3B), so the plan is still
  * read in full next to what was done.
  */
-export default function ExerciseRow({ prescription, framed = false, rowToggle = false, roundLabel = 'Set', currentRound, logRound, currentSide, rounds, check, log }: Props) {
+export default function ExerciseRow({ prescription, framed = false, rowToggle = false, myVideos, roundLabel = 'Set', currentRound, logRound, currentSide, rounds, check, log }: Props) {
   const { apiUrl } = useDashboardRuntime();
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [panel, setPanel] = useState<'details' | 'videos' | null>(null);
+  const isExpanded = panel === 'details';
   const formCheck = useFormCheck(prescription.occurrenceId);
   const media = useMemo(() => rowMedia(prescription), [prescription]);
   const { still, hasExpandableContent } = media;
@@ -116,10 +119,13 @@ export default function ExerciseRow({ prescription, framed = false, rowToggle = 
   const isNext = next && log && next.occurrence === log.slots[0]?.occurrence && next.side === (currentSide ?? '');
   const hasSecondaryStrip = Boolean(log?.canLog || formCheck || lastHint);
   const showTable = Boolean((log && logged) || !prescription.uniform);
+  const interactiveRow = rowToggle && (hasExpandableContent || myVideos);
+  const spacing = hasSecondaryStrip || showTable ? 'pt-2.5 pb-1.5' : rowToggle && !interactiveRow ? 'py-3.5' : 'py-2.5';
+  const highlighted = isExpanded || (panel === 'videos' && myVideos);
 
   return (
     <div data-exercise-occurrence={prescription.occurrenceId || prescription.name} className={framed ? 'overflow-hidden rounded-xl border border-dash-line bg-white' : 'bg-white'}>
-      <div className={`flex gap-3 pr-2.5 ${check ? 'pl-2' : 'pl-4'} ${hasSecondaryStrip || showTable ? 'pt-2.5 pb-1.5' : rowToggle && !hasExpandableContent ? 'py-3.5' : 'py-2.5'} items-center ${rowToggle && hasExpandableContent ? `relative transition-colors ${isExpanded ? 'bg-dash-accent-tint/25' : 'hover:bg-dash-ground/60'}` : ''}`}>
+      <div className={`flex items-center gap-3 pr-2.5 ${check ? 'pl-2' : 'pl-4'} ${spacing} ${interactiveRow ? `relative transition-colors ${highlighted ? 'bg-dash-accent-tint/25' : 'hover:bg-dash-ground/60'}` : ''}`}>
         {check && (
           <button
             type="button"
@@ -137,6 +143,19 @@ export default function ExerciseRow({ prescription, framed = false, rowToggle = 
         <div className="min-w-0 flex-1">
           {isNext && <p className="mb-1 text-xs font-semibold text-dash-accent">{next.rounds > 1 ? `Next in round ${next.round}` : 'Up next'}</p>}
           <h3 className={`text-base font-semibold leading-snug ${check?.checked ? 'text-dash-faint' : 'text-dash-ink'}`}>{prescription.name}</h3>
+          {myVideos && (
+            <button
+              type="button"
+              aria-label={`My videos for ${prescription.name} (${myVideos.count})`}
+              aria-expanded={panel === 'videos'}
+              onClick={() => setPanel(panel === 'videos' ? null : 'videos')}
+              className={`-mb-1.5 inline-flex min-h-11 items-center gap-1.5 text-[13px] font-semibold text-dash-accent hover:underline ${hasExpandableContent ? 'relative z-10' : 'after:absolute after:inset-0'}`}
+            >
+              <Video size={16} aria-hidden="true" /> My videos
+              <span className="rounded-full bg-dash-accent-tint px-2 text-xs tabular-nums">{myVideos.count}</span>
+              <ChevronDown size={14} className={panel === 'videos' ? 'rotate-180' : ''} aria-hidden="true" />
+            </button>
+          )}
           <InstructionMarkers
             markers={prescription.markers}
             density="full"
@@ -155,9 +174,10 @@ export default function ExerciseRow({ prescription, framed = false, rowToggle = 
               hasAnatomy={media.hasAnatomy}
               anatomyLeads={media.anatomyLeads}
               isExpanded={isExpanded}
-              onToggle={() => setIsExpanded((value) => !value)}
+              onToggle={() => setPanel(isExpanded ? null : 'details')}
               apiUrl={apiUrl}
               stretchRow={rowToggle}
+              labelDemo={Boolean(myVideos)}
             />
           )
           : <span className="w-[52px] shrink-0" aria-hidden="true" />}
@@ -220,6 +240,7 @@ export default function ExerciseRow({ prescription, framed = false, rowToggle = 
         </div>
       )}
       {isExpanded && hasExpandableContent && <RowDetails prescription={prescription} media={media} />}
+      {panel === 'videos' && myVideos?.panel}
       {logging && log && <LogSheet exerciseName={prescription.name} log={log} roundLabel={roundLabel} currentRound={logRound ?? currentRound} currentSide={currentSide} onClose={closeLog} />}
     </div>
   );
@@ -454,7 +475,7 @@ export function stillIdentity(still: PrescriptionStill) {
  * signs what is looked at rather than all of it; the link it gets is shared
  * with the open panel and the print sheet.
  */
-export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLeads = false, isExpanded, onToggle, apiUrl, stretchRow = false }: {
+export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLeads = false, isExpanded, onToggle, apiUrl, stretchRow = false, labelDemo = false }: {
   still: PrescriptionStill | null;
   name: string;
   playable: boolean;
@@ -464,13 +485,14 @@ export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLea
   onToggle: () => void;
   apiUrl: (input: string | URL) => string;
   stretchRow?: boolean;
+  labelDemo?: boolean;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const near = useNearViewport(ref);
   const [src, setSrc] = useState<string | null>(still?.source === 'url' ? still.url : null);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   // One name per exercise; aria-expanded carries open or closed.
-  const label = `Show details for ${name}`;
+  const label = `Show ${labelDemo ? 'demo' : 'details'} for ${name}`;
   const stretchClass = stretchRow ? "after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-dash-accent" : '';
 
   useEffect(() => {
@@ -489,8 +511,9 @@ export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLea
 
   if (!still) {
     return (
-      <span className="flex w-[52px] shrink-0 justify-center">
-        <button type="button" onClick={onToggle} className={`group -my-1.5 flex h-11 w-11 items-center justify-center rounded-full ${stretchClass}`} aria-label={label} aria-expanded={isExpanded}>
+      <span className="flex min-w-[52px] shrink-0 justify-center">
+        <button type="button" onClick={onToggle} className={`group -my-1.5 flex h-11 min-w-11 items-center justify-center rounded-full ${stretchClass}`} aria-label={label} aria-expanded={isExpanded}>
+          {labelDemo && <span className="text-[13px] font-semibold text-dash-accent">Demo</span>}
           <span className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${isExpanded ? 'bg-dash-ink text-white' : 'text-dash-faint group-hover:bg-dash-ground group-hover:text-dash-ink'}`}>
             {isExpanded
               ? <ChevronDown size={18} className="rotate-180" aria-hidden="true" />

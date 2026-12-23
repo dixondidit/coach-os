@@ -29,11 +29,17 @@ function startingAt(iframeUrl: string, timeMs: number) {
   return url.toString();
 }
 
-const length = (seconds: number | null) => {
-  if (seconds === null) return '';
+export function videoDuration(seconds: number) {
   const whole = Math.round(seconds);
-  return ` · ${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
-};
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
+const length = (seconds: number | null) => seconds === null ? '' : ` · ${videoDuration(seconds)}`;
+
+export function MessageVideoFrame({ src, aspect, title = 'Video message' }: { src: string; aspect: number | null; title?: string }) {
+  return <iframe src={src} title={title} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen
+    className="block w-full rounded-lg bg-black" style={{ aspectRatio: String(aspect ?? 9 / 16), maxHeight: '70vh' }} />;
+}
 
 /**
  * A message's video. A ready video rests as a play button and signs its
@@ -153,7 +159,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
 
   if (iframeUrl) {
     return <figure ref={setRoot} className="comm-video">
-      <iframe key={player} src={iframeUrl} title="Video message" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen style={frame} />
+      <MessageVideoFrame key={player} src={iframeUrl} aspect={video.aspect} />
       {coach && archived && <figcaption className="comm-muted">Archived in Coach OS</figcaption>}
       {saveControl}
     </figure>;

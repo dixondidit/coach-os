@@ -983,3 +983,118 @@ test('post-workout feedback routes into Messages, joins the workout thread, and 
 
   await clientContext.close();
 });
+
+test('Library filters personal videos, plays only the tapped submission and keeps the demo separate', async ({ page, request }) => {
+  const worker = 'http://127.0.0.1:4323';
+  const email = `library-${crypto.randomUUID()}@example.com`;
+  const other = `other-${crypto.randomUUID()}@example.com`;
+  const workoutDate = '2026-09-09';
+  const exercise = { kind: 'prescription', uniform: true, perRound: [{ reps: '8', load: '', rpe: '' }], notes: '' };
+  const plan = { name: 'Library client', joined: '2026-01-01', trainingPlan: [{ date: workoutDate, title: 'Strength', nodes: [
+    { ...exercise, occurrenceId: 'squat', name: 'Box squat', demo: { video: `${worker}/demo.webm` } },
+    { ...exercise, occurrenceId: 'carry', name: 'Suitcase carry' },
+  ] }] };
+  for (const client of [email, other]) {
+    const saved = await savePlanFixture(request, 'http://127.0.0.1:4324/api/admin/save-plan', {
+      headers: serviceHeaders, data: { email: client, data: JSON.stringify({ ...plan, email: client }) },
+    });
+    expect(saved.status(), await saved.text()).toBe(200);
+  }
+
+  const now = Date.now();
+  const [older, newer, carry] = Array.from({ length: 3 }, () => crypto.randomUUID());
+  const db = openD1();
+  try {
+    db.prepare('INSERT INTO client_exercises (client_email, exercise_id) VALUES (?, 9002)').run(email);
+    for (const [id, occurrence, name, sent] of [
+      [older, 'squat', 'Box squat', now - 86400000],
+      [newer, 'squat', 'Box squat', now - 60000],
+      [carry, 'carry', 'Suitcase carry', now - 1000],
+    ] as const) {
+      db.prepare('INSERT INTO client_conversations (id, client_email, title, workout_date, occurrence_id, exercise_name, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(id, email, 'Private thread', workoutDate, occurrence, name, sent);
+      db.prepare("INSERT INTO client_messages (id, conversation_id, sender, body, created_at) VALUES (?, ?, 'client', 'Private message', ?)").run(id, id, sent);
+      db.prepare(`INSERT INTO client_message_videos (message_id, client_email, stream_uid, status, size_bytes, duration_seconds, width, height,
+        preview_url, upload_expires_at, created_at, scheduled_deletion_at) VALUES (?, ?, ?, 'ready', 1024, 2, 640, 360, ?, ?, ?, ?)`)
+        .run(id, email, `clip-${id}`, `https://customer-e2e.cloudflarestream.com/clip-${id}/watch`, sent, sent, sent + 90 * 86400000);
+    }
+  } finally { db.close(); }
+
+  // Only the external player is mocked. The Worker authorizes and signs against the local Stream adapter.
+  const clip = readFileSync('e2e/fixtures/markup-source-2s-30fps.webm');
+  await page.route(`${worker}/demo.webm`, route => route.fulfill({ contentType: 'video/webm', body: clip }));
+  await page.route('https://customer-e2e.cloudflarestream.com/**', route => route.fulfill({
+    contentType: 'text/html', body: `<style>body{margin:0}video{width:100%}</style><video controls muted autoplay loop src="data:video/webm;base64,${clip.toString('base64')}"></video>`,
+  }));
+  const playback: string[] = [];
+  page.on('request', item => {
+    if (item.url().includes('/api/communication/videos/')) playback.push(new URL(item.url()).pathname);
+  });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.context().addCookies([{ name: 'coach-os-mock-email', value: email, url: worker }]);
+  await page.goto(`${worker}/dashboard/library`);
+  await page.getByRole('link', { name: /Exercises/ }).click();
+  const library = page.locator('astro-island[component-url*="ClientExerciseLibrary"]:not([ssr])');
+  await library.waitFor();
+  const props = await library.getAttribute('props');
+  expect(props).toContain(newer);
+  expect(props).not.toMatch(/Private thread|Private message|cloudflarestream|clip-|archived_at|occurrenceId/);
+  await expect(page.getByRole('heading', { name: 'E2E Cable Row' })).toBeVisible();
+  const filter = page.getByRole('button', { name: 'My videos', exact: true });
+  await filter.click();
+  await expect(filter).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('heading', { name: 'E2E Cable Row' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Show demo for Suitcase carry' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'My videos for Suitcase carry (1)' })).toBeVisible();
+  const toggle = page.getByRole('button', { name: 'My videos for Box squat (2)' });
+  const demo = page.getByRole('button', { name: 'Show demo for Box squat' });
+  await toggle.click();
+  const list = page.getByRole('region', { name: 'My videos for Box squat' });
+  const videos = list.getByRole('button', { name: /Play video/ });
+  await expect(videos).toHaveCount(2);
+  await expect(videos.first()).toContainText('0:02');
+  await expect(videos.first()).toContainText('Workout');
+  await expect(videos.first().locator('time')).toHaveAttribute('datetime', new Date(now - 60000).toISOString());
+  await expect(page.locator('iframe, video')).toHaveCount(0);
+  expect(playback).toEqual([]);
+  await videos.first().click();
+  const iframe = list.locator('iframe');
+  await expect(iframe).toHaveAttribute('src', new RegExp(`/e2e-signed-token-clip-${newer}/iframe.*autoplay=true`));
+  expect(playback).toEqual([`/api/communication/videos/${newer}/playback`]);
+  const playing = iframe.contentFrame().locator('video');
+  await expect.poll(() => playing.evaluate((video: HTMLVideoElement) => !video.paused && video.currentTime > 0.1 && video.videoWidth > 0)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.screenshot({ path: 'test-results/library-videos.png', style: 'astro-dev-toolbar { display: none }' });
+
+  await demo.click();
+  await expect(iframe).toHaveCount(0);
+  const demoVideo = page.getByRole('region', { name: 'Exercise media for Box squat' }).locator('video');
+  await expect(demoVideo).toBeVisible();
+  await demoVideo.evaluate((video: HTMLVideoElement) => video.play());
+  await expect.poll(() => demoVideo.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(0);
+  await toggle.click();
+  await expect(demoVideo).toHaveCount(0);
+  expect(playback).toHaveLength(1);
+
+  const update = openD1();
+  try {
+    update.prepare('UPDATE client_message_videos SET scheduled_deletion_at = ? WHERE message_id = ?').run(Date.now() - 1, older);
+  } finally { update.close(); }
+  await videos.last().click();
+  await expect(page.getByRole('status').filter({ hasText: 'This video has expired' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'My videos for Box squat (1)' })).toBeVisible();
+  await expect(videos).toHaveCount(1);
+  await expect(iframe).toHaveCount(0);
+  await page.getByRole('button', { name: 'My videos for Suitcase carry (1)' }).click();
+  await page.getByRole('region', { name: 'My videos for Suitcase carry' }).getByRole('button', { name: /Play video/ }).click();
+  await expect(page.locator('iframe')).toHaveAttribute('src', new RegExp(`clip-${carry}/iframe`));
+
+  const otherLibrary = await request.get(`${worker}/dashboard/library?view=exercises&impersonate=${encodeURIComponent(other)}`);
+  expect(otherLibrary.status()).toBe(200);
+  expect(otherLibrary.headers()['cache-control']).toContain('no-store');
+  const html = await otherLibrary.text();
+  expect(html).toContain('Box squat');
+  expect(html).not.toContain(newer);
+  expect(html).not.toContain('My videos');
+  expect((await request.get(`${worker}/api/communication/videos/${newer}/playback?impersonate=${encodeURIComponent(other)}`)).status()).toBe(403);
+});

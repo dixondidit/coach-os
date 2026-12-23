@@ -2,6 +2,8 @@ import type { D1Database } from '@cloudflare/workers-types';
 import { z } from 'zod';
 import type { CloudflareStreamManagementAdapter } from './cloudflareStreamManagement';
 import { logEvent } from './logEvent';
+import { activeClientCondition } from './activeClient';
+import type { LibrarySubmission } from './clientExerciseLibrary';
 import { MediaProviderRequestError } from './cloudflareManagementTransport';
 import { MediaWorkflowError } from './mediaImageWorkflow';
 import { CommunicationError, communicationMessage, clientCommunicationMessage, resolveSendContext, sendCommunication } from './clientCommunication';
@@ -10,6 +12,7 @@ import { CLIENT_VIDEO_LIMITS, COACH_VIDEO_LIMITS, videoProblem } from './clientV
 import {
   clientVideoView,
   coachVideoView,
+  formatVideoSetLabel,
   normalizeVideoSide,
   type AttachedWorkoutVideo,
   type ClientVideoRow,
@@ -39,6 +42,7 @@ export const CLIENT_VIDEO_UPLOAD_WINDOW_MS = 2 * 60 * 60 * 1000;
 const PLAYBACK_LIFETIME_SECONDS = 4 * 60 * 60;
 const DOWNLOAD_LIFETIME_SECONDS = 60 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const RETENTION_MS = CLIENT_VIDEO_RETENTION_DAYS * DAY_MS;
 
 export const clientVideoUploadSchema = z.object({
   messageId: z.string().uuid(),
@@ -63,7 +67,9 @@ export type ClientVideoStream = Pick<CloudflareStreamManagementAdapter,
   'createTusUpload' | 'inspectVideo' | 'signPlayback' | 'createDownload' | 'signDownload' | 'setScheduledDeletion' | 'setAccessPolicy'>;
 
 async function videoFor(db: D1Database, email: string, messageId: string) {
-  return db.prepare(`${SENT_VIDEO} WHERE v.message_id = ? AND v.client_email = ?`).bind(messageId, email).first<SentVideoRow>();
+  return db.prepare(`${SENT_VIDEO}
+    JOIN client_conversations c ON c.id = m.conversation_id AND c.client_email = v.client_email
+    WHERE v.message_id = ? AND v.client_email = ?`).bind(messageId, email).first<SentVideoRow>();
 }
 
 function uploadFor(row: ClientVideoRow, now: number) {
@@ -117,7 +123,7 @@ async function startMessageVideoUpload(options: { db: D1Database; stream: Client
   await resolveSendContext(options.db, options.email, input);
 
   const conversationId = input.conversationId || `message:${input.messageId}`;
-  const scheduledDeletionAt = now + CLIENT_VIDEO_RETENTION_DAYS * DAY_MS;
+  const scheduledDeletionAt = now + RETENTION_MS;
   const uploadExpiresAt = now + CLIENT_VIDEO_UPLOAD_WINDOW_MS;
   const upload = await options.stream.createTusUpload({
     filename: `${coach ? 'coach-reply' : 'client-submission'}-${input.messageId}`,
@@ -183,10 +189,52 @@ export async function signClientVideoPlayback(options: { db: D1Database; stream:
   const now = options.now ?? Date.now();
   const row = await videoFor(options.db, options.email, options.messageId);
   if (!row) throw new CommunicationError('Forbidden', 403);
-  if (row.scheduled_deletion_at <= now) throw new CommunicationError('This video has expired', 410);
+  const deletion = Math.min(row.scheduled_deletion_at, row.created_at + RETENTION_MS);
+  if (deletion <= now) throw new CommunicationError('This video has expired', 410);
   if (row.status !== 'ready' || !row.preview_url) throw new CommunicationError('This video is still processing', 409);
-  const expiresAt = Math.floor(now / 1000) + PLAYBACK_LIFETIME_SECONDS;
+  const expiresAt = Math.min(Math.floor(deletion / 1000), Math.floor(now / 1000) + PLAYBACK_LIFETIME_SECONDS);
   return { delivery: await options.stream.signPlayback({ providerAssetId: row.stream_uid, previewUrl: row.preview_url, expiresAt, autoplay: true }) };
+}
+
+/** Read only playable client submissions. The exercise keys stay on the server. */
+export async function loadLibrarySubmissions(db: D1Database, email: string, now = Date.now()): Promise<LibrarySubmission[]> {
+  const result = await db.prepare(`
+    SELECT v.message_id, m.created_at, v.duration_seconds, v.width, v.height,
+      v.exercise_name, v.exercise_stable_id, v.workout_date, v.occurrence_id, v.set_round, v.set_side,
+      c.exercise_name AS original_name, c.workout_date AS original_date, c.occurrence_id AS original_occurrence,
+      (SELECT MIN(s.exercise_stable_id) FROM logged_sets s
+       WHERE s.client_email = v.client_email AND s.workout_date = c.workout_date AND s.occurrence_key = c.occurrence_id
+       HAVING COUNT(DISTINCT s.exercise_stable_id) = 1) AS original_stable_id
+    FROM client_message_videos v
+    JOIN client_messages m ON m.id = v.message_id AND m.sender = 'client'
+    JOIN client_conversations c ON c.id = m.conversation_id AND c.client_email = v.client_email
+    WHERE v.client_email = ?1 AND ${activeClientCondition('?1')}
+      AND v.status = 'ready' AND NULLIF(trim(v.preview_url), '') IS NOT NULL AND v.stream_uid != ''
+      AND v.scheduled_deletion_at > ?2 AND v.created_at > ?3
+    ORDER BY m.created_at DESC, m.id DESC
+  `).bind(email.trim().toLowerCase(), now, now - RETENTION_MS).all<Pick<ClientVideoRow,
+    'message_id' | 'created_at' | 'duration_seconds' | 'width' | 'height' |
+    'exercise_name' | 'exercise_stable_id' | 'workout_date' | 'occurrence_id' | 'set_round' | 'set_side'
+  > & { original_name: string | null; original_date: string | null; original_occurrence: string | null; original_stable_id: string | null }>();
+
+  return result.results.map(row => {
+    // A manual tag replaces the entire original context, including a now-unrelated workout.
+    const tagged = Boolean(row.exercise_name || row.exercise_stable_id || row.workout_date);
+    return {
+      // A removed workout can still have several logged sets for this occurrence.
+      exerciseStableId: (tagged ? row.exercise_stable_id : row.original_stable_id)?.trim() || null,
+      exerciseName: (tagged ? row.exercise_name : row.original_name)?.trim() || null,
+      occurrenceId: (tagged ? row.occurrence_id : row.original_occurrence) || null,
+      video: {
+        messageId: row.message_id,
+        createdAt: row.created_at,
+        durationSeconds: row.duration_seconds,
+        aspect: row.width && row.height ? row.width / row.height : null,
+        workoutDate: (tagged ? row.workout_date : row.original_date) || null,
+        setLabel: row.workout_date ? formatVideoSetLabel(row.set_round, normalizeVideoSide(row.set_side)) : null,
+      },
+    };
+  });
 }
 
 export type ClientVideoWebhookOutcome = { kind: typeof CLIENT_SUBMISSION_KIND | typeof COACH_REPLY_KIND; messageId: string; status: ClientVideoStatus; notifyCoach: boolean };
