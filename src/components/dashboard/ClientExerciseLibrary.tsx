@@ -3,39 +3,32 @@ import { anchorableGuides, type ClientDashboardGuide } from '../../lib/dashboard
 import { useDashboardRuntime } from '../../lib/dashboardRuntime';
 import { useState, useMemo } from 'react';
 import ExerciseRow from './ExerciseRow';
-import type { AnatomyDemoSpec } from '../../lib/anatomyDemo';
-import type { PrescriptionMediaSnapshot } from '../../lib/prescriptionMedia';
-
-type Exercise = {
-    id: number;
-    stableId: string;
-    name: string;
-    tags: string | null;
-    modality: string | null;
-    default_demo_url: string | null;
-    isHistoricalSnapshot?: boolean;
-    exerciseMedia?: PrescriptionMediaSnapshot[];
-    anatomyDemo?: AnatomyDemoSpec | null;
-};
+import ExerciseVideos from './ExerciseVideos';
+import type { ClientLibraryExercise } from '../../lib/clientExerciseLibrary';
 
 type Props = {
-    exercises: Exercise[];
+    exercises: ClientLibraryExercise[];
     assignedIds: number[];
     view?: string;
     guides?: readonly ClientDashboardGuide[];
 };
 
-export default function ClientExerciseLibrary({ exercises, assignedIds, view, guides }: Props) {
+export default function ClientExerciseLibrary({ exercises: initialExercises, assignedIds, view, guides }: Props) {
     const runtime = useDashboardRuntime();
     const guideCount = anchorableGuides(guides ?? runtime.guides).length;
     const browsing = view === 'exercises';
     const [searchTerm, setSearchTerm] = useState('');
-    const [activeFilter, setActiveFilter] = useState<'all' | 'assigned' | 'history'>('all');
+    const [activeFilter, setActiveFilter] = useState<'all' | 'assigned' | 'history' | 'videos'>('all');
+    const [expired, setExpired] = useState<string[]>([]);
+    const exercises = useMemo(() => !expired.length ? initialExercises : initialExercises
+        .map(ex => ({ ...ex, videos: ex.videos?.filter(video => !expired.includes(video.messageId)) }))
+        .filter(ex => !ex.videoOnly || ex.videos?.length), [initialExercises, expired]);
 
     const assignedSet = useMemo(() => new Set(assignedIds), [assignedIds]);
     const hasAssigned = useMemo(() => exercises.some((ex) => assignedSet.has(ex.id)), [exercises, assignedSet]);
     const hasHistory = useMemo(() => exercises.some((ex) => !assignedSet.has(ex.id)), [exercises, assignedSet]);
-    const showFilterSwitch = (hasAssigned && hasHistory) || activeFilter !== 'all';
+    const showBuckets = (hasAssigned && hasHistory) || activeFilter === 'assigned' || activeFilter === 'history';
+    const showVideos = exercises.some(ex => ex.videos?.length) || activeFilter === 'videos';
     const normalizedSearch = searchTerm.trim().toLowerCase();
 
     const filteredExercises = useMemo(() => {
@@ -45,11 +38,14 @@ export default function ClientExerciseLibrary({ exercises, assignedIds, view, gu
             filtered = filtered.filter(ex => assignedSet.has(ex.id));
         } else if (activeFilter === 'history') {
             filtered = filtered.filter(ex => !assignedSet.has(ex.id));
+        } else if (activeFilter === 'videos') {
+            filtered = filtered.filter(ex => ex.videos?.length);
         }
 
         if (normalizedSearch) {
             filtered = filtered.filter(ex =>
                 ex.name.toLowerCase().includes(normalizedSearch) ||
+                ex.previousNames?.some(name => name.toLowerCase().includes(normalizedSearch)) ||
                 (ex.tags && ex.tags.toLowerCase().includes(normalizedSearch)) ||
                 (ex.modality && ex.modality.toLowerCase().includes(normalizedSearch))
             );
@@ -113,28 +109,20 @@ export default function ClientExerciseLibrary({ exercises, assignedIds, view, gu
                         </div>
                     </div>
 
-                    {showFilterSwitch && (
-                        <div role="group" aria-label="Filter exercises" className="grid grid-cols-3 rounded-[10px] bg-dash-line-soft p-[3px]">
-                            <FilterButton
-                                active={activeFilter === 'all'}
-                                onClick={() => setActiveFilter('all')}
-                                label="All"
-                            />
-                            <FilterButton
-                                active={activeFilter === 'assigned'}
-                                onClick={() => setActiveFilter('assigned')}
-                                label="Coach picks"
-                            />
-                            <FilterButton
-                                active={activeFilter === 'history'}
-                                onClick={() => setActiveFilter('history')}
-                                label="History"
-                            />
+                    {(showBuckets || showVideos) && (
+                        <div role="group" aria-label="Filter exercises" className="flex rounded-[10px] bg-dash-line-soft p-[3px]">
+                            <FilterButton active={activeFilter === 'all'} onClick={() => setActiveFilter('all')} label="All" />
+                            {showBuckets && <>
+                                <FilterButton active={activeFilter === 'assigned'} onClick={() => setActiveFilter('assigned')} label="Coach picks" />
+                                <FilterButton active={activeFilter === 'history'} onClick={() => setActiveFilter('history')} label="History" />
+                            </>}
+                            {showVideos && <FilterButton active={activeFilter === 'videos'} onClick={() => setActiveFilter('videos')} label="My videos" />}
                         </div>
                     )}
                 </div>
             )}
 
+            {expired.length > 0 && <p role="status" className="mb-3 text-sm text-dash-muted">This video has expired. Videos are available for up to 90 days.</p>}
             {/* Exercise List */}
             {!browsing && !shown.length ? null : shown.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-dash-control bg-white px-6 py-12 text-center">
@@ -155,6 +143,10 @@ export default function ClientExerciseLibrary({ exercises, assignedIds, view, gu
                         <ExerciseRow
                             key={ex.id}
                             rowToggle
+                            myVideos={ex.videos?.length ? {
+                                count: ex.videos.length,
+                                panel: <ExerciseVideos exerciseName={ex.name} videos={ex.videos} onExpired={id => setExpired(ids => [...ids, id])} />,
+                            } : undefined}
                             // A library entry is an Exercise, not a prescribed one:
                             // it carries no reps, load or rounds, so the row shows
                             // its name and its media and says nothing else.
@@ -186,7 +178,7 @@ function FilterButton({ active, onClick, label }: { active: boolean, onClick: ()
             type="button"
             aria-pressed={active}
             onClick={onClick}
-            className={`flex min-h-11 items-center justify-center rounded-[7px] px-2 text-xs whitespace-nowrap ${
+            className={`flex min-h-11 flex-1 items-center justify-center rounded-[7px] px-1 text-xs whitespace-nowrap ${
                 active
                     ? 'bg-white font-bold text-dash-ink shadow-xs'
                     : 'font-semibold text-dash-muted hover:text-dash-ink'

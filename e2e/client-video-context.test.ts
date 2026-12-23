@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { communicationGet, communicationPost } from '../src/lib/communicationRoute';
-import { loadAttachedVideosForRange, startClientVideoUpload, startCoachVideoUpload, type ClientVideoStream } from '../src/lib/clientMessageVideos';
+import { loadAttachedVideosForRange, loadLibrarySubmissions, setClientVideoContext, signClientVideoPlayback, startClientVideoUpload, startCoachVideoUpload, type ClientVideoStream } from '../src/lib/clientMessageVideos';
+import { clientLibraryExercises } from '../src/lib/clientExerciseLibrary';
 import { formatVideoSetLabel } from '../src/lib/clientVideoViews';
 import { defaultWorkoutDateForMessage, matchLibraryExercises } from '../src/components/dashboard/VideoContextControl';
 import { buildLedgerDay, liveAvailability, liveVideoRows } from '../tools/coach-os/src/lib/dayLedger';
@@ -516,4 +517,73 @@ test('helper formatting, default workout selection, Exercise Library ranking, an
   for (const col of ['exercise_name', 'exercise_stable_id', 'workout_date', 'occurrence_id', 'set_round', 'set_side']) {
     assert.ok(cols.includes(col), `migration 0004 adds ${col}`);
   }
+});
+
+test('Library reads only playable submissions from this client, newest first, with coach changes replacing conversation context', async () => {
+  const db = fixture();
+  const stream = fakeStream();
+  const now = Date.parse('2026-12-19T12:00:00Z');
+  const workoutDate = PLAN[0]!.date;
+  const direct = { workoutDate, occurrenceId: 'occ:squat' };
+  for (let i = 1; i <= 11; ++i) {
+    const upload = i === 5 ? startCoachVideoUpload : startClientVideoUpload;
+    await upload({ db, stream, email: CLIENT, now: now - 10000, body: {
+      messageId: uuid(i), body: 'Private message text', sizeBytes: 1024, durationSeconds: 18,
+      ...(i === 3 || i === 4 ? {} : direct),
+    } });
+    db.sqlite.prepare('UPDATE client_messages SET created_at = ? WHERE id = ?').run(now - i * 100, uuid(i));
+  }
+  db.sqlite.exec(`UPDATE client_message_videos SET status = 'ready', preview_url = 'https://example.test/private', width = 720, height = 1280, archived_at = 1`);
+  db.sqlite.prepare("UPDATE client_message_videos SET status = 'processing' WHERE message_id = ?").run(uuid(6));
+  db.sqlite.prepare("UPDATE client_message_videos SET status = 'error' WHERE message_id = ?").run(uuid(7));
+  db.sqlite.prepare('UPDATE client_message_videos SET scheduled_deletion_at = ? WHERE message_id = ?').run(now, uuid(8));
+  db.sqlite.prepare('UPDATE client_message_videos SET preview_url = NULL WHERE message_id = ?').run(uuid(9));
+  db.sqlite.prepare('UPDATE client_message_videos SET created_at = ? WHERE message_id = ?').run(now - 90 * 86400000, uuid(10));
+  db.sqlite.prepare('UPDATE client_conversations SET client_email = ? WHERE id = ?').run(OTHER, 'message:' + uuid(11));
+
+  const library = async () => clientLibraryExercises(PLAN, [], [], await loadLibrarySubmissions(db, CLIENT, now));
+  const clips = async () => (await library()).filter(card => card.videos?.length).map(card => [card.name, card.videos!.map(v => v.messageId)]);
+  assert.deepEqual(await clips(), [['Back Squat', [uuid(1), uuid(2)]]]);
+  assert.deepEqual(await loadLibrarySubmissions(db, OTHER, now), []);
+  await assert.rejects(signClientVideoPlayback({ db, stream, email: OTHER, messageId: uuid(1), now }), { status: 403 });
+  await assert.rejects(signClientVideoPlayback({ db, stream, email: CLIENT, messageId: uuid(11), now }), { status: 403 });
+  await assert.rejects(signClientVideoPlayback({ db, stream, email: CLIENT, messageId: uuid(10), now }), { status: 410 });
+
+  const set = { action: 'video-context', mode: 'set', workoutDate, occurrenceId: 'occ:lunge', round: 2, side: 'right' } as const;
+  await setClientVideoContext(db, CLIENT, { ...set, messageId: uuid(2) }, now);
+  await setClientVideoContext(db, CLIENT, { ...set, messageId: uuid(3) }, now);
+  assert.deepEqual(await clips(), [['Back Squat', [uuid(1)]], ['Split Squat', [uuid(2), uuid(3)]]]);
+  const split = (await library()).find(card => card.name === 'Split Squat')!;
+  assert.deepEqual(split.videos![0], {
+    messageId: uuid(2), createdAt: now - 200, durationSeconds: 18, aspect: 720 / 1280,
+    workoutDate, setLabel: 'Set 2 · Right',
+  });
+  await setClientVideoContext(db, CLIENT, { action: 'video-context', mode: 'exercise', messageId: uuid(2), exerciseName: 'Wall sit' }, now);
+  assert.deepEqual(await clips(), [['Back Squat', [uuid(1)]], ['Split Squat', [uuid(3)]], ['Wall sit', [uuid(2)]]]);
+  const wall = (await library()).find(card => card.name === 'Wall sit')!;
+  assert.equal(wall.videos![0].workoutDate, null);
+  assert.equal(wall.videos![0].setLabel, null);
+  await setClientVideoContext(db, CLIENT, { action: 'video-context', mode: 'clear', messageId: uuid(2) }, now);
+  assert.deepEqual(await clips(), [['Back Squat', [uuid(1), uuid(2)]], ['Split Squat', [uuid(3)]]]);
+  db.sqlite.prepare("UPDATE clients SET status = 'archived' WHERE email = ?").run(CLIENT);
+  assert.deepEqual(await loadLibrarySubmissions(db, CLIENT, now), []);
+});
+
+test('a form check keeps its logged identity after the workout leaves the plan, even when another exercise reuses its name', async () => {
+  const db = fixture();
+  const messageId = uuid(30);
+  await startClientVideoUpload({
+    db, stream: fakeStream(), email: CLIENT,
+    body: { messageId, workoutDate: PLAN[0]!.date, occurrenceId: 'occ:squat', sizeBytes: 1024 },
+  });
+  db.sqlite.prepare("UPDATE client_message_videos SET status = 'ready', preview_url = 'https://example.test/video' WHERE message_id = ?").run(messageId);
+  db.sqlite.prepare('DELETE FROM client_plans WHERE email = ?').run(CLIENT);
+  const row = { isActive: 1, default_demo_url: null, tags: null, modality: null, normalizedAliases: [] };
+  const renamed = { ...row, id: 1, name: 'High bar squat', stableId: 'ex:back-squat' };
+  const submissions = await loadLibrarySubmissions(db, CLIENT);
+  assert.deepEqual(clientLibraryExercises([], [1], [renamed], submissions)[0].previousNames, ['Back Squat']);
+  const reused = { ...row, id: 2, name: 'Back Squat', stableId: 'ex:different' };
+  const cards = clientLibraryExercises([], [1, 2], [renamed, reused], submissions);
+  assert.deepEqual(cards.map(card => card.videos?.map(v => v.messageId)), [[messageId], undefined]);
+  assert.equal(cards[0].previousNames, undefined);
 });
