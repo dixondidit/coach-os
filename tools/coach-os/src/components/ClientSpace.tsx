@@ -70,6 +70,7 @@ function Workspace(props: Props) {
     const [sessionsError, setSessionsError] = useState<string | null>(null);
     const sessionsImportRef = useRef<Promise<void> | null>(null);
     const [hasOpenedBuilder, setHasOpenedBuilder] = useState(props.initialMode === 'build');
+    const [keepBuilderMounted, setKeepBuilderMounted] = useState(false);
     const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
     const [workspaceError, setWorkspaceError] = useState<string | null>(null);
     const workspaceRequestRef = useRef<Promise<void> | null>(null);
@@ -193,6 +194,9 @@ function Workspace(props: Props) {
     }, [hasOpenedBuilder]);
     const openMode = (nextMode: Mode) => {
         setLastDate(date);
+        // Keep an editor the coach could have edited. If they left during loading,
+        // hold onto the data and module but defer the first render until they return.
+        if (mode === 'build' && workspace && BuilderComponent) setKeepBuilderMounted(true);
         if (nextMode === 'build') { setHasOpenedBuilder(true); void loadWorkspace(); void loadBuilderModule(); }
         if (nextMode === 'dashboard') {
             setHasOpenedDashboard(true);
@@ -299,7 +303,7 @@ function Workspace(props: Props) {
                 {workoutFocus?.context !== undefined && <aside className="mx-auto my-3 max-w-6xl rounded-xl border border-coach-border bg-coach-card px-4 py-3 text-sm"><div className="flex items-center justify-between"><strong>{workoutFocus.label} · {workoutFocus.date}</strong><button onClick={() => setWorkoutFocus(null)} className="text-xs font-semibold text-coach-accent underline hover:text-coach-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus">Dismiss context</button></div><p className="mt-1 whitespace-pre-wrap text-coach-muted">{workoutFocus.context}</p></aside>}
                 {(!workspace || !BuilderComponent) && !workspaceError && !builderImportError && <div role="status" className="mx-auto mt-12 max-w-lg rounded-xl border border-coach-border bg-coach-card p-8 text-center text-coach-muted">Loading client workspace…</div>}
                 {(workspaceError || builderImportError) && <div role="alert" className="mx-auto mt-12 max-w-lg rounded-xl border border-red-200 bg-coach-card p-8 text-center"><p className="text-red-700">{workspaceError || builderImportError}</p><button type="button" onClick={() => { void loadWorkspace(); void loadBuilderModule(); }} className="mt-4 rounded-lg bg-coach-accent px-4 py-2 font-semibold text-white hover:bg-coach-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus">Retry</button></div>}
-                {workspace && BuilderComponent && <BuilderComponent {...workspace} active={mode === 'build'} focusPanel={focusPanel} onPickDate={setBuildDate} focusWorkoutDate={workoutFocus} onDirtyChange={(dirty: boolean) => { builderDirtyRef.current = dirty; }} />}
+                {workspace && BuilderComponent && (mode === 'build' || keepBuilderMounted) && <BuilderComponent {...workspace} active={mode === 'build'} focusPanel={focusPanel} onPickDate={setBuildDate} focusWorkoutDate={workoutFocus} onDirtyChange={(dirty: boolean) => { builderDirtyRef.current = dirty; }} />}
             </div>}
         </div>
     );

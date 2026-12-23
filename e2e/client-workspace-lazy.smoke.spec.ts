@@ -33,6 +33,31 @@ test('the Cockpit defers workspace and Communication data and reuses the mounted
   expect(workspaceRequests).toBe(1);
 });
 
+test('leaving Build during the first load defers the editor and reuses the response on return', async ({ page }) => {
+  const release = Promise.withResolvers<void>();
+  let requests = 0;
+  await page.route('**/api/client-workspace?*', async route => {
+    requests++;
+    await release.promise;
+    await route.continue();
+  });
+  await page.goto('/builder/e2e-client%40example.com');
+  await expect(page.locator('.client-cockpit .cockpit-fresh .ledger-chip').first()).toBeVisible();
+  const build = page.getByRole('button', { name: 'Build', exact: true });
+  const loading = page.getByText('Loading client workspace…');
+  const editor = page.getByPlaceholder('Workout Title...');
+  await build.click();
+  await expect(loading).toBeVisible();
+  await page.getByRole('button', { name: 'Progress', exact: true }).click();
+  release.resolve();
+  // Wait for the response and module to settle, even though the panel is hidden.
+  await expect(loading).toHaveCount(0);
+  await expect(editor).toHaveCount(0);
+  await build.click();
+  await expect(editor).toBeEditable();
+  expect(requests).toBe(1);
+});
+
 test('Cockpit confirms recording consent and preserves the selected day through client preview', async ({ page }) => {
   let recording = { enabled: false, revision: 4, updatedAt: Date.now() };
   let changes = 0;
