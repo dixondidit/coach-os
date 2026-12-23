@@ -15,6 +15,35 @@ function openD1() {
   return new DatabaseSync(path.join(directory, files[0]));
 }
 
+test('the coach inbox loads exercises on selection and can retry without losing the message', async ({ page, request }) => {
+  const email = `e2e-choices-${crypto.randomUUID()}@example.com`;
+  const date = '2026-09-09';
+  const day = { date, title: 'Hip stability', nodes: [{ kind: 'group', title: 'Warm-up', rounds: 2, children: [
+    { kind: 'prescription', occurrenceId: 'occurrence:hold', name: 'Adductor hold', uniform: true, perRound: [{ reps: '', duration: '30s', load: '', rpe: '' }], notes: '' },
+  ] }] };
+  const plan = { name: 'Choice Client', email, joined: '2026-01-01', trainingPlan: [day] };
+  const saved = await savePlanFixture(request, 'http://127.0.0.1:4324/api/admin/save-plan', { headers: serviceHeaders, data: { email, data: JSON.stringify(plan) } });
+  expect(saved.status(), await saved.text()).toBe(200);
+  const choices: string[] = [];
+  await page.route(url => url.pathname === '/api/client-communication' && url.searchParams.get('view') === 'workout-exercises', route => {
+    choices.push(new URL(route.request().url()).searchParams.get('workoutDate')!);
+    return choices.length === 1 ? route.fulfill({ status: 503, json: {} }) : route.continue();
+  });
+  const inbox = page.waitForResponse(res => new URL(res.url()).searchParams.get('view') === 'inbox');
+  await page.goto(`/builder/${encodeURIComponent(email)}?view=messages`);
+  const data = await (await inbox).json();
+  expect(data.workouts).toEqual([{ date, title: day.title }]);
+  expect(data).not.toHaveProperty('videoWorkouts');
+  const message = page.getByRole('textbox', { name: 'Message Choice Client', exact: true });
+  await message.fill('Hold for 30 seconds.');
+  expect(choices).toEqual([]);
+  await page.getByLabel('About', { exact: true }).selectOption(date);
+  await page.getByRole('alert').getByRole('button', { name: 'Retry' }).click();
+  await page.getByLabel('Exercise (optional)', { exact: true }).selectOption('occurrence:hold');
+  await expect(message).toHaveValue('Hold for 30 seconds.');
+  expect(choices).toEqual([date, date]);
+});
+
 test('dashboard conversation round trip keeps private notes private and review distinct from read', async ({ page, request, browser }) => {
   // Retries share the seeded database, so each attempt needs its own inbox.
   const email = `e2e-communication-${crypto.randomUUID()}@example.com`;

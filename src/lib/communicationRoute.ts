@@ -7,6 +7,8 @@ import {
   clientConversation,
   clientCommunicationMessage,
   coachConversationFor,
+  coachVideoWorkouts,
+  workoutExercises,
   communicationMessage,
   communicationSendSchema,
   conversationFor,
@@ -56,6 +58,12 @@ export async function communicationGet(db: D1Database, email: string, role: 'coa
       autoRestTimer: await autoRestTimer(db, email),
     };
   }
+  const view = url.searchParams.get('view');
+  if (view === 'workout-exercises' || view === 'video-workouts') {
+    if (role !== 'coach') throw new CommunicationError('Workout choices are a coach view', 403);
+    if (view === 'video-workouts') return { videoWorkouts: await coachVideoWorkouts(db, email) };
+    return { exercises: await workoutExercises(db, email, url.searchParams.get('workoutDate')) };
+  }
   let conversationId = url.searchParams.get('conversationId') || undefined;
   const occurrenceId = url.searchParams.get('occurrenceId');
   const workoutDate = url.searchParams.get('workoutDate');
@@ -73,6 +81,7 @@ export async function communicationGet(db: D1Database, email: string, role: 'coa
     cursor: decodeCommunicationCursor(url.searchParams.get('cursor') || undefined),
     filter: filter as 'all' | 'unread' | 'review',
     readOnly: options.readOnly,
+    inbox: view === 'inbox',
   });
   // The coach composers open with Also notify by email ticked when this is on (issue #337).
   if (role === 'coach' && 'conversations' in result) return { ...result, emailRepliesByDefault: await emailRepliesByDefault(db, email) };

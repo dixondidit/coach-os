@@ -209,7 +209,7 @@ async function visit(browser, origin, initial, actions) {
       const { start, ms } = window.clicks.at(-1);
       const resources = performance.getEntriesByType('resource').filter(e => /\/api\/|\.js$/.test(e.name)).map(e => ({
         path: new URL(e.name).pathname.split('/').at(-1), start: e.startTime - start, ms: e.duration,
-        status: e.responseStatus, bytes: e.decodedBodySize, id: e.serverTiming.find(t => t.name === 'profile')?.description,
+        status: e.responseStatus, bytes: e.decodedBodySize, encodedBytes: e.encodedBodySize, id: e.serverTiming.find(t => t.name === 'profile')?.description,
       }));
       return { ms, clicks: window.clicks.map(c => ({ tab: c.tab, start: c.start - start })), resources };
     }, tab);

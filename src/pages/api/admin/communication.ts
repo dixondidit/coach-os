@@ -22,8 +22,12 @@ export const GET: APIRoute = async ({ locals, url }) => {
   if (!authorized(locals)) return json({ error: 'Unauthorized' }, { status: 401 });
   const email = url.searchParams.get('email')?.trim().toLowerCase();
   if (!email) return json({ error: 'Missing email' }, { status: 400 });
-  try { await requireClient(email); await refreshClientVideos(locals, email); return json(await communicationGet(env.DB, email, 'coach', url)); }
-  catch (error) { return communicationErrorResponse(error); }
+  try {
+    await requireClient(email);
+    const view = url.searchParams.get('view');
+    if (view !== 'workout-exercises' && view !== 'video-workouts') await refreshClientVideos(locals, email);
+    return json(await communicationGet(env.DB, email, 'coach', url));
+  } catch (error) { return communicationErrorResponse(error); }
 };
 
 export const POST: APIRoute = async ({ locals, url, request }) => {

@@ -157,7 +157,7 @@ function Workspace(props: Props) {
         workspaceAbortRef.current = controller;
         let timedOut = false;
         const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, 35_000);
-        const request = fetch(`/api/client-workspace?email=${encodeURIComponent(props.clientEmail)}`, { signal: controller.signal })
+        const request = fetch(`/api/client-workspace?email=${encodeURIComponent(props.clientEmail)}&history=dates`, { signal: controller.signal })
             .then(async response => {
                 const payload = await response.json();
                 if (!response.ok) throw new Error(payload?.error || 'Could not load this client workspace.');

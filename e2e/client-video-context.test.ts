@@ -165,6 +165,25 @@ const fakeStream = (): ClientVideoStream => ({
   setAccessPolicy: async () => { throw new Error('unused'); },
 });
 
+test('coach inbox defers exercise and set choices, preserving the full legacy list and client boundary', async () => {
+  const db = fixture();
+  const get = (view: string, role: 'coach' | 'client' = 'coach') =>
+    communicationGet(db, CLIENT, role, new URL('https://example.test/api/communication?view=' + view)) as Promise<any>;
+  const full = await get('');
+  const inbox = await get('inbox');
+  assert.ok(full.videoWorkouts.length);
+  assert.equal('videoWorkouts' in inbox, false);
+  assert.deepEqual(inbox.workouts, full.workouts.map(({ date, title }: ProgramDay) => ({ date, title })));
+  assert.deepEqual(inbox.conversations, full.conversations);
+  assert.deepEqual(await get('video-workouts'), { videoWorkouts: full.videoWorkouts });
+  assert.deepEqual(await get('workout-exercises&workoutDate=2026-12-14'), {
+    exercises: full.workouts.find((day: ProgramDay) => day.date === '2026-12-14').exercises,
+  });
+  await assert.rejects(get('video-workouts', 'client'), /coach/i);
+  await assert.rejects(get('workout-exercises', 'client'), /coach/i);
+  assert.deepEqual(await get('inbox', 'client'), await get('', 'client'));
+});
+
 test('coach can name an unscheduled exercise or attach a client video to a workout set, while clients never see coach tags', async () => {
   const db = fixture();
   const stream = fakeStream();

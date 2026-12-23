@@ -303,7 +303,33 @@ export async function unreadCoachMessageCount(db: D1Database, email: string) {
   return Number(row?.unread ?? 0);
 }
 
-export async function readCommunication(db: D1Database, email: string, role: 'coach' | 'client', options: { conversationId?: string; cursor?: PageCursor; filter?: 'all' | 'unread' | 'review'; readOnly?: boolean } = {}) {
+async function communicationPlan(db: D1Database, email: string): Promise<ProgramDay[]> {
+  const plan = await db.prepare('SELECT data FROM client_plans WHERE email = ?').bind(email).first<{ data: string }>();
+  try {
+    const days = JSON.parse(plan?.data || '{}').trainingPlan;
+    if (Array.isArray(days)) return days.filter(day => typeof day?.date === 'string');
+  } catch { /* Historical conversations remain readable without a valid plan. */ }
+  return [];
+}
+
+function exerciseChoices(day: ProgramDay) {
+  try {
+    return prescriptionLeaves(day).filter(({ prescription }) => prescription.occurrenceId)
+      .map(({ prescription }) => ({ occurrenceId: prescription.occurrenceId!, name: prescription.name }));
+  } catch { return []; } // A malformed historical day can't offer exercises.
+}
+
+export async function coachVideoWorkouts(db: D1Database, email: string) {
+  return buildCoachAttachableWorkouts(db, email, await communicationPlan(db, email));
+}
+
+export async function workoutExercises(db: D1Database, email: string, date: string | null) {
+  const days = await communicationPlan(db, email);
+  const day = days.find(day => day.date === date);
+  return day ? exerciseChoices(day) : [];
+}
+
+export async function readCommunication(db: D1Database, email: string, role: 'coach' | 'client', options: { conversationId?: string; cursor?: PageCursor; filter?: 'all' | 'unread' | 'review'; readOnly?: boolean; inbox?: boolean } = {}) {
   // Preview GETs project legacy feedback into the result without migrating it.
   // Ordinary reads retain the existing lazy, idempotent import behavior.
   if (!options.readOnly) await importClientFeedback(db, email);
@@ -367,14 +393,11 @@ export async function readCommunication(db: D1Database, email: string, role: 'co
       AND (c.updated_at < ? OR (c.updated_at = ? AND c.id < ?)) ORDER BY c.updated_at DESC, c.id DESC LIMIT 51`;
   if (options.readOnly) bindings.unshift(email, email);
   const result = await db.prepare(listSql).bind(...bindings).all<Conversation & { excerpt: string | null }>();
-  const plan = await db.prepare('SELECT data FROM client_plans WHERE email = ?').bind(email).first<{ data: string }>();
-  let workouts: { date: string; title: string; exercises: { occurrenceId: string; name: string }[] }[] = [];
-  let planDays: ProgramDay[] = [];
-  try {
-    const days = JSON.parse(plan?.data || '{}').trainingPlan as ProgramDay[] | undefined;
-    planDays = Array.isArray(days) ? days : [];
-    workouts = planDays.map(day => ({ date: day.date, title: day.title, exercises: prescriptionLeaves(day).filter(({ prescription }) => prescription.occurrenceId).map(({ prescription }) => ({ occurrenceId: prescription.occurrenceId!, name: prescription.name })) })).sort((a,b) => b.date.localeCompare(a.date));
-  } catch { /* Historical conversation context remains usable if the plan cannot load. */ }
+  const planDays = await communicationPlan(db, email);
+  const inbox = role === 'coach' && options.inbox;
+  const workouts = planDays.map(day => ({
+    date: day.date, title: day.title, ...(inbox ? {} : { exercises: exerciseChoices(day) }),
+  })).sort((a, b) => b.date.localeCompare(a.date));
   const brief = role === 'coach' ? await db.prepare('SELECT summary, private_note, updated_at FROM coach_client_briefs WHERE client_email = ?').bind(email).first() : undefined;
   const latestClientMessage = role === 'coach' ? await db.prepare(`SELECT COALESCE(NULLIF(m.body, ''), 'Video') AS body, m.created_at, c.workout_date FROM client_messages m JOIN client_conversations c ON c.id = m.conversation_id WHERE c.client_email = ? AND m.sender = 'client' ORDER BY m.created_at DESC, m.id DESC LIMIT 1`).bind(email).first() : undefined;
   const rawConversations = result.results.slice(0, 50);
@@ -382,7 +405,7 @@ export async function readCommunication(db: D1Database, email: string, role: 'co
   const [videoContexts, videoWorkouts] = role === 'coach'
     ? await Promise.all([
       videoContextsForConversations(db, rawConversations.map((c) => c.id)),
-      buildCoachAttachableWorkouts(db, email, planDays),
+      inbox ? undefined : buildCoachAttachableWorkouts(db, email, planDays),
     ])
     : [null, undefined];
   const conversations = role === 'coach'
@@ -391,7 +414,7 @@ export async function readCommunication(db: D1Database, email: string, role: 'co
       return ctx ? { ...c, video_context: ctx } : c;
     })
     : rawConversations.map(clientConversation);
-  return { conversations, hasMore: result.results.length > 50, nextCursor: result.results.length > 50 && oldest ? encodeCommunicationCursor({ timestamp: oldest.updated_at, id: oldest.id }) : null, workouts, ...(role === 'coach' ? { videoWorkouts, brief, latestClientMessage } : {}) };
+  return { conversations, hasMore: result.results.length > 50, nextCursor: result.results.length > 50 && oldest ? encodeCommunicationCursor({ timestamp: oldest.updated_at, id: oldest.id }) : null, workouts, ...(videoWorkouts ? { videoWorkouts } : {}), ...(role === 'coach' ? { brief, latestClientMessage } : {}) };
 }
 
 export async function saveClientBrief(db: D1Database, email: string, summary: string, privateNote: string) {

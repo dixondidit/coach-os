@@ -68,7 +68,7 @@ const refused = (failure: unknown) => { const status = (failure as { status?: nu
 const replySent = (message: Message) => message.notification_status === 'failed' ? 'Reply sent. Email notification failed; you can retry it below.' : message.notification_status === 'sent' ? 'Reply sent. Email notification sent.' : 'Reply sent.';
 const ATTACH_ACCEPT = [...COACH_IMAGE_CONTENT_TYPES, 'video/*'].join(',');
 type Thread = { id: string; title: string; workout_date: string | null; exercise_name: string | null; occurrence_id?: string | null; updated_at: number; excerpt?: string; unread?: number; addressed_at?: number | null; video_context?: ConversationVideoContext };
-type Workout = { date: string; title: string; exercises: { occurrenceId: string; name: string }[] };
+type Workout = { date: string; title: string; exercises?: { occurrenceId: string; name: string }[] };
 /** `owner` names the signed-in client on the dashboard, so a shared browser never resumes another account's video. */
 export type MessageTask = { type: 'agenda' | 'follow-up'; conversationId: string; messageId: string; text: string };
 type Props = {
@@ -129,7 +129,9 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
   const [threads, setThreads] = useState<Thread[]>([]);
   const [workouts, setWorkouts] = useState<Workout[]>([]);
-  const [videoWorkouts, setVideoWorkouts] = useState<CoachAttachableWorkout[]>([]);
+  const [videoWorkouts, setVideoWorkouts] = useState<CoachAttachableWorkout[] | null>(null);
+  const [choiceError, setChoiceError] = useState(false);
+  const [choiceRetry, setChoiceRetry] = useState(0);
   const [libraryExercises, setLibraryExercises] = useState<LibraryExerciseOption[]>([]);
   const libraryRequested = useRef(false);
   const [focusedMessageId, setFocusedMessageId] = useState<string | null>(null);
@@ -285,12 +287,12 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
     return () => window.removeEventListener('beforeunload', guard);
   }, [dirty, onDirtyChange, uploading]);
 
-  async function api(query: Record<string, string> = {}, input?: unknown) {
+  async function api(query: Record<string, string> = {}, input?: unknown, signal?: AbortSignal) {
     const url = new URL(endpoint, window.location.origin);
     const impersonate = new URL(window.location.href).searchParams.get('impersonate');
     if (impersonate && !coach) url.searchParams.set('impersonate', impersonate);
     Object.entries(query).forEach(([key, value]) => url.searchParams.set(key, value));
-    const init: RequestInit = { method: input ? 'POST' : 'GET', signal: AbortSignal.timeout(35_000), headers: input ? { 'Content-Type': 'application/json' } : {}, body: input ? JSON.stringify(input) : undefined };
+    const init: RequestInit = { method: input ? 'POST' : 'GET', signal: signal ?? AbortSignal.timeout(35_000), headers: input ? { 'Content-Type': 'application/json' } : {}, body: input ? JSON.stringify(input) : undefined };
     // Coach mode talks to Coach OS's own API, which never sits behind Access.
     const response = coach ? await fetch(url, init) : await runtime.apiFetch(url, init);
     const result = await response.json().catch(() => ({}));
@@ -500,7 +502,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
         // The fetch fills in the rest; it is not awaited, so a slow one never holds back the upload or its Pause.
         if (sameView) {
           const day = workouts.find(workout => workout.date === intent.workoutDate);
-          const exercise = day?.exercises.find(item => item.occurrenceId === intent.occurrenceId)?.name ?? null;
+          const exercise = day?.exercises?.find(item => item.occurrenceId === intent.occurrenceId)?.name ?? null;
           setSelected({ id: delivered.conversation_id, title: exercise || day?.title || intent.body.slice(0, 70) || 'Video', workout_date: intent.workoutDate ?? null, exercise_name: exercise, occurrence_id: intent.occurrenceId ?? null, updated_at: delivered.created_at });
         }
         void refreshThread(delivered.conversation_id, generation).catch(() => undefined); void loadList().catch(() => undefined);
@@ -675,12 +677,12 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
   async function loadList(append = false) {
     const generation = ++listGeneration.current;
     const requestedEndpoint = endpoint;
-    const data = await api({ filter, ...(append && listCursor ? { cursor: listCursor } : {}) });
+    const data = await api({ filter, ...(coach ? { view: 'inbox' } : {}), ...(append && listCursor ? { cursor: listCursor } : {}) });
     if (generation !== listGeneration.current || requestedEndpoint !== endpointRef.current) return data;
     setThreads(previous => append ? [...previous, ...data.conversations.filter((row: Thread) => !previous.some(item => item.id === row.id))] : data.conversations);
     setListMore(data.hasMore); setListCursor(data.nextCursor || null);
     setWorkouts(data.workouts || []);
-    if (coach && Array.isArray(data.videoWorkouts)) setVideoWorkouts(data.videoWorkouts);
+    if (coach) setVideoWorkouts(data.videoWorkouts ?? null);
     setLatestFeedback(data.latestClientMessage || null);
     return data;
   }
@@ -1068,7 +1070,29 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
   const unreadCount = filter === 'unread' ? threads.length : threads.filter(thread => Boolean(thread.unread)).length;
   const showClientFilters = !coach && (unreadCount > 0 || filter === 'unread');
   const linkedWorkout = workoutDate ? workouts.find(workout => workout.date === workoutDate) ?? null : null;
-  const linkedExercise = linkedWorkout && occurrenceId ? linkedWorkout.exercises.find(exercise => exercise.occurrenceId === occurrenceId) ?? null : null;
+  // A coach inbox carries just the workout headings. Fetch one day's exercises
+  // for a new message, or one shared set picker for a thread with client videos.
+  const needSets = coach && !readOnly && videoWorkouts === null && messages.some(m => m.sender === 'client' && m.video);
+  const needExercises = coach && !!linkedWorkout && !linkedWorkout.exercises;
+  useEffect(() => {
+    setChoiceError(false);
+    if (busy || (!needSets && !needExercises)) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]);
+    const query: Record<string, string> = needSets ? { view: 'video-workouts' } : { view: 'workout-exercises', workoutDate };
+    void api(query, undefined, signal).then(data => {
+      if (controller.signal.aborted) return;
+      if (needSets) {
+        if (!Array.isArray(data.videoWorkouts)) throw new Error('Missing workout sets');
+        setVideoWorkouts(data.videoWorkouts);
+      } else {
+        if (!Array.isArray(data.exercises)) throw new Error('Missing exercise choices');
+        setWorkouts(current => current.map(day => day.date === workoutDate ? { ...day, exercises: data.exercises } : day));
+      }
+    }).catch(() => { if (!controller.signal.aborted) setChoiceError(true); });
+    return () => controller.abort();
+  }, [endpoint, needSets, needExercises, busy, workoutDate, choiceRetry]);
+  const linkedExercise = linkedWorkout && occurrenceId ? linkedWorkout.exercises?.find(exercise => exercise.occurrenceId === occurrenceId) ?? null : null;
   const returnDate = selected ? selected.workout_date : formCheck ? workoutDate : null;
   const returnId = selected ? selected.occurrence_id : occurrenceId;
   const returnName = selected ? selected.exercise_name : linkedExercise?.name;
@@ -1098,6 +1122,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
     {readOnly && <p className="comm-muted" role="note">This is a read-only preview. Messaging is disabled.</p>}
     {signedOut && <SignedOutNotice className="mb-4" />}
     {error && !signedOut && <div role="alert" className="comm-error">{error} {(formCheckHref ? !selected && !workoutDate : threads.length === 0) && <button onClick={initialize}>Retry</button>}</div>}
+    {choiceError && <div role="alert" className="comm-error">Workout choices could not load. <button type="button" onClick={() => setChoiceRetry(n => n + 1)}>Retry</button></div>}
     {notice && <p role="status" className="comm-notice">{notice}</p>}
     {coach && !readOnly && markupDrafts.filter(draft => draft.sourceMessageId !== markup?.sourceMessageId).map(draft => <p key={draft.sourceMessageId} role="note" className="comm-markup-draft">
       Unsent mark-up on {draft.title}: {draft.stills} {draft.stills === 1 ? 'still' : 'stills'}. <button type="button" disabled={busy} onClick={() => void resumeMarkup(draft)}>Resume mark-up</button>
@@ -1195,7 +1220,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
                     {type === 'agenda' ? 'Add to agenda' : 'Follow up'}
                   </button>)}
               </div>}
-              {message.video && <MessageVideo video={message.video} coach={coach} sender={message.sender} loadPlayback={() => loadPlayback(message.id)} archiveUrl={String(attachmentUrl('videos', message.id, '/archive'))} download={{ name: downloadName(message), ensure: onProgress => ensureArchive(message.id, onProgress) }} markup={message.sender === 'client' && selected && !readOnly ? { resume: markupDrafts.some(draft => draft.sourceMessageId === message.id), open: () => setMarkup({ sourceMessageId: message.id, conversationId: selected.id, title: message.video?.context?.exerciseName || threadDisplayTitle(selected), videoContext: message.video?.context ?? null }) } : null} seek={seek?.messageId === message.id ? seek : null} />}{!readOnly && message.sender === 'client' && message.video && <VideoContextControl context={message.video.context} conversationWorkoutDate={selected?.workout_date} conversationOccurrenceId={selected?.occurrence_id} conversationExerciseName={selected?.exercise_name} messageCreatedAt={message.created_at} workouts={videoWorkouts} libraryExercises={libraryExercises} onLoadLibrary={loadLibraryExercises} disabled={busy} onSave={input => saveVideoContext(message.id, input)} onOpenWorkout={onOpenWorkout ? (date) => onOpenWorkout(date, message.body || message.video?.context?.exerciseName || selected?.title || '') : undefined} />}{message.images?.length ? <MessageImages images={message.images} own={message.sender === 'coach'} loadDelivery={() => loadImages(message.id)} sourceOf={sourceOf} /> : null}{['failed', 'sending', 'pending'].includes(message.notification_status || '') && !attachmentInFlight(message) && <button disabled={busy} onClick={async () => { if (sending.current) return; sending.current = true; setBusy(true); try { const result = await api({}, { action: 'notify', messageId: message.id }); setMessages(previous => previous.map(item => item.id === message.id ? result.message : item)); setNotice(result.message.notification_status === 'sent' ? 'Email notification sent.' : 'Message remains on the dashboard. Email notification was not confirmed.'); } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); } finally { sending.current = false; setBusy(false); } }}>Retry email notification</button>}{message.notification_status === 'sent' && <span className="comm-muted">Email notification sent</span>}{!readOnly && message.sender === 'coach' && <FileNoteControl body={message.body} fileNote={message.file_note} disabled={busy} onSave={note => saveFileNote(message.id, note)} />}</li>
+              {message.video && <MessageVideo video={message.video} coach={coach} sender={message.sender} loadPlayback={() => loadPlayback(message.id)} archiveUrl={String(attachmentUrl('videos', message.id, '/archive'))} download={{ name: downloadName(message), ensure: onProgress => ensureArchive(message.id, onProgress) }} markup={message.sender === 'client' && selected && !readOnly ? { resume: markupDrafts.some(draft => draft.sourceMessageId === message.id), open: () => setMarkup({ sourceMessageId: message.id, conversationId: selected.id, title: message.video?.context?.exerciseName || threadDisplayTitle(selected), videoContext: message.video?.context ?? null }) } : null} seek={seek?.messageId === message.id ? seek : null} />}{!readOnly && message.sender === 'client' && message.video && <VideoContextControl context={message.video.context} conversationWorkoutDate={selected?.workout_date} conversationOccurrenceId={selected?.occurrence_id} conversationExerciseName={selected?.exercise_name} messageCreatedAt={message.created_at} workouts={videoWorkouts ?? []} libraryExercises={libraryExercises} onLoadLibrary={loadLibraryExercises} disabled={busy || needSets} onSave={input => saveVideoContext(message.id, input)} onOpenWorkout={onOpenWorkout ? (date) => onOpenWorkout(date, message.body || message.video?.context?.exerciseName || selected?.title || '') : undefined} />}{message.images?.length ? <MessageImages images={message.images} own={message.sender === 'coach'} loadDelivery={() => loadImages(message.id)} sourceOf={sourceOf} /> : null}{['failed', 'sending', 'pending'].includes(message.notification_status || '') && !attachmentInFlight(message) && <button disabled={busy} onClick={async () => { if (sending.current) return; sending.current = true; setBusy(true); try { const result = await api({}, { action: 'notify', messageId: message.id }); setMessages(previous => previous.map(item => item.id === message.id ? result.message : item)); setNotice(result.message.notification_status === 'sent' ? 'Email notification sent.' : 'Message remains on the dashboard. Email notification was not confirmed.'); } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); } finally { sending.current = false; setBusy(false); } }}>Retry email notification</button>}{message.notification_status === 'sent' && <span className="comm-muted">Email notification sent</span>}{!readOnly && message.sender === 'coach' && <FileNoteControl body={message.body} fileNote={message.file_note} disabled={busy} onSave={note => saveFileNote(message.id, note)} />}</li>
           )) : messages.flatMap((message, index) => {
             const currentDay = formatDateKey(new Date(message.created_at));
             const previousDay = index > 0 ? formatDateKey(new Date(messages[index - 1].created_at)) : null;
@@ -1222,12 +1247,12 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
         <div ref={messagesEndRef} className="comm-messages-end" aria-hidden="true" />
         <form onSubmit={sendMessage} className={!coach ? 'comm-client-form' : undefined}>
           {!selected && !formCheckHref && (coach ? (
-            <div className="comm-context-select"><label>About<select disabled={readOnly} aria-label="About" value={workoutDate} onChange={event => { setWorkoutDate(event.target.value); setOccurrenceId(''); }}><option value="">General message</option>{workouts.map(workout => <option key={workout.date} value={workout.date}>{workout.date} · {workout.title}</option>)}</select></label>{workoutDate && <label>Exercise (optional)<select disabled={readOnly} aria-label="Exercise (optional)" value={occurrenceId} onChange={event => setOccurrenceId(event.target.value)}><option value="">Whole workout</option>{workouts.find(workout => workout.date === workoutDate)?.exercises.map(exercise => <option key={exercise.occurrenceId} value={exercise.occurrenceId}>{exercise.name}</option>)}</select></label>}</div>
+            <div className="comm-context-select"><label>About<select disabled={readOnly} aria-label="About" value={workoutDate} onChange={event => { setWorkoutDate(event.target.value); setOccurrenceId(''); }}><option value="">General message</option>{workouts.map(workout => <option key={workout.date} value={workout.date}>{workout.date} · {workout.title}</option>)}</select></label>{workoutDate && <label>Exercise (optional)<select disabled={readOnly || needExercises} aria-label="Exercise (optional)" value={occurrenceId} onChange={event => setOccurrenceId(event.target.value)}><option value="">{needExercises ? (choiceError ? 'Exercises unavailable' : 'Loading exercises…') : 'Whole workout'}</option>{linkedWorkout?.exercises?.map(exercise => <option key={exercise.occurrenceId} value={exercise.occurrenceId}>{exercise.name}</option>)}</select></label>}</div>
           ) : contextOpen ? (
             <div className="comm-context-panel">
               <div className="comm-context-select">
                 <label>About<select disabled={readOnly} aria-label="About" value={workoutDate} onChange={event => { setWorkoutDate(event.target.value); setOccurrenceId(''); }}><option value="">General message</option>{workouts.map(workout => <option key={workout.date} value={workout.date}>{shortIsoDate(workout.date, nowYear)} · {workout.title}</option>)}</select></label>
-                {workoutDate && <label>Exercise (optional)<select disabled={readOnly} aria-label="Exercise (optional)" value={occurrenceId} onChange={event => setOccurrenceId(event.target.value)}><option value="">Whole workout</option>{workouts.find(workout => workout.date === workoutDate)?.exercises.map(exercise => <option key={exercise.occurrenceId} value={exercise.occurrenceId}>{exercise.name}</option>)}</select></label>}
+                {workoutDate && <label>Exercise (optional)<select disabled={readOnly} aria-label="Exercise (optional)" value={occurrenceId} onChange={event => setOccurrenceId(event.target.value)}><option value="">Whole workout</option>{workouts.find(workout => workout.date === workoutDate)?.exercises?.map(exercise => <option key={exercise.occurrenceId} value={exercise.occurrenceId}>{exercise.name}</option>)}</select></label>}
               </div>
               <button type="button" className="comm-ctx-done" onClick={() => setContextOpen(false)}>Done</button>
             </div>
