@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 /**
  * Stands in for `@cloudflare/realtimekit-react` in the browser harness (the
@@ -66,6 +66,7 @@ function cameraStream(width: number, height: number): { stream: MediaStream; sto
 
 class FakeParticipant extends Emitter {
   name = 'Browser Fixture';
+  get customParticipantId() { return this.id; }
   videoEnabled = true;
   audioEnabled = false;
   audioTrack: MediaStreamTrack | undefined = undefined;
@@ -88,12 +89,13 @@ class FakeParticipant extends Emitter {
   }
   registerVideoElement(element: HTMLVideoElement) {
     this.elements.add(element);
-    element.srcObject = this.ensureCamera().stream;
+    if (!this.videoEnabled) return;
+    element.srcObject = this.camera?.stream ?? (this.videoTrack ? new MediaStream([this.videoTrack]) : this.ensureCamera().stream);
     void element.play().catch(() => {});
   }
   deregisterVideoElement(element: HTMLVideoElement) {
     this.elements.delete(element);
-    if (this.camera && element.srcObject === this.camera.stream) element.srcObject = null;
+    if (!this.camera || element.srcObject === this.camera.stream) element.srcObject = null;
   }
   setVideoSize(width: number, height: number) {
     this.size = { width, height };
@@ -117,7 +119,11 @@ class FakeSelf extends FakeParticipant {
   roomJoined = false;
   audioEnabled = true;
   private cameraId = harness.preferredCamera;
-  async enableAudio() { this.audioEnabled = true; this.emit('audioUpdate', { audioEnabled: true }); }
+  async enableAudio(track?: MediaStreamTrack) {
+    if (track) this.audioTrack = track;
+    this.audioEnabled = true;
+    this.emit('audioUpdate', { audioEnabled: true });
+  }
   async disableAudio() { this.audioEnabled = false; this.emit('audioUpdate', { audioEnabled: false }); }
   // Synthetic camera streams have random canvas device IDs. Only expose the
   // raw custom track, so camera selection still uses the fixture device list.
@@ -161,7 +167,11 @@ class FakeSelf extends FakeParticipant {
     }
     this.emit('deviceUpdate', { device });
   }
-  cleanUpTracks() {}
+  cleanUpTracks() {
+    this.audioTrack?.stop();
+    this.videoTrack?.stop();
+    this.dispose();
+  }
 }
 
 class FakeParticipants extends Emitter {
@@ -201,6 +211,7 @@ class FakeMeeting {
   self = new FakeSelf('self');
   participants = new FakeParticipants();
   async join() {
+    if (harness.failJoin) { harness.failJoin = false; throw new Error('Synthetic join failure'); }
     this.self.roomJoined = true;
     this.self.emit('roomJoined', {});
     // The client's screen joins a room Coach is already in.
@@ -213,7 +224,7 @@ class FakeMeeting {
 }
 
 const harness = {
-  view: new URLSearchParams(location.search).get('view') === 'live-client' ? 'client' : 'coach',
+  view: location.pathname.startsWith('/dashboard') || new URLSearchParams(location.search).get('view') === 'live-client' ? 'client' : 'coach',
   meeting: null as FakeMeeting | null,
   cameras: [
     { deviceId: 'left', kind: 'videoinput', label: 'USB Camera' },
@@ -222,6 +233,7 @@ const harness = {
   ],
   preferredCamera: 'right',
   failCamera: false,
+  failJoin: false,
   unplugCamera(id: string) {
     const removed = harness.cameras.filter((device) => device.deviceId === id);
     harness.cameras = harness.cameras.filter((device) => device.deviceId !== id);
@@ -276,13 +288,15 @@ export function RealtimeKitProvider({ value, children }: { value: FakeMeeting; c
 
 export function useRealtimeKitClient() {
   const [meeting, setMeeting] = useState<FakeMeeting | undefined>();
-  const init = async (options: unknown) => {
+  const init = useCallback(async (options: { defaults: { audio: boolean; video: boolean } }) => {
     harness.initOptions = options;
     const next = new FakeMeeting();
+    if (!options.defaults.video) await next.self.disableVideo();
+    if (!options.defaults.audio) await next.self.disableAudio();
     harness.meeting = next;
     setMeeting(next);
     return next;
-  };
+  }, []);
   return [meeting, init] as const;
 }
 

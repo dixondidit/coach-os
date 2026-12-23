@@ -2,11 +2,16 @@ import { appointmentClock, type Appointment } from '../../../../src/lib/appointm
 import { useAppointments } from '../../../../src/lib/useAppointments';
 import { coachTimeZone } from '../lib/dateKeys';
 
-export default function UpcomingAppointments({ email, names = {}, active = true }: {
-  email?: string; names?: Record<string, string>; active?: boolean;
+export default function UpcomingAppointments({ names }: { names: Record<string, string> }) {
+  const schedule = useAppointments<Appointment>('/api/appointments');
+  return <AppointmentList names={names} schedule={schedule} />;
+}
+
+export function AppointmentList({ email, names = {}, schedule }: {
+  email?: string; names?: Record<string, string>; schedule: ReturnType<typeof useAppointments<Appointment>>;
 }) {
   const query = email ? `?email=${encodeURIComponent(email)}` : '';
-  const { appointments, error, reload } = useAppointments<Appointment>(active ? `/api/appointments${query}` : null);
+  const { appointments, error, reload } = schedule;
   const zone = coachTimeZone();
   const clock = appointmentClock(zone);
   const format = new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -27,6 +32,7 @@ export default function UpcomingAppointments({ email, names = {}, active = true 
               <a href={`/schedule?${new URLSearchParams({ date: clock.local(row.startsAt).date, email: row.clientEmail })}`}
                 className="block py-1.5 hover:text-coach-accent hover:underline">
                 {!email && <strong className="block break-words">{names[row.clientEmail] ?? row.clientEmail}</strong>}
+                {!!row.waiting && <strong className="block text-coach-accent">Client waiting</strong>}
                 <time dateTime={new Date(row.startsAt * 1000).toISOString()}>{format.formatRange(row.startsAt * 1000, row.endsAt * 1000)}</time>
               </a>
             </li>)}

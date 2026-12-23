@@ -11,7 +11,9 @@ import { DayRunsCard, RunFormDialog } from './ClientRunForm';
 import { RecentRhythmCard } from './ClientProgress';
 import LiveSessionPane from './LiveSessionPane';
 import SessionAgendaCard from './SessionAgendaCard';
-import UpcomingAppointments from './UpcomingAppointments';
+import { AppointmentList } from './UpcomingAppointments';
+import type { Appointment } from '../../../../src/lib/appointmentTime';
+import { useAppointments } from '../../../../src/lib/useAppointments';
 import WorkoutCompletionCard from './WorkoutCompletionCard';
 
 /**
@@ -125,6 +127,7 @@ function ClientFileCard({ email }: { email: string }) {
 }
 
 export default function ClientCockpit({ email, clientName, initialDate, active, lastSession, onSession, programmedThrough, focusDay, onPickDate, onOpenBuild, onOpenProgress, onOpenVideo, onDirtyChange, onAgendaStored }: ClientCockpitProps) {
+  const schedule = useAppointments<Appointment>(active ? `/api/appointments?email=${encodeURIComponent(email)}` : null);
   // No picked day means today, which only the server's answer names.
   const [picked, setPicked] = useState(initialDate);
   // One read per week: moving between its days asks production for nothing more.
@@ -229,7 +232,7 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
           <SessionBrief email={email} active={active} week={week} />
           <div className="cockpit-agenda-slot">
             <SessionAgendaCard email={email} date={initialDate} workoutDate={selected} workouts={payload?.days} active={active} onDirtyChange={onDirtyChange} onStored={onAgendaStored}>
-              <LiveSessionPane email={email} clientName={clientName} active={active} onShowOnCallChange={onShowOnCallChange} libraryDay={libraryDay} agendaSeed={agendaSeed} />
+              <LiveSessionPane schedule={schedule} email={email} clientName={clientName} active={active} onShowOnCallChange={onShowOnCallChange} libraryDay={libraryDay} agendaSeed={agendaSeed} />
             </SessionAgendaCard>
           </div>
           {lastSession && <a className="last-session" href={`?view=sessions&session=${encodeURIComponent(lastSession.id)}`}
@@ -241,7 +244,7 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
             Last session <strong>{formatMonthDay(lastSession.date)} ↗</strong>
           </a>}
           <div className="cockpit-rail-rest">
-            <UpcomingAppointments email={email} active={active} />
+            <AppointmentList email={email} schedule={schedule} />
             <ClientFileCard email={email} />
             <RecentRhythmCard email={email} active={active} onOpenProgress={onOpenProgress} />
             <WorkoutCompletionCard email={email} compact onOpenWorkout={(completed) => setDate(completed)} />

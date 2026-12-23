@@ -8,12 +8,21 @@ export type AppointmentWindow = {
   revision: number;
 };
 
+export const JOIN_EARLY_SECONDS = 10 * 60;
+export const WAIT_SECONDS = 20;
+
+export function joinWindowOpen(row: AppointmentWindow, now: number) {
+  return row.status === 'scheduled' && now >= row.startsAt - JOIN_EARLY_SECONDS && now < row.endsAt;
+}
+
 export type Appointment = AppointmentWindow & {
   timeZone: string;
   seriesId: string | null;
   seriesIndex: number;
   seriesLength: number;
   exception: number;
+  waiting?: number;
+  liveSessionId?: string | null;
 };
 
 export function appointmentClock(timeZone: string) {

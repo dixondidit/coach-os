@@ -18,6 +18,7 @@ const privateHeaders = { 'Cache-Control': 'private, no-store' };
  */
 export const POST: APIRoute = async ({ request }) => {
   let email: string;
+  let appointment: unknown;
   let recordingEnabled: boolean;
   let recordingRevision: number;
   const engine = liveTranscriptionEngine();
@@ -25,6 +26,7 @@ export const POST: APIRoute = async ({ request }) => {
     assertSessionWriteOrigin(request);
     const body = await readSessionJson(request);
     email = validateClientEmail(body.email);
+    appointment = body.appointment;
     requireActiveSessionClient(email);
     const preference = getSessionStore().getRecordingPreference(email);
     recordingEnabled = preference.enabled;
@@ -41,7 +43,7 @@ export const POST: APIRoute = async ({ request }) => {
     const response = await fetch(new URL('/api/admin/live-sessions', configured), {
       method: 'POST',
       headers: { ...libraryServiceHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, transcribeOnEnd }),
+      body: JSON.stringify({ email, transcribeOnEnd, appointment }),
       signal: AbortSignal.timeout(30_000),
       redirect: 'error',
     });
@@ -101,4 +103,22 @@ export const POST: APIRoute = async ({ request }) => {
     response.headers.set('Cache-Control', privateHeaders['Cache-Control']);
     return response;
   }
+};
+
+// Confirm the scheduled room only after the coach browser has joined it.
+export const PATCH: APIRoute = async ({ request }) => {
+  try {
+    assertSessionWriteOrigin(request);
+    const { sessionId } = await readSessionJson(request);
+    const configured = process.env.COACH_OS_LIBRARY_API_URL;
+    if (!configured) return Response.json({ error: 'Live sessions service is not configured' }, { status: 503, headers: privateHeaders });
+    const response = await fetch(new URL('/api/admin/live-sessions', configured), {
+      method: 'PATCH',
+      headers: { ...libraryServiceHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId }),
+      signal: AbortSignal.timeout(10_000),
+      redirect: 'error',
+    });
+    return Response.json(await response.json(), { status: response.status, headers: privateHeaders });
+  } catch (error) { return sessionErrorResponse(error); }
 };

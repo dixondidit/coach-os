@@ -1,6 +1,7 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import { z } from 'zod';
 import { activeClientCondition, requireActiveClient } from './activeClient';
+import { occurrence, releaseReservation, reserveAppointment, reservedAppointment, waitForAppointment } from './appointmentCalls';
 import { DEFAULT_COACH_BRANDING, type CoachBranding } from './coachBranding';
 import { isLibraryServiceIdentity, type AccessIdentity } from './libraryServiceAuth';
 import { logEvent } from './logEvent';
@@ -81,12 +82,13 @@ function realtimeFailure(event: string, route: string, error: unknown): Response
   return json({ error: message }, { status: 502 });
 }
 
-/** The newest active, fresh session for `email`, or null. */
+/** The newest active, fresh on-demand session for `email`, or null. */
 export async function findActiveSession(db: D1Database, email: string, now = nowSeconds()): Promise<LiveSessionRow | null> {
   try {
     return await db.prepare(`
       SELECT ${COLUMNS} FROM live_sessions
       WHERE client_email = ? AND status = 'active' AND started_at > ?
+        AND NOT EXISTS (SELECT 1 FROM session_appointment_calls WHERE session_id = live_sessions.id)
       ORDER BY started_at DESC LIMIT 1
     `).bind(email.trim().toLowerCase(), now - LIVE_SESSION_MAX_AGE_SECONDS).first<LiveSessionRow>();
   } catch (error) {
@@ -115,6 +117,7 @@ async function clientFirstName(db: D1Database, email: string): Promise<string> {
 const startSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   transcribeOnEnd: z.boolean().default(false),
+  appointment: occurrence.optional(),
 });
 
 type AdminOptions = { db: D1Database; kit: RealtimeKit | null; identity?: AccessIdentity; serviceSub?: string } & Clock;
@@ -136,46 +139,51 @@ export async function startLiveSession({
 }): Promise<Response> {
   if (!isLibraryServiceIdentity(identity, serviceSub)) return json({ error: 'Unauthorized' }, { status: 401 });
   const parsed = startSchema.safeParse(await request.json().catch(() => undefined));
-  if (!parsed.success) return json({ error: 'Invalid or missing email' }, { status: 400 });
+  if (!parsed.success) return json({ error: 'Invalid client or appointment' }, { status: 400 });
   if (!kit) return notConfigured();
-  const { email, transcribeOnEnd } = parsed.data;
+  const { email, transcribeOnEnd, appointment } = parsed.data;
   const active = await db.prepare(`SELECT ${activeClientCondition('?1')} AS active`).bind(email).first<{ active: number }>();
   if (!active?.active) return json({ error: 'Not an active client' }, { status: 404 });
 
   const startedAt = now();
+  const id = newId();
+  const conflict = () => json({ error: 'This appointment has changed, is outside its join window or already has a call.' }, { status: 409 });
+  if (appointment && !await reserveAppointment(db, email, appointment, id, startedAt)) return conflict();
   const resolvedAppName = branding?.appName?.trim() || DEFAULT_COACH_BRANDING.appName;
   const resolvedCoachName = branding?.coachName?.trim() || DEFAULT_COACH_BRANDING.coachName;
-  let meetingId: string;
-  let token: string;
+  let meetingId: string | undefined;
   try {
     meetingId = await kit.createMeeting(`${resolvedAppName} session`, transcribeOnEnd);
-    token = await kit.addCoach(meetingId, resolvedCoachName, startedAt + LIVE_SESSION_MAX_AGE_SECONDS);
+    const token = await kit.addCoach(meetingId, resolvedCoachName, startedAt + LIVE_SESSION_MAX_AGE_SECONDS);
+    const row: LiveSessionRow = {
+      id, client_email: email, meeting_id: meetingId, status: 'active',
+      transcribe_on_end: transcribeOnEnd ? 1 : 0, started_at: now(), ended_at: null,
+    };
+    // Only a successful reservation can replace the previous call. Collect
+    // exactly the rooms this transaction ended, including concurrent starts.
+    const [insert, stale] = await db.batch<{ meeting_id: string }>([
+      db.prepare(`
+        INSERT INTO live_sessions (id, client_email, meeting_id, status, transcribe_on_end, started_at, transcript_status)
+        SELECT ?2, ?3, ?4, 'active', ?5, ?1, ?6 ${appointment ? `WHERE ${reservedAppointment}` : ''}
+        RETURNING meeting_id
+      `).bind(row.started_at, id, email, meetingId, row.transcribe_on_end, transcribeOnEnd ? 'pending' : null),
+      db.prepare(`UPDATE live_sessions SET status = 'ended', ended_at = ?1
+        WHERE client_email = ?2 AND status = 'active' AND id != ?3
+          AND EXISTS (SELECT 1 FROM live_sessions WHERE id = ?3) RETURNING meeting_id`).bind(startedAt, email, id),
+      ...(appointment ? [releaseReservation(db, id)] : []),
+    ]);
+    if (!insert.results.length) {
+      await kit.deactivateMeeting(meetingId);
+      return conflict();
+    }
+    await Promise.allSettled(stale.results.map(old => kit.deactivateMeeting(old.meeting_id)));
+    const body: LiveSessionStartResponse = { session: toSummary(row), token };
+    return json(body, { status: 201 });
   } catch (error) {
+    if (meetingId) await kit.deactivateMeeting(meetingId).catch(() => {});
+    if (appointment) await releaseReservation(db, id).run().catch(() => {});
     return realtimeFailure('live-session.start-failed', '/api/admin/live-sessions', error);
   }
-
-  const stale = await db.prepare("SELECT meeting_id FROM live_sessions WHERE client_email = ? AND status = 'active'")
-    .bind(email).all<{ meeting_id: string }>();
-  const row: LiveSessionRow = {
-    id: newId(),
-    client_email: email,
-    meeting_id: meetingId,
-    status: 'active',
-    transcribe_on_end: transcribeOnEnd ? 1 : 0,
-    started_at: startedAt,
-    ended_at: null,
-  };
-  await db.batch([
-    db.prepare("UPDATE live_sessions SET status = 'ended', ended_at = ? WHERE client_email = ? AND status = 'active'").bind(startedAt, email),
-    db.prepare(`
-      INSERT INTO live_sessions (id, client_email, meeting_id, status, transcribe_on_end, started_at, transcript_status)
-      VALUES (?, ?, ?, 'active', ?, ?, ?)
-    `).bind(row.id, email, meetingId, row.transcribe_on_end, startedAt, transcribeOnEnd ? 'pending' : null),
-  ]);
-  // A session Coach OS never ended keeps its meeting open; close it so its tokens stop working.
-  await Promise.allSettled((stale.results ?? []).map(({ meeting_id }) => kit.deactivateMeeting(meeting_id)));
-  const body: LiveSessionStartResponse = { session: toSummary(row), token };
-  return json(body, { status: 201 });
 }
 
 /** `POST /api/admin/live-sessions/{id}/end`: marks the row ended and closes the meeting. Ending twice is fine. */
@@ -228,10 +236,26 @@ export async function joinLiveSession({ db, kit, user, id, request, url, now = n
   if (!id || !SESSION_ID.test(id)) return notFound();
   const row = await findActiveSession(db, email, now());
   if (!row || row.id !== id) return notFound();
+  const token = await clientToken(db, kit, email, row);
+  return token instanceof Response ? token : json({ token } satisfies LiveSessionJoinResponse);
+}
+
+export function waitForLiveSession({ db, kit, user, request, url, now = nowSeconds }: ClientOptions & { request: Request; url: URL }) {
+  return waitForAppointment({
+    db, user, request, url, now,
+    issueToken: kit && (async (email, sessionId) => {
+      const row = await db.prepare(`SELECT ${COLUMNS} FROM live_sessions
+        WHERE id = ? AND client_email = ? AND status = 'active' AND started_at > ?`)
+        .bind(sessionId, email, now() - LIVE_SESSION_MAX_AGE_SECONDS).first<LiveSessionRow>();
+      return row ? clientToken(db, kit, email, row) : null;
+    }),
+  });
+}
+
+async function clientToken(db: D1Database, kit: RealtimeKit, email: string, row: LiveSessionRow) {
   try {
     const expiresAt = Number(row.started_at) + LIVE_SESSION_MAX_AGE_SECONDS;
-    const token = await kit.addClient(row.meeting_id, await clientFirstName(db, email), `client-${row.id}`, expiresAt);
-    return json({ token } satisfies LiveSessionJoinResponse);
+    return await kit.addClient(row.meeting_id, await clientFirstName(db, email), `client-${row.id}`, expiresAt);
   } catch (error) {
     return realtimeFailure('live-session.join-failed', '/api/communication/live-sessions/[id]/join', error);
   }

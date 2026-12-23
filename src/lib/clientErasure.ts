@@ -62,6 +62,7 @@ const ERASED_TABLES: ReadonlyArray<readonly [table: string, where: string]> = [
   ['logged_sets', 'lower(client_email) = ?1'],
   ['client_runs', 'lower(client_email) = ?1'],
   ['session_appointment_requests', 'lower(client_email) = ?1'],
+  ['session_appointment_calls', 'lower(client_email) = ?1'],
   ['session_appointments', 'lower(client_email) = ?1'],
   ['live_sessions', 'lower(client_email) = ?1'],
   ['client_reminders', 'lower(client_email) = ?1'],

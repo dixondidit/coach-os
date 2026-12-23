@@ -88,6 +88,14 @@ export default {
       return Response.json({ status: 'ok' });
     }
 
+    const meetings = '/test/realtime/client/v4/accounts/e2e-account/realtime/kit/e2e-app/meetings';
+    if (url.pathname === meetings && request.method === 'POST') {
+      return Response.json({ data: { id: 'test-room' } });
+    }
+    if (url.pathname === `${meetings}/test-room/participants` && request.method === 'POST') {
+      return Response.json({ data: { token: 'test-participant' } });
+    }
+
     if (url.pathname === '/test/fail-next-snapshot' && request.method === 'POST') {
       failNextSnapshot = true;
       return Response.json({ status: 'armed' });
@@ -1002,6 +1010,7 @@ export default {
       '/api/admin/client-plan',
       '/api/admin/client-dashboard',
       '/api/admin/appointments',
+      '/api/admin/live-sessions',
       '/api/admin/communication',
       '/api/admin/reminders',
       '/api/admin/habits',

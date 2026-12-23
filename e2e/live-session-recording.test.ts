@@ -926,12 +926,12 @@ test('Coach OS /api/live-sessions and /api/session-jobs enforce opt-out, engine 
     const { POST: startLive } = await import('../tools/coach-os/src/pages/api/live-sessions');
     const { POST: createJob } = await import('../tools/coach-os/src/pages/api/session-jobs');
 
-    const callStart = (email: string) =>
+    const callStart = (email: string, appointment?: object) =>
       startLive({
         request: new Request('https://coach.example.test/api/live-sessions', {
           method: 'POST',
           headers: { Origin: 'https://coach.example.test', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email }),
+          body: JSON.stringify({ email, appointment }),
         }),
       } as Parameters<typeof startLive>[0]);
 
@@ -944,7 +944,9 @@ test('Coach OS /api/live-sessions and /api/session-jobs enforce opt-out, engine 
     assert.deepEqual(bobJson.recording, { enabled: false, revision: 0, engine: 'workers-ai' });
 
     // Default engine (workers-ai): opted-in Alice sends transcribeOnEnd:true and recording.enabled:true.
-    const aliceWorkersRes = await callStart(ALICE);
+    const appointment = { id: crypto.randomUUID(), revision: 2 };
+    const aliceWorkersRes = await callStart(ALICE, appointment);
+    assert.deepEqual(forwardedBodies[1].appointment, appointment);
     assert.equal(aliceWorkersRes.status, 201);
     const aliceWorkersJson = await aliceWorkersRes.json();
     assert.equal(forwardedBodies[1].transcribeOnEnd, true);

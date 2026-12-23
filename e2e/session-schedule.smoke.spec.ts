@@ -5,7 +5,10 @@ import { localD1File } from './support/d1-migrations.mjs';
 const email = 'schedule@example.com';
 const client = 'Avery Schedule';
 const worker = 'http://127.0.0.1:4323';
-test.use({ timezoneId: 'Europe/London', locale: 'en-GB' });
+test.use({
+  timezoneId: 'Europe/London', locale: 'en-GB',
+  launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] },
+});
 
 function fixtureDatabases() {
   const path = process.env.COACH_OS_DB_PATH!;
@@ -25,7 +28,7 @@ test.beforeEach(() => {
 
 test.afterEach(() => {
   const [db, local] = fixtureDatabases();
-  for (const table of ['session_appointment_requests', 'session_appointments']) {
+  for (const table of ['session_appointment_calls', 'session_appointment_requests', 'session_appointments', 'live_sessions']) {
     db.prepare(`DELETE FROM ${table} WHERE client_email = ?`).run(email);
   }
   for (const store of [db, local]) {
@@ -138,4 +141,48 @@ test('coach books a weekly series, preserves a single move and the client sees o
   await context.addCookies([{ name: 'coach-os-mock-email', value: 'coach@example.com', url: worker }]);
   expect((await context.request.get(`${endpoint}?id=${appointments[0].id}`)).status()).toBe(404);
   expect((await (await context.request.get(`${endpoint}?email=${email}`)).json()).appointments).toEqual([]);
+});
+
+test('client dashboard preview and coach confirmation share the migrated D1 occurrence', async ({ page, context }) => {
+  const [db, local] = fixtureDatabases();
+  const id = crypto.randomUUID();
+  const start = Math.floor(Date.now() / 1000) + 300;
+  db.prepare(`INSERT INTO session_appointments (id, client_email, starts_at, ends_at, time_zone, status, series_index, series_length)
+    VALUES (?, ?, ?, ?, 'UTC', 'scheduled', 0, 1)`).run(id, email, start, start + 3000);
+  db.close();
+  local.close();
+  const cockpit = await context.newPage();
+  await cockpit.goto('/');
+  await cockpit.locator('.today-client-name').filter({ hasText: client }).click();
+  await expect(cockpit.getByRole('button', { name: /Start .* appointment/ })).toBeVisible();
+  await context.addCookies([{ name: 'coach-os-mock-email', value: email, url: worker }]);
+  await page.goto(`${worker}/dashboard`);
+  await page.getByRole('button', { name: 'Join', exact: true }).click();
+  const preview = page.getByLabel('Private camera preview');
+  await expect.poll(() => preview.evaluate((el: HTMLVideoElement) => !el.paused && el.currentTime > 0)).toBe(true);
+  const coach = 'http://127.0.0.1:4322';
+  const { request } = context;
+  const waiting = cockpit.getByText('Client waiting', { exact: true });
+  await expect(cockpit.locator('.live-pane').getByText('Client waiting')).toBeVisible();
+  await expect(cockpit.getByRole('region', { name: 'Upcoming sessions' })).toContainText('Client waiting');
+  await page.getByRole('button', { name: 'Leave', exact: true }).click();
+  await expect(waiting).toHaveCount(0);
+
+  // Exercise the actual proxy and Worker with the HTTP provider fixture.
+  // No SDK connects to the network with these synthetic tokens.
+  const appointment = { id, revision: 1 };
+  const headers = { Origin: coach };
+  const response = await request.post(`${coach}/api/live-sessions`, { headers, data: { email, appointment } });
+  expect(response.status(), await response.text()).toBe(201);
+  const { session } = await response.json();
+  const clientConfirm = await request.patch(`${worker}/api/admin/live-sessions`, {
+    headers: { Origin: worker }, data: { sessionId: session.id },
+  });
+  expect(clientConfirm.status()).toBe(401);
+  const confirm = await request.patch(`${coach}/api/live-sessions`, { headers, data: { sessionId: session.id } });
+  expect(confirm.status(), await confirm.text()).toBe(200);
+  const enter = await request.post(`${worker}/api/communication/live-sessions/wait`, {
+    headers: { Origin: worker }, data: { ...appointment, action: 'enter', waitId: crypto.randomUUID() },
+  });
+  expect(await enter.json()).toMatchObject({ sessionId: session.id, token: 'test-participant' });
 });
