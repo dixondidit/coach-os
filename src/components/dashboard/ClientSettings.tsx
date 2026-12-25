@@ -27,6 +27,7 @@ export default function ClientSettings({ branding, logoutUrl }: { branding?: Coa
                         <a href={logoutUrl} data-logout className="flex min-h-11 items-center justify-center gap-2 text-sm font-semibold text-dash-ink">
                             <LogOut size={16} aria-hidden="true" />Log out
                         </a>
+                        <p className="text-center text-sm text-dash-muted">Logging out turns off notifications on this device.</p>
                     </>}
             </div>
         </DashboardIslandProvider>
