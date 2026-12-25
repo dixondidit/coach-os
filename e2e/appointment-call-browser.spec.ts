@@ -202,11 +202,10 @@ test('denied permission offers retry and leaving during a delayed handoff preven
   await f.ready(session.id);
   await page.goto('/dashboard');
   await page.evaluate(() => {
-    const capture = navigator.mediaDevices.getUserMedia;
-    navigator.mediaDevices.getUserMedia = async () => {
-      navigator.mediaDevices.getUserMedia = capture;
-      throw new DOMException('Denied', 'NotAllowedError');
-    };
+    const devices = navigator.mediaDevices as MediaDevices & { allow?: () => void };
+    const capture = devices.getUserMedia;
+    devices.getUserMedia = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+    devices.allow = () => { devices.getUserMedia = capture; };
   });
   await button(page, 'Join').tap();
   await expect(page.getByRole('alert')).toContainText('Allow camera and microphone access');
@@ -218,6 +217,7 @@ test('denied permission offers retry and leaving during a delayed handoff preven
     return route.fulfill({ json: { ok: true } });
   });
   const connect = page.waitForRequest(request => request.url().endsWith('/wait') && request.postDataJSON().action === 'connect');
+  await page.evaluate(() => (navigator.mediaDevices as MediaDevices & { allow: () => void }).allow());
   await button(page, 'Try joining again').tap();
   await connect;
   await button(page, 'Leave').tap();
@@ -228,6 +228,104 @@ test('denied permission offers retry and leaving during a delayed handoff preven
     const self = (window as unknown as MediaWindow).liveHarness.meeting!.self;
     return Boolean(self.videoTrack || self.audioTrack);
   })).toBe(false);
+});
+
+for (const [missing, note, live] of [
+  [['video'], 'join with sound only', [true, false]],
+  [['audio'], 'coach won’t hear you', [false, true]],
+  [['audio', 'video'], 'still watch and listen', [false, false]],
+] as [string[], string, boolean[]][]) {
+  test(`a client without ${missing.join(' or ')} can wait and connect with what they have`, async ({ context, page }) => {
+    const f = callFixture();
+    await install(context, f);
+    await page.addInitScript(missing => {
+      const devices = navigator.mediaDevices;
+      const capture = devices.getUserMedia.bind(devices);
+      devices.getUserMedia = async options => {
+        if (missing.some(kind => options?.[kind as 'audio' | 'video'])) throw new DOMException('Missing', 'NotFoundError');
+        return capture(options);
+      };
+    }, missing);
+    await page.goto('/dashboard');
+    await button(page, 'Join').tap();
+    await expect(page.getByText(note)).toBeVisible();
+    if (missing.includes('video')) await expect(button(page, 'Camera off')).toBeDisabled();
+    if (missing.includes('audio')) await expect(button(page, 'Mic off')).toBeDisabled();
+    await expect.poll(() => waiting(f)).toBe(1);
+    const { session } = await (await f.start()).json();
+    await f.ready(session.id);
+    await expect(page.getByLabel('Self-view')).toBeVisible();
+    expect(await page.evaluate(() => {
+      const { self } = (window as unknown as { liveHarness: { meeting: { self: { audioEnabled: boolean; videoEnabled: boolean } } } }).liveHarness.meeting;
+      return [self.audioEnabled, self.videoEnabled];
+    })).toEqual(live);
+  });
+}
+
+test('lost check-ins keep the wait, and a longer outage ends it with a retry', async ({ context, page }) => {
+  const f = callFixture();
+  await install(context, f);
+  let refreshes = 0;
+  let offline = false;
+  await page.route('**/live-sessions/wait', route => {
+    if (route.request().postDataJSON().action !== 'refresh') return route.fallback();
+    refreshes++;
+    if (offline || refreshes === 1) return route.abort('connectionreset');
+    if (refreshes === 2) return route.fulfill({ status: 503, json: {} });
+    offline = true;
+    return route.fulfill({ json: { expiresIn: 2 } });
+  });
+  await page.goto('/dashboard');
+  await button(page, 'Join').tap();
+  await expect.poll(() => refreshes, { timeout: 15_000 }).toBe(3);
+  await expect(page.getByText('Waiting for your coach')).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('Could not connect');
+  await expect(button(page, 'Try joining again')).toBeVisible();
+  expect(await stopped(page)).toBe(true);
+});
+
+test('a client who drops after the booked end gets back into the running call', async ({ context, page }) => {
+  const f = callFixture();
+  f.clock.time = endsAt - 3;
+  await install(context, f);
+  const { session } = await (await f.start()).json();
+  await f.ready(session.id);
+  await page.goto('/dashboard');
+  await button(page, 'Join').tap();
+  await expect(page.getByLabel('Self-view')).toBeVisible();
+  await page.waitForTimeout(3000);
+  f.clock.time = endsAt;
+  await page.evaluate(() => (window as unknown as MediaWindow).liveHarness.meeting!.self.emit('roomLeft', { state: 'failed' }));
+  await expect(page.getByRole('alert')).toContainText('connection dropped');
+  await page.getByRole('link', { name: 'Check for a live call' }).tap();
+  await button(page, 'Join session').tap();
+  await expect(page.getByLabel('Self-view')).toBeVisible();
+  expect(f.calls.filter(c => c.startsWith('client:'))).toEqual(['client:room-1', 'client:room-1']);
+});
+
+test('one failed schedule check keeps Join and Start, but a refused one clears the schedule', async ({ context, page }) => {
+  const f = callFixture();
+  await install(context, f);
+  const coach = await context.newPage();
+  await coach.goto('/?view=live-coach&scheduled&cockpit&dark');
+  const start = coach.getByRole('button', { name: /Start .* appointment/ });
+  await expect(start).toBeVisible();
+  await coach.route('**/api/appointments**', route => route.abort('connectionreset'), { times: 1 });
+  await coach.waitForEvent('requestfailed');
+  await expect(start).toBeVisible();
+  await page.goto('/dashboard');
+  await expect(button(page, 'Join')).toBeVisible();
+  const check = async (status: number) => {
+    await page.route('**/api/communication/appointments', route => route.fulfill({ status, json: {} }), { times: 1 });
+    const response = page.waitForResponse('**/api/communication/appointments');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await response;
+  };
+  await check(503);
+  await page.waitForTimeout(300);
+  await expect(button(page, 'Join')).toBeVisible();
+  await check(403);
+  await expect(button(page, 'Join')).toHaveCount(0);
 });
 
 test('a coach who disappears during handoff leaves the client private even if the server room is still active', async ({ context, page }) => {
