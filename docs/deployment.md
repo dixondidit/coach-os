@@ -53,4 +53,4 @@ After normal archiving, each run claims up to 12 eligible D1 records, starting o
 
 The Worker rechecks current access, ownership, sender, exercise context, readiness and age on every request, including HEAD and seeks. The browser gets non-cacheable bytes without storage keys or coach credentials. Revocation and expiry block new reads immediately. Already delivered bytes cannot be recalled.
 
-The hourly sweep retires up to 100 expired, revoked or detached copies and retries failed deletions. Missing objects retire on read. Erasure cancels upload tickets and removes playback copies before deleting source rows. Retired copies cannot be requeued. Playback cleanup never deletes the coach archive.
+The hourly sweep retires up to 100 expired, revoked or detached copies and retries failed deletions. Missing objects retire on read. Erasure cancels upload tickets and removes playback copies before deleting source rows. A copy retired because its client was archived or its exercise tag was cleared is prepared again if that is undone. Erased, replaced and missing copies cannot be requeued. Playback cleanup never deletes the coach archive.

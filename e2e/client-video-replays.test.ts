@@ -7,8 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import type { R2Bucket } from '@cloudflare/workers-types';
 import { eraseClient } from '../src/lib/clientErasure';
-import { loadLibrarySubmissions, signClientVideoPlayback } from '../src/lib/clientMessageVideos';
-import { claimReplays, cleanReplays, pendingReplay, publishReplay, serveReplay } from '../src/lib/clientVideoReplays';
+import { loadLibrarySubmissions, setClientVideoContext, signClientVideoPlayback } from '../src/lib/clientMessageVideos';
+import { claimReplays, cleanReplays, pendingReplay, publishReplay, recordReplayUpload, serveReplay } from '../src/lib/clientVideoReplays';
 import { replayUpload } from '../src/lib/replayUpload';
 import { prepareVideoReplays } from '../tools/coach-os/src/lib/clientVideoReplays';
 import { migrationFiles } from './support/d1-migrations.mjs';
@@ -132,9 +132,63 @@ test('each range checks client, owner, sender, exercise context and active statu
   sql.prepare("UPDATE clients SET status = 'archived' WHERE email = ?").run(CLIENT);
   assert.equal((await read(id, now, 'bytes=6-')).status, 404);
   await cleanReplays(db, bucket, now);
-  assert.equal(row(id)!.state, 'deleted');
+  assert.equal(row(id), undefined);
   assert.equal(keys.size, 1);
   assert.equal((await read(foreign, now, 'bytes=0-1', OTHER)).status, 206);
+});
+
+test('restoring an archived client or a cleared exercise tag brings their replays back', async () => {
+  const { db, sql, video, read, prepare, bucket, keys, library } = fixture();
+  const now = created + 200 * DAY;
+  const ids = [video(), video()];
+  sql.prepare('UPDATE client_conversations SET exercise_name = NULL WHERE id = ?').run(ids[1]);
+  const tag = (mode: 'exercise' | 'clear') => setClientVideoContext(db, CLIENT, { action: 'video-context', messageId: ids[1], mode, exerciseName: 'Row' }, now);
+  await tag('exercise');
+  await prepare(now);
+  assert.equal(keys.size, 2);
+
+  await tag('clear');
+  await cleanReplays(db, bucket, now);
+  assert.equal(keys.size, 1);
+  sql.prepare("UPDATE clients SET status = 'archived' WHERE email = ?").run(CLIENT);
+  await cleanReplays(db, bucket, now);
+  assert.equal(keys.size, 0);
+
+  sql.prepare("UPDATE clients SET status = 'active' WHERE email = ?").run(CLIENT);
+  await tag('exercise');
+  await prepare(now + DAY);
+  for (const id of ids) assert.equal((await read(id, now + DAY)).status, 200);
+  assert.equal((await library(now + DAY)).length, 2);
+});
+
+test('a client restored after a failed erasure does not get their erased replays back', async () => {
+  const { db, sql, video, read, prepare, bucket, keys } = fixture();
+  const now = Date.now();
+  const id = video(now - 110 * DAY);
+  await prepare(now);
+  sql.prepare("UPDATE clients SET status = 'archived' WHERE email = ?").run(CLIENT);
+  const provider = { deleteAsset: async () => {} };
+  const offline = { ...bucket, delete: async () => { throw new Error('offline'); } };
+  await assert.rejects(eraseClient({ db, email: CLIENT, stream: provider, images: provider, replays: offline, execute: true }), /offline/);
+  await cleanReplays(db, bucket, now);
+  sql.prepare("UPDATE clients SET status = 'active' WHERE email = ?").run(CLIENT);
+  await prepare(now + DAY);
+  assert.equal((await read(id, now + DAY)).status, 404);
+  assert.equal(keys.size, 0);
+});
+
+test('an upload that storage will not abort is reported without keeping other expired replays', async () => {
+  const { db, video, prepare, bucket, keys, row } = fixture();
+  const now = created + 200 * DAY;
+  video();
+  await prepare(now);
+  const stuck = video();
+  const [{ ticket }] = await claimReplays(db, now);
+  assert.ok(await recordReplayUpload(db, String(ticket), 'stuck', now));
+  const storage = { ...bucket, resumeMultipartUpload: () => ({ abort: async () => { throw new Error('internal error (10001)'); } }) } as unknown as R2Bucket;
+  await assert.rejects(cleanReplays(db, storage, cutoff), /10001/);
+  assert.equal(keys.size, 0);
+  assert.equal(row(stuck)!.state, 'deleting');
 });
 
 test('outages are retryable, missing or detached copies retire permanently, deletion failures keep cleanup work', async () => {
@@ -276,6 +330,37 @@ test('a late multipart completion cannot undo cleanup or publish after the sourc
   assert.equal((await submit('complete')).status, 409);
   assert.equal((await read(id, now)).status, 404);
   assert.equal(keys.size, 0);
+});
+
+test('a completion that lands after an archive and restore removes only its own file', async () => {
+  const { db, sql, video, bucket, keys, prepare, read, row } = fixture();
+  const now = Date.now();
+  const id = video(now - 100 * DAY);
+  const [{ ticket }] = await claimReplays(db, now);
+  const status = (value: string) => sql.prepare('UPDATE clients SET status = ? WHERE email = ?').run(value, CLIENT);
+  const storage = {
+    ...bucket,
+    head: async () => null,
+    createMultipartUpload: async () => ({ uploadId: 'inflight' }),
+    resumeMultipartUpload: (key: string) => ({
+      async abort() {},
+      async complete() {
+        status('archived');
+        await cleanReplays(db, storage, now);
+        status('active');
+        await prepare(now);
+        keys.add(key);
+        return { size: data.length, etag: 'late' };
+      },
+    }),
+  } as unknown as R2Bucket;
+  const submit = (action: string) => replayUpload(db, storage, new Request(endpoint, {
+    method: 'POST', body: JSON.stringify({ action, ticket, parts: [{ partNumber: 1, etag: 'part' }] }),
+  }));
+  assert.equal((await submit('start')).status, 200);
+  assert.equal((await submit('complete')).status, 409);
+  assert.deepEqual([...keys], [row(id)!.object_key]);
+  assert.equal((await read(id, now)).status, 200);
 });
 
 test('the bounded work list favors the Stream handoff, rejects stale tickets and respects a 731-day calendar window', async () => {
