@@ -87,6 +87,33 @@ export function weekSessionsFor(
 }
 
 /**
+ * The staged map as Build leaves a week: the week on screen is
+ * held only in the editor, so every day that reopening the week, or saving and
+ * publishing from another week, would otherwise lose is staged.
+ *
+ * A day is left out only when it matches both what the week would reopen with
+ * and what the client has. The second check keeps an untouched day of a loaded
+ * draft: `trainingPlan` already carries it, but the next save would drop it.
+ */
+export function stageWeek(
+    staged: Record<string, ProgramDay>,
+    weekPlan: ProgramDay[],
+    sources: { published: Record<string, ProgramDay>; trainingPlan: ProgramDay[]; draftDates: string[]; draftOriginals: ProgramDay[] },
+): Record<string, ProgramDay> {
+    const dates = weekPlan.map(day => day.date);
+    const { published, trainingPlan, draftDates, draftOriginals } = sources;
+    const reopened = weekSessionsFor(dates, { staged: {}, published, trainingPlan });
+    const client = weekSessionsFor(dates, { staged: {}, published, trainingPlan: [...trainingPlan.filter(day => !draftDates.includes(day.date)), ...draftOriginals] });
+    const next = { ...staged };
+    weekPlan.forEach((day, i) => {
+        const current = JSON.stringify(day);
+        if (current === JSON.stringify(reopened[i]) && current === JSON.stringify(client[i])) delete next[day.date];
+        else next[day.date] = clone(day);
+    });
+    return next;
+}
+
+/**
  * Dates that hold a workout, for the calendar: the load-time plan, overridden
  * by what this editor published (a cleared day is stored empty).
  */

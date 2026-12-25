@@ -184,6 +184,13 @@ export const POST: APIRoute = async ({ request }) => {
         sessionId: existingId,
         attachLate: (existingLive) => {
           const existingSession = getSessionStore().get(email, existingLive.sessionId);
+          // Attaching clears approvals. Refuse instead of answering "resolved", which would
+          // make the browser delete the only copy of audio the coach was told to retry.
+          if (existingLive.state === 'conflict' && existingSession && !existingSession.audio.session
+            && (existingSession.approvals.recap !== null || existingSession.approvals.transcript !== null
+              || getSessionStore().hasPublicationAttempt(existingSession.id))) {
+            throw new SessionConflictError('This session is already approved or published, so the recording was not added. It is still saved in this browser.');
+          }
           if (
             !existingSession
             || existingSession.audio.session
@@ -193,9 +200,12 @@ export const POST: APIRoute = async ({ request }) => {
           ) {
             return 'skipped_resolved';
           }
-          const offset = getSessionProcessingStore().lateAudioOffsetMs(existingLive.id, existingSession.segments, recordingStartedAtMs);
+          const jobs = getSessionProcessingStore();
+          const cues = regenerationTranscript(existingSession, jobs.readCheckpoint(existingLive.id, 'generated-transcript.json'));
+          const offset = jobs.lateAudioOffsetMs(existingLive.id, cues, recordingStartedAtMs);
           if (offset == null) console.warn('[live-transcripts] Late recording attached without realignment. Verify cue timing before use.');
           getSessionStore().attachAudio(email, existingSession.id, 'session', file.name, bytes, existingSession.revision, undefined, recording.revision, offset);
+          if (offset && cues !== existingSession.segments) jobs.shiftRetainedTranscript(existingLive.id, offset);
           return 'attached';
         },
       });
@@ -203,6 +213,9 @@ export const POST: APIRoute = async ({ request }) => {
         return sessionResponse({ error: 'Recording consent was revoked or changed for this live session.', code: 'recording_changed' }, 409);
       }
       if (coordinated.outcome === 'busy') {
+        if (coordinated.job.state === 'failed') {
+          return sessionResponse({ error: 'Processing this session\'s transcript failed. Choose Retry processing in Sessions, then retry this upload.' }, 409);
+        }
         return sessionResponse({ error: 'Live session transcript is still processing; retry archiving audio shortly.' }, 503);
       }
       if (coordinated.outcome === 'already_archived') {
@@ -246,7 +259,7 @@ export const POST: APIRoute = async ({ request }) => {
     } else {
       session = getSessionStore().create(email, { date: date!, title: title! }, reservation.sessionId);
     }
-    const attachedRevision = getSessionProcessingStore().planAttachment(email, idempotencyKey, session.revision + 1);
+    const attachedRevision = getSessionProcessingStore().planAttachment(email, idempotencyKey, session.revision + 1, getSessionStore().hasAsset(reservation.assetId));
     session = getSessionStore().attachAudio(email, session.id, jobKind, file.name, bytes, attachedRevision - 1, reservation.assetId, recording.revision);
     const useWorkersAi = Boolean(liveSessionId) && liveTranscriptionEngine() === 'workers-ai';
     const record = getSessionProcessingStore().enqueue({

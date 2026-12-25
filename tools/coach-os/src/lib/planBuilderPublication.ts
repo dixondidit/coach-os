@@ -52,10 +52,11 @@ export function settlePublication<S extends { date: string }>(
   // staged sessions as they were; leave both alone.
   if (current.draftSaves !== capture.draftSaves) return { staged: { ...current.staged }, published, adoptBaseline: false };
   // Otherwise only sessions the request carried are settled. A session added or
-  // replaced while it was pending is a new object and stays staged.
+  // replaced while it was pending is a new object and stays staged, unless it is
+  // the published session itself, staged by leaving its week.
   const staged: Record<string, S> = {};
   for (const [date, session] of Object.entries(current.staged)) {
-    if (capture.staged[date] !== session) staged[date] = session;
+    if (capture.staged[date] !== session && JSON.stringify(published[date]) !== JSON.stringify(session)) staged[date] = session;
   }
   // A week change meanwhile re-baselined the editor on what it now shows.
   return { staged, published, adoptBaseline: current.savedRevision === capture.savedRevision };

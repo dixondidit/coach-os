@@ -152,14 +152,7 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
         if (!focusWorkoutDate || !isDateKey(focusWorkoutDate.date)) return;
         const target = focusWorkoutDate.date;
 
-        // Moving to feedback from another week must not strand the currently
-        // edited sessions. The normal week initializer reads these snapshots.
-        draft.setStagedSessionsByDate((current) => {
-            const next = { ...current };
-            for (const session of weekPlan) next[session.date] = JSON.parse(JSON.stringify(session));
-            return next;
-        });
-        draft.setWeekStart(weekStartOf(target));
+        draft.changeWeek(weekStartOf(target));
         setActiveDayIndex(weekIndexOf(target));
         setDensity('day');
         setActiveTab('builder');
@@ -332,10 +325,10 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
                         </div>
                         <WeekNavigator
                             datesWithContent={draft.datesWithContent}
-                            onPreviousWeek={() => draft.setWeekStart(d => addDaysToKey(d, -7))}
-                            onNextWeek={() => draft.setWeekStart(d => addDaysToKey(d, 7))}
+                            onPreviousWeek={() => draft.changeWeek(addDaysToKey(draft.weekStart, -7))}
+                            onNextWeek={() => draft.changeWeek(addDaysToKey(draft.weekStart, 7))}
                             onPickDate={(date) => {
-                                draft.setWeekStart(weekStartOf(date));
+                                draft.changeWeek(weekStartOf(date));
                                 setActiveDayIndex(weekIndexOf(date));
                             }}
                         />
@@ -371,7 +364,7 @@ export default function PlanBuilder({ clientEmail, initialExercises, clientHisto
                         )}
                         {draft.stagedSessionCount > 0 && (
                             <span className="text-xs font-bold px-3 py-1 rounded-lg bg-coach-accent-soft text-coach-accent">
-                                {draft.stagedSessionCount} future {draft.stagedSessionCount === 1 ? 'day' : 'days'} staged
+                                {draft.stagedSessionCount} {draft.stagedSessionCount === 1 ? 'day' : 'days'} staged in other weeks
                             </span>
                         )}
                         <button type="button" onClick={() => setShowWorkoutHistory(true)} className="rounded-lg border border-coach-border bg-coach-card px-4 py-2 text-sm font-bold text-coach-ink transition-colors hover:border-coach-accent hover:bg-coach-accent-soft hover:text-coach-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach-focus">Reuse workout</button>

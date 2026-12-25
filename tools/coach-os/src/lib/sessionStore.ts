@@ -425,6 +425,10 @@ export class SessionStore {
     return this.hydrate(this.row(email, sessionId)!);
   }
 
+  hasAsset(assetId: string): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM session_assets WHERE asset_id = ?').get(validateSessionId(assetId)));
+  }
+
   attachAudio(clientEmail: string, id: string, kind: 'session' | 'dictation', filename: string, bytes: Buffer, expectedRevision: number, reservedAssetId?: string, expectedRecordingRevision?: number, liveOffsetMs?: number): SessionReview {
     const email = validateClientEmail(clientEmail);
     const sessionId = validateSessionId(id);
