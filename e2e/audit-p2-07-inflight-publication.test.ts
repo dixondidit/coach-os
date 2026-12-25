@@ -51,3 +51,13 @@ test('a week change that re-baselined the editor settles submitted staging witho
   assert.deepEqual(settled.staged, {});
   assert.equal(settled.adoptBaseline, false);
 });
+
+test('a published week staged by leaving it while the request was pending settles, and later edits to it do not', () => {
+  const capture = clickPublish({}, [session('2026-10-14', 'Submitted'), session('2026-10-15', 'Submitted')]);
+  const settled = settlePublication(capture, {
+    staged: { '2026-10-14': session('2026-10-14', 'Submitted'), '2026-10-15': session('2026-10-15', 'Edited while pending') },
+    savedRevision: 3,
+    draftSaves: 1,
+  });
+  assert.deepEqual(settled.staged, { '2026-10-15': session('2026-10-15', 'Edited while pending') });
+});
