@@ -38,6 +38,7 @@ import {
 } from '../src/lib/clientMediaDelivery';
 import { loadCurrentAnatomyDemos, resolveCurrentAnatomyDemos } from '../src/lib/currentAnatomyDemo';
 import { DashboardRuntimeProvider } from '../src/lib/dashboardRuntime';
+import { prescriptionStill } from '../src/lib/prescriptionMedia';
 import { publishLibraryChanges } from '../src/lib/libraryPublication';
 import { createLibraryQualityAnalyzer, deriveLibraryIssues, isLibraryReady, type QualityExercise } from '../src/lib/libraryQuality';
 import { readLibrarySnapshot } from '../src/lib/librarySnapshot';
@@ -174,6 +175,32 @@ test('anatomyDemo domain normalization, phase resolution, and smart coexistence 
   assert.equal(spokenCoexistence.anatomyLeads, false);
   assert.equal(spokenCoexistence.spokenPrimaryLeads, true);
   assert.deepEqual(spokenCoexistence.tabs.map((tab) => tab.label), ['Primary', '3D Anatomy', 'View 2']);
+});
+
+test('anatomy-first preference survives storage and keeps the original spoken demo next', () => {
+  const anatomyDemo = parseAnatomyDemoJson(serializeAnatomyDemo({
+    motionId: 'split-squat', cameraPreset: null, defaultPhase: null,
+    playbackConfig: { anatomyFirst: true }, poster: { mediaAssetStableId: 'media-asset:poster' },
+  }));
+  assert.ok(anatomyDemo?.playbackConfig.anatomyFirst);
+  const video = {
+    exerciseMediaStableId: 'em:1', mediaAssetStableId: 'media-asset:clip', mediaType: 'video' as const,
+    isPrimary: true, displayOrder: 0, caption: null, accessibilityDescription: null, thumbnail: null,
+  };
+  const spoken = { ...video, containsSpokenInstruction: true };
+  for (const input of [{ media: [spoken] }, { media: [video], mediaAssetSpokenInstruction: { 'media-asset:clip': true } }]) {
+    const visual: ReturnType<typeof resolveExerciseVisualTabs> = resolveExerciseVisualTabs({ anatomyDemo, ...input });
+    assert.deepEqual(visual.tabs.map(tab => tab.label), ['3D Anatomy', 'Coach Demo']);
+    assert.equal(visual.tabs[1].kind === 'media' && visual.tabs[1].media, input.media[0]);
+  }
+  const prescription = { anatomyDemo, exerciseMedia: [spoken] };
+  assert.equal(demoMedia(prescription)?.kind, 'anatomy');
+  assert.deepEqual(prescriptionStill(prescription), {
+    source: 'signed', endpoint: 'delivery', mediaAssetStableId: 'media-asset:poster',
+  });
+  assert.deepEqual(prescriptionStill({ ...prescription, anatomyDemo: { ...anatomyDemo, poster: null } }), {
+    source: 'signed', endpoint: 'thumbnail', mediaAssetStableId: 'media-asset:clip', timeSeconds: 0,
+  });
 });
 
 test('anatomy positions use timestamps and keep the last cue at the GLB loop boundary', () => {

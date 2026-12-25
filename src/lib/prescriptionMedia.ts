@@ -79,7 +79,7 @@ export function prescriptionStill(prescription: MediaBearingPrescription): Presc
   const media = orderedPrescriptionMedia(prescription);
   const primary = media[Math.max(0, media.findIndex((item) => item.isPrimary))];
   const anatomyPosterId = prescription.anatomyDemo?.poster?.mediaAssetStableId ?? null;
-  const spokenPrimaryLeads = primaryMediaHasSpokenInstruction(media);
+  const spokenPrimaryLeads = !prescription.anatomyDemo?.playbackConfig?.anatomyFirst && primaryMediaHasSpokenInstruction(media);
 
   if (prescription.anatomyDemo && !spokenPrimaryLeads && anatomyPosterId) {
     return { source: 'signed', endpoint: 'delivery', mediaAssetStableId: anatomyPosterId };

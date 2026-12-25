@@ -32,6 +32,7 @@ export const anatomyPlaybackConfigSchema = z.object({
   showFloor: z.boolean().optional(),
   showProps: z.boolean().optional(),
   autoMuscleHighlight: z.boolean().optional(),
+  anatomyFirst: z.boolean().optional(),
 }).strict();
 
 export type AnatomyPlaybackConfig = z.infer<typeof anatomyPlaybackConfigSchema>;
@@ -61,6 +62,7 @@ export type AnatomyDemoInput = z.input<typeof anatomyDemoSchema>;
 export function normalizeAnatomyPlaybackConfig(config?: Partial<AnatomyPlaybackConfig> | null): AnatomyPlaybackConfig {
   if (!config || typeof config !== 'object') return {};
   const normalized: AnatomyPlaybackConfig = {};
+  if (config.anatomyFirst === true) normalized.anatomyFirst = true;
   if (typeof config.autoMuscleHighlight === 'boolean') normalized.autoMuscleHighlight = config.autoMuscleHighlight;
   if (typeof config.autoPlay === 'boolean') normalized.autoPlay = config.autoPlay;
   if (typeof config.showFloor === 'boolean') normalized.showFloor = config.showFloor;
@@ -235,8 +237,7 @@ export function primaryMediaHasSpokenInstruction(
 /**
  * Smart coexistence precedence when an exercise has `anatomyDemo` and/or `exerciseMedia`:
  * - Default with both: 3D anatomy leads (`3D Anatomy`), uploaded media sits as secondary tabs.
- * - Exception: when primary `exerciseMedia` has `containsSpokenInstruction = true`, the coach
- *   talk-through video leads (`Primary`) and 3D anatomy sits as tab 2.
+ * - Spoken instruction leads unless the exercise explicitly prefers anatomy first.
  */
 export function resolveExerciseVisualTabs<TMedia extends CoexistenceMediaItem>(input: {
   anatomyDemo?: AnatomyDemoSpec | null;
@@ -275,7 +276,8 @@ export function resolveExerciseVisualTabs<TMedia extends CoexistenceMediaItem>(i
     };
   }
 
-  const spokenPrimaryLeads = primaryMediaHasSpokenInstruction(ordered, input.mediaAssetSpokenInstruction);
+  const spokenPrimaryLeads = !anatomyDemo.playbackConfig?.anatomyFirst
+    && primaryMediaHasSpokenInstruction(ordered, input.mediaAssetSpokenInstruction);
   if (spokenPrimaryLeads) {
     const [primaryMedia, ...secondaryMedia] = ordered;
     return {
