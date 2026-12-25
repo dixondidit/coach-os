@@ -20,6 +20,7 @@ import { autoRestTimer } from '../../lib/clientAutoRestTimer';
 import { getWorkerTenantConfig } from '../../lib/workerTenant';
 
 const { user } = Astro.locals;
+Astro.response.headers.set('Cache-Control', 'private, no-store');
 
 // Redirect if not logged in (middleware should handle this, but for safety)
 if (!user || !user.email) {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BellRing } from 'lucide-react';
 import { isSignedOut, useDashboardRuntime } from '../../lib/dashboardRuntime';
-import { currentSubscription, isAppleMobile, pushSupport, subscribeDevice, unsubscribeDevice, type PushSupport } from '../../lib/webPushClient';
+import { currentSubscription, deviceIsOn, isAppleMobile, pushSupport, subscribeDevice, unsubscribeDevice, type PushSupport } from '../../lib/webPushClient';
 import SignedOutNotice from './SignedOutNotice';
 
 type Props = {
@@ -52,8 +52,8 @@ function PushNotificationsToggle({ installGuideHref, className = '', headingLeve
                 if (!body.publicKey) { setStatus('unavailable'); return; }
                 setPublicKey(body.publicKey);
                 if (Notification.permission === 'denied') { setStatus('denied'); return; }
-                const subscription = Notification.permission === 'granted' ? await currentSubscription() : null;
-                if (live) setStatus(subscription ? 'on' : 'off');
+                const on = Notification.permission === 'granted' && await deviceIsOn(post);
+                if (live) setStatus(on ? 'on' : 'off');
             } catch (error) {
                 if (!live) return;
                 if (isSignedOut(error)) setFailure('signed-out');

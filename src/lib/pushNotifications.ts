@@ -47,6 +47,11 @@ export async function deletePushSubscription(db: D1Database, email: string, endp
   await db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND client_email = ?').bind(endpoint, email).run();
 }
 
+/** Whether this device is stored for the signed-in client, not for someone who used it before. */
+export async function hasPushSubscription(db: D1Database, email: string, endpoint: string) {
+  return await db.prepare('SELECT 1 FROM push_subscriptions WHERE endpoint = ? AND client_email = ?').bind(endpoint, email).first() !== null;
+}
+
 /** What a push announces. Each kind is also the push Topic, so a phone that was offline sees one of each, not a backlog. */
 export type PushNotice = 'message' | 'feedback' | 'plan' | 'recap' | 'workout' | Habit | 'quiet';
 export type PushUrgency = 'low' | 'normal' | 'high';

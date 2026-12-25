@@ -13,6 +13,22 @@ type Reply = { expiresIn: number; sessionId?: string; token?: string };
 type Phase = 'permission' | 'preview' | 'connecting' | 'live';
 type Props = { slot: AppointmentWindow; deadline: number; onExit: () => void };
 
+// One missing, blocked or busy device makes the browser refuse both, so ask
+// again for each, as the call SDK does for unscheduled calls. With neither, only
+// a block is an error, because the client can undo it. No devices still lets them watch.
+async function openDevices() {
+  const open = (options: MediaStreamConstraints) => navigator.mediaDevices.getUserMedia(options);
+  try { return await open({ video: true, audio: true }); } catch { /* Try them one at a time. */ }
+  const tracks: MediaStreamTrack[] = [];
+  let blocked: unknown;
+  for (const options of [{ audio: true }, { video: true }]) {
+    try { tracks.push(...(await open(options)).getTracks()); }
+    catch (error) { if ((error as DOMException).name === 'NotAllowedError') blocked = error; }
+  }
+  if (!tracks.length && blocked) throw blocked;
+  return new MediaStream(tracks);
+}
+
 export default function ScheduledCall({ slot, deadline, onExit }: Props) {
   const [meeting, initMeeting] = useRealtimeKitClient();
   const [phase, setPhase] = useState<Phase>('permission');
@@ -23,6 +39,7 @@ export default function ScheduledCall({ slot, deadline, onExit }: Props) {
   const fail = useRef<(message: string) => void>(() => {});
   const choices = useRef({ audio: true, video: true });
   const [devices, setDevices] = useState(choices.current);
+  const [missing, setMissing] = useState({ audio: false, video: false });
   useCallWakeLock(!error && phase !== 'live');
 
   const toggle = (kind: 'audio' | 'video') => {
@@ -69,13 +86,15 @@ export default function ScheduledCall({ slot, deadline, onExit }: Props) {
     // runs. Check elapsed time and visibility after every asynchronous step.
     const current = () => {
       if (stopped) { release(); return false; }
-      if (document.hidden || Date.now() >= expires) { stop(closed); return false; }
+      if (document.hidden || Date.now() >= expires) { stop(lapsed()); return false; }
       return true;
     };
+    // Running out before the appointment ends means lost check-ins, so offer a retry.
+    const lapsed = () => expires >= deadline ? closed : retry;
     const limit = (until: number) => {
       expires = Math.min(until, deadline);
       window.clearTimeout(watchdog);
-      watchdog = window.setTimeout(() => stop(closed), Math.max(0, expires - Date.now()));
+      watchdog = window.setTimeout(() => stop(lapsed()), Math.max(0, expires - Date.now()));
     };
     const hide = () => {
       if (!live && document.hidden) stop('Waiting stopped when you left this screen. Tap to join again.');
@@ -86,6 +105,8 @@ export default function ScheduledCall({ slot, deadline, onExit }: Props) {
       if (!current()) return;
       const sent = Date.now();
       entered = true;
+      const again = () => { timer = window.setTimeout(() => void check('refresh'), 3000); };
+      let reply: Reply;
       try {
         const response = await send(action);
         if (stopped && action === 'enter') {
@@ -93,13 +114,21 @@ export default function ScheduledCall({ slot, deadline, onExit }: Props) {
           void send('leave').catch(() => {});
           return;
         }
+        // The server holds a wait for 20 seconds. The watchdog ends it, not one lost check-in.
+        if (action === 'refresh' && response.status >= 500) return current() ? again() : undefined;
         if (!response.ok) return stop(response.status >= 500 ? retry : closed);
-        const { expiresIn, sessionId, token } = await response.json() as Reply;
+        reply = await response.json();
+      } catch {
+        if (action === 'refresh') return current() ? again() : undefined;
+        return stop(retry);
+      }
+      try {
+        const { expiresIn, sessionId, token } = reply;
         if (!current()) return;
         limit(sent + expiresIn * 1000);
         if (!current()) return;
         if (!token || !sessionId) {
-          timer = window.setTimeout(() => void check('refresh'), 3000);
+          again();
           return;
         }
         setPhase('connecting');
@@ -124,9 +153,10 @@ export default function ScheduledCall({ slot, deadline, onExit }: Props) {
         }
         const [mic] = media!.getAudioTracks();
         const [camera] = media!.getVideoTracks();
-        const { audio, video } = choices.current;
-        if (!audio) mic.stop();
-        if (!video) camera.stop();
+        const audio = !!mic && choices.current.audio;
+        const video = !!camera && choices.current.video;
+        if (!audio) mic?.stop();
+        if (!video) camera?.stop();
         await Promise.all([
           audio && client.self.enableAudio(mic),
           video && client.self.enableVideo(camera),
@@ -142,18 +172,21 @@ export default function ScheduledCall({ slot, deadline, onExit }: Props) {
     async function prepare() {
       if (!current()) return;
       try {
-        media = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        media = await openDevices();
         if (!current()) return;
         stream.current = media;
         const [mic] = media.getAudioTracks();
         const [camera] = media.getVideoTracks();
-        mic.enabled = choices.current.audio;
-        camera.enabled = choices.current.video;
-        const element = preview.current!;
-        element.srcObject = media;
-        element.style.transform = mirrorsSelf(camera.label) ? 'scaleX(-1)' : '';
-        await element.play();
-        if (!current()) return;
+        setMissing({ audio: !mic, video: !camera });
+        if (mic) mic.enabled = choices.current.audio;
+        if (camera) {
+          camera.enabled = choices.current.video;
+          const element = preview.current!;
+          element.srcObject = media;
+          element.style.transform = mirrorsSelf(camera.label) ? 'scaleX(-1)' : '';
+          await element.play();
+          if (!current()) return;
+        }
         setPhase('preview');
         limit(Date.now() + WAIT_SECONDS * 1000);
         void check('enter');
@@ -181,8 +214,8 @@ export default function ScheduledCall({ slot, deadline, onExit }: Props) {
   if (!error && phase === 'live') {
     return <RealtimeKitProvider value={meeting}><Stage onEnded={onExit} onFailed={dropped} /></RealtimeKitProvider>;
   }
-  const MicIcon = devices.audio ? Mic : MicOff;
-  const CameraIcon = devices.video ? Video : VideoOff;
+  const MicIcon = devices.audio && !missing.audio ? Mic : MicOff;
+  const CameraIcon = devices.video && !missing.video ? Video : VideoOff;
   const button = 'inline-flex min-h-12 items-center gap-2 rounded-full px-4 text-sm font-semibold';
   const connecting = phase === 'connecting';
   return <div className="mx-auto flex h-full max-w-4xl flex-col items-center justify-center-safe gap-4 overflow-auto px-4 py-[max(1rem,env(safe-area-inset-top))] sm:gap-6 [@media(max-height:450px)]:gap-2">
@@ -194,6 +227,7 @@ export default function ScheduledCall({ slot, deadline, onExit }: Props) {
         setPhase('permission');
         setAttempt(n => n + 1);
       }}>Try joining again</button>}
+      {Date.now() >= deadline && <a href="/dashboard/session" className={`${button} bg-white/15`}>Check for a live call</a>}
     </> : <>
       <div>
         <p className="mb-1 inline-flex items-center gap-2 text-sm text-white/75">
@@ -202,9 +236,11 @@ export default function ScheduledCall({ slot, deadline, onExit }: Props) {
         <h1 role="status" className="text-xl font-semibold sm:text-2xl">{connecting ? 'Connecting to your coach…' : phase === 'permission' ? 'Starting your preview…' : 'Waiting for your coach'}</h1>
       </div>
       <div className="relative min-h-20 w-full flex-1 overflow-hidden rounded-2xl bg-white/5">
-        <video ref={preview} autoPlay muted playsInline aria-label="Private camera preview" className={`absolute inset-0 h-full w-full object-contain ${devices.video ? '' : 'invisible'}`} />
-        {!devices.video && <VideoOff size={42} aria-hidden className="absolute inset-0 m-auto text-white/60" />}
+        <video ref={preview} autoPlay muted playsInline aria-label="Private camera preview" className={`absolute inset-0 h-full w-full object-contain ${devices.video && !missing.video ? '' : 'invisible'}`} />
+        {(!devices.video || missing.video) && <VideoOff size={42} aria-hidden className="absolute inset-0 m-auto text-white/60" />}
       </div>
+      {(missing.audio || missing.video) && <p className="text-sm">{missing.audio && missing.video ? 'Your camera and microphone are unavailable. You can still watch and listen.'
+        : missing.audio ? 'Your microphone is unavailable, so your coach won’t hear you.' : 'Your camera is unavailable. You can join with sound only.'}</p>}
       <p className="max-w-md text-sm text-white/80 sm:text-base">
         {connecting ? 'Your coach has started this appointment. Only devices you left on will go live.'
           : 'Your coach only sees that you’re waiting. Your enabled camera and mic go live automatically when your coach starts this appointment.'}
@@ -212,11 +248,11 @@ export default function ScheduledCall({ slot, deadline, onExit }: Props) {
     </>}
     <div className="flex flex-wrap justify-center gap-2 pb-[env(safe-area-inset-bottom)]">
       {!error && <>
-        <button type="button" className={`${button} ${devices.audio ? 'bg-white/15' : 'bg-white text-black'}`} aria-pressed={devices.audio} disabled={connecting} onClick={() => toggle('audio')}>
-          <MicIcon size={18} aria-hidden /> Mic {devices.audio ? 'on' : 'off'}
+        <button type="button" className={`${button} ${devices.audio ? 'bg-white/15' : 'bg-white text-black'}`} aria-pressed={devices.audio && !missing.audio} disabled={connecting || missing.audio} onClick={() => toggle('audio')}>
+          <MicIcon size={18} aria-hidden /> Mic {devices.audio && !missing.audio ? 'on' : 'off'}
         </button>
-        <button type="button" className={`${button} ${devices.video ? 'bg-white/15' : 'bg-white text-black'}`} aria-pressed={devices.video} disabled={connecting} onClick={() => toggle('video')}>
-          <CameraIcon size={18} aria-hidden /> Camera {devices.video ? 'on' : 'off'}
+        <button type="button" className={`${button} ${devices.video ? 'bg-white/15' : 'bg-white text-black'}`} aria-pressed={devices.video && !missing.video} disabled={connecting || missing.video} onClick={() => toggle('video')}>
+          <CameraIcon size={18} aria-hidden /> Camera {devices.video && !missing.video ? 'on' : 'off'}
         </button>
       </>}
       <button type="button" className={`${button} bg-red-600`} onClick={onExit}>{error ? 'Back to schedule' : 'Leave'}</button>
