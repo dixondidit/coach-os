@@ -15,6 +15,7 @@ import {
   publishSessions,
   railPrescription,
   sessionHasContent,
+  stageWeek,
   stampStaged,
   stampWeek,
   templateFromDay,
@@ -165,4 +166,26 @@ test('publication review groups actual edits, removed dates and future additions
   const edited = [day('2026-12-08'), day('2026-12-01', 'New title'), empty('2026-12-02'), day('2026-12-04')];
   assert.deepEqual(reviewPublication(edited, original).map(change => [change.date, change.kind]),
     [['2026-12-01', 'Edited'], ['2026-12-02', 'Removed'], ['2026-12-08', 'Added']]);
+});
+
+test('leaving a week stages its edits and a loaded draft, and nothing untouched', () => {
+  const [mon, tue, wed, thu] = week;
+  const trainingPlan = [day(mon, 'Published'), day(tue, 'Drafted'), day(wed, 'Published')];
+  const sources = { published: {}, trainingPlan, draftDates: [tue], draftOriginals: [day(tue, 'Original')] };
+  const shown = weekSessionsFor(week, { staged: {}, published: {}, trainingPlan });
+  assert.deepEqual(Object.keys(stageWeek({}, shown, sources)), [tue], 'an unedited draft day would be missing from the next save');
+
+  const edited = shown.map((session) => session.date === mon ? { ...session, title: 'Edited' } : session.date === wed ? empty(wed) : session);
+  const staged = stageWeek({ '2026-12-20': day('2026-12-20', 'Kept') }, edited, sources);
+  assert.deepEqual(Object.fromEntries(Object.entries(staged).map(([date, session]) => [date, session.title])), { [mon]: 'Edited', [tue]: 'Drafted', [wed]: 'Empty', '2026-12-20': 'Kept' });
+  assert.notEqual(staged[mon], edited[0], 'staged sessions are copies');
+  assert.deepEqual(weekSessionsFor(week, { staged, published: {}, trainingPlan }), edited, 'the week reopens as it was left');
+
+  // Put back by hand: the stale staged copy must not return.
+  assert.deepEqual(Object.keys(stageWeek({ [mon]: day(mon, 'Edited') }, shown, sources)), [tue]);
+  // Reverting a drafted day to what the client has is itself an edit of the draft.
+  const reverted = shown.map((session) => session.date === tue ? day(tue, 'Original') : session);
+  assert.equal(stageWeek({}, reverted, sources)[tue].title, 'Original');
+  // A published day reads as published, so it is not staged again.
+  assert.deepEqual(stageWeek({}, [day(thu, 'Now live')], { ...sources, published: { [thu]: day(thu, 'Now live') } }), {});
 });

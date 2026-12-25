@@ -9,6 +9,7 @@ import {
     mergeDraftSessions,
     publishSessions,
     sessionHasContent,
+    stageWeek,
     weekDatesFrom,
     weekSessionsFor,
 } from '../../lib/planBuilderDraft';
@@ -102,6 +103,10 @@ export function usePlanDraft({
         isDateKey(initialWeekStart) ? savedWeekStart(initialWeekStart) : weekStartOf(todayKey())
     );
     const weekDates = useMemo(() => weekDatesFrom(weekStart), [weekStart]);
+    // The week of the draft `knownDraftSavedAtRef` names. The editor keeps that
+    // draft's days whatever week is on screen, so a publication supersedes it
+    // under its own week.
+    const knownDraftWeekRef = useRef(weekStart);
 
     const stagedSessionCount = useMemo(() => {
         return Object.keys(stagedSessionsByDate).filter(date => !weekDates.includes(date)).length;
@@ -145,6 +150,15 @@ export function usePlanDraft({
         weekInitPlanRef.current = newPlan;
         setWeekPlan(newPlan);
     }, [weekDates, trainingPlan]);
+
+    /** Show another week, staging the one on screen so nothing in it is lost. */
+    const changeWeek = (next: string) => {
+        if (next === weekStart) return;
+        // A link to a dated workout moves on mount, before the loaded week is on screen.
+        const leaving = weekPlan.length ? weekPlan : weekInitPlanRef.current;
+        setStagedSessionsByDate(current => stageWeek(current, leaving, { published: publishedSessionsByDate, trainingPlan, draftDates, draftOriginals }));
+        setWeekStart(next);
+    };
 
     const draftSessions = useMemo(
         () => mergeDraftSessions(stagedSessionsByDate, weekPlan),
@@ -216,7 +230,7 @@ export function usePlanDraft({
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     email: clientEmail,
-                    weekStart,
+                    weekStart: knownDraftSavedAtRef.current === null ? weekStart : knownDraftWeekRef.current,
                     coachNotes,
                     supersedesDraftSavedAt: knownDraftSavedAtRef.current,
                     basePlanHash: basePlanHashRef.current,
@@ -288,6 +302,7 @@ export function usePlanDraft({
                 const result = await response.json().catch(() => ({})) as { savedAt?: number | null };
                 draftSaveCountRef.current += 1;
                 knownDraftSavedAtRef.current = result.savedAt ?? null;
+                knownDraftWeekRef.current = weekStart;
                 setDraftSavedAt(result.savedAt ?? Math.floor(Date.now() / 1000));
                 markSaved(sentSignature);
             }
@@ -300,7 +315,7 @@ export function usePlanDraft({
 
     return {
         weekStart,
-        setWeekStart,
+        changeWeek,
         weekDates,
         weekPlan,
         setWeekPlan,
