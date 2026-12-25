@@ -43,15 +43,15 @@ export function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
  */
 export async function currentSubscription(): Promise<PushSubscription | null> {
   const registration = await navigator.serviceWorker.getRegistration('/');
-  return (await registration?.pushManager.getSubscription()) ?? null;
+  return (await registration?.pushManager?.getSubscription()) ?? null;
 }
 
 type Post = (path: string, body: unknown) => Promise<Response>;
 
 /**
  * Subscribes this device with `publicKey` and stores it for the signed-in
- * client. Call only after permission is granted. If the server refuses, the
- * browser subscription is undone so the toggle and the database agree.
+ * client. Call only after permission is granted. If the server refuses or cannot
+ * be reached, the browser subscription is undone so the toggle and the database agree.
  */
 export async function subscribeDevice(publicKey: string, post: Post): Promise<void> {
   const registration = await navigator.serviceWorker.ready;
@@ -65,11 +65,34 @@ export async function subscribeDevice(publicKey: string, post: Post): Promise<vo
     await (await registration.pushManager.getSubscription())?.unsubscribe();
     subscription = await registration.pushManager.subscribe(options);
   }
-  const response = await post('/api/push/subscribe', subscription.toJSON());
-  if (!response.ok) {
+  try {
+    const response = await post('/api/push/subscribe', subscription.toJSON());
+    if (!response.ok) throw new Error(`Subscribe answered ${response.status}`);
+  } catch (error) {
     await subscription.unsubscribe().catch(() => {});
-    throw new Error(`Subscribe answered ${response.status}`);
+    throw error;
   }
+}
+
+/** Whether notices for the signed-in client reach this device. Throws if the server cannot say. */
+export async function deviceIsOn(post: Post): Promise<boolean> {
+  const subscription = await currentSubscription();
+  if (!subscription) return false;
+  const response = await post('/api/push/device', { endpoint: subscription.endpoint });
+  if (!response.ok) throw new Error(`Device check answered ${response.status}`);
+  return (await response.json() as { stored: boolean }).stored;
+}
+
+/**
+ * Stops notices on this device at sign-out, even with an expired session or no
+ * connection. A row the server could not remove goes at its next failed push.
+ */
+export async function forgetDevice(post: Post): Promise<void> {
+  const subscription = await currentSubscription();
+  if (!subscription) return;
+  const removed = post('/api/push/unsubscribe', { endpoint: subscription.endpoint }).catch(() => {});
+  await Promise.race([removed, new Promise((resolve) => setTimeout(resolve, 2000))]);
+  await subscription.unsubscribe();
 }
 
 /** Removes this device's row, then its browser subscription. Throws, leaving both, if the server refuses. */

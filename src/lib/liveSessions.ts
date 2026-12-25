@@ -88,9 +88,13 @@ export async function findActiveSession(db: D1Database, email: string, now = now
     return await db.prepare(`
       SELECT ${COLUMNS} FROM live_sessions
       WHERE client_email = ? AND status = 'active' AND started_at > ?
-        AND NOT EXISTS (SELECT 1 FROM session_appointment_calls WHERE session_id = live_sessions.id)
+        AND NOT EXISTS (SELECT 1 FROM session_appointment_calls c WHERE c.session_id = live_sessions.id
+          AND NOT (c.ready = 1 AND EXISTS (
+            SELECT 1 FROM session_appointments a WHERE a.id = c.appointment_id AND a.revision = c.revision
+              AND a.client_email = live_sessions.client_email AND a.status = 'scheduled' AND a.ends_at <= ?
+          )))
       ORDER BY started_at DESC LIMIT 1
-    `).bind(email.trim().toLowerCase(), now - LIVE_SESSION_MAX_AGE_SECONDS).first<LiveSessionRow>();
+    `).bind(email.trim().toLowerCase(), now - LIVE_SESSION_MAX_AGE_SECONDS, now).first<LiveSessionRow>();
   } catch (error) {
     if (isMissingTable(error)) return null;
     throw error;

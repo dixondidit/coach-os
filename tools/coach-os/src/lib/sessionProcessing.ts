@@ -405,8 +405,8 @@ export class SessionProcessingStore {
    * immediate write lock before any `sessions.create` runs:
    * - If the session/recording was already deleted (`audio_purged_at`), returns `purged`
    *   even when the deleted session's job rows were already removed.
-   * - If a job already exists for `liveSessionId`, runs `attach` (for completed
-   *   `transcript-only` jobs) or returns `busy` / `already_archived`.
+   * - If a job already exists for `liveSessionId`, runs `attach` (for completed or
+   *   conflicted `transcript-only` jobs) or returns `busy` / `already_archived`.
    * - Otherwise reserves `live_session_id` in `session_intake_reservations` in the
    *   same transaction so a concurrent poller sees the upload in flight and defers.
    */
@@ -435,7 +435,8 @@ export class SessionProcessingStore {
       if (consent?.audioPurgedAt != null) return { outcome: 'purged', job: existing ?? null } as const;
       if (existing) {
         if (existing.audioLayout !== 'transcript-only') return { outcome: 'already_archived', job: existing } as const;
-        if (existing.state !== 'completed') return { outcome: 'busy', job: existing } as const;
+        // A conflict is finished too: the coach's edits won and nothing more will run by itself.
+        if (existing.state !== 'completed' && existing.state !== 'conflict') return { outcome: 'busy', job: existing } as const;
         const result = input.attachLate(existing);
         return { outcome: result, job: existing } as const;
       }
@@ -482,6 +483,17 @@ export class SessionProcessingStore {
     if (current.some((s, i) => s.reviewed || s.id !== original[i].id || s.text !== original[i].text
       || s.speaker !== original[i].speaker || s.start !== original[i].start || s.end !== original[i].end)) return;
     return Math.round(timing.absoluteStartMs - startedAtMs);
+  }
+
+  /**
+   * Moves a conflicted job's retained transcript onto a recording attached late.
+   * The review never received those cues, so a later regeneration reads them here.
+   */
+  shiftRetainedTranscript(jobId: string, offsetMs: number): void {
+    const retained = this.readCheckpoint(jobId, 'generated-transcript.json') as { segments?: SessionSegment[] } | null;
+    if (!offsetMs || !Array.isArray(retained?.segments)) return;
+    const shift = (seconds: number) => Math.max(0, Math.round(seconds * 1000) + offsetMs) / 1000;
+    this.writeCheckpoint(jobId, 'generated-transcript.json', { segments: retained.segments.map(s => ({ ...s, start: shift(s.start), end: shift(s.end) })) });
   }
 
   enqueueLiveTranscript(input: {
@@ -578,11 +590,16 @@ export class SessionProcessingStore {
     }
   }
 
-  planAttachment(clientEmail: string, idempotencyKey: string, attachedRevision: number): number {
+  /**
+   * Fixes the revision an upload's audio lands on, so a replay enqueues the same job.
+   * Until the audio is `stored` there is nothing to replay: a retry after a failed
+   * write plans again from the draft as the coach has it now.
+   */
+  planAttachment(clientEmail: string, idempotencyKey: string, attachedRevision: number, stored = true): number {
     const email = validateClientEmail(clientEmail);
     const key = idempotencyKey.trim();
-    this.db.prepare('UPDATE session_intake_reservations SET attached_revision = ? WHERE client_email = ? AND idempotency_key = ? AND attached_revision IS NULL')
-      .run(attachedRevision, email, key);
+    this.db.prepare('UPDATE session_intake_reservations SET attached_revision = ? WHERE client_email = ? AND idempotency_key = ? AND (attached_revision IS NULL OR ?)')
+      .run(attachedRevision, email, key, stored ? 0 : 1);
     const row = this.db.prepare('SELECT attached_revision FROM session_intake_reservations WHERE client_email = ? AND idempotency_key = ?').get(email, key) as { attached_revision: number | null } | undefined;
     if (!row?.attached_revision) throw new SessionValidationError('Intake reservation is unavailable');
     return row.attached_revision;

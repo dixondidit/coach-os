@@ -514,6 +514,27 @@ test('a refresh checks processing videos with Stream, records ready ones and ret
   assert.ok(videoRow(db, uploading.messageId)!.upload_url);
 });
 
+test('a refresh recovers a finished upload whose confirmation and webhook were both lost', async () => {
+  const db = fixture();
+  const stream = fakeStream();
+  const { messageId } = await seedVideo(db, stream, 46);
+  const now = Date.now() + CLIENT_VIDEO_UPLOAD_WINDOW_MS + 60_000;
+  assert.deepEqual(await refreshPendingClientVideos({ db, stream: () => fakeStream({ video: (id) => inspected(id) }), now }), [messageId]);
+  assert.equal(videoRow(db, messageId)!.status, 'ready');
+  assert.equal((await listClientVideosForArchive(db, 'unarchived', now)).length, 1);
+});
+
+test('a refresh leaves an abandoned upload unfinished and stops asking about it after a day', async () => {
+  const db = fixture();
+  const { messageId } = await seedVideo(db, fakeStream(), 47);
+  const stream = fakeStream({ video: (id) => inspected(id, { state: 'processing', readyToStream: false, previewUrl: null }) });
+  const closed = Date.now() + CLIENT_VIDEO_UPLOAD_WINDOW_MS + 60_000;
+  await refreshPendingClientVideos({ db, stream: () => stream, now: closed });
+  await refreshPendingClientVideos({ db, stream: () => stream, now: closed + DAY_MS });
+  assert.equal(stream.callsTo('inspectVideo').length, 1);
+  assert.equal(videoRow(db, messageId)!.status, 'uploading');
+});
+
 test('a refresh never asks Stream about a processing video past its scheduled deletion', async () => {
   const db = fixture();
   const stream = fakeStream();

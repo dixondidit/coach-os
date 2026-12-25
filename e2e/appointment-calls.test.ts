@@ -97,6 +97,36 @@ test('only the matching coach connection releases a token, never a different app
   assert.equal((await wait(connect)).status, 409);
 });
 
+test('after the booked end, only the client whose call is still running can get back into it', async () => {
+  const running = async () => {
+    const f = callFixture();
+    f.clock.time = startsAt;
+    const { session } = await (await f.start()).json();
+    await f.ready(session.id);
+    f.clock.time = endsAt;
+    const access = async () => [(await (await f.active()).json()).session?.id === session.id, (await f.join(session.id)).status];
+    return { ...f, access };
+  };
+  const f = await running();
+  assert.deepEqual(await f.access(), [true, 200]);
+  f.clock.time--;
+  assert.deepEqual(await f.access(), [false, 404]);
+
+  const closed: Array<(f: Awaited<ReturnType<typeof running>>) => unknown> = [
+    f => f.sqlite.exec("UPDATE live_sessions SET status = 'ended', ended_at = 1"),
+    f => f.sqlite.exec('UPDATE session_appointment_calls SET ready = 0'),
+    f => f.sqlite.exec('UPDATE session_appointments SET revision = 2'),
+    f => f.sqlite.exec("UPDATE session_appointments SET status = 'cancelled'"),
+    f => f.sqlite.prepare('UPDATE session_appointments SET client_email = ?').run(other),
+    f => f.start({ email }),
+  ];
+  for (const close of closed) {
+    const f = await running();
+    await close(f);
+    assert.deepEqual(await f.access(), [false, 404], String(close));
+  }
+});
+
 test('cancellation during provider setup or while joining cannot publish a room or connect a waiting camera', async () => {
   const { sqlite, calls, kit, start, ready, appointment, wait, active } = callFixture();
   const cancel = () => sqlite.exec("UPDATE session_appointments SET status = 'cancelled', revision = revision + 1");
