@@ -247,21 +247,23 @@ const kindOf = (row: SentVideoRow) => row.sender === 'coach' ? COACH_REPLY_KIND 
  * Handle a Stream notification for a client video. Returns null when the uid is
  * not a client video, so the caller can fall through to Media Asset
  * reconciliation. The webhook body is only a hint: the video is re-read from
- * Stream.
+ * Stream. `readyOnly` leaves the row alone unless the video can be played.
  */
-export async function reconcileClientVideoWebhook(options: { db: D1Database; stream: () => ClientVideoStream; streamUid: string; now?: number }): Promise<ClientVideoWebhookOutcome | null> {
+export async function reconcileClientVideoWebhook(options: { db: D1Database; stream: () => ClientVideoStream; streamUid: string; now?: number; readyOnly?: boolean }): Promise<ClientVideoWebhookOutcome | null> {
   const row = await options.db.prepare(`${SENT_VIDEO} WHERE v.stream_uid = ?`).bind(options.streamUid).first<SentVideoRow>();
   if (!row) return null;
   const now = options.now ?? Date.now();
   // Built only for client videos, so a Media Asset notification never needs it here.
   const stream = options.stream();
   const video = await stream.inspectVideo(options.streamUid);
+  const playable = video.state === 'ready' && video.readyToStream && video.previewUrl;
+  if (options.readyOnly && !playable) return null;
   if (video.state === 'error') {
     const message = video.errorMessage || video.errorCode || 'Cloudflare Stream could not process this video';
     await options.db.prepare("UPDATE client_message_videos SET status = 'error', error_message = ?, upload_url = NULL WHERE message_id = ? AND status != 'ready'").bind(message, row.message_id).run();
     return { kind: kindOf(row), messageId: row.message_id, status: 'error', notifyCoach: false };
   }
-  if (!(video.state === 'ready' && video.readyToStream && video.previewUrl)) {
+  if (!playable) {
     await options.db.prepare("UPDATE client_message_videos SET status = 'processing', upload_url = NULL WHERE message_id = ? AND status = 'uploading'").bind(row.message_id).run();
     return { kind: kindOf(row), messageId: row.message_id, status: row.status === 'uploading' ? 'processing' : row.status, notifyCoach: false };
   }
@@ -284,9 +286,10 @@ export async function reconcileClientVideoWebhook(options: { db: D1Database; str
  * record what it says. Stream's webhook is only a hint and can stop arriving
  * (it had not reached production since July 2026 when the first real client
  * video stuck at "processing"), so reading a conversation and the Coach OS
- * archive job both call this. Only `processing` rows are checked: an
- * `uploading` row may still be receiving bytes, and treating it as done would
- * drop its resumable upload. A row past its scheduled deletion is left alone:
+ * archive job both call this. An `uploading` row may still be receiving bytes,
+ * and treating it as done would drop its resumable upload, so it is checked only
+ * for the day after its upload window closes. It changes only if Stream has a
+ * playable video: Stream reports an abandoned upload as processing. A row past its scheduled deletion is left alone:
  * Stream has deleted the video, so asking again can never succeed. `email`
  * limits the check to one client.
  *
@@ -296,10 +299,16 @@ export async function reconcileClientVideoWebhook(options: { db: D1Database; str
 export async function refreshPendingClientVideos(options: { db: D1Database; stream: () => ClientVideoStream; email?: string | null; limit?: number; now?: number; log?: (message: string, error: unknown) => void }) {
   const scope = options.email ? ' AND client_email = ?' : '';
   const binds = options.email ? [options.email] : [];
+  const now = options.now ?? Date.now();
+  const limit = options.limit ?? 10;
   const pending = await options.db.prepare(`SELECT stream_uid FROM client_message_videos WHERE status = 'processing' AND scheduled_deletion_at > ?${scope} ORDER BY created_at LIMIT ?`)
-    .bind(options.now ?? Date.now(), ...binds, options.limit ?? 10).all<{ stream_uid: string }>();
-  for (const row of pending.results) {
-    try { await reconcileClientVideoWebhook({ db: options.db, stream: options.stream, streamUid: row.stream_uid, now: options.now }); }
+    .bind(now, ...binds, limit).all<{ stream_uid: string }>();
+  // A separate limit, newest first, so abandoned uploads cannot crowd out real work.
+  const unconfirmed = await options.db.prepare(`SELECT stream_uid FROM client_message_videos WHERE status = 'uploading' AND upload_expires_at <= ? AND upload_expires_at > ?${scope} ORDER BY upload_expires_at DESC LIMIT ?`)
+    .bind(now, now - DAY_MS, ...binds, limit).all<{ stream_uid: string }>();
+  const checks = [...pending.results.map(row => ({ ...row, readyOnly: false })), ...unconfirmed.results.map(row => ({ ...row, readyOnly: true }))];
+  for (const row of checks) {
+    try { await reconcileClientVideoWebhook({ db: options.db, stream: options.stream, streamUid: row.stream_uid, now: options.now, readyOnly: row.readyOnly }); }
     catch (error) {
       if (options.log) options.log(`Could not check client video ${row.stream_uid} with Stream`, error);
       else logEvent('client-video.check-failed', { streamUid: row.stream_uid }, error);

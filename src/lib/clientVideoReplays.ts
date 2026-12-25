@@ -87,27 +87,49 @@ export async function abortReplayUpload(bucket: R2Bucket, copy: Copy) {
   }
 }
 
-/** Revoke before touching R2. Keep the key on failure and a tombstone on
- * success, so neither a stale completion nor a later archive run can undo it. */
+/** Revoke before touching R2. An erased, replaced or missing copy keeps a
+ * tombstone, so neither a stale completion nor a later archive run can undo it.
+ * A copy that only stopped being eligible loses its row instead: restoring the
+ * client or the exercise tag lets the hourly job prepare it again. */
 export async function cleanReplays(db: D1Database, bucket: R2Bucket, now = Date.now(), erase?: { where: string; email: string }) {
-  const scope = erase
-    ? `message_id IN (SELECT message_id FROM client_message_videos WHERE ${erase.where})`
-    : `object_key IN (SELECT r.object_key FROM client_video_replays r
-        WHERE r.state = 'deleting' OR (r.state IN ('pending', 'ready') AND NOT EXISTS (
-          SELECT 1 FROM ${SUBMISSIONS} WHERE v.message_id = r.message_id
-            AND ${activeClientCondition('v.client_email')} AND ${eligible('?1')}
-        )) ORDER BY r.attempted_at LIMIT 100)`;
-  const copies = await db.prepare(`UPDATE client_video_replays SET state = 'deleting', ticket = NULL
-    WHERE state != 'deleted' AND ${scope} RETURNING object_key, upload_id`).bind(erase?.email ?? now).all<Copy>();
-  for (const copy of copies.results) await abortReplayUpload(bucket, copy);
-  // Respect D1's bound parameter limit and R2's batch-delete limit.
-  for (let i = 0; i < copies.results.length; i += 90) {
-    const keys = copies.results.slice(i, i + 90).map(copy => copy.object_key);
-    await bucket.delete(keys);
-    await db.prepare(`UPDATE client_video_replays SET state = 'deleted', upload_id = NULL, etag = NULL
-      WHERE object_key IN (${keys.map(() => '?').join(', ')})`).bind(...keys).run();
+  const errors: unknown[] = [];
+  async function remove(where: string, binds: Array<string | number>, tombstone: boolean) {
+    const copies = await db.prepare(`UPDATE client_video_replays SET state = 'deleting', ticket = NULL
+      WHERE ${where} RETURNING object_key, upload_id`).bind(...binds).all<Copy>();
+    // One stuck upload must not keep the other files in storage.
+    const removable: string[] = [];
+    for (const copy of copies.results) {
+      try {
+        await abortReplayUpload(bucket, copy);
+        removable.push(copy.object_key);
+      } catch (error) { errors.push(error); }
+    }
+    // Respect D1's bound parameter limit and R2's batch-delete limit.
+    for (let i = 0; i < removable.length; i += 90) {
+      const keys = removable.slice(i, i + 90);
+      const batch = `object_key IN (${keys.map(() => '?').join(', ')})`;
+      try {
+        await bucket.delete(keys);
+        await db.prepare(tombstone
+          ? `UPDATE client_video_replays SET state = 'deleted', upload_id = NULL, etag = NULL WHERE ${batch}`
+          : `DELETE FROM client_video_replays WHERE state = 'deleting' AND ${batch}`).bind(...keys).run();
+      } catch (error) { errors.push(error); }
+    }
+  }
+  if (erase) {
+    await remove(`state != 'deleted' AND message_id IN (SELECT message_id FROM client_message_videos WHERE ${erase.where})`, [erase.email], true);
+  } else {
+    // A row already being deleted may belong to a failed erasure, so it stays retired.
+    await remove(`object_key IN (SELECT object_key FROM client_video_replays
+      WHERE state = 'deleting' ORDER BY attempted_at LIMIT 100)`, [], true);
+    await remove(`object_key IN (SELECT r.object_key FROM client_video_replays r
+      WHERE r.state IN ('pending', 'ready') AND NOT EXISTS (
+        SELECT 1 FROM ${SUBMISSIONS} WHERE v.message_id = r.message_id
+          AND ${activeClientCondition('v.client_email')} AND ${eligible('?1')}
+      ) ORDER BY r.attempted_at LIMIT 100)`, [now], false);
   }
   await db.prepare("DELETE FROM client_video_replays WHERE state = 'deleted' AND message_id IS NULL").run();
+  if (errors.length) throw errors[0];
 }
 
 // Claim a small batch atomically. Give upcoming Stream expiries priority,

@@ -36,15 +36,21 @@ export function useAppointments<T extends AppointmentWindow>(url: string | null)
       const readAt = Date.now();
       try {
         const response = await fetch(endpoint, { signal, redirect: 'error', cache: 'no-store' });
-        if (!response.ok) throw new Error();
+        if (response.status >= 500) throw new Error();
+        if (!response.ok) {
+          // Signed out or no longer a client: do not keep showing the old schedule.
+          setResult({ url: endpoint, error: 'Schedule unavailable.' });
+          timer = window.setTimeout(refresh, 60_000);
+          return;
+        }
         const data = await response.json() as Schedule<T>;
         if (signal.aborted) return;
         setResult({ url: endpoint, ...data, readAt });
         timer = window.setTimeout(refresh, refreshDelay(data));
       } catch {
         if (signal.aborted) return;
-        setResult({ url: endpoint, error: 'Schedule unavailable.' });
-        timer = window.setTimeout(refresh, 60_000);
+        setResult(last => ({ ...(last?.url === endpoint && last), url: endpoint, error: 'Schedule unavailable.' }));
+        timer = window.setTimeout(refresh, 5_000);
       }
     }
     const refresh = () => void load(url);
