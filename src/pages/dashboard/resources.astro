@@ -9,6 +9,7 @@ import { trackVisit } from '../../utils/tracking';
 import { getWorkerTenantConfig, syncWorkerGuides } from '../../lib/workerTenant';
 
 const { user } = Astro.locals;
+Astro.response.headers.set('Cache-Control', 'private, no-store');
 const db = env.DB;
 
 if (!user || !user.email) {

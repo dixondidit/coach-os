@@ -136,6 +136,56 @@ test('in the installed app the toggle stores this device, shows a delivered push
   expect(storedRows(subscription.endpoint)).toEqual([]);
 });
 
+test('notifications follow the signed-in client on a shared phone, and logging out stops them', async ({ page, context }) => {
+  const vapid = await createVapidKeys();
+  const { subscription } = await createPushDevice(`https://web.push.apple.com/e2e-shared-${Date.now()}`);
+  await context.grantPermissions(['notifications'], { origin: app });
+  await installedAppWithPush(context, subscription);
+  await serveVapidKey(context, vapid.publicKey);
+  const subscribed = () => page.evaluate(() => localStorage.getItem('e2e-push-subscription') !== null);
+  const turnOn = async () => {
+    await page.goto(`${app}/dashboard/settings`);
+    await expect(toggle(page)).toHaveAttribute('aria-checked', 'false');
+    await toggle(page).click();
+    await expect(toggle(page)).toHaveAttribute('aria-checked', 'true');
+  };
+
+  // The browser is subscribed, but the row belongs to someone else.
+  await turnOn();
+  production(`UPDATE push_subscriptions SET client_email = 'someone.else@example.com' WHERE endpoint = '${subscription.endpoint}'`);
+  await page.reload();
+  await expect(toggle(page)).toBeEnabled();
+  await expect(toggle(page)).toHaveAttribute('aria-checked', 'false');
+
+  // The last client's session expired, so nobody tapped Log out.
+  expect(await subscribed()).toBe(true);
+  await page.evaluate(() => localStorage.setItem('signed-in-as', 'someone.else@example.com'));
+  await page.reload();
+  await expect.poll(subscribed).toBe(false);
+
+  await turnOn();
+  await page.getByRole('link', { name: 'Log out' }).click();
+  await expect.poll(subscribed).toBe(false);
+  expect(storedRows(subscription.endpoint)).toEqual([]);
+
+  // With the server out of reach, saving undoes itself and logging out still stops notices here.
+  const lose = (path: string) => page.evaluate((path) => {
+    const real = window.fetch.bind(window);
+    window.fetch = (input, init) => String(input).includes(path) ? Promise.reject(new TypeError('offline')) : real(input, init);
+  }, path);
+  await page.goto(`${app}/dashboard/settings`);
+  await expect(toggle(page)).toBeEnabled();
+  await lose('/api/push/subscribe');
+  await toggle(page).click();
+  await expect(page.getByText("That didn't work")).toBeVisible();
+  expect(await subscribed()).toBe(false);
+  await turnOn();
+  await lose('/api/push/unsubscribe');
+  await page.getByRole('link', { name: 'Log out' }).click();
+  await expect.poll(subscribed).toBe(false);
+  production(`DELETE FROM push_subscriptions WHERE endpoint = '${subscription.endpoint}'`);
+});
+
 test('a blocked permission explains where to allow notifications and stores nothing', async ({ page, context }) => {
   const vapid = await createVapidKeys();
   const { subscription } = await createPushDevice(`https://web.push.apple.com/e2e-toggle-denied-${Date.now()}`);

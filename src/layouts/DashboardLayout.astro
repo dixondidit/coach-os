@@ -131,6 +131,12 @@ const tabBadges = Object.keys(badges).length > 0 ? badges : undefined;
 		</main>
 
 		<script>
+			import { currentSubscription, forgetDevice } from '../lib/webPushClient';
+
+			const signedInAs = document.body.dataset.signedInAs ?? '';
+			const impersonating = new URL(location.href).searchParams.has('impersonate');
+			const post = (path: string, body: unknown) => fetch(path, { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
 			// The cache public/sw.js keeps the last synced dashboard in (dashboard-<VERSION>).
 			async function forgetLastSyncedDashboard() {
 				if (!('caches' in window)) return;
@@ -149,13 +155,26 @@ const tabBadges = Object.keys(badges).length > 0 ? badges : undefined;
 					if (hadWorker && banner) banner.hidden = false;
 				});
 				document.querySelector('[data-app-update-reload]')?.addEventListener('click', () => location.reload());
-				// Logging out deletes the stored dashboard before leaving the page.
+				// Logging out deletes the stored dashboard and stops this client's notices before leaving the page.
 				const logout = document.querySelector<HTMLAnchorElement>('a[data-logout]');
 				logout?.addEventListener('click', async (event) => {
 					event.preventDefault();
-					await forgetLastSyncedDashboard().catch((error) => console.warn('Could not clear the stored dashboard', error));
+					await Promise.all([
+						forgetLastSyncedDashboard().catch((error) => console.warn('Could not clear the stored dashboard', error)),
+						forgetDevice(post).catch((error) => console.warn('Could not turn off notifications', error)),
+					]);
 					location.href = logout.href;
 				});
+				// An expired session never passes through Log out. Stop the last client's
+				// notices when someone else signs in; the same client keeps theirs.
+				void (async () => {
+					const key = 'signed-in-as';
+					if (impersonating || !signedInAs) return;
+					const last = localStorage.getItem(key);
+					if (last === signedInAs) return;
+					if (last) await (await currentSubscription())?.unsubscribe();
+					localStorage.setItem(key, signedInAs);
+				})().catch((error) => console.warn('Could not check who last used this device', error));
 				navigator.serviceWorker.register('/sw.js', { scope: '/' }).then((registration) => {
 					const assetBaseUrl = document.documentElement?.dataset?.anatomyRigAssetBaseUrl;
 					if (!assetBaseUrl) return;
@@ -167,17 +186,17 @@ const tabBadges = Object.keys(badges).length > 0 ? badges : undefined;
 				}).catch((error) => console.warn('Service worker registration failed', error));
 			}
 
-			// Reports this browser's time zone once a day per device, so workout
+			// Reports this browser's time zone once a day per client and device, so workout
 			// reminders (#406) read "today" the way this dashboard does. Never
 			// while impersonating: the write would land on the signed-in account.
 			function reportTimeZone() {
-				if (new URL(location.href).searchParams.has('impersonate')) return;
+				if (impersonating) return;
 				const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 				if (!timeZone) return;
-				const key = 'reported-time-zone';
+				const key = `reported-time-zone ${signedInAs}`;
 				const stamp = `${timeZone} ${new Date().toLocaleDateString('en-CA')}`;
 				try { if (localStorage.getItem(key) === stamp) return; } catch { /* storage blocked: report every load */ }
-				fetch('/api/push/time-zone', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ timeZone }) })
+				post('/api/push/time-zone', { timeZone })
 					.then((response) => { if (response.status < 500) try { localStorage.setItem(key, stamp); } catch { /* storage blocked */ } })
 					.catch(() => undefined);
 			}
