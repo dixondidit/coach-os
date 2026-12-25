@@ -32,8 +32,10 @@ export async function sendClipMessage(
     return true;
   } catch {
     // Call controls share a five-per-second limit. A burst of rep counts
-    // just before End should not cost the coach the entire review.
-    if (action === 'finish' || action === 'review') {
+    // just before End should not cost the coach the entire review, or hide
+    // from the client that a set started or clips stopped. The client drops
+    // a late repeat by its send time.
+    if (action !== 'enable' && action !== 'indicator-on' && action !== 'buffer') {
       await new Promise(resolve => window.setTimeout(resolve, 1100));
       try {
         await participants.broadcastMessage(CLIP_MESSAGE, payload);

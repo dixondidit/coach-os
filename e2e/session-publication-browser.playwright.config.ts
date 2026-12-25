@@ -6,7 +6,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export default defineConfig({
   testDir: '.',
-  testMatch: ['session-publication-browser.spec.ts', 'live-session-browser.spec.ts', 'appointment-call-browser.spec.ts'],
+  testMatch: ['session-publication-browser.spec.ts', 'live-session-browser.spec.ts', 'appointment-call-browser.spec.ts', 'live-consent-browser.spec.ts'],
   fullyParallel: false,
   workers: 1,
   retries: 0,

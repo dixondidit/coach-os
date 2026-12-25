@@ -103,6 +103,23 @@ import {
 
 const CONSENT_POLL_INTERVAL_MS = 10_000;
 
+type PendingRevoke = { sessionId: string; revision: number; sessionOnly?: boolean };
+const pendingRevokesKey = (email: string) => `coach-os-pending-revokes:${email.trim().toLowerCase()}`;
+function loadPendingRevokes(email: string): PendingRevoke[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(pendingRevokesKey(email)) ?? '[]') as unknown;
+    return Array.isArray(saved) ? saved : [];
+  } catch { return []; }
+}
+
+async function recordingConsentChanged(email: string, revision: number): Promise<boolean> {
+  try {
+    const response = await fetch(`/api/session-recording-settings?email=${encodeURIComponent(email)}`, { signal: AbortSignal.timeout(3000) });
+    const { recording } = await response.json() as { recording?: RecordingPref };
+    return !!recording && (!recording.enabled || recording.revision > revision);
+  } catch { return false; } // The transcript import checks consent again.
+}
+
 /** The Show row's notes for a show or Hide whose broadcast failed twice; a join resend that arrives clears them. */
 const SHOW_UNSENT = "That did not reach the client's screen";
 const HIDE_UNSENT = 'The hide did not reach the client';
@@ -984,7 +1001,7 @@ function Stage({
           <video ref={selfRef} className="live-self" autoPlay playsInline muted />
           <span className="live-status" role="status">
             {status}
-            {recordingActive ? ' · recording stereo' : session.transcribeOnEnd ? ' · recording stopped' : ''}
+            {recordingActive ? ' · recording stereo' : !session.transcribeOnEnd ? '' : canDiscard ? ' · transcript only, local audio failed' : ' · recording stopped'}
             {quiet && <strong className="block">Client quiet here</strong>}
           </span>
           {clips.phase === 'on' && (
@@ -1133,7 +1150,7 @@ function Stage({
             <div className="live-confirm-body">
               <p id="live-end-description">
                 This ends the live call for you and the client.
-                {recordingActive ? ' Stereo recording will stop and archive to Sessions.' : ''}
+                {recordingActive ? ' Stereo recording will stop and archive to Sessions.' : canDiscard && session.transcribeOnEnd ? ' It will still be transcribed. Discard this recording first to prevent that.' : ''}
               </p>
             </div>
             <div className="live-dialog-foot">
@@ -1183,7 +1200,9 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
   const { refresh: refreshRecording, pref, ready } = useRecording();
   const [recordingActive, setRecordingActive] = useState(false);
   const [consentWatchRevision, setConsentWatchRevision] = useState<number | null>(null);
-  const [pendingRemoteRevokes, setPendingRemoteRevokes] = useState<Array<{ sessionId: string; revision: number; sessionOnly?: boolean }>>([]);
+  const [pendingRemoteRevokes, setPendingRemoteRevokes] = useState<PendingRevoke[]>(() => loadPendingRevokes(email));
+  // A discard that has not been confirmed must survive a reload.
+  useEffect(() => { try { localStorage.setItem(pendingRevokesKey(email), JSON.stringify(pendingRemoteRevokes)); } catch { /* storage blocked */ } }, [email, pendingRemoteRevokes]);
   const [revoking, setRevoking] = useState(false);
   const [closeoutId, setCloseoutId] = useState<string | null>(null);
   const [recordingNote, setRecordingNote] = useState<string | null>(null);
@@ -1235,11 +1254,12 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
       if (review.email !== normalizedEmail || Date.now() >= review.expiry) remove();
     };
     check();
-    const timer = window.setTimeout(remove, Math.max(0, review.expiry - Date.now()));
+    // A single long timer pauses while the computer sleeps.
+    const timer = window.setInterval(check, 1000);
     window.addEventListener('pagehide', remove);
     document.addEventListener('visibilitychange', check);
     return () => {
-      window.clearTimeout(timer);
+      window.clearInterval(timer);
       window.removeEventListener('pagehide', remove);
       document.removeEventListener('visibilitychange', check);
     };
@@ -1320,7 +1340,8 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
   }, [normalizedEmail]);
 
   useEffect(() => {
-    if (!active || phase === 'live' || phase === 'ending') {
+    // Turning consent off deletes a leftover local copy even while another mode is open.
+    if ((!active && pref?.enabled !== false) || phase === 'live' || phase === 'ending') {
       if (recoveryTimerRef.current) {
         window.clearTimeout(recoveryTimerRef.current);
         recoveryTimerRef.current = null;
@@ -1334,7 +1355,7 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
         recoveryTimerRef.current = null;
       }
     };
-  }, [active, phase, runRecovery]);
+  }, [active, phase, runRecovery, pref?.enabled]);
 
   // Immediately stops local capture and clears IndexedDB chunks when consent is revoked mid-call.
   const discardActiveRecorder = useCallback(async (note: string) => {
@@ -1426,6 +1447,8 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
       }
     } catch { /* polling still covers revocation */ }
 
+    // Consent may have been turned off while the call was connecting.
+    void checkConsent();
     const timer = window.setInterval(() => { void checkConsent(); }, CONSENT_POLL_INTERVAL_MS);
     const onVisible = () => { if (!document.hidden) void checkConsent(); };
     document.addEventListener('visibilitychange', onVisible);
@@ -1456,7 +1479,8 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
   }, []);
 
   const finalizeAndUploadRecording = useCallback(async () => {
-    callRunIdRef.current++;
+    const run = ++callRunIdRef.current;
+    const note = (text: string | null) => { if (callRunIdRef.current === run) setRecordingNote(text); };
     const activeRec = recorderRef.current;
     recorderRef.current = null;
     setRecordingActive(false);
@@ -1469,19 +1493,19 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
     try {
       const finalized = await activeRec.recorder.stopAndFinalize().catch(() => null);
       if (!finalized) {
-        setRecordingNote(null);
+        note(null);
         return;
       }
       const outcome = await uploadLiveSessionAudio({ meta: finalized.meta, file: finalized.file });
       if (outcome.status === 'uploaded') {
-        setCloseoutId(outcome.sessionId);
-        setRecordingNote('Audio archived — recap draft queued in Sessions.');
+        if (callRunIdRef.current === run) setCloseoutId(outcome.sessionId);
+        note('Audio archived — recap draft queued in Sessions.');
         setFailedRecoveries((prev) => prev.filter((item) => item.meta.liveSessionId !== finalized.meta.liveSessionId));
       } else if (outcome.status === 'skipped' || outcome.status === 'discarded-revoked') {
-        setRecordingNote(outcome.message);
+        note(outcome.message);
         setFailedRecoveries((prev) => prev.filter((item) => item.meta.liveSessionId !== finalized.meta.liveSessionId));
       } else {
-        setRecordingNote(null);
+        note(null);
         setFailedRecoveries((prev) => [
           ...prev.filter((item) => item.meta.liveSessionId !== finalized.meta.liveSessionId),
           { meta: finalized.meta, message: outcome.message },
@@ -1554,6 +1578,8 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
     if (!target || revoking) return;
     await submitRemoteRevoke(target.sessionId, target.revision, target.sessionOnly);
   }, [pendingRemoteRevokes, revoking, submitRemoteRevoke]);
+  // The coach already chose to discard. Send it again before the transcript is imported.
+  useEffect(() => { void handleRetryRemoteRevoke(); /* eslint-disable-next-line react-hooks/exhaustive-deps -- once, on load */ }, []);
 
   const start = async (slot?: Appointment) => {
     setReview(null);
@@ -1644,7 +1670,10 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
     setPhase('ending');
     setError(null);
     setCloseoutId(null);
+    const watched = consentWatchRevision;
     const finalizePromise = finalizeAndUploadRecording();
+    // Consent may have changed since the last poll. Cloudflare must hear before the room empties.
+    if (watched !== null && await recordingConsentChanged(email, watched)) await submitRemoteRevoke(session.id, watched, true);
     if (clipReview) {
       const result = await clipReview.catch(() => ({ clips: [], note: 'Clip review unavailable.' }));
       if (result && mountedRef.current && activeEmailRef.current === normalizedEmail) {
@@ -1655,7 +1684,9 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
     try { await meeting?.participants.kickAll(); } catch { /* keep going */ }
     try { await meeting?.leave(); } catch { /* keep going */ }
     setExpanded(false);
-    await Promise.all([closeSession(session.id), finalizePromise]);
+    // The audio uploads in the background so it cannot use up the clip review time.
+    void finalizePromise;
+    await closeSession(session.id);
     setPhase('ended');
   };
 
@@ -1689,6 +1720,8 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
   const inCall = (phase === 'live' || phase === 'ending') && meeting;
   const openSlots = schedule?.appointments?.filter(row => joinWindowOpen(row, schedule.now ?? 0)) ?? [];
   const showConsent = inCall ? recordingActive : ready ? pref?.enabled : null;
+  // The local copy failed, but nothing has told Cloudflare to stop.
+  const transcriptOnly = inCall && !recordingActive && consentWatchRevision !== null && session?.transcribeOnEnd;
   const classes = `cockpit-card live-pane${expanded && inCall ? ' live-expanded' : ''}`;
 
   return (
@@ -1697,7 +1730,7 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
         <div className="live-head">
           <h2>
             Live session
-            <small>Audio recording: {showConsent == null ? 'Unknown' : showConsent ? 'On' : 'Off'}</small>
+            <small>Audio recording: {transcriptOnly ? 'Transcript only' : showConsent == null ? 'Unknown' : showConsent ? 'On' : 'Off'}</small>
           </h2>
           <button
             type="button"
