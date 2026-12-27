@@ -14,7 +14,7 @@ import { clipLength, readImageDimensions, stageAttachment, stageClientVideo, upl
 import type { LibraryStill, MarkupStill } from './FrameMarkup';
 import type { VoiceOverTake } from './VoiceOverRecorder';
 import { listMarkupDrafts } from '../../lib/markupDrafts';
-import type { VideoMarkChange } from '../../lib/videoMarks';
+import type { VideoMarkChange, VideoMarks } from '../../lib/videoMarks';
 import { forgetStillUpload, insertStillUpload, loadStillUpload, newStillUpload, recordStillLanded } from '../../lib/stillUploads';
 import type { FileNoteView } from '../../lib/clientFileNotes';
 import FileNoteControl from './FileNoteControl';
@@ -46,7 +46,7 @@ type ImagesJob = {
   stored?: { resolve: () => void; reject: (failure: unknown) => void };
 };
 /** A frame markup open on a client's video, or a draft of one waiting after a reload. */
-type MarkupTarget = { sourceMessageId: string; conversationId: string; title: string; videoContext?: VideoExerciseContext | null };
+type MarkupTarget = { sourceMessageId: string; conversationId: string; title: string; videoContext?: VideoExerciseContext | null; marks?: VideoMarks | null };
 const imageRequest = (item: StagedImage) => ({ contentType: item.file.type, sizeBytes: item.file.size, width: item.width, height: item.height, ...(item.source ? { sourceVideoMessageId: item.source.videoMessageId, sourceTimeMs: item.source.timeMs } : {}) });
 const waitingVideo = (message: Message) => Boolean(message.video && !message.video.abandoned && (message.video.status === 'uploading' || message.video.status === 'processing'));
 const waitingAttachment = (message: Message) => waitingVideo(message) || Boolean(message.images?.some(image => image.status === 'uploading' && !image.abandoned));
@@ -221,6 +221,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
   const stagingGeneration = useRef(0);
   const imagesJob = useRef<ImagesJob | null>(null);
   const [markup, setMarkup] = useState<MarkupTarget | null>(null);
+  const markupRequest = useRef(0);
   const [markupDrafts, setMarkupDrafts] = useState<(MarkupTarget & { stills: number })[]>([]);
   function refreshMarkupDrafts() {
     if (!coach) return;
@@ -422,11 +423,20 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
     }
     throw new Error('The archive copy is taking too long. Try again in a few minutes.');
   }
+  // In turn, so the last one asked for wins: Mark up and the message's own editor can each close mid-save.
+  const markWrites = useRef<Promise<unknown>>(Promise.resolve());
   /** Coach OS only (issue #78): set the coach's own movement marks on a client's video, or clear them. */
   async function saveVideoMarks(messageId: string, change: VideoMarkChange | null) {
-    const { marks } = await attachmentRequest(attachmentUrl('videos', messageId, '/marks'), { action: change ? 'set' : 'clear', ...change, setBy: 'coach' }, 'The marks could not be saved.');
+    const write = markWrites.current.then(() => attachmentRequest(attachmentUrl('videos', messageId, '/marks'), { action: change ? 'set' : 'clear', ...change, setBy: 'coach' }, 'The marks could not be saved.'));
+    markWrites.current = write.catch(() => undefined);
+    const { marks } = await write;
     setMessages(previous => previous.map(item => item.id === messageId && item.video ? { ...item, video: { ...item.video, marks } } : item));
+    dismissMarkFailure(messageId);
+    return marks as VideoMarks | null;
   }
+  // Saves from Mark up that failed after it closed, by video.
+  const [markFailures, setMarkFailures] = useState<Record<string, string>>({});
+  function dismissMarkFailure(messageId: string) { setMarkFailures(({ [messageId]: _, ...rest }) => rest); }
   /** `<client>-<yyyy-mm-dd>-<exercise-or-title>`: what a downloaded video is saved as. */
   function downloadName(message: Message) {
     const videoCtx = message.video?.context;
@@ -888,10 +898,20 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
     if (impersonate && !runtime.dashboardBase) params.set('impersonate', impersonate);
     return runtime.dashboardUrl(`/dashboard?${params}`);
   }
-  /** Reopen unsent frame markup after a reload: its conversation first, then the markup. */
-  async function resumeMarkup(target: MarkupTarget) {
-    if (selected?.id !== target.conversationId && !await openThread({ id: target.conversationId, title: target.title, workout_date: null, exercise_name: null, updated_at: 0 })) return;
-    setMarkup(target);
+  /**
+   * Open frame markup where the marks say, so after any still being saved. A
+   * draft resumed after a reload opens its conversation first. Anything the
+   * coach opens meanwhile wins, so this claims its place before it waits.
+   */
+  async function openMarkup(target: MarkupTarget, resumed = false) {
+    const request = ++markupRequest.current;
+    const opened = !resumed || selected?.id === target.conversationId || openThread({ id: target.conversationId, title: target.title, workout_date: null, exercise_name: null, updated_at: 0 });
+    const generation = requestGeneration.current;
+    if (!await opened) return;
+    await markWrites.current;
+    // A resumed draft's video may be on an earlier page than the thread just loaded, so its marks are asked for.
+    const marks = resumed ? await attachmentRequest(attachmentUrl('videos', target.sourceMessageId, '/marks')).then(result => result.marks as VideoMarks | null, () => null) : undefined;
+    if (request === markupRequest.current && generation === requestGeneration.current) setMarkup({ ...target, marks });
   }
   async function act(input: unknown, success: string) {
     if (sending.current) return;
@@ -1130,8 +1150,9 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
     {error && !signedOut && <div role="alert" className="comm-error">{error} {(formCheckHref ? !selected && !workoutDate : threads.length === 0) && <button onClick={initialize}>Retry</button>}</div>}
     {choiceError && <div role="alert" className="comm-error">Workout choices could not load. <button type="button" onClick={() => setChoiceRetry(n => n + 1)}>Retry</button></div>}
     {notice && <p role="status" className="comm-notice">{notice}</p>}
+    {Object.entries(markFailures).map(([messageId, text]) => <div key={messageId} role="alert" className="comm-error">{text} <button type="button" onClick={() => dismissMarkFailure(messageId)}>Dismiss</button></div>)}
     {coach && !readOnly && markupDrafts.filter(draft => draft.sourceMessageId !== markup?.sourceMessageId).map(draft => <p key={draft.sourceMessageId} role="note" className="comm-markup-draft">
-      Unsent mark-up on {draft.title}: {draft.stills} {draft.stills === 1 ? 'still' : 'stills'}. <button type="button" disabled={busy} onClick={() => void resumeMarkup(draft)}>Resume mark-up</button>
+      Unsent mark-up on {draft.title}: {draft.stills} {draft.stills === 1 ? 'still' : 'stills'}. <button type="button" disabled={busy} onClick={() => void openMarkup(draft, true)}>Resume mark-up</button>
     </p>)}
     {coach && markup && <Suspense fallback={<p role="status">Opening mark-up…</p>}>
       <FrameMarkup
@@ -1144,6 +1165,9 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
         notifyByDefault={notifyDefault.current}
         loadSource={onProgress => ensureArchive(markup.sourceMessageId, onProgress)}
         loadLibraryStills={selected?.id === markup.conversationId && (markup.videoContext?.exerciseName || markup.videoContext?.exerciseStableId || selected.occurrence_id || selected.exercise_name) ? () => loadDemoStills(selected, markup.videoContext) : undefined}
+        marks={messages.find(message => message.id === markup.sourceMessageId)?.video?.marks ?? markup.marks}
+        onMark={change => saveVideoMarks(markup.sourceMessageId, change)}
+        onLateMarkFailure={reason => setMarkFailures(previous => ({ ...previous, [markup.sourceMessageId]: `The movement marks on ${markup.title} were not saved. ${reason}` }))}
         onSend={(stills, text, wantsEmail, messageId) => sendStills(markup, stills, text, wantsEmail, messageId)}
         onSendVoiceOver={(take, text, wantsEmail) => sendVoiceOver(markup, take, text, wantsEmail)}
         onClose={() => { setMarkup(null); refreshMarkupDrafts(); }}
@@ -1226,7 +1250,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
                     {type === 'agenda' ? 'Add to agenda' : 'Follow up'}
                   </button>)}
               </div>}
-              {message.video && <MessageVideo video={message.video} coach={coach} sender={message.sender} loadPlayback={() => loadPlayback(message.id)} archiveUrl={String(attachmentUrl('videos', message.id, '/archive'))} download={{ name: downloadName(message), ensure: onProgress => ensureArchive(message.id, onProgress) }} markup={message.sender === 'client' && selected && !readOnly ? { resume: markupDrafts.some(draft => draft.sourceMessageId === message.id), open: () => setMarkup({ sourceMessageId: message.id, conversationId: selected.id, title: message.video?.context?.exerciseName || threadDisplayTitle(selected), videoContext: message.video?.context ?? null }) } : null} onMark={message.sender === 'client' && !readOnly ? change => saveVideoMarks(message.id, change) : null} seek={seek?.messageId === message.id ? seek : null} />}{!readOnly && message.sender === 'client' && message.video && <VideoContextControl context={message.video.context} conversationWorkoutDate={selected?.workout_date} conversationOccurrenceId={selected?.occurrence_id} conversationExerciseName={selected?.exercise_name} messageCreatedAt={message.created_at} workouts={videoWorkouts ?? []} libraryExercises={libraryExercises} onLoadLibrary={loadLibraryExercises} disabled={busy || needSets} onSave={input => saveVideoContext(message.id, input)} onOpenWorkout={onOpenWorkout ? (date) => onOpenWorkout(date, message.body || message.video?.context?.exerciseName || selected?.title || '') : undefined} />}{message.images?.length ? <MessageImages images={message.images} own={message.sender === 'coach'} loadDelivery={() => loadImages(message.id)} sourceOf={sourceOf} /> : null}{['failed', 'sending', 'pending'].includes(message.notification_status || '') && !attachmentInFlight(message) && <button disabled={busy} onClick={async () => { if (sending.current) return; sending.current = true; setBusy(true); try { const result = await api({}, { action: 'notify', messageId: message.id }); setMessages(previous => previous.map(item => item.id === message.id ? result.message : item)); setNotice(result.message.notification_status === 'sent' ? 'Email notification sent.' : 'Message remains on the dashboard. Email notification was not confirmed.'); } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); } finally { sending.current = false; setBusy(false); } }}>Retry email notification</button>}{message.notification_status === 'sent' && <span className="comm-muted">Email notification sent</span>}{!readOnly && message.sender === 'coach' && <FileNoteControl body={message.body} fileNote={message.file_note} disabled={busy} onSave={note => saveFileNote(message.id, note)} />}</li>
+              {message.video && <MessageVideo video={message.video} coach={coach} sender={message.sender} loadPlayback={() => loadPlayback(message.id)} archiveUrl={String(attachmentUrl('videos', message.id, '/archive'))} download={{ name: downloadName(message), ensure: onProgress => ensureArchive(message.id, onProgress) }} markup={message.sender === 'client' && selected && !readOnly ? { resume: markupDrafts.some(draft => draft.sourceMessageId === message.id), open: () => void openMarkup({ sourceMessageId: message.id, conversationId: selected.id, title: message.video?.context?.exerciseName || threadDisplayTitle(selected), videoContext: message.video?.context ?? null }) } : null} onMark={message.sender === 'client' && !readOnly ? async change => { await saveVideoMarks(message.id, change); } : null} seek={seek?.messageId === message.id ? seek : null} />}{!readOnly && message.sender === 'client' && message.video && <VideoContextControl context={message.video.context} conversationWorkoutDate={selected?.workout_date} conversationOccurrenceId={selected?.occurrence_id} conversationExerciseName={selected?.exercise_name} messageCreatedAt={message.created_at} workouts={videoWorkouts ?? []} libraryExercises={libraryExercises} onLoadLibrary={loadLibraryExercises} disabled={busy || needSets} onSave={input => saveVideoContext(message.id, input)} onOpenWorkout={onOpenWorkout ? (date) => onOpenWorkout(date, message.body || message.video?.context?.exerciseName || selected?.title || '') : undefined} />}{message.images?.length ? <MessageImages images={message.images} own={message.sender === 'coach'} loadDelivery={() => loadImages(message.id)} sourceOf={sourceOf} /> : null}{['failed', 'sending', 'pending'].includes(message.notification_status || '') && !attachmentInFlight(message) && <button disabled={busy} onClick={async () => { if (sending.current) return; sending.current = true; setBusy(true); try { const result = await api({}, { action: 'notify', messageId: message.id }); setMessages(previous => previous.map(item => item.id === message.id ? result.message : item)); setNotice(result.message.notification_status === 'sent' ? 'Email notification sent.' : 'Message remains on the dashboard. Email notification was not confirmed.'); } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); } finally { sending.current = false; setBusy(false); } }}>Retry email notification</button>}{message.notification_status === 'sent' && <span className="comm-muted">Email notification sent</span>}{!readOnly && message.sender === 'coach' && <FileNoteControl body={message.body} fileNote={message.file_note} disabled={busy} onSave={note => saveFileNote(message.id, note)} />}</li>
           )) : messages.flatMap((message, index) => {
             const currentDay = formatDateKey(new Date(message.created_at));
             const previousDay = index > 0 ? formatDateKey(new Date(messages[index - 1].created_at)) : null;

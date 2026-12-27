@@ -6,6 +6,7 @@
  * the frame when the reply is sent. No DOM here beyond a 2D context, so the
  * rules are testable in Node.
  */
+import type { VideoMarks } from './videoMarks';
 
 export type Point = { x: number; y: number };
 export type MarkupTool = 'pen' | 'line' | 'arrow' | 'ellipse' | 'text';
@@ -263,6 +264,18 @@ export function nextRate(rate: number, direction: -1 | 1) {
  */
 export type MarkupLoop = { start: number | null; end: number | null; on: boolean };
 export const NO_LOOP: MarkupLoop = { start: null, end: null, on: false };
+
+/**
+ * The loop a video opens with: its movement marks (issue #78), off until asked
+ * for. A mark past the end of the video is no edge.
+ */
+export function marksLoop(marks: Pick<VideoMarks, 'startMs' | 'endMs'> | null | undefined, duration: number): MarkupLoop {
+  const start = marks?.startMs == null ? null : marks.startMs / 1000;
+  if (start === null || start >= duration) return NO_LOOP;
+  // Rounded as the mark was, so one set where the video ends is kept.
+  const end = marks?.endMs == null || marks.endMs > Math.round(duration * 1000) ? null : marks.endMs / 1000;
+  return { start, end, on: false };
+}
 
 /** Set one edge. An edge on the wrong side of the new one is dropped. The loop turns on once both are set. */
 export function setLoopEdge(loop: MarkupLoop, edge: 'start' | 'end', time: number, frameSeconds: number): MarkupLoop {
