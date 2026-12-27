@@ -366,6 +366,15 @@ test('every kind of mark can be picked, moved and reshaped', () => {
   assert.equal(isAdjusted(shapes[4], small, still), false);
   assert.equal(isAdjusted(small, moveMark(small, 10, 0), still), true);
   assert.equal(isAdjusted(small, angle([100, 100], [100, 100], [100, 60]), still), false);
+  // Nor can a mark that is partly outside the picture be reshaped out of it: a box can hold the pointer while the circle in it is gone.
+  const outside = (tool: 'line' | 'ellipse' | 'spotlight', from: [number, number], to: [number, number]): Shape => ({ tool, colour: red, from: { x: from[0], y: from[1] }, to: { x: to[0], y: to[1] } });
+  const keeps = (shape: Shape, handle: number, x: number, y: number, snap = false) => isAdjusted(shape, drag(shape, handle, x, y, snap), still);
+  const corner = outside('spotlight', [-160, 298], [20, 118]);
+  assert.equal(keeps(corner, 2, 10, 299), false);
+  assert.equal(keeps(corner, 2, 60, 100), true);
+  assert.equal(keeps(outside('ellipse', [-160, 360], [40, 160]), 2, 10, 290), false);
+  assert.equal(keeps(outside('line', [-100, 100], [60, 60]), 1, 30, 10, true), false);
+  assert.equal(keeps(outside('line', [-100, 100], [60, 60]), 1, 90, 110, true), true);
 
   // A short line's handles leave its middle to move it by, even under a finger.
   const short = line(30);

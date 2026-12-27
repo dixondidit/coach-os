@@ -116,8 +116,37 @@ export function reshapeMark(context: MarkupContext, shape: Shape, handle: number
   }
 }
 
-/** Whether a reshaped mark is still one. A mark that a smaller layout shrank below the usual minimum can lose up to half of what it has left. */
-export const isAdjusted = (before: Shape, after: Shape, size: Size) => markLength(after) >= Math.min(markMinimum(after, size), markLength(before) / 2);
+/** The points along what is drawn of a mark. */
+function outline(shape: Exclude<Shape, TextShape>): readonly Point[] {
+  if ('points' in shape) return shape.points;
+  if (shape.tool === 'line' || shape.tool === 'arrow') return [shape.from, shape.to];
+  const x = (shape.from.x + shape.to.x) / 2, y = (shape.from.y + shape.to.y) / 2;
+  return Array.from({ length: 65 }, (_, index) => ({ x: x + (shape.to.x - x) * Math.cos(index * Math.PI / 32), y: y + (shape.to.y - y) * Math.sin(index * Math.PI / 32) }));
+}
+
+/** How much of the way from `from` to `to` is in the picture. */
+function lengthWithin(from: Point, to: Point, { width, height }: Size) {
+  let enter = 0, leave = 1;
+  for (const [start, step, length] of [[from.x, to.x - from.x, width], [from.y, to.y - from.y, height]]) {
+    if (!step) { if (start < 0 || start > length) return 0; continue; }
+    const [low, high] = [-start / step, (length - start) / step].sort((a, b) => a - b);
+    enter = Math.max(enter, low); leave = Math.min(leave, high);
+  }
+  return Math.max(0, leave - enter) * Math.hypot(to.x - from.x, to.y - from.y);
+}
+
+/** How much of a mark's line can be seen. A label has none. */
+const seenLength = (shape: Shape, still: Size) => shape.tool === 'text' ? Infinity
+  : outline(shape).reduce((sum, point, index, points) => sum + (index ? lengthWithin(points[index - 1], point, still) : 0), 0);
+
+/**
+ * Whether an adjusted mark is still one, with enough of it in the picture to see and pick up again.
+ * One that was already smaller than the usual minimum can lose up to half of what it has left.
+ */
+export function isAdjusted(before: Shape, after: Shape, still: MarkedStill) {
+  const minimum = markMinimum(after, markSize(still));
+  return markLength(after) >= Math.min(minimum, markLength(before) / 2) && seenLength(after, still) >= Math.min(minimum, seenLength(before, still) / 2);
+}
 
 export const moveMark = (shape: Shape, x: number, y: number) => mapShape(shape, point => ({ x: point.x + x, y: point.y + y }));
 

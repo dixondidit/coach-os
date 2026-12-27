@@ -657,7 +657,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     if (!shape || !active) return;
     if (event.type === 'pointerup') {
       if (adjustment) {
-        if (adjustment.moved && isAdjusted(adjustment.mark, shape, markSize(active))) { updateActive(history => commitShapes(history, history.shapes.map((item, index) => index === adjustment.index ? shape : item))); return; }
+        if (adjustment.moved && isAdjusted(adjustment.mark, shape, active)) { updateActive(history => commitShapes(history, history.shapes.map((item, index) => index === adjustment.index ? shape : item))); return; }
         // A click on a point of the last angle starts another from the same joint.
         if (!adjustment.moved && adjustment.handle && tool === 'angle') { placePoint(adjustment.handle.at); return; }
       } else if (shape.tool === 'angle') { placePoint(shape.points.at(-1)!); return; }
