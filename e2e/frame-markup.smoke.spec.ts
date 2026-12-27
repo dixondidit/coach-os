@@ -665,7 +665,7 @@ test('Coach measures angles by mouse and touch, adjusts marks, compares two stil
     await expect.poll(async () => isRed(await pixel(70, 220))).toBe(true);
     expect(isRed(await pixel(70, 200))).toBe(false);
     // A click only selects, even with Shift: it adds nothing to undo.
-    const middle = await onScreen(70, 220);
+    const middle = await onScreen(100, 220);
     await page.mouse.move(middle.x, middle.y);
     await page.mouse.down();
     await page.keyboard.press('Shift');
