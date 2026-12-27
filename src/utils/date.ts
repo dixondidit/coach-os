@@ -135,3 +135,9 @@ export function addWeeks(date: Date, n: number): Date {
     d.setDate(d.getDate() + (n * 7));
     return d;
 }
+/** A day key as "Dec 22", with the year when it is not `nowYear`. */
+export function shortIsoDate(dateKey: string, nowYear: number): string {
+    const parsed = parseDateKey(dateKey);
+    if (!parsed) return dateKey;
+    return new Intl.DateTimeFormat('en-US', parsed.getFullYear() === nowYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' }).format(parsed);
+}

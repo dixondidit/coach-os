@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { listClientVideosForReview } from '../src/lib/clientMessageVideos';
-import { markTime, playbackStart, type VideoMarks } from '../src/lib/videoMarks';
+import { markTime, playbackStart, posterTime, type VideoMarks } from '../src/lib/videoMarks';
 import { archiveVideo, listVideos, markVideo, type VideosDeps } from '../tools/coach-os/src/lib/clientVideosClient';
 import { eraseLocalClient } from '../tools/coach-os/src/lib/clientErasure';
 import { getSessionStore } from '../tools/coach-os/src/lib/sessionRoute';
@@ -251,4 +251,14 @@ test('the documented FFmpeg recipe finds the start of the synthetic footage on t
   const { stderr } = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', path, '-an', '-vf', filter, '-f', 'null', '-'], { encoding: 'utf8' });
   const end = Number(/freeze_end: ([\d.]+)/.exec(stderr)?.[1]);
   assert.ok(end >= 6 && end < 6.5, `movement starts at 6 s, FFmpeg said ${end}`);
+});
+
+test('a resting video shows the start the coach set, never a suggested one or one past the end', () => {
+  const marks = (setBy: VideoMarks['setBy'], startMs: number | null): VideoMarks => ({ setBy, startMs, endMs: null, setAt: 1 });
+  assert.equal(posterTime(marks('coach', 6200), 10), 6200);
+  assert.equal(posterTime(marks('coach', 6200), null), 6200);
+  assert.equal(posterTime(marks('agent', 6200), 10), 0);
+  assert.equal(posterTime(marks('coach', 60_000), 10), 0);
+  assert.equal(posterTime(marks('coach', null), 10), 0);
+  assert.equal(posterTime(null, 10), 0);
 });

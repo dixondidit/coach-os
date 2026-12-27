@@ -181,20 +181,36 @@ export async function markClientVideoUploaded(db: D1Database, email: string, mes
 }
 
 /**
- * A signed playback link for the owning client or the coach. The caller has
- * already established who is asking; `email` is the client the video must
+ * A video Stream can play right now, and when a link to it must end. The caller
+ * has already established who is asking; `email` is the client the video must
  * belong to. Anything else is refused the same way, whether or not it exists.
  */
-export async function signClientVideoPlayback(options: { db: D1Database; stream: ClientVideoStream | (() => ClientVideoStream); email: string; messageId: string; now?: number }) {
+async function playableVideo(options: { db: D1Database; email: string; messageId: string; now?: number }) {
   const now = options.now ?? Date.now();
   const row = await videoFor(options.db, options.email, options.messageId);
   if (!row) throw new CommunicationError('Forbidden', 403);
   const deletion = Math.min(row.scheduled_deletion_at, row.created_at + RETENTION_MS);
   if (deletion <= now) throw new CommunicationError('This video has expired', 410);
   if (row.status !== 'ready' || !row.preview_url) throw new CommunicationError('This video is still processing', 409);
-  const expiresAt = Math.min(Math.floor(deletion / 1000), Math.floor(now / 1000) + PLAYBACK_LIFETIME_SECONDS);
+  return {
+    durationSeconds: row.duration_seconds,
+    signing: { providerAssetId: row.stream_uid, previewUrl: row.preview_url, expiresAt: Math.min(Math.floor(deletion / 1000), Math.floor(now / 1000) + PLAYBACK_LIFETIME_SECONDS) },
+  };
+}
+
+/** A signed playback link for the owning client or the coach. */
+export async function signClientVideoPlayback(options: { db: D1Database; stream: ClientVideoStream | (() => ClientVideoStream); email: string; messageId: string; now?: number }) {
+  const { signing } = await playableVideo(options);
   const stream = typeof options.stream === 'function' ? options.stream() : options.stream;
-  return { delivery: await stream.signPlayback({ providerAssetId: row.stream_uid, previewUrl: row.preview_url, expiresAt, autoplay: true }) };
+  return { delivery: await stream.signPlayback({ ...signing, autoplay: true }) };
+}
+
+/** A signed still from the video for the coach (issue #83), at a time within it. */
+export async function signClientVideoPoster(options: { db: D1Database; stream: Pick<CloudflareStreamManagementAdapter, 'signThumbnail'>; email: string; messageId: string; timeSeconds: number; now?: number }) {
+  const { signing, durationSeconds } = await playableVideo(options);
+  const { timeSeconds } = options;
+  if (!Number.isFinite(timeSeconds) || timeSeconds < 0 || (durationSeconds !== null && timeSeconds > durationSeconds)) throw new CommunicationError('That time is not in this video', 400);
+  return { poster: await options.stream.signThumbnail({ ...signing, timeSeconds }) };
 }
 
 /** Read only playable client submissions. The exercise keys stay on the server. */

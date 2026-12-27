@@ -64,6 +64,11 @@ async function openThread(page: Page, email: string, conversationId: string, mes
   return message;
 }
 
+async function chooseMore(message: Locator, name: string) {
+  await message.locator('.comm-video-more > summary').click();
+  await message.getByRole('button', { name, exact: true }).click();
+}
+
 const seconds = (video: Locator) => video.evaluate(element => (element as HTMLVideoElement).currentTime);
 
 test('an agent marks the start without reading the message; Stream playback skips to it and the coach corrects it', async ({ page, request }) => {
@@ -87,9 +92,9 @@ test('an agent marks the start without reading the message; Stream playback skip
 
     // Stream: a second before the start, to the nearest whole second.
     const message = await openThread(page, email, conversationId, messageId);
-    await expect(message.locator('.comm-video-skip')).toContainText('Skips the first 0:05');
+    await expect(message.locator('.comm-video-skip')).toContainText('Starts at 0:05');
     await page.screenshot({ path: `${shots}/stream-before-play.png` });
-    await message.getByRole('button', { name: /▶ Play video/ }).click();
+    await message.getByRole('button', { name: /^Play video/ }).click();
     const player = message.locator('iframe[title="Video message"]');
     await expect(player).toHaveAttribute('src', /startTime=5(&|$)/);
     await page.screenshot({ path: `${shots}/stream-playing.png` });
@@ -98,7 +103,7 @@ test('an agent marks the start without reading the message; Stream playback skip
     await expect(message.locator('.comm-video-skip')).toHaveCount(0);
 
     // The coach corrects it where the movement really is, and an agent cannot take it back.
-    await message.getByRole('button', { name: 'Correct movement start' }).click();
+    await chooseMore(message, 'Correct movement start');
     const editor = message.getByRole('group', { name: 'Movement marks' });
     const video = editor.locator('video');
     // Until it is there, a second status says the video is being prepared.
@@ -114,17 +119,17 @@ test('an agent marks the start without reading the message; Stream playback skip
     await page.screenshot({ path: `${shots}/marks-editor.png` });
     await expect(clientVideos('mark', ...ref, '--start', '1')).rejects.toThrow(/coach has set the marks/);
     await editor.getByRole('button', { name: 'Done' }).click();
-    await message.getByRole('button', { name: /▶ Play video/ }).click();
+    await message.getByRole('button', { name: /^Play video/ }).click();
     await expect(player).toHaveAttribute('src', /startTime=6(&|$)/);
 
     // The correction outlives a reload; clearing it goes back to playing from the start.
     await openThread(page, email, conversationId, messageId);
-    await expect(message.locator('.comm-video-skip')).toContainText('Skips the first 0:06');
-    await message.getByRole('button', { name: 'Correct movement start' }).click();
+    await expect(message.locator('.comm-video-skip')).toContainText('Starts at 0:06');
+    await chooseMore(message, 'Correct movement start');
     await editor.getByRole('button', { name: 'Clear marks' }).click();
     await editor.getByRole('button', { name: 'Done' }).click();
     await expect(message.locator('.comm-video-skip')).toHaveCount(0);
-    await message.getByRole('button', { name: /▶ Play video/ }).click();
+    await message.getByRole('button', { name: /^Play video/ }).click();
     await expect(player).toBeVisible();
     await expect(player).not.toHaveAttribute('src', /startTime/);
 
@@ -134,7 +139,7 @@ test('an agent marks the start without reading the message; Stream playback skip
   } finally { await rm(archiveDir, { recursive: true, force: true }); }
 });
 
-test('the archive copy is placed before the start, and plays as usual with a mark near zero, past the end or none', async ({ page, request }) => {
+test('the archive copy rests on the start and plays from before it, and plays as usual with a mark near zero, past the end or none', async ({ page, request }) => {
   const email = clientEmail('e2e-video-marks-archive');
   const { messageId, conversationId, archiveDir } = await seedVideo(request, email);
   // Stream has deleted the video: the thread says so, and the archive copy plays instead.
@@ -155,11 +160,15 @@ test('the archive copy is placed before the start, and plays as usual with a mar
     await settled();
     expect(await seconds(video)).toBe(0);
 
-    // Precise here, unlike Stream.
+    // It rests on the start the coach set, then plays from a second before it. Precise here, unlike Stream.
     await mark(6200);
     await openThread(page, email, conversationId, messageId);
-    await expect.poll(() => seconds(video)).toBeCloseTo(5.2, 1);
-    await expect(message.locator('.comm-video-skip')).toContainText('Skips the first 0:05');
+    await expect.poll(() => seconds(video)).toBeCloseTo(6.2, 1);
+    await message.getByRole('button', { name: /^Play video/ }).click();
+    await expect.poll(() => video.evaluate(element => !(element as HTMLVideoElement).paused)).toBe(true);
+    expect(await seconds(video)).toBeGreaterThanOrEqual(5.2);
+    expect(await seconds(video)).toBeLessThan(6.2);
+    await expect(message.locator('.comm-video-skip')).toContainText('Starts at 0:05');
     await message.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${shots}/archive.png` });
     await message.getByRole('button', { name: 'From the beginning' }).click();
@@ -167,12 +176,14 @@ test('the archive copy is placed before the start, and plays as usual with a mar
     expect(await seconds(video)).toBeLessThan(4);
 
     // Near zero, and past the end of the archived file, which is shorter than Stream said.
-    for (const startMs of [800, 60_000]) {
+    for (const [startMs, restsAt] of [[800, 0.8], [60_000, 0]]) {
       await mark(startMs);
       await openThread(page, email, conversationId, messageId);
       await settled();
       await expect(message.locator('.comm-video-skip')).toHaveCount(0);
-      expect(await seconds(video)).toBe(0);
+      expect(await seconds(video)).toBeCloseTo(restsAt, 1);
+      await message.getByRole('button', { name: /^Play video/ }).click();
+      expect(await seconds(video)).toBeLessThan(0.8);
     }
   } finally { await rm(archiveDir, { recursive: true, force: true }); }
 });
@@ -199,7 +210,7 @@ test('a tap on a still\'s time closes the editor mid-save without hiding a faile
     const player = message.locator('iframe[title="Video message"]');
     const editor = message.getByRole('group', { name: 'Movement marks' });
 
-    await message.getByRole('button', { name: 'Set movement start' }).click();
+    await chooseMore(message, 'Set movement start');
     await editor.getByRole('button', { name: 'Set start here' }).click();
     await expect.poll(() => held.marks.length).toBe(1);
     await chip.click();
@@ -207,6 +218,7 @@ test('a tap on a still\'s time closes the editor mid-save without hiding a faile
     await expect(player).toHaveAttribute('src', /startTime=3(&|$)/);
     // One save at a time: the editor cannot open again until this one settles.
     const reopen = message.getByRole('button', { name: 'Set movement start' });
+    await message.locator('.comm-video-more > summary').click();
     await expect(reopen).toBeDisabled();
     await held.marks[0]();
     await expect(message.getByRole('alert')).toHaveText('Synthetic save failure');
@@ -217,7 +229,7 @@ test('a tap on a still\'s time closes the editor mid-save without hiding a faile
 
     // Play, then the chip before Play is answered: the chip's answer arrives first and stays.
     holding = true;
-    await message.getByRole('button', { name: /▶ Play video/ }).click();
+    await message.getByRole('button', { name: /^Play video/ }).click();
     await chip.click();
     await expect.poll(() => held.playback.length).toBe(2);
     await held.playback[1]();
@@ -307,9 +319,9 @@ test('Mark up opens before the start with the marks on its scrub bar and as its 
     await asked;
     await button('Close').click();
     await expect(dialog).toHaveCount(0);
-    await expect(message.locator('.comm-video-skip')).toContainText('Skips the first 0:06');
+    await expect(message.locator('.comm-video-skip')).toContainText('Starts at 0:06');
     // Meanwhile one from the message waits its turn, so the last one asked for wins.
-    await message.getByRole('button', { name: 'Correct movement start' }).click();
+    await chooseMore(message, 'Correct movement start');
     const editor = message.getByRole('group', { name: 'Movement marks' });
     await expect.poll(() => seconds(editor.locator('video'))).toBeCloseTo(7, 1);
     await editor.locator('video').evaluate(element => { (element as HTMLVideoElement).currentTime = 8; });
@@ -429,7 +441,7 @@ test('on a phone, Mark up opens at the beginning without a mark, and shows a mar
     await expect(dialog.locator('.comm-markup-mark, .comm-markup-loop')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close' }).click();
 
-    await message.getByRole('button', { name: 'Set movement start' }).click();
+    await chooseMore(message, 'Set movement start');
     const editor = message.getByRole('group', { name: 'Movement marks' });
     await expect.poll(() => editor.locator('video').evaluate(element => (element as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(1);
     await editor.locator('video').evaluate(element => { (element as HTMLVideoElement).currentTime = 6; });

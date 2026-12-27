@@ -1,7 +1,8 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useDashboardRuntime } from '../../lib/dashboardRuntime';
 import type { ClientVideoView, VideoExerciseContext } from '../../lib/clientVideoViews';
-import { playbackStart, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
+import { playbackStart, posterTime, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
+import MessageMenu from './MessageMenu';
 
 // Coach OS only, so the client's Messages never loads it.
 const MovementMarks = lazy(() => import('./MovementMarks'));
@@ -16,8 +17,12 @@ export type MessageVideoView = ClientVideoView & { archived_at?: number | null; 
  */
 export type MessageVideoDownload = { name: string; ensure: (onProgress: (percent: number | null) => void) => Promise<string> };
 
-/** Coach OS can grab frames from a client's video and draw on them (issue #289); `resume` says a draft is waiting. */
-export type MessageVideoMarkup = { resume: boolean; open: () => void };
+/**
+ * Coach OS can grab frames from a client's video and draw on them (issue #289).
+ * `draft` is an unsent one, with its number of stills. `next` marks the video
+ * waiting for the coach, whose button stands out (issue #83).
+ */
+export type MessageVideoMarkup = { draft: { stills: number } | null; next: boolean; open: () => void };
 
 /**
  * A tap on a still's timestamp chip (issue #290): play this video from
@@ -45,6 +50,9 @@ export function MessageVideoFrame({ src, aspect, title = 'Video message' }: { sr
     className="block w-full rounded-lg bg-black" style={{ aspectRatio: String(aspect ?? 9 / 16), maxHeight: '70vh' }} />;
 }
 
+/** Coach OS can show or mark up this video now, from Stream or its archive copy. */
+export const videoPlayable = (video: MessageVideoView) => video.status === 'ready' || (video.status === 'expired' && Boolean(video.archived_at));
+
 /**
  * A message's video. A ready video rests as a play button and signs its
  * playback link only when tapped, which also starts it (ADR 0039). Before
@@ -59,11 +67,14 @@ export function MessageVideoFrame({ src, aspect, title = 'Video message' }: { sr
  * iframe is cross-origin, so it cannot be scripted), and Coach OS's archive
  * copy is a plain <video>.
  *
- * In Coach OS a video with a movement start (issue #78) begins about a second
- * before it, and says what it skipped beside From the beginning. `onMark` lets
- * the coach set the marks.
+ * In Coach OS (issue #83) the video leads its message: it rests on a frame at
+ * the left, with `details` (who, when, what they wrote and the exercise), Mark
+ * up, `later` and a More menu beside it. Playing it or setting its marks gives
+ * it the full width. A video with a movement start (issue #78) begins about a
+ * second before it, and says so beside From the beginning. `onMark` lets the
+ * coach set the marks. A frame that cannot load leaves the play control.
  */
-export default function MessageVideo({ video, coach, sender, loadPlayback, archiveUrl, download = null, markup = null, onMark = null, seek = null }: {
+export default function MessageVideo({ video, coach, sender, loadPlayback, archiveUrl, download = null, markup = null, onMark = null, seek = null, loadPoster, details, later }: {
   video: MessageVideoView;
   coach: boolean;
   sender: 'coach' | 'client';
@@ -73,6 +84,10 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   markup?: MessageVideoMarkup | null;
   onMark?: ((change: VideoMarkChange | null) => Promise<void>) | null;
   seek?: MessageVideoSeek | null;
+  /** A signed still from `timeSeconds` into the video. */
+  loadPoster?: (timeSeconds: number) => Promise<string>;
+  details?: ReactNode;
+  later?: ReactNode;
 }) {
   const [iframeUrl, setIframeUrl] = useState<string | null>(null);
   // Every new player is a new iframe, so a seek on an open player reloads it at the new time.
@@ -102,8 +117,9 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   const startMs = coach ? playbackStart(video.marks, measuredSeconds ?? video.duration_seconds) : 0;
   // What the open Stream player skipped: nothing after From the beginning or a tap on a still's time.
   const [skippedMs, setSkippedMs] = useState(0);
-  // The archive copy is placed at the start until it has been played.
-  const archivePlayed = useRef(false);
+  // The archive copy rests on its poster frame until it has been played.
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const media = useRef<HTMLDivElement>(null);
   const own = coach ? sender === 'coach' : sender === 'client';
 
   // Only the latest request may open the player: a tap on a still's time can overtake Play.
@@ -128,13 +144,35 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
     const fromMs = Math.round(startMs / 1000) * 1000;
     void play(fromMs || null, fromMs);
   }
+  const playable = videoPlayable({ ...video, archived_at: archived ? 1 : null });
+  const posterMs = posterTime(video.marks, measuredSeconds ?? video.duration_seconds);
+  const [poster, setPoster] = useState<string | null>(null);
+  // Signed once the video is near the screen, so a long thread does not sign them all.
+  useEffect(() => {
+    if (!coach || !loadPoster || video.status !== 'ready' || !root.current) return;
+    let current = true;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      loadPoster(posterMs / 1000).then(url => { if (current) setPoster(url); }, () => { if (current) setPoster(null); });
+    }, { rootMargin: '400px' });
+    observer.observe(root.current);
+    return () => { current = false; observer.disconnect(); };
+  }, [coach, video.status, posterMs]);
   function cueArchive() {
     const copy = archivePlayer.current;
-    if (!copy || copy.readyState < 1 || archivePlayed.current) return;
-    const from = coach ? playbackStart(video.marks, Number.isFinite(copy.duration) ? copy.duration : video.duration_seconds) / 1000 : 0;
+    if (!copy || copy.readyState < 1 || archiveOpen) return;
+    const from = posterTime(video.marks, Number.isFinite(copy.duration) ? copy.duration : video.duration_seconds) / 1000;
     if (copy.currentTime !== from) copy.currentTime = from;
   }
-  useEffect(cueArchive, [startMs]);
+  useEffect(cueArchive, [posterMs, archiveOpen]);
+  function playArchive(fromMs: number) {
+    const copy = archivePlayer.current;
+    if (!copy) return;
+    setArchiveOpen(true);
+    copy.currentTime = fromMs / 1000;
+    void copy.play().catch(() => undefined);
+  }
   async function saveMarks(change: VideoMarkChange | null) {
     setMarkSaving(true); setMarkFailure('');
     try { await onMark?.(change); }
@@ -142,7 +180,8 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
     finally { setMarkSaving(false); }
   }
   function openMarks() { setMarkFailure(''); setMarking(true); }
-  function closeMarks() { setMarking(false); setIframeUrl(null); archivePlayed.current = false; }
+  function closeMarks() { setMarking(false); setIframeUrl(null); setArchiveOpen(false); }
+  useEffect(() => { if (marking) media.current?.focus(); }, [marking]);
   useEffect(() => {
     if (!seek || seek.nonce === handledSeek.current) return;
     // The player comes back first; this runs again once it has.
@@ -150,8 +189,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
     handledSeek.current = seek.nonce;
     root.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     if (video.status === 'expired') {
-      const copy = archivePlayer.current;
-      if (copy) { archivePlayed.current = true; copy.currentTime = seek.timeMs / 1000; void copy.play().catch(() => undefined); }
+      playArchive(seek.timeMs);
       return;
     }
     if (video.status !== 'ready') return;
@@ -181,40 +219,67 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
     anchor.click();
     anchor.remove();
   }
-  const markupControl = coach && markup && <button type="button" className="comm-video-download" onClick={markup.open}>{markup.resume ? 'Resume mark-up' : 'Mark up'}</button>;
-  const saveControl = coach && download && archiveUrl && <>
-    <button type="button" className="comm-video-download" disabled={saving === 'preparing'} onClick={() => void save()}>
-      {saving === 'preparing' ? `Preparing download…${progress === null ? '' : ` ${progress}%`}` : 'Download video'}
-    </button>
-    {markupControl}
-    {onMark && <button type="button" className="comm-video-download" disabled={state === 'loading' || markSaving} onClick={openMarks}>{video.marks?.startMs == null ? 'Set movement start' : 'Correct movement start'}</button>}
-    {saving === 'failed' && <p className="comm-video-state" role="alert">{savingFailure || 'The video could not be downloaded.'}</p>}
-    {markFailure && <p className="comm-video-state" role="alert">{markFailure}</p>}
-  </>;
 
-  if (marking && onMark && download) {
-    return <div ref={setRoot}><Suspense fallback={<p className="comm-video-state" role="status">Preparing video…</p>}>
-      <MovementMarks marks={video.marks ?? null} frame={frame} loadSource={download.ensure} saving={markSaving} saveFailure={markFailure} onSave={change => void saveMarks(change)} onClose={closeMarks} />
-    </Suspense></div>;
+  if (coach) {
+    const label = state === 'loading' ? 'Loading video…' : `Play video${length(video.duration_seconds)}`;
+    const cover = (onPlay: () => void) => <>
+      <button type="button" className="comm-video-cover" disabled={state === 'loading'} aria-label={label} onClick={onPlay}>
+        <span className="comm-video-cover-play" aria-hidden="true"><svg viewBox="0 0 24 24" width="30" height="30"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg></span>
+      </button>
+      {video.duration_seconds !== null && <span className="comm-video-length" aria-hidden="true">{videoDuration(video.duration_seconds)}</span>}
+      {markup?.draft && <span className="comm-video-draft">Draft{markup.draft.stills > 0 && ` · ${markup.draft.stills} ${markup.draft.stills === 1 ? 'still' : 'stills'}`}</span>}
+    </>;
+    const stateBox = (role: 'status' | 'note', text: string, failed = false) => <p className="comm-video-box" role={role} data-failed={failed || undefined}>{text}</p>;
+    const inline = { aspectRatio: String(video.aspect ?? 9 / 16) };
+    const shown = marking && onMark && download
+      ? <Suspense fallback={<p className="comm-video-state" role="status">Preparing video…</p>}>
+        <MovementMarks marks={video.marks ?? null} frame={frame} loadSource={download.ensure} saving={markSaving} saveFailure={markFailure} onSave={change => void saveMarks(change)}
+          onClose={() => { closeMarks(); root.current?.querySelector<HTMLElement>('.comm-video-more > summary')?.focus(); }} />
+      </Suspense>
+      : video.status === 'expired' ? (playable && archiveUrl
+        ? <div className="comm-video-poster" style={archiveOpen ? undefined : inline}>
+          <video ref={archivePlayer} controls={archiveOpen} playsInline preload="metadata" src={archiveUrl} style={archiveOpen ? frame : undefined} aria-label="Video message"
+            onLoadedMetadata={event => { const { duration } = event.currentTarget; setMeasuredSeconds(Number.isFinite(duration) ? duration : null); cueArchive(); }} />
+          {!archiveOpen && cover(() => playArchive(startMs))}
+        </div>
+        : stateBox('note', 'This video expired before it was archived.', true))
+      : video.status === 'uploading' ? (video.abandoned ? stateBox('note', own ? 'This video did not finish uploading. Send it again.' : 'This video did not finish uploading.', true) : stateBox('status', 'Uploading video…'))
+      : video.status === 'processing' ? stateBox('status', 'Processing video… It will play here when it is ready.')
+      : video.status === 'error' ? stateBox('note', own ? 'This video could not be processed. Try sending it again.' : 'This video could not be processed.', true)
+      : iframeUrl ? <MessageVideoFrame key={player} src={iframeUrl} aspect={video.aspect} />
+      : <div className="comm-video-poster" style={inline}>
+        {poster && <img src={poster} alt="" onError={() => setPoster(null)} />}
+        {cover(playFromStart)}
+      </div>;
+    const open = playable && (marking || archiveOpen || Boolean(iframeUrl));
+    // An open Stream player says what it skipped: nothing after From the beginning or a tap on a still's time.
+    const begins = marking ? 0 : iframeUrl ? skippedMs : startMs;
+    const canSave = playable && download && archiveUrl;
+    return <div ref={setRoot} className="comm-video comm-video-lead" data-wide={(video.aspect ?? 0) >= 1 || !playable || undefined} data-open={open || undefined}>
+      <div ref={media} className="comm-video-media" tabIndex={-1}>{shown}</div>
+      <div className="comm-video-details">
+        {details}
+        {playable && begins > 0 && <p className="comm-muted comm-video-skip">
+          Starts at {videoDuration(begins / 1000)}{video.marks?.setBy === 'agent' && ', suggested'} · <button type="button" className="comm-text-link" disabled={state === 'loading'} onClick={() => { if (video.status === 'expired') playArchive(0); else void play(null); }}>From the beginning</button>
+        </p>}
+        {(later || (playable && markup) || canSave) && <div className="comm-video-actions">
+          {playable && markup && <button type="button" className={markup.next ? 'comm-primary' : undefined} onClick={markup.open}>{markup.draft ? 'Resume mark-up' : 'Mark up'}</button>}
+          {later}
+          {canSave && <MessageMenu label="More" className="comm-video-more">{close => <>
+            <button type="button" disabled={saving === 'preparing'} onClick={() => { close(); void save(); }}>Download video</button>
+            {onMark && <button type="button" disabled={marking || state === 'loading' || markSaving} onClick={() => { close(); openMarks(); }}>{video.marks?.startMs == null ? 'Set movement start' : 'Correct movement start'}</button>}
+          </>}</MessageMenu>}
+        </div>}
+        {saving === 'preparing' && <p className="comm-muted" role="status">Preparing download…{progress === null ? '' : ` ${progress}%`}</p>}
+        {saving === 'failed' && <p className="comm-video-state" role="alert">{savingFailure || 'The video could not be downloaded.'}</p>}
+        {markFailure && !marking && <p className="comm-video-state" role="alert">{markFailure}</p>}
+        {state === 'failed' && <p className="comm-video-state" role="alert">{failure || 'The video could not load.'} {iframeUrl ? 'Try again.' : 'Press play to try again.'}</p>}
+        {open && archived && <p className="comm-muted">{video.status === 'expired' ? 'Played from the Coach OS archive. Stream deleted this video after 90 days.' : 'Archived in Coach OS'}</p>}
+      </div>
+    </div>;
   }
-  const skipNote = (skipped: number, fromBeginning: () => void) => skipped > 0 && <p className="comm-muted comm-video-skip">
-    Skips the first {videoDuration(skipped / 1000)} · <button type="button" disabled={state === 'loading'} onClick={fromBeginning}>From the beginning</button>
-  </p>;
 
-  if (video.status === 'expired') {
-    if (coach && archived && archiveUrl) {
-      return <figure ref={setRoot} className="comm-video">
-        <video ref={archivePlayer} controls playsInline preload="metadata" src={archiveUrl} style={frame} onLoadedMetadata={event => { const { duration } = event.currentTarget; setMeasuredSeconds(Number.isFinite(duration) ? duration : null); cueArchive(); }} onPlay={() => { archivePlayed.current = true; }} />
-        {skipNote(startMs, () => {
-          const copy = archivePlayer.current;
-          if (copy) { archivePlayed.current = true; copy.currentTime = 0; void copy.play().catch(() => undefined); }
-        })}
-        <figcaption className="comm-muted">Played from the Coach OS archive. Stream deleted this video after 90 days.</figcaption>
-        {saveControl}
-      </figure>;
-    }
-    return <p className="comm-video-state" role="note">{coach ? 'This video expired before it was archived.' : `This video can no longer be played here. Ask ${branding.coachName} if you need it.`}</p>;
-  }
+  if (video.status === 'expired') return <p className="comm-video-state" role="note">{`This video can no longer be played here. Ask ${branding.coachName} if you need it.`}</p>;
   if (video.status === 'uploading') {
     if (video.abandoned) return <p className="comm-video-state" role="note">{own ? 'This video did not finish uploading. Send it again.' : 'This video did not finish uploading.'}</p>;
     return <p className="comm-video-state" role="status">Uploading video…</p>;
@@ -225,31 +290,20 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   if (iframeUrl) {
     return <figure ref={setRoot} className="comm-video">
       <MessageVideoFrame key={player} src={iframeUrl} aspect={video.aspect} />
-      {skipNote(skippedMs, () => void play(null))}
       {state === 'failed' && <p className="comm-video-state" role="alert">{failure || 'The video could not load.'} Try again.</p>}
-      {coach && archived && <figcaption className="comm-muted">Archived in Coach OS</figcaption>}
-      {saveControl}
     </figure>;
   }
   return <div ref={setRoot} className="comm-video">
-    {coach ? (
-      <button type="button" className="comm-video-play" disabled={state === 'loading'} onClick={playFromStart}>
-        {state === 'loading' ? 'Loading video…' : `▶ Play video${length(video.duration_seconds)}`}
-      </button>
-    ) : (
-      <button
-        type="button"
-        className="comm-video-play comm-video-pill"
-        disabled={state === 'loading'}
-        aria-label={state === 'loading' ? 'Loading video…' : `Play video${length(video.duration_seconds)}`}
-        onClick={() => void play(null)}
-      >
-        <span className="comm-video-play-dot" aria-hidden="true">▶</span>
-        <span>{state === 'loading' ? 'Loading video…' : `Video${length(video.duration_seconds)}`}</span>
-      </button>
-    )}
-    {saveControl}
-    {skipNote(startMs, () => void play(null))}
+    <button
+      type="button"
+      className="comm-video-play comm-video-pill"
+      disabled={state === 'loading'}
+      aria-label={state === 'loading' ? 'Loading video…' : `Play video${length(video.duration_seconds)}`}
+      onClick={() => void play(null)}
+    >
+      <span className="comm-video-play-dot" aria-hidden="true">▶</span>
+      <span>{state === 'loading' ? 'Loading video…' : `Video${length(video.duration_seconds)}`}</span>
+    </button>
     {state === 'failed' && <p className="comm-video-state" role="alert">{failure || 'The video could not load.'} Tap play to try again.</p>}
   </div>;
 }

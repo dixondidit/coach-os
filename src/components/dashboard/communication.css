@@ -372,19 +372,9 @@
 .comm-video figcaption {
   margin-top: 4px;
 }
-.communication .comm-video-play,
-.communication .comm-video-download {
+.communication .comm-video-play {
   padding: 10px 14px;
   font-size: 13px;
-}
-.comm-video > .comm-video-play + .comm-video-download {
-  margin-left: 8px;
-}
-figure.comm-video .comm-video-download {
-  margin-top: 6px;
-}
-.comm-messages .comm-video-skip {
-  margin: 6px 0;
 }
 .comm-video-marks-actions {
   display: flex;
@@ -560,9 +550,6 @@ figure.comm-video .comm-video-download {
   right: max(8px, env(safe-area-inset-right));
 }
 
-.comm-video-download + .comm-video-download {
-  margin-left: 8px;
-}
 .comm-markup-draft {
   padding: 10px 12px;
   border: 1px solid #e0c97a;
@@ -976,34 +963,10 @@ figure.comm-video .comm-video-download {
 
 .comm-video-context {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
   margin-top: 8px;
   max-width: 700px;
-}
-.comm-video-context-badge {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--comm-pressed-border);
-  background: var(--comm-pressed-bg);
-  color: var(--comm-pressed-ink);
-  font-size: 12px;
-}
-.comm-video-context-lib {
-  margin-left: 6px;
-  padding: 0 5px;
-  border-radius: 4px;
-  border: 1px solid var(--comm-pressed-border);
-  background: var(--comm-surface);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
 }
 .comm-video-context-editor {
   margin-top: 10px;
@@ -2155,13 +2118,288 @@ figure.comm-video .comm-video-download {
   flex-shrink: 0;
 }
 
-/* Coach OS only: Later on a client's message, and what the message waits for (issue #82). */
+/*
+ * Coach OS only (issue #83): the video leads its message, with everything about
+ * it alongside, and the states of a conversation. The client never renders these.
+ */
+.communication .comm-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--comm-muted);
+}
+.communication .comm-quiet:hover:enabled {
+  background: var(--comm-hover);
+  color: var(--comm-ink);
+}
+.communication .comm-text-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--comm-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.communication .comm-text-link:hover:enabled {
+  color: var(--comm-ink);
+}
+.communication .comm-video-context-edit {
+  flex: none;
+  padding: 5px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--comm-muted);
+}
+.comm-video-lead {
+  display: grid;
+  grid-template-columns: clamp(112px, 30%, 210px) minmax(0, 1fr);
+  gap: 8px 16px;
+  align-items: start;
+  margin: 0;
+}
+.comm-video-lead[data-wide] {
+  grid-template-columns: clamp(112px, 40%, 300px) minmax(0, 1fr);
+}
+.comm-video-lead[data-open] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.comm-video-media {
+  min-width: 0;
+}
+.comm-video-media:focus {
+  outline: none;
+}
+.comm-video-poster {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #0c121d;
+}
+.comm-video-lead[data-open] .comm-video-poster {
+  background: none;
+}
+.comm-video-poster > img,
+.comm-video-lead:not([data-open]) .comm-video-poster > video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.communication .comm-video-cover {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+.communication .comm-video-cover:focus-visible {
+  outline-offset: -3px;
+}
+.comm-video-cover-play {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / 0.4);
+  background: rgb(11 18 32 / 0.72);
+  color: #fff;
+}
+.comm-video-cover:hover .comm-video-cover-play {
+  background: rgb(11 18 32 / 0.92);
+}
+.comm-video-length,
+.comm-video-draft {
+  position: absolute;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 650;
+  pointer-events: none;
+}
+.comm-video-length {
+  right: 6px;
+  bottom: 6px;
+  background: rgb(11 18 32 / 0.85);
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.comm-video-draft {
+  top: 6px;
+  left: 6px;
+  background: #4e3e2f;
+  color: #ffd087;
+}
+.comm-messages .comm-video-box {
+  display: grid;
+  place-items: center;
+  min-height: 90px;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--comm-border);
+  border-radius: 8px;
+  background: var(--comm-surface);
+  color: var(--comm-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+.comm-messages .comm-video-box[data-failed] {
+  color: var(--comm-draft-ink);
+}
+.comm-video-actions,
+.comm-message-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.communication .comm-video-actions .comm-primary {
+  margin-left: 0;
+  padding: 7px 16px;
+}
+.comm-video-details > .comm-video-actions {
+  margin: 8px 0;
+}
+.comm-new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--comm-unread);
+  font-size: 12px;
+  font-weight: 700;
+}
+.comm-messages li.comm-new {
+  padding: 12px 0 0;
+  border: 0;
+}
+.comm-new::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.6;
+}
+.communication {
+  --comm-draft-ink: var(--coach-warning, #8a5a00);
+}
+.communication .comm-inbox li > button.comm-coach-row {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: 8px;
+}
+.comm-coach-row-main {
+  min-width: 0;
+}
+.comm-coach-row-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.comm-coach-row-top time {
+  flex: none;
+  color: var(--comm-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.comm-coach-row .comm-thread-meta {
+  margin-top: 1px;
+  font-weight: 400;
+}
+.comm-coach-row .comm-thread-excerpt {
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.comm-coach-row[data-state="unread"] .comm-thread-title {
+  font-weight: 800;
+}
+.comm-coach-row[data-state="done"] :is(.comm-thread-title, .comm-thread-excerpt) {
+  color: var(--comm-time);
+  font-weight: 500;
+}
+.comm-coach-mark {
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border: 2px solid transparent;
+  border-radius: 50%;
+}
+[data-state="unread"] > .comm-coach-mark {
+  background: var(--comm-unread);
+  border-color: var(--comm-unread);
+}
+[data-state="draft"] > .comm-coach-mark,
+[data-state="missed"] > .comm-coach-mark {
+  border-color: var(--comm-draft-ink);
+}
+[data-state="later"] > .comm-coach-mark {
+  border-color: var(--comm-input-border);
+}
+[data-state="done"] > .comm-coach-mark {
+  width: 6px;
+  height: 10px;
+  margin: 2px 0 0 2px;
+  border: solid var(--comm-time);
+  border-width: 0 2px 2px 0;
+  border-radius: 0;
+  transform: rotate(45deg);
+}
+.comm-state {
+  font-weight: 650;
+}
+.comm-state[data-state="unread"] {
+  color: var(--comm-unread);
+}
+:is(.comm-state, .comm-state-chip):is([data-state="draft"], [data-state="missed"]) {
+  color: var(--comm-draft-ink);
+}
+.comm-coach-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.comm-state-chip {
+  padding: 1px 7px;
+  border: 1px solid var(--comm-border);
+  border-radius: 5px;
+  color: var(--comm-muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+.comm-state-chip[data-state="review"] {
+  border-color: transparent;
+  background: var(--comm-pressed-bg);
+  color: var(--comm-pressed-ink);
+}
+@media (max-width: 720px) {
+  .comm-video-lead,
+  .comm-video-lead[data-wide] {
+    column-gap: 12px;
+  }
+  .comm-video-actions {
+    gap: 4px 0;
+  }
+  .communication .comm-video-actions :is(.comm-quiet, .comm-menu > summary) {
+    padding-inline: 7px;
+  }
+}
+
+/* Coach OS only: Later on a client's message (issue #82) and More on a video. */
 .comm-later {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin: 4px 0;
+  gap: 4px 6px;
 }
 .comm-later-state {
   color: var(--comm-notice-ink);
@@ -2169,28 +2407,59 @@ figure.comm-video .comm-video-download {
   font-weight: 600;
 }
 .comm-later-state[data-state="missed"] {
-  color: var(--comm-ink);
+  color: var(--comm-draft-ink);
 }
-.comm-later details {
+.comm-menu {
   position: relative;
 }
-.comm-later summary {
-  padding: 6px 0;
+.communication .comm-menu > summary {
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: var(--comm-muted);
+  list-style: none;
 }
-.comm-later-menu {
+.comm-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.comm-menu > summary::after {
+  content: " ▾";
+  font-size: 10px;
+}
+.communication .comm-menu[open] > summary,
+.communication .comm-menu > summary:hover {
+  background: var(--comm-hover);
+  color: var(--comm-ink);
+}
+.communication .comm-menu > summary:focus-visible {
+  outline: 2px solid var(--comm-focus);
+  outline-offset: 2px;
+}
+.comm-menu-list {
   position: absolute;
   z-index: 5;
   top: calc(100% + 4px);
   left: 0;
   display: grid;
+  width: max-content;
   min-width: 170px;
   padding: 4px;
-  border: 1px solid var(--comm-border);
+  border: 1px solid var(--comm-control-border);
   border-radius: 8px;
   background: var(--comm-surface);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.14);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.3);
 }
-.communication .comm-later-menu button {
+.comm-video-more:not(:first-child) > .comm-menu-list {
+  right: 0;
+  left: auto;
+}
+.communication .comm-menu-list button {
   border-color: transparent;
   text-align: left;
+}
+.communication .comm-messages > li > .comm-later:not(:has(.comm-later-state)) > .comm-menu > summary:not(:hover),
+.communication .comm-video-actions > .comm-later:first-child:not(:has(.comm-later-state)) > .comm-menu > summary:not(:hover),
+.communication .comm-video-actions > .comm-video-more:first-child:not([open]) > summary:not(:hover),
+.communication .comm-video-context > .comm-quiet:not(:hover),
+.communication .comm-message-foot > .comm-file-note > .comm-quiet:not(:hover) {
+  padding-left: 0;
 }

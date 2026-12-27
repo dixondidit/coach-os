@@ -16,6 +16,7 @@ import {
   refreshPendingClientVideos,
   recordClientVideoArchived,
   signClientVideoPlayback,
+  signClientVideoPoster,
   startClientVideoUpload,
   type ClientVideoStream,
 } from '../src/lib/clientMessageVideos';
@@ -643,6 +644,22 @@ test('only the owning client gets a signed playback link, and only for a live re
   const deletion = videoRow(db, messageId)!.scheduled_deletion_at;
   await expectCommunicationError(signClientVideoPlayback({ db, stream, email: CLIENT, messageId, now: deletion }), 410, /expired/);
   assert.equal(stream.callsTo('signPlayback').length, 1);
+});
+
+test('a poster is a signed still at a time within a live ready video, for its own client only', async () => {
+  const db = fixture();
+  const stream = fakeStream();
+  const asked: unknown[] = [];
+  const stills = { signThumbnail: async (input: { expiresAt: number }) => { asked.push(input); return { url: 'https://customer-x.cloudflarestream.com/t/thumbnails/thumbnail.jpg', expiresAt: input.expiresAt }; } };
+  const now = Date.now();
+  const { messageId, uid } = await seedVideo(db, stream, 60, { status: 'ready', preview_url: PREVIEW('stream-uid-1'), duration_seconds: 10 });
+  const poster = (options: { email?: string; timeSeconds?: number; now?: number }) => signClientVideoPoster({ db, stream: stills, email: CLIENT, messageId, timeSeconds: 6.2, now, ...options });
+  assert.match((await poster({})).poster.url, /thumbnail\.jpg$/);
+  assert.deepEqual(asked, [{ providerAssetId: uid, previewUrl: PREVIEW(uid), expiresAt: Math.floor(now / 1000) + 4 * 60 * 60, timeSeconds: 6.2 }]);
+  await expectCommunicationError(poster({ email: OTHER }), 403, /^Forbidden$/);
+  for (const timeSeconds of [-1, 10.5, Number.NaN]) await expectCommunicationError(poster({ timeSeconds }), 400, /not in this video/);
+  await expectCommunicationError(poster({ now: videoRow(db, messageId)!.scheduled_deletion_at }), 410, /expired/);
+  assert.equal(asked.length, 1);
 });
 
 test('client video errors become JSON responses with the right status and no provider detail', async () => {

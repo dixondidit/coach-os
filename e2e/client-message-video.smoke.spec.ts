@@ -171,13 +171,13 @@ test('a client sends a form-check video from a workout; it resumes after a dropp
   await conversation.click();
   const coachMessage = coach.locator('.comm-messages li').filter({ hasText: 'Left knee caves on the last rep' });
   await expect(coachMessage).toBeVisible();
-  await coachMessage.getByRole('button', { name: 'Attach to set / re-tag' }).click();
+  await coachMessage.getByRole('button', { name: 'Edit exercise and set' }).click();
   await expect(coachMessage.getByLabel('Exercise', { exact: true })).toHaveValue(occurrenceId);
   await expect(coachMessage.getByLabel('Set (optional)').locator('option')).toHaveCount(4);
   expect(setRequests).toBe(1);
   await coachMessage.getByRole('button', { name: 'Cancel' }).click();
   const coachPlayback = coach.waitForResponse(response => new URL(response.url()).pathname === `/api/client-communication/videos/${encodeURIComponent(messageId)}/playback`);
-  await coachMessage.getByRole('button', { name: /▶ Play video/ }).click();
+  await coachMessage.getByRole('button', { name: /^Play video/ }).click();
   expect((await coachPlayback).status()).toBe(200);
   const coachPlayer = coachMessage.locator('iframe[title="Video message"]');
   await expect(coachPlayer).toBeVisible();
@@ -203,13 +203,15 @@ test('a client sends a form-check video from a workout; it resumes after a dropp
       return route.fulfill({ status: pending ? 202 : 200, contentType: 'application/json', body: JSON.stringify(pending ? { status: 'pending', percentComplete: 40 } : { status: 'archived', sizeBytes: archiveCopy.byteLength }) });
     });
     const downloading = coach.waitForEvent('download');
+    await coachMessage.locator('.comm-video-more > summary').click();
     await coachMessage.getByRole('button', { name: 'Download video' }).click();
-    await expect(coachMessage.getByRole('button', { name: 'Preparing download… 40%' })).toBeDisabled();
+    await expect(coachMessage.getByRole('status').filter({ hasText: 'Preparing download… 40%' })).toBeVisible();
     const downloaded = await downloading;
     expect(archivePosts).toBe(2);
     expect(downloaded.suggestedFilename()).toBe(`video-client-${today}-video-split-squat.mp4`);
     expect(await readFile((await downloaded.path())!)).toEqual(archiveCopy);
     await expect(coachMessage.getByText('Archived in Coach OS')).toBeVisible();
+    await coachMessage.locator('.comm-video-more > summary').click();
     await expect(coachMessage.getByRole('button', { name: 'Download video' })).toBeEnabled();
     await coach.screenshot({ path: `${shots}/coach-os-downloaded.png`, fullPage: true });
   } finally {

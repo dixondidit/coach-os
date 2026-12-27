@@ -37,7 +37,7 @@ export default function FileNoteControl({ body, fileNote, disabled, onSave }: Pr
   }
   if (!fileNote) {
     return <div className="comm-file-note">
-      <button type="button" disabled={busy} onClick={() => body.trim() ? void save(body) : open('')}>Save to client file</button>
+      <button type="button" className="comm-quiet" disabled={busy} onClick={() => body.trim() ? void save(body) : open('')}>Save to client file</button>
     </div>;
   }
   if (fileNote.state === 'queued') {

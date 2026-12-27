@@ -1,14 +1,14 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './communication.css';
 import type { CoachBranding } from '../../lib/coachBranding';
 import { DashboardIslandProvider, useDashboardRuntime, isSignedOut } from '../../lib/dashboardRuntime';
 import SignedOutNotice from './SignedOutNotice';
-import MessageVideo, { type MessageVideoSeek, type MessageVideoView } from './MessageVideo';
+import MessageVideo, { videoPlayable, type MessageVideoSeek, type MessageVideoView } from './MessageVideo';
 import MessageImages, { type MessageImageDelivery, type MessageImageSource } from './MessageImages';
 import { CLIENT_VIDEO_LIMITS, COACH_VIDEO_LIMITS, videoProblem } from '../../lib/clientVideoLimits';
 import { COACH_IMAGE_CONTENT_TYPES } from '../../lib/coachReplyLimits';
 import type { MessageImageView } from '../../lib/coachReplyImageViews';
-import { formatDateKey, parseDateKey } from '../../utils/date';
+import { formatDateKey, parseDateKey, shortIsoDate } from '../../utils/date';
 import { UploadCancelledError, UploadWindowClosedError, continuesUpload, fileFingerprint, forgetUpload, pendingUpload, readVideoDuration, rememberUpload, tusUpload, type VideoIntent } from '../../lib/clientVideoUpload';
 import { clipLength, readImageDimensions, stageAttachment, stageClientVideo, uploadImage, type StagedAttachment, type StagedImage } from '../../lib/coachReplyUpload';
 import type { LibraryStill, MarkupStill } from './FrameMarkup';
@@ -70,7 +70,7 @@ const attachmentInFlight = (message: Message) => message.video?.status === 'uplo
 const refused = (failure: unknown) => { const status = (failure as { status?: number }).status; return failure instanceof UploadWindowClosedError || (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429); };
 const replySent = (message: Message) => message.notification_status === 'failed' ? 'Reply sent. Email notification failed; you can retry it below.' : message.notification_status === 'sent' ? 'Reply sent. Email notification sent.' : 'Reply sent.';
 const ATTACH_ACCEPT = [...COACH_IMAGE_CONTENT_TYPES, 'video/*'].join(',');
-type Thread = { id: string; title: string; workout_date: string | null; exercise_name: string | null; occurrence_id?: string | null; updated_at: number; excerpt?: string; unread?: number; addressed_at?: number | null; video_context?: ConversationVideoContext; later?: MessageLater; laters?: Record<string, MessageLater> };
+type Thread = { id: string; title: string; workout_date: string | null; exercise_name: string | null; occurrence_id?: string | null; updated_at: number; excerpt?: string; unread?: number; addressed_at?: number | null; coach_read_at?: number; video_context?: ConversationVideoContext; later?: MessageLater; laters?: Record<string, MessageLater> };
 type Workout = { date: string; title: string; exercises?: { occurrenceId: string; name: string }[] };
 /** One choice from a client message's Later menu (issue #82). `save` stores it, or throws with the reason. */
 export type LaterTask = { kind: MessageLater['kind']; text: string; save: (choice: LaterChoice) => Promise<void> };
@@ -87,11 +87,6 @@ const shortDateLabel = (value: number, nowYear: number) => {
   return date.toLocaleDateString('en-US', date.getFullYear() === nowYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
 };
 const timeOnlyLabel = (value: number) => new Date(value).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-const shortIsoDate = (dateKey: string, nowYear: number) => {
-  const parsed = parseDateKey(dateKey);
-  if (!parsed) return dateKey;
-  return new Intl.DateTimeFormat('en-US', parsed.getFullYear() === nowYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' }).format(parsed);
-};
 const recapComposePrefix = (dateKey: string | null) => {
   const parsed = parseDateKey(dateKey);
   if (!parsed) return '';
@@ -148,6 +143,8 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const [messages, setMessages] = useState<Message[]>([]);
+  // Coach OS only: what the coach had read when the open conversation was opened, so newer client messages stand apart.
+  const [readBefore, setReadBefore] = useState<number | null>(null);
   // A tap on a still's timestamp chip: which video to play, from where (issue #290). `nonce` makes a second tap on the same chip count.
   const [seek, setSeek] = useState<MessageVideoSeek & { messageId: string } | null>(null);
   const [listMore, setListMore] = useState(false);
@@ -325,6 +322,12 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     const data = await attachmentRequest(attachmentUrl('videos', messageId, '/playback'));
     if (!data.delivery?.iframeUrl) throw new Error('The video could not load.');
     return data.delivery.iframeUrl as string;
+  }
+  /** Coach OS only (issue #83): the still a video rests on until it plays. */
+  async function loadPoster(messageId: string, timeSeconds: number) {
+    const url = attachmentUrl('videos', messageId, '/poster');
+    url.searchParams.set('timeSeconds', String(timeSeconds));
+    return (await attachmentRequest(url)).poster.url as string;
   }
   /**
    * Where a still's chip leads: the source video in this thread, if it can still
@@ -797,6 +800,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     earlierScrollAnchor.current = null;
     pendingScrollToBottom.current = false;
     prefillBody.current = '';
+    setReadBefore(null);
     setSelected(thread); setMessages([]); setOlderCursor(null); setBody(''); discardStaged(); setError(''); setNotice('');
     if (hasFailedComposerUpload) dropImagesJob();
     setFormCheck(false); setComposeOnOpen(false);
@@ -815,6 +819,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
       const data = await api({ conversationId: thread.id });
       if (generation !== requestGeneration.current || detailGen !== detailGeneration.current) return false;
       if (!coach && data.messages.length > 0) pendingScrollToBottom.current = true;
+      if (coach) setReadBefore(data.conversation.coach_read_at ?? null);
       setSelected(data.conversation); setMessages(data.messages); setOlderCursor(data.nextCursor || null);
       const last = data.messages.at(-1);
       if (last && !readOnly) await api({}, { action: 'read', conversationId: thread.id, through: last.created_at });
@@ -1111,6 +1116,16 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     return () => { stopped = true; clearTimeout(timer); };
   }, [threadWaiting, selected?.id, endpoint]);
   const visible = threads;
+  /** Coach OS only (issue #83): what a conversation still asks of the coach, most pressing first. Drafts are this browser's own. */
+  function threadStates(thread: Thread) {
+    const states: { state: 'unread' | 'draft' | 'later' | 'missed' | 'done'; label: string }[] = [];
+    if (thread.unread) states.push({ state: 'unread', label: 'New' });
+    if (markupDrafts.some(draft => draft.conversationId === thread.id)) states.push({ state: 'draft', label: 'Draft' });
+    if (thread.later) states.push({ state: thread.later.state === 'missed' ? 'missed' : 'later', label: laterLabel(thread.later) });
+    else if (thread.addressed_at) states.push({ state: 'done', label: 'Done' });
+    return states;
+  }
+  const workoutText = (date: string, setLabel: string | null) => [workouts.find(workout => workout.date === date)?.title || 'Workout', shortIsoDate(date, nowYear), setLabel].filter(Boolean).join(' · ');
   const currentThread = threads.find(thread => thread.id === selected?.id) || selected;
   const now = new Date();
   const nowYear = now.getFullYear();
@@ -1118,6 +1133,11 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
   const nextWorkout = [...workouts].reverse().find(workout => workout.date >= today);
   const unreadCount = filter === 'unread' ? threads.length : threads.filter(thread => Boolean(thread.unread)).length;
   const showClientFilters = !coach && (unreadCount > 0 || filter === 'unread');
+  const firstNew = coach && readBefore !== null ? messages.find(message => message.sender === 'client' && message.created_at > readBefore)?.id : undefined;
+  // The newest video still waiting for the coach: the one whose Mark up stands out.
+  const nextVideo = coach && selected && !currentThread?.addressed_at
+    ? messages.slice(messages.findLastIndex(message => message.sender === 'coach') + 1).findLast(message => message.video && videoPlayable(message.video) && selected.laters?.[message.id]?.state !== 'waiting')?.id
+    : undefined;
   const linkedWorkout = workoutDate ? workouts.find(workout => workout.date === workoutDate) ?? null : null;
   // A coach inbox carries just the workout headings. Fetch one day's exercises
   // for a new message, or one shared set picker for a thread with client videos.
@@ -1174,7 +1194,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     {choiceError && <div role="alert" className="comm-error">Workout choices could not load. <button type="button" onClick={() => setChoiceRetry(n => n + 1)}>Retry</button></div>}
     {notice && <p role="status" className="comm-notice">{notice}</p>}
     {Object.entries(markFailures).map(([messageId, text]) => <div key={messageId} role="alert" className="comm-error">{text} <button type="button" onClick={() => dismissMarkFailure(messageId)}>Dismiss</button></div>)}
-    {coach && !readOnly && markupDrafts.filter(draft => draft.sourceMessageId !== markup?.sourceMessageId).map(draft => <p key={draft.sourceMessageId} role="note" className="comm-markup-draft">
+    {coach && !readOnly && markupDrafts.filter(draft => draft.sourceMessageId !== markup?.sourceMessageId && !messages.some(message => message.id === draft.sourceMessageId)).map(draft => <p key={draft.sourceMessageId} role="note" className="comm-markup-draft">
       Unsent mark-up on {draft.title}: {draft.stills} {draft.stills === 1 ? 'still' : 'stills'}. <button type="button" disabled={busy} onClick={() => void openMarkup(draft, true)}>Resume mark-up</button>
     </p>)}
     {coach && markup && <Suspense fallback={<p role="status">Opening mark-up…</p>}>
@@ -1206,7 +1226,19 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
           <ul>{visible.map(thread => {
             const workoutDateLabel = threadDisplayWorkoutDate(thread);
             const setLabel = threadDisplaySetLabel(thread);
-            return <li key={thread.id}><button data-thread-id={thread.id} disabled={busy} aria-current={selected?.id === thread.id ? 'true' : undefined} onClick={() => openThread(thread, true)}><span className="comm-thread-title">{Boolean(thread.unread) && <span className="comm-unread" aria-label="Unread" />}{threadDisplayTitle(thread)}</span><span className="comm-thread-meta">{workoutDateLabel ? `Workout ${workoutDateLabel}${setLabel ? ` · ${setLabel}` : ''} · ` : ''}{dateLabel(thread.updated_at)}{thread.later ? ` · ${laterLabel(thread.later)}` : thread.addressed_at ? ' · Done' : ''}</span>{thread.excerpt && <span className="comm-thread-excerpt">{thread.excerpt.slice(0, 100)}</span>}</button></li>;
+            const states = threadStates(thread);
+            const updated = new Date(thread.updated_at);
+            return <li key={thread.id}><button data-thread-id={thread.id} className="comm-coach-row" data-state={states[0]?.state} disabled={busy} aria-current={selected?.id === thread.id ? 'true' : undefined} onClick={() => openThread(thread, true)}>
+              <span className="comm-coach-mark" aria-hidden="true" />
+              <span className="comm-coach-row-main">
+                <span className="comm-coach-row-top"><span className="comm-thread-title">{threadDisplayTitle(thread)}</span><time dateTime={updated.toISOString()}>{formatDateKey(updated) === today ? timeOnlyLabel(thread.updated_at) : shortDateLabel(thread.updated_at, nowYear)}</time></span>
+                {(states.length > 0 || workoutDateLabel) && <span className="comm-thread-meta">
+                  {states.map(({ state, label }, index) => <Fragment key={state}>{index > 0 && ' · '}<span className="comm-state" data-state={state}>{label}</span></Fragment>)}
+                  {workoutDateLabel && `${states.length ? ' · ' : ''}Workout ${shortIsoDate(workoutDateLabel, nowYear)}${setLabel ? ` · ${setLabel}` : ''}`}
+                </span>}
+                {thread.excerpt && <span className="comm-thread-excerpt">{thread.excerpt.slice(0, 100)}</span>}
+              </span>
+            </button></li>;
           })}</ul>
           {listMore && <button disabled={busy} onClick={() => { void loadList(true).catch(failure => setError(failure.message)); }}>Load more conversations</button>}
         </> : <>
@@ -1243,8 +1275,22 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
         {coach ? (() => {
           const headerWorkoutDate = threadDisplayWorkoutDate(selected);
           const headerSetLabel = threadDisplaySetLabel(selected);
+          const known = currentThread ? threadStates(currentThread).filter(({ state }) => state !== 'unread') : [];
+          const headerStates: { state: string; label: string }[] = known.some(({ state }) => state !== 'draft') || !messages.some(message => message.sender === 'client')
+            ? known : [...known, { state: 'review', label: 'To review' }];
           return (
-            <div className="comm-heading"><div><h2 ref={threadHeading} tabIndex={-1} aria-live="polite">{selected ? threadDisplayTitle(selected) : 'New message'}</h2>{headerWorkoutDate && <p className="comm-muted"><span>Workout · {headerWorkoutDate}{headerSetLabel ? ` · ${headerSetLabel}` : ''}</span>{onOpenWorkout && <> <button onClick={() => onOpenWorkout(headerWorkoutDate, [...messages].reverse().find(message => message.sender === 'client')?.body || selected?.excerpt || selected?.title || '')}>Open workout</button></>}</p>}</div>{currentThread && <button disabled={busy || !messages.length} onClick={() => act(currentThread.addressed_at ? { action: 'reopen', conversationId: currentThread.id } : { action: 'addressed', conversationId: currentThread.id, through: messages.at(-1)!.created_at }, currentThread.addressed_at ? 'Reopened for review.' : 'Nothing needed here.')}>{currentThread.addressed_at ? 'Reopen' : 'Nothing needed'}</button>}</div>
+            <div className="comm-heading">
+              <div>
+                <div className="comm-coach-title">
+                  <h2 ref={threadHeading} tabIndex={-1} aria-live="polite">{selected ? threadDisplayTitle(selected) : 'New message'}</h2>
+                  {headerStates.map(({ state, label }) => <span key={state} className="comm-state-chip" data-state={state}>{label}</span>)}
+                </div>
+                {headerWorkoutDate && (onOpenWorkout
+                  ? <button type="button" className="comm-text-link" aria-label={`Open workout: ${workoutText(headerWorkoutDate, headerSetLabel)}`} onClick={() => onOpenWorkout(headerWorkoutDate, [...messages].reverse().find(message => message.sender === 'client')?.body || selected?.excerpt || selected?.title || '')}>{workoutText(headerWorkoutDate, headerSetLabel)}</button>
+                  : <span className="comm-muted">{workoutText(headerWorkoutDate, headerSetLabel)}</span>)}
+              </div>
+              {currentThread && <button disabled={busy || !messages.length} onClick={() => act(currentThread.addressed_at ? { action: 'reopen', conversationId: currentThread.id } : { action: 'addressed', conversationId: currentThread.id, through: messages.at(-1)!.created_at }, currentThread.addressed_at ? 'Reopened for review.' : 'Nothing needed here.')}>{currentThread.addressed_at ? 'Reopen' : 'Nothing needed'}</button>}
+            </div>
           );
         })() : (
           formCheckHref ? null : <div className={masterDetail ? 'comm-mobile-bar comm-chat-bar' : 'comm-chat-bar'}>
@@ -1264,12 +1310,46 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
         )}
         {olderCursor && selected && <button type="button" className="comm-earlier" disabled={busy} onClick={() => void loadEarlierMessages()}>Earlier messages</button>}
         <ol ref={messagesListRef} className={`comm-messages${!coach ? ' comm-chat-stream' : ''}`}>
-          {coach ? messages.map(message => (
-            <li key={message.id} data-message-id={message.id} className={[message.sender === 'coach' ? 'comm-from-coach' : '', focusedMessageId === message.id ? 'comm-message-focused' : ''].filter(Boolean).join(' ')}><div className="comm-message-byline"><strong>{message.sender === 'coach' ? coachName : clientName}</strong><time dateTime={new Date(message.created_at).toISOString()}>{dateLabel(message.created_at)}</time></div>{message.body && <p>{message.body}</p>}
-              {selected && onLater && !readOnly && message.sender === 'client' && <MessageLaterControl later={selected.laters?.[message.id]} disabled={busy}
-                onPick={kind => onLater(laterTask(message, selected, kind))} onUndo={() => void act({ action: 'undo-later', conversationId: selected.id, messageId: message.id }, 'Later undone.')} />}
-              {message.video && <MessageVideo video={message.video} coach={coach} sender={message.sender} loadPlayback={() => loadPlayback(message.id)} archiveUrl={String(attachmentUrl('videos', message.id, '/archive'))} download={{ name: downloadName(message), ensure: onProgress => ensureArchive(message.id, onProgress) }} markup={message.sender === 'client' && selected && !readOnly ? { resume: markupDrafts.some(draft => draft.sourceMessageId === message.id), open: () => void openMarkup({ sourceMessageId: message.id, conversationId: selected.id, title: message.video?.context?.exerciseName || threadDisplayTitle(selected), videoContext: message.video?.context ?? null }) } : null} onMark={message.sender === 'client' && !readOnly ? async change => { await saveVideoMarks(message.id, change); } : null} seek={seek?.messageId === message.id ? seek : null} />}{!readOnly && message.sender === 'client' && message.video && <VideoContextControl context={message.video.context} conversationWorkoutDate={selected?.workout_date} conversationOccurrenceId={selected?.occurrence_id} conversationExerciseName={selected?.exercise_name} messageCreatedAt={message.created_at} workouts={videoWorkouts ?? []} libraryExercises={libraryExercises} onLoadLibrary={loadLibraryExercises} disabled={busy || needSets} onSave={input => saveVideoContext(message.id, input)} onOpenWorkout={onOpenWorkout ? (date) => onOpenWorkout(date, message.body || message.video?.context?.exerciseName || selected?.title || '') : undefined} />}{message.images?.length ? <MessageImages images={message.images} own={message.sender === 'coach'} loadDelivery={() => loadImages(message.id)} sourceOf={sourceOf} /> : null}{['failed', 'sending', 'pending'].includes(message.notification_status || '') && !attachmentInFlight(message) && <button disabled={busy} onClick={async () => { if (sending.current) return; sending.current = true; setBusy(true); try { const result = await api({}, { action: 'notify', messageId: message.id }); setMessages(previous => previous.map(item => item.id === message.id ? result.message : item)); setNotice(result.message.notification_status === 'sent' ? 'Email notification sent.' : 'Message remains on the dashboard. Email notification was not confirmed.'); } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); } finally { sending.current = false; setBusy(false); } }}>Retry email notification</button>}{message.notification_status === 'sent' && <span className="comm-muted">Email notification sent</span>}{!readOnly && message.sender === 'coach' && <FileNoteControl body={message.body} fileNote={message.file_note} disabled={busy} onSave={note => saveFileNote(message.id, note)} />}</li>
-          )) : messages.flatMap((message, index) => {
+          {coach ? messages.map(message => {
+            const fromClient = message.sender === 'client';
+            const draft = markupDrafts.find(item => item.sourceMessageId === message.id);
+            const written = <>
+              <div className="comm-message-byline"><strong>{fromClient ? clientName : coachName}</strong><time dateTime={new Date(message.created_at).toISOString()}>{dateLabel(message.created_at)}</time></div>
+              {message.body && <p>{message.body}</p>}
+            </>;
+            const later = selected && onLater && !readOnly && fromClient ? <MessageLaterControl later={selected.laters?.[message.id]} disabled={busy}
+              onPick={kind => onLater(laterTask(message, selected, kind))} onUndo={() => void act({ action: 'undo-later', conversationId: selected.id, messageId: message.id }, 'Later undone.')} /> : null;
+            return <Fragment key={message.id}>
+              {message.id === firstNew && <li className="comm-new"><span>New</span></li>}
+              <li data-message-id={message.id} className={[fromClient ? '' : 'comm-from-coach', focusedMessageId === message.id ? 'comm-message-focused' : ''].filter(Boolean).join(' ')}>
+                {message.video ? <MessageVideo
+                  video={message.video} coach sender={message.sender}
+                  loadPlayback={() => loadPlayback(message.id)}
+                  loadPoster={timeSeconds => loadPoster(message.id, timeSeconds)}
+                  archiveUrl={String(attachmentUrl('videos', message.id, '/archive'))}
+                  download={{ name: downloadName(message), ensure: onProgress => ensureArchive(message.id, onProgress) }}
+                  markup={fromClient && selected && !readOnly ? {
+                    draft: draft ? { stills: draft.stills } : null,
+                    next: message.id === nextVideo,
+                    open: () => void openMarkup({ sourceMessageId: message.id, conversationId: selected.id, title: message.video?.context?.exerciseName || threadDisplayTitle(selected), videoContext: message.video?.context ?? null }),
+                  } : null}
+                  onMark={fromClient && !readOnly ? async change => { await saveVideoMarks(message.id, change); } : null}
+                  seek={seek?.messageId === message.id ? seek : null}
+                  details={<>
+                    {written}
+                    {fromClient && !readOnly && <VideoContextControl context={message.video.context} conversationWorkoutDate={selected?.workout_date} conversationOccurrenceId={selected?.occurrence_id} conversationExerciseName={selected?.exercise_name} messageCreatedAt={message.created_at} workouts={videoWorkouts ?? []} libraryExercises={libraryExercises} onLoadLibrary={loadLibraryExercises} disabled={busy || needSets} onSave={input => saveVideoContext(message.id, input)} onOpenWorkout={onOpenWorkout ? (date) => onOpenWorkout(date, message.body || message.video?.context?.exerciseName || selected?.title || '') : undefined} />}
+                  </>}
+                  later={later}
+                /> : <>{written}{later}</>}
+                {message.images?.length ? <MessageImages images={message.images} own={!fromClient} loadDelivery={() => loadImages(message.id)} sourceOf={sourceOf} /> : null}
+                {!fromClient && <div className="comm-message-foot">
+                  {!readOnly && <FileNoteControl body={message.body} fileNote={message.file_note} disabled={busy} onSave={note => saveFileNote(message.id, note)} />}
+                  {['failed', 'sending', 'pending'].includes(message.notification_status || '') && !attachmentInFlight(message) && <button disabled={busy} onClick={async () => { if (sending.current) return; sending.current = true; setBusy(true); try { const result = await api({}, { action: 'notify', messageId: message.id }); setMessages(previous => previous.map(item => item.id === message.id ? result.message : item)); setNotice(result.message.notification_status === 'sent' ? 'Email notification sent.' : 'Message remains on the dashboard. Email notification was not confirmed.'); } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); } finally { sending.current = false; setBusy(false); } }}>Retry email notification</button>}
+                  {message.notification_status === 'sent' && <span className="comm-muted">Email notification sent</span>}
+                </div>}
+              </li>
+            </Fragment>;
+          }) : messages.flatMap((message, index) => {
             const currentDay = formatDateKey(new Date(message.created_at));
             const previousDay = index > 0 ? formatDateKey(new Date(messages[index - 1].created_at)) : null;
             const items = [];
