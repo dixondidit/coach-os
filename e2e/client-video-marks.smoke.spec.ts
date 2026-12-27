@@ -137,7 +137,7 @@ test('the archive copy is placed before the start, and plays as usual with a mar
   await page.route(url => url.pathname === '/api/client-communication' && url.searchParams.has('conversationId'), async route => {
     const response = await route.fetch();
     const thread = await response.json();
-    if (thread.messages?.[0]?.video) Object.assign(thread.messages[0].video, { status: 'expired', archived_at: 1, duration_seconds: null });
+    if (thread.messages?.[0]?.video) Object.assign(thread.messages[0].video, { status: 'expired', archived_at: 1, duration_seconds: 90 });
     return route.fulfill({ response, json: thread });
   });
   const mark = async (startMs: number) => {
@@ -162,7 +162,7 @@ test('the archive copy is placed before the start, and plays as usual with a mar
     await expect.poll(() => video.evaluate(element => !(element as HTMLVideoElement).paused)).toBe(true);
     expect(await seconds(video)).toBeLessThan(4);
 
-    // Near zero, and past the end of a file whose length only the player knows.
+    // Near zero, and past the end of the archived file, which is shorter than Stream said.
     for (const startMs of [800, 60_000]) {
       await mark(startMs);
       await openThread(page, email, conversationId, messageId);
@@ -170,5 +170,55 @@ test('the archive copy is placed before the start, and plays as usual with a mar
       await expect(message.locator('.comm-video-skip')).toHaveCount(0);
       expect(await seconds(video)).toBe(0);
     }
+  } finally { await rm(archiveDir, { recursive: true, force: true }); }
+});
+
+test('a tap on a still\'s time closes the editor mid-save without hiding a failed save, and only the latest playback request opens', async ({ page, request }) => {
+  const email = 'e2e-video-marks-races@example.com';
+  const { messageId, conversationId, archiveDir } = await seedVideo(request, email);
+  await page.route(url => url.pathname === '/api/client-communication' && url.searchParams.has('conversationId'), async route => {
+    const response = await route.fetch();
+    const thread = await response.json();
+    if (thread.messages?.[0]) thread.messages[0].images = [{ position: 0, status: 'ready', aspect: 1, source: { video_message_id: messageId, time_ms: 3000 } }];
+    return route.fulfill({ response, json: thread });
+  });
+  const pixel = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+  await page.route(url => url.pathname.startsWith(`/api/client-communication/images/${messageId}`), route => route.fulfill({ json: { images: [{ position: 0, full: { url: pixel }, still: { url: pixel } }] } }));
+  // Requests wait here until the test answers them, in the order it chooses.
+  const held: { marks: (() => Promise<void>)[]; playback: (() => Promise<void>)[] } = { marks: [], playback: [] };
+  await page.route(url => url.pathname === `/api/client-communication/videos/${messageId}/marks`, route => { held.marks.push(() => route.fulfill({ status: 502, json: { error: 'Synthetic save failure' } })); });
+  let holding = false;
+  await page.route(url => url.pathname === `/api/client-communication/videos/${messageId}/playback`, route => { if (holding) held.playback.push(() => route.fallback()); else return route.fallback(); });
+  try {
+    const message = await openThread(page, email, conversationId, messageId);
+    const chip = message.getByRole('button', { name: 'Play the video from 0:03' });
+    const player = message.locator('iframe[title="Video message"]');
+    const editor = message.getByRole('group', { name: 'Movement marks' });
+
+    await message.getByRole('button', { name: 'Set movement start' }).click();
+    await editor.getByRole('button', { name: 'Set start here' }).click();
+    await expect.poll(() => held.marks.length).toBe(1);
+    await chip.click();
+    await expect(editor).toHaveCount(0);
+    await expect(player).toHaveAttribute('src', /startTime=3(&|$)/);
+    await held.marks[0]();
+    await expect(message.getByRole('alert')).toHaveText('Synthetic save failure');
+    // Opening the editor again starts clean.
+    await message.getByRole('button', { name: 'Set movement start' }).click();
+    await expect(message.getByRole('alert')).toHaveCount(0);
+    await editor.getByRole('button', { name: 'Done' }).click();
+
+    // Play, then the chip before Play is answered: the chip's answer arrives first and stays.
+    holding = true;
+    await message.getByRole('button', { name: /▶ Play video/ }).click();
+    await chip.click();
+    await expect.poll(() => held.playback.length).toBe(2);
+    await held.playback[1]();
+    await expect(player).toHaveAttribute('src', /startTime=3(&|$)/);
+    const late = page.waitForResponse(response => response.url().includes(`/videos/${messageId}/playback`));
+    await held.playback[0]();
+    await (await late).finished();
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 250)));
+    await expect(player).toHaveAttribute('src', /startTime=3(&|$)/);
   } finally { await rm(archiveDir, { recursive: true, force: true }); }
 });

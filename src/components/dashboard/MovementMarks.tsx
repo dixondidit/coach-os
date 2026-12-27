@@ -6,11 +6,13 @@ import { markTime, type VideoMarkChange, type VideoMarks } from '../../lib/video
  * in a client's video. It plays the archive copy, because Stream's
  * cross-origin player cannot say where it is. Each button saves at once.
  */
-export default function MovementMarks({ marks, frame, loadSource, onSave, onClose }: {
+export default function MovementMarks({ marks, frame, loadSource, saveFailure, onSave, onClose }: {
   marks: VideoMarks | null;
   frame: React.CSSProperties;
   loadSource: (onProgress: (percent: number | null) => void) => Promise<string>;
-  /** Null clears the marks. */
+  /** Why the last save failed; the caller keeps it, since this can close mid-save. */
+  saveFailure: string;
+  /** Null clears the marks. Settles either way. */
   onSave: (change: VideoMarkChange | null) => Promise<void>;
   onClose: () => void;
 }) {
@@ -32,10 +34,9 @@ export default function MovementMarks({ marks, frame, loadSource, onSave, onClos
   }, [attempt]);
 
   async function save(change: VideoMarkChange | null) {
-    setSaving(true); setError('');
-    try { await onSave(change); }
-    catch (failure) { setError((failure as Error).message); }
-    finally { setSaving(false); }
+    setSaving(true);
+    await onSave(change);
+    setSaving(false);
   }
   const here = () => Math.round((player.current?.currentTime ?? 0) * 1000);
   const start = marks?.startMs ?? null;
@@ -58,6 +59,6 @@ export default function MovementMarks({ marks, frame, loadSource, onSave, onClos
       {!source && error && <button type="button" onClick={() => setAttempt(count => count + 1)}>Try again</button>}
       <button type="button" disabled={saving} onClick={onClose}>Done</button>
     </div>
-    {error && <p className="comm-video-state" role="alert">{error}</p>}
+    {(error || saveFailure) && <p className="comm-video-state" role="alert">{error || saveFailure}</p>}
   </div>;
 }
