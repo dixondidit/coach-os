@@ -1,5 +1,6 @@
 import { clientVideoEmail, isClientVideoMessageId } from './clientVideoArchive';
 import { libraryApiErrorResponse, libraryServiceHeaders } from './libraryApi';
+import { laterDeps, replySent } from './messageLater';
 
 /**
  * Coach OS has no message store of its own: every Communication request is
@@ -42,6 +43,12 @@ export async function proxyCommunicationAttachment(request: Request, options: { 
       signal: AbortSignal.timeout(30_000),
       redirect: 'error',
     });
+    // The client hears of a reply once its images or video have landed, so that is when it closes a Reply later (issue #82).
+    if (response.ok && options.action === 'uploaded') {
+      const payload = await response.json() as { message?: Parameters<typeof replySent>[2] };
+      if (payload.message) await replySent(laterDeps(), email, payload.message);
+      return json(payload, response.status);
+    }
     return new Response(response.body, { status: response.status, headers: { 'Content-Type': response.headers.get('Content-Type') || 'application/json', ...privateHeaders } });
   } catch (error) {
     const response = libraryApiErrorResponse(error, 'Communication service request failed');

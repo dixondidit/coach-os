@@ -2139,3 +2139,43 @@ figure.comm-video .comm-video-download {
 .dashboard-shell .communication.comm-sheet .comm-chat-stream > li {
   flex-shrink: 0;
 }
+
+/* Coach OS only: Later on a client's message, and what the message waits for (issue #82). */
+.comm-later {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+.comm-later-state {
+  color: var(--comm-notice-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.comm-later-state[data-state="missed"] {
+  color: var(--comm-ink);
+}
+.comm-later details {
+  position: relative;
+}
+.comm-later summary {
+  padding: 6px 0;
+}
+.comm-later-menu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  left: 0;
+  display: grid;
+  min-width: 170px;
+  padding: 4px;
+  border: 1px solid var(--comm-border);
+  border-radius: 8px;
+  background: var(--comm-surface);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.14);
+}
+.communication .comm-later-menu button {
+  border-color: transparent;
+  text-align: left;
+}

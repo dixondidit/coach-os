@@ -2,6 +2,7 @@ export const prerender = false;
 
 import type { APIRoute } from 'astro';
 import { libraryServiceHeaders } from '../../lib/libraryApi';
+import { laterDeps, sessionsChanged } from '../../lib/messageLater';
 import { assertSessionWriteOrigin, readSessionJson, sessionErrorResponse, sessionResponse, SESSION_PRIVATE_HEADERS } from '../../lib/sessionRoute';
 
 export const GET: APIRoute = async ({ url }) => {
@@ -16,7 +17,15 @@ export const GET: APIRoute = async ({ url }) => {
 export const POST: APIRoute = async ({ request }) => {
   try {
     assertSessionWriteOrigin(request);
-    return appointments(new URLSearchParams(), await readSessionJson(request));
+    const body = await readSessionJson(request);
+    const response = await appointments(new URLSearchParams(), body);
+    // The session has moved either way, so trouble here is logged, not reported as a failed booking.
+    if (response.ok && body.action !== 'create' && typeof body.email === 'string') {
+      await sessionsChanged(laterDeps(), body.email.trim().toLowerCase()).catch((error: unknown) => {
+        console.error(`Agenda messages did not follow the session: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
+    return response;
   } catch (error) { return sessionErrorResponse(error); }
 };
 

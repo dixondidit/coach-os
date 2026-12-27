@@ -3,6 +3,7 @@ export const prerender = false;
 import type { APIRoute } from 'astro';
 import { sessionClientDisplayName } from '../../lib/sessionClientRegistry';
 import { resolveFollowUpsDir } from '../../lib/clientFilesPaths';
+import { bulletsTicked, laterDeps } from '../../lib/messageLater';
 import { mergeLinkedCloseout } from '../../lib/sessionCloseout';
 import { SessionConflictError, SessionNotFoundError, SessionValidationError, validateClientEmail } from '../../lib/sessionReview';
 import { assertSessionWriteOrigin, getSessionStore, readSessionJson, sessionErrorResponse, sessionResponse } from '../../lib/sessionRoute';
@@ -64,8 +65,12 @@ export const POST: APIRoute = async ({ request }) => {
         const result = agendas.create(email, { agendaId, scheduledDate: body.scheduledDate, items: body.items, exercises: body.exercises, liveNote: body.liveNote });
         return sessionResponse(result, result.created ? 201 : 200);
       }
-      case 'update':
-        return sessionResponse({ agenda: agendas.update(email, agendaId, revision, { items: body.items, exercises: body.exercises, liveNote: body.liveNote, scheduledDate: body.scheduledDate, status: body.status }) });
+      case 'update': {
+        const before = agendas.get(email, agendaId);
+        const agenda = agendas.update(email, agendaId, revision, { items: body.items, exercises: body.exercises, liveNote: body.liveNote, scheduledDate: body.scheduledDate, status: body.status });
+        await bulletsTicked(laterDeps(), email, before, agenda);
+        return sessionResponse({ agenda });
+      }
       case 'link': {
         if (body.sessionId === undefined) throw new SessionValidationError('sessionId is required; null unlinks');
         // Closeout's picker links only an agenda on the session's own saved day.

@@ -12,7 +12,8 @@
  *   weekly list, where it waits without counting against the cap.
  *
  * At most `OPEN_CAP` items are open or snoozed at once; past that the job's
- * `queue` answers `held` and the item waits for a later night.
+ * `queue` answers `held` and the item waits for a later night. Items the coach
+ * adds by hand (`byHand`) do not count.
  *
  * The item shape is deliberately generic: a title, prepared work, the options
  * that work allows, a default and a deadline.
@@ -85,6 +86,10 @@ export type TriageItem = {
   sending?: { messageId: string; text: string };
   /** A noted item: the text the coach approved, and the day the job wrote it into the client file. `coveredBy`: a duplicate of that line from a linked closeout, never written itself. */
   note?: { text: string; section: string; appliedOn?: string; coveredBy?: string };
+  /** The coach added it from Messages, so it is outside the cap that paces the nightly job. */
+  byHand?: true;
+  /** The client message a Reply later is for (issue #82). `due` is the day it waits until; the item's own deadline moves on after that. */
+  message?: { conversationId: string; messageId: string; through: number; savedAt: number; due: string; addressed?: boolean };
 };
 
 export type TriageQueue = { version: 1; items: TriageItem[] };
@@ -143,13 +148,14 @@ export function settle(queue: TriageQueue, today: string): { queue: TriageQueue;
   return { queue: { ...queue, items }, changed };
 }
 
-export type TriageSummary = { open: number; snoozed: number; weekly: number; cap: number; room: number };
+/** `open` and `snoozed` count against the cap; `byHand` is how many open or snoozed ones do not. */
+export type TriageSummary = { open: number; snoozed: number; weekly: number; byHand: number; cap: number; room: number };
 
 export function summarize(queue: TriageQueue): TriageSummary {
-  const count = (state: TriageState) => queue.items.filter((item) => item.state === state).length;
+  const count = (state: TriageState, byHand = false) => queue.items.filter((item) => item.state === state && Boolean(item.byHand) === byHand).length;
   const open = count('open');
   const snoozed = count('snoozed');
-  return { open, snoozed, weekly: count('weekly'), cap: OPEN_CAP, room: Math.max(0, OPEN_CAP - open - snoozed) };
+  return { open, snoozed, weekly: count('weekly') + count('weekly', true), byHand: count('open', true) + count('snoozed', true), cap: OPEN_CAP, room: Math.max(0, OPEN_CAP - open - snoozed) };
 }
 
 /** What happens if the coach does nothing, in the page's words. */
@@ -286,18 +292,19 @@ export type QueueResult =
   /** A closeout promise the coach declined: never queued (issue #465). */
   | { action: 'declined'; key: string };
 
-/** Adds one item unless its key is already queued or the open cap is reached. Settle first. */
-export function queueItem(queue: TriageQueue, input: TriageInput, today: string): { queue: TriageQueue; result: QueueResult } {
+/** Adds one item unless its key is already queued or the open cap is reached. Settle first. With `message`, the coach adds it by hand and the cap does not apply. */
+export function queueItem(queue: TriageQueue, input: TriageInput, today: string, message?: TriageItem['message']): { queue: TriageQueue; result: QueueResult } {
   const existing = queue.items.find((item) => item.key === input.key);
   if (existing) return { queue, result: { action: 'exists', key: input.key, state: existing.state, ...(existing.outcome ? { outcome: existing.outcome } : {}) } };
   const summary = summarize(queue);
-  if (summary.room === 0) return { queue, result: { action: 'held', key: input.key, summary } };
+  if (!message && summary.room === 0) return { queue, result: { action: 'held', key: input.key, summary } };
   const item: TriageItem = {
     ...input,
     deadline: input.deadline ?? addDaysToKey(today, DEADLINE_DAYS[input.kind]),
     addedOn: today,
     state: 'open',
     returned: false,
+    ...(message ? { byHand: true, message } : {}),
   };
   for (const name of ['link', 'nextSession'] as const) if (item[name] === undefined) delete item[name];
   const next = { ...queue, items: [...queue.items, item] };
@@ -320,8 +327,8 @@ export function decide(queue: TriageQueue, key: string, decision: TriageDecision
     case 'snooze':
       if (!isDateKey(decision.until) || decision.until <= today || decision.until > addDaysToKey(today, 90)) throw new TriageError('snooze to a date from tomorrow to 90 days out');
       // A weekly item doesn't count against the cap; a snoozed one does.
-      if (item.state === 'weekly' && summarize(queue).room === 0) throw new TriageError(`${OPEN_CAP} follow-ups are already open or snoozed; decide one first`, 409);
-      next = { ...item, state: 'snoozed', snoozedUntil: decision.until };
+      if (item.state === 'weekly' && !item.byHand && summarize(queue).room === 0) throw new TriageError(`${OPEN_CAP} follow-ups are already open or snoozed; decide one first`, 409);
+      next = { ...item, state: 'snoozed', snoozedUntil: decision.until, ...(item.message ? { message: { ...item.message, due: decision.until } } : {}) };
       break;
     case 'note': {
       if (item.prepared.type !== 'note') throw new TriageError('this item has no client file note');
@@ -382,7 +389,7 @@ function waiting(queue: TriageQueue, key: string): TriageItem {
   return item;
 }
 
-function close(item: TriageItem, outcome: TriageOutcome, today: string): TriageItem {
+export function close(item: TriageItem, outcome: TriageOutcome, today: string): TriageItem {
   const { snoozedUntil: _until, ...rest } = item;
   return { ...rest, state: 'closed', outcome, closedOn: today };
 }

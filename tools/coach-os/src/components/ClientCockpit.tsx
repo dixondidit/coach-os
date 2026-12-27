@@ -49,7 +49,7 @@ export type ClientCockpitProps = {
   onOpenBuild: (date?: string) => void;
   /** Opens the Progress mode, from the Recent rhythm card. */
   onOpenProgress: () => void;
-  /** Opens a client video attached to an exercise/set in Messages. */
+  /** Opens a client video, or the message an agenda bullet came from, in Messages. */
   onOpenVideo?: OpenLedgerVideo;
 };
 
@@ -231,7 +231,7 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
         <div className="cockpit-rail">
           <SessionBrief email={email} active={active} week={week} />
           <div className="cockpit-agenda-slot">
-            <SessionAgendaCard email={email} date={initialDate} workoutDate={selected} workouts={payload?.days} active={active} onDirtyChange={onDirtyChange} onStored={onAgendaStored}>
+            <SessionAgendaCard email={email} date={initialDate} workoutDate={selected} workouts={payload?.days} active={active} onDirtyChange={onDirtyChange} onStored={onAgendaStored} onOpenMessage={onOpenVideo}>
               <LiveSessionPane schedule={schedule} email={email} clientName={clientName} active={active} onShowOnCallChange={onShowOnCallChange} libraryDay={libraryDay} agendaSeed={agendaSeed} />
             </SessionAgendaCard>
           </div>

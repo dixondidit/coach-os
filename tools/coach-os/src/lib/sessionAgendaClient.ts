@@ -102,7 +102,7 @@ export type ApprovedItem = string | { id?: string; text: string; tag?: string };
 /**
  * The approved bullets, in the coach's order, as the agenda's whole item list. A
  * bullet that names a stored item's `id`, or repeats a stored item's text,
- * keeps that item's id and its tick. Every other bullet is new and unticked.
+ * keeps that item's id, its tick and the message it came from. Every other bullet is new and unticked.
  * Stored items the approved list leaves out are dropped.
  */
 export function mergeApprovedItems(approved: ApprovedItem[], stored: SessionAgendaItem[], newItemId: () => string): SessionAgendaItem[] {
@@ -117,7 +117,7 @@ export function mergeApprovedItems(approved: ApprovedItem[], stored: SessionAgen
   return validateAgendaItems(bullets.map((bullet, index) => {
     if (bullet.id !== undefined && !byId[index]) throw new AgendaError(`No stored agenda item has id "${bullet.id}"; leave id out for a new bullet`);
     const kept = byId[index] ?? claim((item) => item.text === String(bullet.text ?? '').trim());
-    return { id: kept?.id ?? newItemId(), text: bullet.text, tag: bullet.tag ?? kept?.tag ?? '', checked: kept?.checked ?? false };
+    return { id: kept?.id ?? newItemId(), text: bullet.text, tag: bullet.tag ?? kept?.tag ?? '', checked: kept?.checked ?? false, ...(kept?.message ? { message: kept.message } : {}) };
   }));
 }
 

@@ -13,6 +13,7 @@
  * silence lands whether or not the job ran that night.
  */
 import { libraryServiceHeaders } from './libraryApi';
+import { replySent, resolveConversation, type LaterDeps } from './messageLater';
 import { queuePromiseInput } from './sessionCloseout';
 import { SessionConflictError, SessionNotFoundError, SessionValidationError } from './sessionReview';
 import type { SessionStore } from './sessionStore';
@@ -119,6 +120,10 @@ export async function handleTriagePost(request: Request, deps: TriageDeps): Prom
           : body.action === 'note' ? { action: 'note' as const, text: String(body.text ?? '') }
           : { action: body.action };
         const queue = save(decide(loadSettledQueue(deps.dir, today), key, decision, today));
+        const decided = itemOf(queue)!;
+        // Done or Drop on a Reply later settles its message too (issue #82).
+        const later = decided.state === 'closed' && decided.message && laterFrom(deps);
+        if (later) await resolveConversation(later, decided.email, decided.message!.conversationId, decided.message!.through);
         return json({ item: viewItem(itemOf(queue)!, today), summary: summarize(queue) });
       }
       case 'send':
@@ -138,6 +143,10 @@ export async function handleTriagePost(request: Request, deps: TriageDeps): Prom
   } catch (error) {
     return errorResponse(error);
   }
+}
+
+function laterFrom({ sessions, ...deps }: TriageDeps): LaterDeps | null {
+  return sessions ? { ...deps, triageDir: deps.dir, agendas: () => sessions().agendas } : null;
 }
 
 /**
@@ -160,17 +169,21 @@ async function send(key: string, text: string, deps: TriageDeps, today: string):
     if (!response.ok || !payload) throw new TriageError(`Production refused the message: ${typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`}`, 502);
     return payload;
   };
+  let message: Parameters<typeof replySent>[2] | undefined;
   try {
     const settings = new URL(target);
     settings.searchParams.set('view', 'settings');
     const notify = (await call(settings)).emailRepliesByDefault === true;
     const conversationId = item.prepared.conversationId;
-    await call(target, { method: 'POST', body: JSON.stringify({ action: 'send', messageId: started.messageId, body: started.item.sending!.text, notify, ...(conversationId ? { conversationId } : {}) }) });
+    const sent = await call(target, { method: 'POST', body: JSON.stringify({ action: 'send', messageId: started.messageId, body: started.item.sending!.text, notify, ...(conversationId ? { conversationId } : {}) }) });
+    message = sent.message as typeof message;
   } catch (error) {
     if (error instanceof TriageError) throw error;
     throw new TriageError('Could not reach production to send the message; try again', 502);
   }
   const queue = finishSend(readQueue(deps.dir), key, started.messageId, today);
   writeQueue(deps.dir, queue);
+  const later = message && laterFrom(deps);
+  if (later) await replySent(later, item.email, message!);
   return json({ item: viewItem(queue.items.find((entry) => entry.key === key)!, today), summary: summarize(queue) });
 }

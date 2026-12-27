@@ -50,7 +50,7 @@ export const communicationSendSchema = z.object({
   notify: z.boolean().default(false),
 }).strict();
 export type CommunicationSend = z.infer<typeof communicationSendSchema>;
-export type Conversation = { id: string; client_email: string; title: string; workout_date: string | null; occurrence_id: string | null; exercise_name: string | null; coach_read_at: number; client_read_at: number; addressed_at: number | null; updated_at: number; unread?: number; excerpt?: string | null; video_context?: ConversationVideoContext };
+export type Conversation = { id: string; client_email: string; title: string; workout_date: string | null; occurrence_id: string | null; exercise_name: string | null; coach_read_at: number; client_read_at: number; addressed_at: number | null; updated_at: number; unread?: number; excerpt?: string | null; /** Coach view only: when the client last wrote here. */ last_client_at?: number | null; video_context?: ConversationVideoContext };
 export type CommunicationMessage = { id: string; conversation_id: string; sender: 'coach' | 'client'; body: string; created_at: number; notification_status: string; notification_started_at: number | null; notification_attempt_at: number | null; notification_error: string | null };
 export type ClientConversation = Pick<Conversation, 'id' | 'title' | 'workout_date' | 'occurrence_id' | 'exercise_name' | 'updated_at' | 'unread' | 'excerpt'>;
 export const clientConversation = (c: Conversation): ClientConversation => ({ id: c.id, title: c.title, workout_date: c.workout_date, occurrence_id: c.occurrence_id, exercise_name: c.exercise_name, updated_at: c.updated_at, unread: c.unread, ...(c.excerpt !== undefined ? { excerpt: c.excerpt } : {}) });
@@ -60,6 +60,7 @@ export const clientCommunicationMessage = (message: CommunicationMessage & { vid
   ...(message.video ? { video: { status: message.video.status, duration_seconds: message.video.duration_seconds, aspect: message.video.aspect, expires_at: message.video.expires_at, abandoned: message.video.abandoned } } : {}),
   ...(message.images ? { images: message.images.map(image => ({ position: image.position, status: image.status, aspect: image.aspect, abandoned: image.abandoned, source: image.source })) } : {}),
 });
+const LAST_CLIENT_AT = "(SELECT MAX(client_message.created_at) FROM client_messages client_message WHERE client_message.conversation_id = c.id AND client_message.sender = 'client')";
 // A message may be only its attachment, with no text. Lists show what it carries in its place.
 const EXCERPT = (alias: string) => `COALESCE(NULLIF(substr(${alias}.body, 1, 160), ''), CASE WHEN EXISTS (SELECT 1 FROM client_message_images i WHERE i.message_id = ${alias}.id) THEN 'Images' ELSE 'Video' END)`;
 export class CommunicationError extends Error { constructor(message: string, public status = 400) { super(message); } }
@@ -113,9 +114,10 @@ export async function conversationFor(db: D1Database, email: string, id: string)
   return row;
 }
 
-/** Load one coach-facing conversation enriched with its latest tagged client video context. */
+/** Load one coach-facing conversation enriched with when the client last wrote and its latest tagged client video context. */
 export async function coachConversationFor(db: D1Database, email: string, id: string): Promise<Conversation> {
-  const row = await conversationFor(db, email, id);
+  const row = await db.prepare(`SELECT c.*, ${LAST_CLIENT_AT} AS last_client_at FROM client_conversations c WHERE c.id = ? AND c.client_email = ?`).bind(id, email).first<Conversation>();
+  if (!row) throw new CommunicationError('Conversation not found', 404);
   const contexts = await videoContextsForConversations(db, [row.id]);
   const ctx = contexts.get(row.id);
   return ctx ? { ...row, video_context: ctx } : row;
@@ -279,7 +281,7 @@ const legacyFeedbackProjection = `WITH legacy_feedback AS (
 // One row per actionable conversation. Reading a thread and addressing it are separate actions.
 export async function coachInbox(db: D1Database, email: string) {
   const rows = await db.prepare(`${legacyFeedbackProjection}
-    SELECT c.id, c.title, SUM(m.created_at > c.coach_read_at) AS unread,
+    SELECT c.id, c.title, c.updated_at, SUM(m.created_at > c.coach_read_at) AS unread, MAX(m.created_at) AS last_client_at,
       CASE WHEN c.addressed_at IS NULL THEN (
         SELECT v.message_id FROM client_message_videos v JOIN client_messages vm ON vm.id = v.message_id
         WHERE vm.conversation_id = c.id AND vm.sender = 'client' AND v.status = 'ready'
@@ -289,7 +291,7 @@ export async function coachInbox(db: D1Database, email: string) {
     WHERE m.sender = 'client'
     GROUP BY c.id HAVING unread > 0 OR video IS NOT NULL
     ORDER BY c.updated_at DESC, c.id DESC`)
-    .bind(email, email).all<{ id: string; title: string; unread: number; video: string | null }>();
+    .bind(email, email).all<{ id: string; title: string; updated_at: number; unread: number; last_client_at: number; video: string | null }>();
   return rows.results;
 }
 
@@ -357,16 +359,7 @@ export async function readCommunication(db: D1Database, email: string, role: 'co
         ...(stills ? { images: stills.map(image => role === 'coach' ? coachImageView(image, now) : messageImageView(image, now)) } : {}),
       };
     };
-    const coachConversation = role === 'coach'
-      ? (() => {
-        const ctxMapPromise = videoContextsForConversations(db, [conversation.id]);
-        return ctxMapPromise.then((map) => {
-          const ctx = map.get(conversation.id);
-          return ctx ? { ...conversation, video_context: ctx } : conversation;
-        });
-      })()
-      : null;
-    const resolvedConversation = coachConversation ? await coachConversation : clientConversation(conversation);
+    const resolvedConversation = role === 'coach' ? await coachConversationFor(db, email, conversation.id) : clientConversation(conversation);
     return { conversation: resolvedConversation, messages: messages.map(message => role === 'coach' ? withAttachments(message) : clientCommunicationMessage(withAttachments(message))), hasMore: result.results.length > 100, nextCursor: result.results.length > 100 && oldest ? encodeCommunicationCursor({ timestamp: oldest.created_at, id: oldest.id }) : null };
   }
   const readField = role === 'coach' ? 'coach_read_at' : 'client_read_at';
@@ -388,7 +381,7 @@ export async function readCommunication(db: D1Database, email: string, role: 'co
       AND (c.updated_at < ? OR (c.updated_at = ? AND c.id < ?)) ORDER BY c.updated_at DESC, c.id DESC LIMIT 51`
     : `SELECT c.*,
       (SELECT COUNT(*) FROM client_messages m WHERE m.conversation_id = c.id AND m.sender = ? AND m.created_at > c.${readField}) AS unread,
-      (SELECT ${EXCERPT('latest')} FROM client_messages latest WHERE latest.conversation_id = c.id ORDER BY latest.created_at DESC, latest.id DESC LIMIT 1) AS excerpt
+      (SELECT ${EXCERPT('latest')} FROM client_messages latest WHERE latest.conversation_id = c.id ORDER BY latest.created_at DESC, latest.id DESC LIMIT 1) AS excerpt${role === 'coach' ? `, ${LAST_CLIENT_AT} AS last_client_at` : ''}
       FROM client_conversations c WHERE c.client_email = ? ${filterSql}
       AND (c.updated_at < ? OR (c.updated_at = ? AND c.id < ?)) ORDER BY c.updated_at DESC, c.id DESC LIMIT 51`;
   if (options.readOnly) bindings.unshift(email, email);
@@ -514,7 +507,11 @@ export async function updateConversationState(db: D1Database, email: string, id:
   if (action !== 'read' && role !== 'coach') throw new CommunicationError('Only the coach can address feedback', 403);
   // Mark only the messages actually fetched by the reader, not concurrent arrivals.
   if (action === 'read') await db.prepare(`UPDATE client_conversations SET ${role === 'coach' ? 'coach_read_at' : 'client_read_at'} = MAX(${role === 'coach' ? 'coach_read_at' : 'client_read_at'}, MIN(?, COALESCE((SELECT MAX(created_at) FROM client_messages WHERE conversation_id = ?), 0))) WHERE id = ? AND client_email = ?`).bind(through ?? 0, id, id, email).run();
-  else await db.prepare('UPDATE client_conversations SET addressed_at = ? WHERE id = ? AND client_email = ?').bind(action === 'addressed' ? Date.now() : null, id, email).run();
+  // `through` says what the coach had dealt with: a client message that arrived since, and has had no reply, keeps the conversation in To review.
+  else await db.prepare(`UPDATE client_conversations SET addressed_at = ? WHERE id = ? AND client_email = ?
+    AND NOT EXISTS (SELECT 1 FROM client_messages WHERE conversation_id = ? AND sender = 'client'
+      AND created_at > MAX(?, COALESCE((SELECT MAX(created_at) FROM client_messages WHERE conversation_id = ? AND sender = 'coach'), 0)))`)
+    .bind(action === 'addressed' ? Date.now() : null, id, email, id, action === 'addressed' && through !== undefined ? through : Number.MAX_SAFE_INTEGER, id).run();
 }
 
 export type CommunicationEmailOptions = {

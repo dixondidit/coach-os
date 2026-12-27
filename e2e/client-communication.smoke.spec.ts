@@ -145,16 +145,17 @@ test('dashboard conversation round trip keeps private notes private and review d
   await page.getByRole('button', { name: 'Unread', exact: true }).click();
   await coachThread.click();
   await expect(page.locator('.comm-messages').getByText('Felt much easier today.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Mark addressed', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Nothing needed', exact: true })).toBeVisible();
   await expect(page.locator('.comm-conversation')).toHaveAttribute('aria-busy', 'false');
 
   const reply = page.locator('.comm-messages li').filter({ hasText: 'Felt much easier today.' });
-  await reply.getByRole('button', { name: 'Follow up', exact: true }).click();
-  const followUp = page.getByRole('dialog', { name: 'New follow-up' });
-  await expect(followUp.getByLabel('Task')).toHaveValue('Felt much easier today.');
+  await reply.locator('.comm-later summary').click();
+  await reply.getByRole('button', { name: 'Reply later', exact: true }).click();
+  const followUp = page.getByRole('dialog', { name: 'Reply later' });
+  await expect(followUp.getByLabel('Follow-up')).toHaveValue('Felt much easier today.');
   await followUp.getByRole('button', { name: 'Cancel' }).click();
 
-  // Reading the reply clears Unread but leaves it in To review until addressed.
+  // Reading the reply clears Unread but leaves it in To review until it is dealt with.
   await expect(coachThread).toHaveCount(0);
   const reviewFilter = page.getByRole('button', { name: 'To review', exact: true });
   await reviewFilter.click();
@@ -170,7 +171,7 @@ test('dashboard conversation round trip keeps private notes private and review d
   await expect(coachThread).toHaveCSS('background-color', coachAccentSoft);
   await expect(page.getByLabel('Reply', { exact: true })).toHaveCSS('font-size', '14px');
 
-  await page.getByRole('button', { name: 'Mark addressed', exact: true }).click();
+  await page.getByRole('button', { name: 'Nothing needed', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Reopen', exact: true })).toBeVisible();
   await expect(coachThread).toHaveCount(0);
 
