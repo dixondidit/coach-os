@@ -4,7 +4,7 @@ import type { APIRoute } from 'astro';
 import { communicationProxyEmail } from '../../lib/communicationProxy';
 import { TriageError } from '../../lib/followUpTriage';
 import { libraryApiErrorResponse, libraryServiceHeaders } from '../../lib/libraryApi';
-import { closeConversation, decorate, laterDeps, replySent, saveLater, undoLater } from '../../lib/messageLater';
+import { closeConversation, decorate, laterDeps, replySent, saveLater, sessionsChanged, undoLater } from '../../lib/messageLater';
 import { withVideoMarks } from '../../lib/reviewVideos';
 import { SessionConflictError, SessionValidationError } from '../../lib/sessionReview';
 
@@ -60,12 +60,18 @@ async function proxy(request: Request) {
     redirect: 'error',
   });
   try {
-    const response = await send();
+    // The list also catches up with sessions that moved or were cancelled since.
+    const lists = email && request.method === 'GET' && !target.searchParams.has('conversationId');
+    const [response] = await Promise.all([send(), lists ? sessionsChanged(laterDeps(), email) : undefined]);
     if (email && response.ok && response.headers.get('Content-Type')?.includes('application/json')) {
       let payload = await response.json() as Payload;
       const deps = laterDeps();
       if (input?.action === 'send' && payload.message) await replySent(deps, email, payload.message);
-      if (input?.action === 'addressed' && payload.conversation) closeConversation(deps, email, payload.conversation.id);
+      if (input?.action === 'addressed' && payload.conversation) {
+        // The Worker keeps a conversation open when the client has written more than the coach had on screen.
+        if (!payload.conversation.addressed_at) return Response.json({ error: 'The client has written since. Refresh to read it first.' }, { status: 409, headers: privateHeaders });
+        closeConversation(deps, email, payload.conversation.id);
+      }
       const withLater = decorate(deps, email);
       if (payload.conversation) payload.conversation = withLater(payload.conversation);
       if (payload.conversations) {

@@ -29,6 +29,8 @@ const agendaMessageSchema = z.strictObject({
   session: z.strictObject({ id: z.string().min(1).max(100), date: z.string().max(10) }).optional(),
   /** When that session was cancelled. */
   cancelledAt: z.number().int().optional(),
+  /** Its day went by, and then a reply or Nothing needed dealt with the message. */
+  settled: z.boolean().optional(),
   /** The conversation was already out of To review, so undo puts it back. */
   addressed: z.boolean().optional(),
   /** The agenda was started for this bullet, so undo takes it away again. */

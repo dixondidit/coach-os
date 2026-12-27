@@ -101,6 +101,8 @@ test('Reply later names its day, leaves To review, undoes, and closes when a rep
       await dialog.getByRole('button', { name: 'Save follow-up' }).click();
       await expect(dialog).toHaveCount(0);
       await expect(message.getByText(`Reply due ${laterDay(tomorrow)}`, { exact: true })).toBeVisible();
+      // Undo has taken the menu's place, so focus is on the group that holds it.
+      await expect(message.locator('.comm-later')).toBeFocused();
     };
     await replyLater();
     await expect(inReview(page)).toHaveCount(0);
@@ -178,11 +180,13 @@ test('Discuss next session offers the booked sessions, and the Cockpit bullet op
     await expect(message).toBeVisible();
     expect(await page.evaluate(() => (window as unknown as { sameDocument?: boolean }).sameDocument)).toBe(true);
 
-    await page.goto(`${coachOs}/builder/${encodeURIComponent(email)}`);
+    // Messages stays mounted behind the Cockpit, and hears about the tick on return.
+    await expect(message.getByText(`On the agenda for ${laterDay(next)}`, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Cockpit', exact: true }).click();
     const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/session-agenda' && response.request().method() === 'POST');
     await card.getByRole('checkbox').check();
     expect((await saved).ok()).toBe(true);
-    message = await openMessages(page, email, 'squat stance');
+    await card.getByRole('link', { name: 'Open message: Talk through squat stance' }).click();
     await expect(message.getByText(`Discussed ${laterDay(next)}`, { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Reopen', exact: true })).toBeVisible();
 

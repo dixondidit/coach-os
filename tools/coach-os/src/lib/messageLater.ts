@@ -43,18 +43,19 @@ export function laterDeps(): LaterDeps {
 }
 
 type Conversation = { id: string; updated_at: number; last_client_at?: number | null } & Record<string, unknown>;
-type Entry = MessageLater & { conversationId: string; messageId: string; through: number; savedAt: number; endedAt?: number | null };
+/** `settled`: dealt with some other way than a tick, so the message says nothing about it any more. */
+type Entry = MessageLater & { conversationId: string; messageId: string; through: number; savedAt: number; settled?: boolean };
 
 const itemId = (messageId: string) => `msg-${messageId.replaceAll(':', '_')}`;
 const followUpKey = (messageId: string) => `thread:${messageId}#1`;
 const openBullet = (item: SessionAgendaItem) => Boolean(item.message) && !item.checked;
 
-export async function callWorker<T = Record<string, unknown>>(deps: Pick<LaterDeps, 'apiUrl' | 'fetch'>, path: string, query: Record<string, string>, body?: Record<string, unknown>): Promise<T> {
+export async function callWorker<T = Record<string, unknown>>(deps: Pick<LaterDeps, 'apiUrl' | 'fetch'>, path: string, query: Record<string, string>, body?: Record<string, unknown>, timeout = 8_000): Promise<T> {
   if (!deps.apiUrl) throw new TriageError('Messages are not configured (COACH_OS_LIBRARY_API_URL)', 503);
   const url = new URL(path, deps.apiUrl);
   url.search = new URLSearchParams(query).toString();
   const response = await (deps.fetch ?? fetch)(url, {
-    method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(8_000),
+    method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(timeout),
     headers: { ...libraryServiceHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
   }).catch(() => { throw new TriageError('Could not reach production. Try again.', 502); });
@@ -63,8 +64,10 @@ export async function callWorker<T = Record<string, unknown>>(deps: Pick<LaterDe
   return payload;
 }
 
-const setState = async (deps: LaterDeps, email: string, body: Record<string, unknown>) =>
-  (await callWorker<{ conversation: Conversation }>(deps, '/api/admin/communication', { email }, body)).conversation;
+const setState = async (deps: LaterDeps, email: string, body: Record<string, unknown>, timeout?: number) =>
+  (await callWorker<{ conversation: Conversation }>(deps, '/api/admin/communication', { email }, body, timeout)).conversation;
+/** An agenda write waits for the Worker, and the Cockpit gives up on it after 10 seconds. */
+const AGENDA_TIMEOUT_MS = 4_000;
 
 const today = (deps: LaterDeps) => coachDay(deps.now?.());
 const timestamp = (deps: LaterDeps) => (deps.now?.() ?? new Date()).getTime();
@@ -72,18 +75,18 @@ const loadQueue = (deps: LaterDeps) => settle(readQueue(deps.triageDir), today(d
 
 /** Each message's newest Later, so choosing again after a missed day replaces what it said before. */
 export function laterEntries(queue: TriageQueue, agendas: SessionAgenda[], email: string, day: string): Entry[] {
-  const entries: Entry[] = queue.items.flatMap((item) => item.email === email && item.message && item.state !== 'closed' ? [{
-    kind: 'reply' as const, state: item.message.due >= day ? 'waiting' as const : 'missed' as const, date: item.message.due,
-    conversationId: item.message.conversationId, messageId: item.message.messageId, through: item.message.through, savedAt: item.message.savedAt,
+  const entries: Entry[] = queue.items.flatMap(({ email: owner, message, state }) => owner === email && message ? [{
+    kind: 'reply' as const, date: message.due, ...(state === 'closed' ? { state: 'done' as const, settled: true } : { state: message.due >= day ? 'waiting' as const : 'missed' as const }),
+    conversationId: message.conversationId, messageId: message.messageId, through: message.through, savedAt: message.savedAt,
   }] : []);
   for (const agenda of agendas) for (const { checked, message } of agenda.items) {
     if (!message) continue;
-    const cancelled = message.cancelledAt !== undefined || agenda.status === 'cancelled';
+    const settled = !checked && message.settled;
+    const cancelled = !checked && (message.cancelledAt !== undefined || agenda.status === 'cancelled');
     entries.push({
-      kind: 'discuss', date: agenda.scheduledDate, ...(cancelled ? { cancelled } : {}),
-      state: checked ? 'done' : !cancelled && agenda.status === 'active' && agenda.scheduledDate >= day ? 'waiting' : 'missed',
+      kind: 'discuss', date: agenda.scheduledDate, ...(cancelled ? { cancelled } : {}), ...(settled ? { settled } : {}),
+      state: checked || settled ? 'done' : !cancelled && agenda.status === 'active' && agenda.scheduledDate >= day ? 'waiting' : 'missed',
       conversationId: message.conversationId, messageId: message.messageId, through: message.through, savedAt: message.savedAt,
-      endedAt: message.cancelledAt ?? agenda.closedAt,
     });
   }
   const newest = new Map<string, Entry>();
@@ -93,20 +96,17 @@ export function laterEntries(queue: TriageQueue, agendas: SessionAgenda[], email
 
 /**
  * What keeps a conversation out of To review, or undefined when nothing does:
- * the soonest thing it waits for, unless the client has written since with no
- * reply, or another Later in it was missed after the newest one was chosen.
- * `updated_at` is the last message's time, so later than the client's last one
- * means the coach has replied.
+ * the soonest thing it waits for, unless something else in it was missed or the
+ * client has written since the coach last chose, with no reply. `updated_at` is
+ * the last message's time, so later than the client's last one means the coach
+ * has replied.
  */
 export function conversationLater(entries: Entry[], conversation: Pick<Conversation, 'id' | 'updated_at' | 'last_client_at'>): MessageLater | undefined {
   const own = entries.filter((entry) => entry.conversationId === conversation.id);
   const waiting = own.filter((entry) => entry.state === 'waiting');
-  if (!waiting.length || typeof conversation.last_client_at !== 'number') return undefined;
-  const chosen = Math.max(...waiting.map((entry) => entry.savedAt));
-  const replied = conversation.updated_at > conversation.last_client_at;
-  if (!replied && conversation.last_client_at > Math.max(...waiting.map((entry) => entry.through))) return undefined;
-  if (own.some((entry) => entry.state === 'missed' && (entry.endedAt ? entry.endedAt > chosen : entry.date >= coachDay(new Date(chosen))))) return undefined;
-  return view(waiting.sort((a, b) => a.date.localeCompare(b.date))[0]!);
+  if (!waiting.length || own.some((entry) => entry.state === 'missed') || typeof conversation.last_client_at !== 'number') return undefined;
+  const seen = Math.max(conversation.updated_at > conversation.last_client_at ? conversation.updated_at : 0, ...own.map((entry) => entry.through));
+  return conversation.last_client_at <= seen ? view(waiting.sort((a, b) => a.date.localeCompare(b.date))[0]!) : undefined;
 }
 
 const view = ({ kind, state, date, cancelled }: Entry): MessageLater => ({ kind, state, date, ...(cancelled ? { cancelled } : {}) });
@@ -125,7 +125,7 @@ export function decorate(deps: LaterDeps, email: string) {
   const entries = readableEntries(deps, email);
   return <T extends Conversation>(conversation: T) => {
     const later = conversationLater(entries, conversation);
-    const laters = Object.fromEntries(entries.filter((entry) => entry.conversationId === conversation.id).map((entry) => [entry.messageId, view(entry)]));
+    const laters = Object.fromEntries(entries.filter((entry) => entry.conversationId === conversation.id && !entry.settled).map((entry) => [entry.messageId, view(entry)]));
     return { ...conversation, ...(later ? { later } : {}), laters };
   };
 }
@@ -192,48 +192,60 @@ export async function saveLater(deps: LaterDeps, email: string, input: Record<st
   // First, because it also proves the conversation is this client's. If a write below fails, the conversation is simply back in To review.
   const conversation = await setState(deps, email, { action: 'reopen', conversationId });
   const store = deps.agendas();
-  const others = withoutFollowUp(loadQueue(deps), messageId);
   if (followUp) {
-    writeQueue(deps.triageDir, queueItem(others, followUp, day, { ...message, due: date }).queue);
+    const { queue, result } = queueItem(withoutFollowUp(loadQueue(deps), email, messageId), followUp, day, { ...message, due: date });
+    if (result.action !== 'queued') throw new TriageError('This message already has a follow-up', 409);
+    writeQueue(deps.triageDir, queue);
     dropBullets(store, email, (entry) => entry.messageId === messageId);
   } else {
     const kept = putBullet(store, email, date, { id: itemId(messageId), text: title, tag: '', checked: false, message: {
       ...message, ...(input.video === true ? { video: true } : {}), ...(typeof input.appointmentId === 'string' ? { session: { id: input.appointmentId, date } } : {}),
     } });
     dropBullets(store, email, (entry) => entry.messageId === messageId, kept);
-    writeQueue(deps.triageDir, others);
+    const queue = loadQueue(deps);
+    if (queue.items.some((item) => item.key === followUpKey(messageId) && item.email === email && item.state !== 'closed')) writeQueue(deps.triageDir, withoutFollowUp(queue, email, messageId));
+    // The session may have moved or been cancelled while the dialog was open.
+    await sessionsChanged(deps, email);
   }
   return decorate(deps, email)(conversation);
 }
 
-const withoutFollowUp = (queue: TriageQueue, messageId: string): TriageQueue => ({ ...queue, items: queue.items.filter((item) => item.key !== followUpKey(messageId)) });
+const withoutFollowUp = (queue: TriageQueue, email: string, messageId: string): TriageQueue => ({ ...queue, items: queue.items.filter((item) => item.key !== followUpKey(messageId) || item.email !== email) });
 
-/** Takes a message's open Later back, as if it had not been chosen. */
+/** Takes a message's open Later back, as if it had not been chosen. The Worker goes first, so a failure leaves the choice to undo again. */
 export async function undoLater(deps: LaterDeps, email: string, input: Record<string, unknown>): Promise<Conversation> {
   const conversationId = text(input.conversationId, 'conversationId', 100);
   const messageId = text(input.messageId, 'messageId', 100);
   const mine = (message?: { conversationId: string; messageId: string }) => message?.messageId === messageId && message.conversationId === conversationId;
+  const undone = [
+    ...loadQueue(deps).items.filter((item) => item.email === email && item.state !== 'closed' && mine(item.message)).map((item) => item.message!),
+    ...deps.agendas().list(email).filter((agenda) => agenda.status === 'active').flatMap((agenda) => agenda.items).filter((item) => openBullet(item) && mine(item.message)).map((item) => item.message!),
+  ];
+  // Already ticked, answered or undone elsewhere: say where it stands and change nothing.
+  if (!undone.length) return decorate(deps, email)((await callWorker<{ conversation: Conversation }>(deps, '/api/admin/communication', { email, conversationId })).conversation);
+  const before = undone.find((message) => message.addressed);
+  const conversation = await setState(deps, email, before && !unresolved(deps, email, conversationId, messageId) ? { action: 'addressed', conversationId, through: before.through } : { action: 'reopen', conversationId });
   const queue = loadQueue(deps);
-  const followUp = queue.items.find((item) => item.email === email && item.state !== 'closed' && mine(item.message));
-  if (followUp) writeQueue(deps.triageDir, withoutFollowUp(queue, messageId));
-  const undone = [followUp?.message, ...dropBullets(deps.agendas(), email, mine)].find((message) => message?.addressed);
-  const conversation = undone && !stillWaiting(deps, email, conversationId)
-    ? await setState(deps, email, { action: 'addressed', conversationId, through: undone.through })
-    : await setState(deps, email, { action: 'reopen', conversationId });
+  if (queue.items.some((item) => item.email === email && item.state !== 'closed' && mine(item.message))) writeQueue(deps.triageDir, withoutFollowUp(queue, email, messageId));
+  dropBullets(deps.agendas(), email, mine);
   return decorate(deps, email)(conversation);
 }
 
-const stillWaiting = (deps: LaterDeps, email: string, conversationId: string) =>
-  entriesOf(deps, email).some((entry) => entry.conversationId === conversationId && entry.state === 'waiting');
+/** Whether anything in the conversation is still waiting or was missed, `except` one message. */
+const unresolved = (deps: LaterDeps, email: string, conversationId: string, except?: string) =>
+  entriesOf(deps, email).some((entry) => entry.conversationId === conversationId && entry.state !== 'done' && entry.messageId !== except);
 
 /**
- * Marks a conversation dealt with up to `through`, unless something in it still
- * waits. It backs up work already stored, so a failure is logged and leaves
- * the conversation in To review instead of failing that work.
+ * Marks a conversation dealt with, up to `through` or the newest message any
+ * finished Later in it covered, unless something in it is still open. It backs
+ * up work already stored, so a failure is logged and leaves the conversation
+ * in To review instead of failing that work.
  */
-export async function resolveConversation(deps: LaterDeps, email: string, conversationId: string, through: number) {
+export async function resolveConversation(deps: LaterDeps, email: string, conversationId: string, through: number, timeout?: number) {
   try {
-    if (!stillWaiting(deps, email, conversationId)) await setState(deps, email, { action: 'addressed', conversationId, through });
+    if (unresolved(deps, email, conversationId)) return;
+    const covered = entriesOf(deps, email).filter((entry) => entry.conversationId === conversationId).map((entry) => entry.through);
+    await setState(deps, email, { action: 'addressed', conversationId, through: Math.max(through, ...covered) }, timeout);
   } catch (error) { logged(error); }
 }
 
@@ -246,10 +258,21 @@ function closeFollowUps(deps: LaterDeps, match: (item: TriageItem) => boolean, o
   }
 }
 
-/** After the coach's reply reached the client, which nothing here may undo: closes the replies that conversation owed. One chosen after the reply was written stays. */
+/** Marks a conversation's missed bullets dealt with, on whatever agenda they were left. */
+function settleMissed(deps: LaterDeps, email: string, conversationId: string, through: number) {
+  const store = deps.agendas();
+  const missed = new Set(entriesOf(deps, email).filter((entry) => entry.kind === 'discuss' && entry.state === 'missed' && entry.conversationId === conversationId && entry.through <= through).map((entry) => entry.messageId));
+  const settles = (item: SessionAgendaItem) => openBullet(item) && !item.message!.settled && missed.has(item.message!.messageId);
+  for (const agenda of missed.size ? store.list(email) : []) {
+    if (agenda.items.some(settles)) store.update(email, agenda.agendaId, agenda.revision, { items: agenda.items.map((item) => (settles(item) ? { ...item, message: { ...item.message!, settled: true } } : item)) });
+  }
+}
+
+/** After the coach's reply reached the client, which nothing here may undo: closes the replies that conversation owed and what was missed in it. One chosen after the reply was written stays. */
 export async function replySent(deps: LaterDeps, email: string, reply: { conversation_id: string; created_at: number }) {
   try {
     closeFollowUps(deps, (item) => item.email === email && item.message?.conversationId === reply.conversation_id && item.message.through < reply.created_at, 'sent');
+    settleMissed(deps, email, reply.conversation_id, reply.created_at);
   } catch (error) { logged(error); }
   await resolveConversation(deps, email, reply.conversation_id, reply.created_at);
 }
@@ -259,50 +282,59 @@ export function closeConversation(deps: LaterDeps, email: string, conversationId
   closeFollowUps(deps, (item) => item.email === email && (item.message?.conversationId === conversationId
     || (item.key.startsWith('thread:') && item.prepared.type === 'message' && item.prepared.conversationId === conversationId)), 'dropped');
   dropBullets(deps.agendas(), email, (message) => message.conversationId === conversationId);
+  settleMissed(deps, email, conversationId, Infinity);
 }
 
-/** After an agenda write: a bullet just ticked resolves its message, and one just unticked opens it again. */
-export async function bulletsTicked(deps: LaterDeps, email: string, before: SessionAgenda | null, after: SessionAgenda) {
-  for (const { id, checked, message } of after.items) {
-    const was = before?.items.find((item) => item.id === id);
-    if (!message || !was || was.checked === checked) continue;
-    if (checked) await resolveConversation(deps, email, message.conversationId, message.through);
-    else await setState(deps, email, { action: 'reopen', conversationId: message.conversationId }).catch(logged);
-  }
+/** Before an agenda write that unticks a bullet: its conversation opens again first, so an outage is retried with the write and never hides the message. One the Worker no longer has holds nothing up. */
+export async function reopenUnticked(deps: LaterDeps, email: string, before: SessionAgenda | null, items: unknown) {
+  const unticked = before?.items.filter((item) => item.message && item.checked && Array.isArray(items) && items.some((entry) => entry?.id === item.id && entry.checked === false)) ?? [];
+  await Promise.all([...new Set(unticked.map((item) => item.message!.conversationId))].map((conversationId) =>
+    setState(deps, email, { action: 'reopen', conversationId }, AGENDA_TIMEOUT_MS).catch((error: unknown) => { if (!(error instanceof TriageError) || error.status >= 500) throw error; })));
+}
+
+/** After an agenda write: a bullet just ticked resolves its message. */
+export async function resolveTicked(deps: LaterDeps, email: string, before: SessionAgenda | null, after: SessionAgenda) {
+  const ticked = after.items.filter((item) => item.message && item.checked && before?.items.some((was) => was.id === item.id && !was.checked));
+  await Promise.all([...new Map(ticked.map((item) => [item.message!.conversationId, item.message!.through]))].map(([conversationId, through]) => resolveConversation(deps, email, conversationId, through, AGENDA_TIMEOUT_MS)));
 }
 
 /**
- * After a session was moved or cancelled: a bullet waiting for it goes to the
- * new day, or returns its message to To review. The whole agenda moves when the
- * new day has none, since it was prepared for that session. An agenda the coach
- * already rescheduled by hand stays where they put it.
+ * Follows the booked sessions bullets wait for: one that moved takes its bullet
+ * to the new day, one that was cancelled returns its message to To review. The
+ * whole agenda moves when the new day has none and nothing on it waits for
+ * another session, since it was prepared for that one. An agenda the coach
+ * already rescheduled by hand stays where they put it. Runs after a session
+ * changes and again whenever Messages is read, so a lookup that failed, or a
+ * change made elsewhere, is caught up with then.
  */
 export async function sessionsChanged(deps: LaterDeps, email: string) {
   const store = deps.agendas();
   const clock = appointmentClock(coachTimeZone());
   const waitsFor = (item: SessionAgendaItem, date: string) => openBullet(item) && !item.message!.cancelledAt && item.message!.session?.date === date ? item.message!.session.id : null;
-  const waiting = () => store.list(email).filter((agenda) => agenda.status === 'active')
+  const waiting = () => store.list(email).filter((agenda) => agenda.status === 'active' && agenda.scheduledDate >= today(deps))
     .flatMap((agenda) => agenda.items.map((item) => ({ agenda, item, id: waitsFor(item, agenda.scheduledDate) })).filter((entry) => entry.id !== null));
-  for (const id of new Set(waiting().map((entry) => entry.id!))) {
-    const { appointment } = await callWorker<{ appointment: Appointment }>(deps, '/api/admin/appointments', { id });
-    const next = clock.local(appointment.startsAt).date;
-    // Read again after the wait, so nothing below writes over an edit made meanwhile.
-    for (const { agenda, item } of waiting().filter((entry) => entry.id === id)) {
-      const message = item.message!;
-      if (appointment.status === 'cancelled') {
-        putBullet(store, email, agenda.scheduledDate, { ...item, message: { ...message, cancelledAt: timestamp(deps) } });
-      } else if (next !== agenda.scheduledDate) {
-        const moved = { ...item, message: { ...message, session: { id, date: next } } };
-        if (store.activeOn(email, next)) {
-          const kept = putBullet(store, email, next, moved);
-          dropBullets(store, email, (entry) => entry.messageId === message.messageId, kept);
+  await Promise.all([...new Set(waiting().map((entry) => entry.id!))].map(async (id) => {
+    try {
+      const { appointment } = await callWorker<{ appointment: Appointment }>(deps, '/api/admin/appointments', { id });
+      const next = clock.local(appointment.startsAt).date;
+      // Read again after the wait, so nothing below writes over an edit made meanwhile. Each pass handles one bullet.
+      for (let entry; (entry = waiting().find((each) => each.id === id && (appointment.status === 'cancelled' || next !== each.agenda.scheduledDate)));) {
+        const { agenda, item } = entry;
+        const message = item.message!;
+        const moved = { ...message, session: { id, date: next } };
+        const others = agenda.items.filter((each) => each !== item);
+        if (appointment.status === 'cancelled') {
+          // An agenda with nothing else on it goes with its session.
+          const only = message.startedAgenda && !others.length && !agenda.exercises.length && !agenda.liveNote && !agenda.linkedSessionId;
+          store.update(email, agenda.agendaId, agenda.revision, { items: agenda.items.map((each) => (each === item ? { ...item, message: { ...message, cancelledAt: timestamp(deps) } } : each)), ...(only ? { status: 'cancelled' } : {}) });
+        } else if (store.activeOn(email, next) || others.some((each) => { const other = waitsFor(each, agenda.scheduledDate); return other && other !== id; })) {
+          const kept = putBullet(store, email, next, { ...item, message: moved });
+          dropBullets(store, email, (each) => each.messageId === message.messageId, kept);
         } else {
-          const current = store.get(email, agenda.agendaId)!;
-          store.update(email, current.agendaId, current.revision, { scheduledDate: next, items: current.items.map((entry) =>
-            waitsFor(entry, agenda.scheduledDate) === id ? { ...entry, message: { ...entry.message!, session: { id, date: next } } } : entry) });
-          break;
+          store.update(email, agenda.agendaId, agenda.revision, { scheduledDate: next, items: agenda.items.map((each) =>
+            waitsFor(each, agenda.scheduledDate) === id ? { ...each, message: { ...each.message!, session: { id, date: next } } } : each) });
         }
       }
-    }
-  }
+    } catch (error) { logged(error); }
+  }));
 }

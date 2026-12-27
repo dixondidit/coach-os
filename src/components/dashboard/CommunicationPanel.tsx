@@ -78,7 +78,9 @@ export type LaterTask = { kind: MessageLater['kind']; text: string; save: (choic
 type Props = {
   formCheckHref?: string;
   onFormState?: (state: 'idle' | 'draft' | 'busy') => void;
-  onLater?: (task: LaterTask) => void; endpoint: string; owner?: string; coach?: boolean; clientName: string; readOnly?: boolean; branding?: CoachBranding; onDirtyChange?: (dirty: boolean) => void; onOpenWorkout?: (date: string, context: string) => void; focusMessage?: { conversationId: string; messageId?: string; revision: number } | null };
+  onLater?: (task: LaterTask) => void;
+  /** Counts up when what the messages wait for may have changed elsewhere on the page: the inbox and open conversation are read again. */
+  refreshKey?: number; endpoint: string; owner?: string; coach?: boolean; clientName: string; readOnly?: boolean; branding?: CoachBranding; onDirtyChange?: (dirty: boolean) => void; onOpenWorkout?: (date: string, context: string) => void; focusMessage?: { conversationId: string; messageId?: string; revision: number } | null };
 const dateLabel = (value: number) => new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const shortDateLabel = (value: number, nowYear: number) => {
   const date = new Date(value);
@@ -125,7 +127,7 @@ export default function CommunicationPanel({ branding, ...props }: Props) {
   );
 }
 
-function CommunicationPanelInner({ formCheckHref, onFormState, onLater, endpoint, owner = '', coach = false, clientName, readOnly: propReadOnly = false, onDirtyChange, onOpenWorkout, focusMessage }: Omit<Props, 'branding'>) {
+function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshKey = 0, endpoint, owner = '', coach = false, clientName, readOnly: propReadOnly = false, onDirtyChange, onOpenWorkout, focusMessage }: Omit<Props, 'branding'>) {
   const runtime = useDashboardRuntime();
   const coachName = runtime.branding.coachName;
   const readOnly = runtime.readOnly || propReadOnly;
@@ -931,6 +933,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, endpoint
       save: async choice => {
         const result = await api({}, { action: 'later', kind, ...choice, conversationId: thread.id, messageId: message.id, through, video: Boolean(message.video), addressed: Boolean(thread.addressed_at) });
         if (selectedRef.current?.id === thread.id) setSelected(result.conversation);
+        setThreads(previous => previous.map(item => item.id === thread.id ? { ...item, ...result.conversation } : item));
         setNotice(`${laterLabel({ kind, state: 'waiting', date: choice.date })}.`);
         void loadList().catch(failure => setError(failure.message));
       },
@@ -1014,6 +1017,8 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, endpoint
     finally { sending.current = false; setBusy(false); }
   }
   useEffect(() => { if (!loading) void loadList().catch(failure => setError(failure.message)); }, [filter]);
+  // Before the focus below, so opening another conversation there supersedes this read.
+  useEffect(() => { if (refreshKey) refreshOnPush.current(); }, [refreshKey]);
   useEffect(() => {
     if (!coach || loading || !focusMessage || focusMessage.revision === handledFocusRevision.current) return;
     handledFocusRevision.current = focusMessage.revision;
@@ -1237,7 +1242,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, endpoint
           const headerWorkoutDate = threadDisplayWorkoutDate(selected);
           const headerSetLabel = threadDisplaySetLabel(selected);
           return (
-            <div className="comm-heading"><div><h2 ref={threadHeading} tabIndex={-1} aria-live="polite">{selected ? threadDisplayTitle(selected) : 'New message'}</h2>{headerWorkoutDate && <p className="comm-muted"><span>Workout · {headerWorkoutDate}{headerSetLabel ? ` · ${headerSetLabel}` : ''}</span>{onOpenWorkout && <> <button onClick={() => onOpenWorkout(headerWorkoutDate, [...messages].reverse().find(message => message.sender === 'client')?.body || selected?.excerpt || selected?.title || '')}>Open workout</button></>}</p>}</div>{currentThread && <button disabled={busy} onClick={() => act({ action: currentThread.addressed_at ? 'reopen' : 'addressed', conversationId: currentThread.id }, currentThread.addressed_at ? 'Reopened for review.' : 'Nothing needed here.')}>{currentThread.addressed_at ? 'Reopen' : 'Nothing needed'}</button>}</div>
+            <div className="comm-heading"><div><h2 ref={threadHeading} tabIndex={-1} aria-live="polite">{selected ? threadDisplayTitle(selected) : 'New message'}</h2>{headerWorkoutDate && <p className="comm-muted"><span>Workout · {headerWorkoutDate}{headerSetLabel ? ` · ${headerSetLabel}` : ''}</span>{onOpenWorkout && <> <button onClick={() => onOpenWorkout(headerWorkoutDate, [...messages].reverse().find(message => message.sender === 'client')?.body || selected?.excerpt || selected?.title || '')}>Open workout</button></>}</p>}</div>{currentThread && <button disabled={busy} onClick={() => act(currentThread.addressed_at ? { action: 'reopen', conversationId: currentThread.id } : { action: 'addressed', conversationId: currentThread.id, ...(messages.length ? { through: messages.at(-1)!.created_at } : {}) }, currentThread.addressed_at ? 'Reopened for review.' : 'Nothing needed here.')}>{currentThread.addressed_at ? 'Reopen' : 'Nothing needed'}</button>}</div>
           );
         })() : (
           formCheckHref ? null : <div className={masterDetail ? 'comm-mobile-bar comm-chat-bar' : 'comm-chat-bar'}>
@@ -1259,7 +1264,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, endpoint
         <ol ref={messagesListRef} className={`comm-messages${!coach ? ' comm-chat-stream' : ''}`}>
           {coach ? messages.map(message => (
             <li key={message.id} data-message-id={message.id} className={[message.sender === 'coach' ? 'comm-from-coach' : '', focusedMessageId === message.id ? 'comm-message-focused' : ''].filter(Boolean).join(' ')}><div className="comm-message-byline"><strong>{message.sender === 'coach' ? coachName : clientName}</strong><time dateTime={new Date(message.created_at).toISOString()}>{dateLabel(message.created_at)}</time></div>{message.body && <p>{message.body}</p>}
-              {selected && onLater && !readOnly && message.sender === 'client' && <MessageLaterControl later={selected.laters?.[message.id]} addressed={Boolean(selected.addressed_at)} disabled={busy}
+              {selected && onLater && !readOnly && message.sender === 'client' && <MessageLaterControl later={selected.laters?.[message.id]} disabled={busy}
                 onPick={kind => onLater(laterTask(message, selected, kind))} onUndo={() => void act({ action: 'undo-later', conversationId: selected.id, messageId: message.id }, 'Later undone.')} />}
               {message.video && <MessageVideo video={message.video} coach={coach} sender={message.sender} loadPlayback={() => loadPlayback(message.id)} archiveUrl={String(attachmentUrl('videos', message.id, '/archive'))} download={{ name: downloadName(message), ensure: onProgress => ensureArchive(message.id, onProgress) }} markup={message.sender === 'client' && selected && !readOnly ? { resume: markupDrafts.some(draft => draft.sourceMessageId === message.id), open: () => void openMarkup({ sourceMessageId: message.id, conversationId: selected.id, title: message.video?.context?.exerciseName || threadDisplayTitle(selected), videoContext: message.video?.context ?? null }) } : null} onMark={message.sender === 'client' && !readOnly ? async change => { await saveVideoMarks(message.id, change); } : null} seek={seek?.messageId === message.id ? seek : null} />}{!readOnly && message.sender === 'client' && message.video && <VideoContextControl context={message.video.context} conversationWorkoutDate={selected?.workout_date} conversationOccurrenceId={selected?.occurrence_id} conversationExerciseName={selected?.exercise_name} messageCreatedAt={message.created_at} workouts={videoWorkouts ?? []} libraryExercises={libraryExercises} onLoadLibrary={loadLibraryExercises} disabled={busy || needSets} onSave={input => saveVideoContext(message.id, input)} onOpenWorkout={onOpenWorkout ? (date) => onOpenWorkout(date, message.body || message.video?.context?.exerciseName || selected?.title || '') : undefined} />}{message.images?.length ? <MessageImages images={message.images} own={message.sender === 'coach'} loadDelivery={() => loadImages(message.id)} sourceOf={sourceOf} /> : null}{['failed', 'sending', 'pending'].includes(message.notification_status || '') && !attachmentInFlight(message) && <button disabled={busy} onClick={async () => { if (sending.current) return; sending.current = true; setBusy(true); try { const result = await api({}, { action: 'notify', messageId: message.id }); setMessages(previous => previous.map(item => item.id === message.id ? result.message : item)); setNotice(result.message.notification_status === 'sent' ? 'Email notification sent.' : 'Message remains on the dashboard. Email notification was not confirmed.'); } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); } finally { sending.current = false; setBusy(false); } }}>Retry email notification</button>}{message.notification_status === 'sent' && <span className="comm-muted">Email notification sent</span>}{!readOnly && message.sender === 'coach' && <FileNoteControl body={message.body} fileNote={message.file_note} disabled={busy} onSave={note => saveFileNote(message.id, note)} />}</li>
           )) : messages.flatMap((message, index) => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { laterDay } from '../../../../src/lib/messageLater';
 import { appointmentClock, type Appointment } from '../../../../src/lib/appointmentTime';
 import CommunicationPanel, { type LaterTask } from '../../../../src/components/dashboard/CommunicationPanel';
@@ -12,22 +12,33 @@ type Props = {
   onDirtyChange?: (dirty: boolean) => void;
   onOpenWorkout?: (date: string, context: string, label?: string) => void;
   focusMessage?: { conversationId: string; messageId?: string; revision: number } | null;
+  /** Whether Messages is the mode on screen, and how many agenda writes the page has stored. */
+  active: boolean;
+  agendaSaves: number;
 };
 
 /**
  * The client's Messages mode (`?view=messages`): the shared Communication
  * panel. ClientSpace mounts it only once Messages is opened, because the panel
- * fetches the thread and marks client messages read.
+ * fetches the thread and marks client messages read. It stays mounted behind the
+ * other modes, so it reads again on return after an agenda was written.
  */
-export default function ClientMessages({ clientName, email, onOpenBuild, onDirtyChange, onOpenWorkout, focusMessage }: Props) {
+export default function ClientMessages({ clientName, email, onOpenBuild, onDirtyChange, onOpenWorkout, focusMessage, active, agendaSaves }: Props) {
   const [later, setLater] = useState<LaterTask | null>(null);
+  const seenSaves = useRef(agendaSaves);
+  const [refreshKey, setRefreshKey] = useState(0);
+  useEffect(() => {
+    if (!active || seenSaves.current === agendaSaves) return;
+    seenSaves.current = agendaSaves;
+    setRefreshKey(key => key + 1);
+  }, [active, agendaSaves]);
   return <div className="mx-auto max-w-6xl px-4 py-6">
     <header className="mb-3 flex items-center justify-between gap-4">
       <div><h1 className="text-2xl font-bold tracking-tight text-gray-900">{clientName}</h1><p className="text-sm text-gray-600">Messages</p></div>
       <button onClick={onOpenBuild} className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-800">Open plan →</button>
     </header>
     {later && <LaterDialog task={later} email={email} clientName={clientName} onClose={() => setLater(null)} />}
-    <CommunicationPanel onLater={setLater} endpoint={`/api/client-communication?email=${encodeURIComponent(email)}`} coach clientName={clientName} onDirtyChange={onDirtyChange} onOpenWorkout={onOpenWorkout} focusMessage={focusMessage} />
+    <CommunicationPanel onLater={setLater} refreshKey={refreshKey} endpoint={`/api/client-communication?email=${encodeURIComponent(email)}`} coach clientName={clientName} onDirtyChange={onDirtyChange} onOpenWorkout={onOpenWorkout} focusMessage={focusMessage} />
   </div>;
 }
 

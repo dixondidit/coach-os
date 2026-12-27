@@ -3,7 +3,7 @@ export const prerender = false;
 import type { APIRoute } from 'astro';
 import { sessionClientDisplayName } from '../../lib/sessionClientRegistry';
 import { resolveFollowUpsDir } from '../../lib/clientFilesPaths';
-import { bulletsTicked, laterDeps } from '../../lib/messageLater';
+import { laterDeps, reopenUnticked, resolveTicked } from '../../lib/messageLater';
 import { mergeLinkedCloseout } from '../../lib/sessionCloseout';
 import { SessionConflictError, SessionNotFoundError, SessionValidationError, validateClientEmail } from '../../lib/sessionReview';
 import { assertSessionWriteOrigin, getSessionStore, readSessionJson, sessionErrorResponse, sessionResponse } from '../../lib/sessionRoute';
@@ -67,8 +67,12 @@ export const POST: APIRoute = async ({ request }) => {
       }
       case 'update': {
         const before = agendas.get(email, agendaId);
+        try { await reopenUnticked(laterDeps(), email, before, body.items); } catch (error) {
+          console.error(`message not reopened: ${error instanceof Error ? error.message : String(error)}`);
+          return sessionResponse({ error: 'Could not reopen the message, so nothing was saved. Coach OS will try again.' }, 502);
+        }
         const agenda = agendas.update(email, agendaId, revision, { items: body.items, exercises: body.exercises, liveNote: body.liveNote, scheduledDate: body.scheduledDate, status: body.status });
-        await bulletsTicked(laterDeps(), email, before, agenda);
+        await resolveTicked(laterDeps(), email, before, agenda);
         return sessionResponse({ agenda });
       }
       case 'link': {

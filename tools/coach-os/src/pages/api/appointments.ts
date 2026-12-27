@@ -19,11 +19,9 @@ export const POST: APIRoute = async ({ request }) => {
     assertSessionWriteOrigin(request);
     const body = await readSessionJson(request);
     const response = await appointments(new URLSearchParams(), body);
-    // The session has moved either way, so trouble here is logged, not reported as a failed booking.
+    // The session has changed either way: trouble here is logged and caught up with when Messages is next read.
     if (response.ok && body.action !== 'create' && typeof body.email === 'string') {
-      await sessionsChanged(laterDeps(), body.email.trim().toLowerCase()).catch((error: unknown) => {
-        console.error(`Agenda messages did not follow the session: ${error instanceof Error ? error.message : String(error)}`);
-      });
+      await sessionsChanged(laterDeps(), body.email.trim().toLowerCase());
     }
     return response;
   } catch (error) { return sessionErrorResponse(error); }

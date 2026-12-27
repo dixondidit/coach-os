@@ -37,14 +37,16 @@ const sqlite = new DatabaseSync(':memory:');
 for (const file of migrationFiles('db/migrations')) sqlite.exec(readFileSync(`db/migrations/${file}`, 'utf8'));
 const db = d1(sqlite);
 
-/** The Worker, as Coach OS reaches it. `workerDown` stops the conversation writes alone. */
+/** The Worker, as Coach OS reaches it. `workerDown` stops the conversation writes alone, `appointmentsDown` the booking reads. */
 let workerDown = false;
+let appointmentsDown = false;
 mock.method(globalThis, 'fetch', async (input: URL | string, init: RequestInit = {}) => {
   const url = new URL(input);
   const email = url.searchParams.get('email') ?? '';
   const body = init.body ? JSON.parse(String(init.body)) : null;
   try {
     if (url.pathname === '/api/admin/appointments') {
+      if (!body && url.searchParams.has('id') && appointmentsDown) return Response.json({ error: 'Down' }, { status: 503 });
       return body ? await writeAppointments({ ...service, db, request: new Request(url, { method: 'POST', body: JSON.stringify(body) }) }) : await adminAppointments({ ...service, db, url, timeZone });
     }
     if (url.pathname.endsWith('/uploaded')) return Response.json({ message: await reply(email, conversationOf(decodeURIComponent(url.pathname.split('/').at(-2)!))) });
@@ -62,7 +64,7 @@ test.beforeEach(() => {
   mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-03-01T18:00:00Z') });
   sqlite.exec('DELETE FROM session_appointments');
 });
-test.afterEach(() => { mock.timers.reset(); workerDown = false; });
+test.afterEach(() => { mock.timers.reset(); workerDown = false; appointmentsDown = false; });
 test.after(async () => { getSessionStore().close(); await rm(dataDir, { recursive: true, force: true }); });
 
 const uuid = () => crypto.randomUUID();
@@ -90,8 +92,8 @@ async function client() {
   const conversationId: string = message.conversation_id;
   const messages = (body?: Record<string, unknown>, query = '') => call(body ? communicationApi.POST : communicationApi.GET, `/api/client-communication?email=${email}${query}`, body);
   const agendas = () => getSessionStore().agendas.list(email);
-  const book = async (date: string) => {
-    await call(appointmentsApi.POST, '/api/appointments', { action: 'create', requestId: uuid(), email, date, time: '09:00', minutes: 50, timeZone, count: 1 });
+  const book = async (date: string, time = '09:00') => {
+    await call(appointmentsApi.POST, '/api/appointments', { action: 'create', requestId: uuid(), email, date, time, minutes: 50, timeZone, count: 1 });
     return (await call(appointmentsApi.GET, `/api/appointments?email=${email}`)).appointments.at(-1) as { id: string; revision: number };
   };
   const bullet = (messageId: string = message.id) => agendas().flatMap((agenda) => agenda.items.map((item) => ({ agenda, item }))).findLast(({ item }) => item.message?.messageId === messageId);
@@ -105,8 +107,8 @@ async function client() {
     state: async (messageId: string = message.id) => (await messages(undefined, `&conversationId=${conversationId}`)).conversation.laters[messageId],
     addressed: () => (sqlite.prepare('SELECT addressed_at FROM client_conversations WHERE id = ?').get(conversationId) as { addressed_at: number | null }).addressed_at !== null,
     followUps: () => readQueue(process.env.COACH_OS_FOLLOW_UPS_DIR!).items.filter((item) => item.email === email),
-    check: async (checked: boolean) => {
-      const { agenda, item } = bullet()!;
+    check: async (checked: boolean, messageId: string = message.id) => {
+      const { agenda, item } = bullet(messageId)!;
       return call(agendaApi.POST, '/api/session-agenda', { action: 'update', email, agendaId: agenda.agendaId, revision: agenda.revision, items: agenda.items.map((entry) => (entry.id === item.id ? { ...entry, checked } : entry)) });
     },
     session: (appointment: { id: string; revision: number }, over: Record<string, unknown>) =>
@@ -260,7 +262,7 @@ test('Nothing needed closes everything still open for the conversation', async (
   const other = (await c.write('Unrelated.')).message;
   await c.messages({ action: 'later', kind: 'reply', conversationId: other.conversation_id, messageId: other.id, through: other.created_at, text: 'Unrelated', date: '2027-03-03' });
 
-  await c.messages({ action: 'addressed', conversationId: c.conversationId });
+  await c.messages({ action: 'addressed', conversationId: c.conversationId, through: second.created_at });
   assert.equal(c.addressed(), true);
   assert.equal(c.bullet(second.id), undefined);
   assert.deepEqual(c.followUps().map(({ title, state }) => ({ title, state })), [{ title: 'Knee click', state: 'closed' }, { title: 'Unrelated', state: 'open' }]);
@@ -288,6 +290,134 @@ test('follow-ups added by hand stay outside the limit, and Done on the Follow-up
   assert.equal(summary.room, OPEN_CAP);
   assert.ok(summary.byHand >= OPEN_CAP);
   assert.equal(c.addressed(), true);
+});
+
+test('Nothing needed never covers a message the coach has not seen, and then closes nothing', async () => {
+  const c = await client();
+  await c.later('reply', '2027-03-03');
+  await c.write('One more thing.', c.conversationId);
+  await assert.rejects(c.messages({ action: 'addressed', conversationId: c.conversationId, through: c.message.created_at }), /409.*written since/);
+  assert.equal(c.followUps()[0]!.state, 'open');
+  assert.equal(await c.toReview(), true);
+});
+
+test('two Laters in one conversation can be finished in either order', async () => {
+  for (const newestFirst of [true, false]) {
+    const c = await client();
+    await c.later('discuss', '2027-03-04');
+    const second = (await c.write('Also my shoulder.', c.conversationId)).message;
+    await c.later('discuss', '2027-03-04', { messageId: second.id, through: second.created_at });
+    const order = newestFirst ? [second.id, c.message.id] : [c.message.id, second.id];
+    await c.check(true, order[0]);
+    assert.equal(await c.toReview(), false, 'the other one still waits');
+    await c.check(true, order[1]);
+    assert.equal(c.addressed(), true, `newest first: ${newestFirst}`);
+  }
+});
+
+test('an overdue reply keeps the conversation in To review when something else in it is ticked, until it is answered', async () => {
+  const c = await client();
+  const second = (await c.write('Also my shoulder.', c.conversationId)).message;
+  await c.later('reply', '2027-03-02', { through: second.created_at });
+  await c.later('discuss', '2027-03-04', { messageId: second.id, through: second.created_at });
+  toDay('2027-03-03');
+  await c.check(true, second.id);
+  assert.equal(c.addressed(), false);
+  assert.equal(await c.toReview(), true);
+  await c.messages({ action: 'send', messageId: uuid(), conversationId: c.conversationId, body: 'Rest it.' });
+  assert.equal(await c.toReview(), false);
+});
+
+test('a reply settles a missed bullet, so it does not hold a later choice back', async () => {
+  const c = await client();
+  await c.later('discuss', '2027-03-02');
+  toDay('2027-03-03');
+  assert.equal((await c.state()).state, 'missed');
+  await c.messages({ action: 'send', messageId: uuid(), conversationId: c.conversationId, body: 'Rest it.' });
+  assert.equal(await c.state(), undefined);
+  const next = (await c.write('Better now.', c.conversationId)).message;
+  await c.later('reply', '2027-03-05', { messageId: next.id, through: next.created_at });
+  assert.equal(await c.toReview(), false);
+});
+
+test('two sessions on one day: moving one takes only its own bullet', async () => {
+  const c = await client();
+  const second = (await c.write('Also my shoulder.', c.conversationId)).message;
+  const morning = await c.book('2027-03-04', '09:00');
+  const evening = await c.book('2027-03-04', '17:00');
+  await c.later('discuss', '2027-03-04', { appointmentId: morning.id, through: second.created_at });
+  await c.later('discuss', '2027-03-04', { messageId: second.id, appointmentId: evening.id, through: second.created_at });
+  await c.session(morning, moveTo('2027-03-09'));
+  assert.equal(c.bullet()!.agenda.scheduledDate, '2027-03-09');
+  assert.equal(c.bullet(second.id)!.agenda.scheduledDate, '2027-03-04');
+  await c.session(evening, { action: 'cancel' });
+  assert.equal((await c.state(second.id)).cancelled, true);
+  assert.equal(await c.toReview(), true);
+});
+
+test('a session change the booking read missed is caught up with when Messages is next read', async () => {
+  const c = await client();
+  const booked = await c.book('2027-03-04');
+  await c.later('discuss', '2027-03-04', { appointmentId: booked.id });
+  appointmentsDown = true;
+  await c.session(booked, { action: 'cancel' });
+  assert.equal(await c.toReview(), false);
+  appointmentsDown = false;
+  assert.equal(await c.toReview(), true);
+  assert.equal(c.agendas().filter((agenda) => agenda.status === 'active').length, 0, 'the agenda started for that session goes with it');
+  // A choice made from a dialog opened before the cancellation is corrected at once.
+  const { conversation } = await c.later('discuss', '2027-03-04', { appointmentId: booked.id });
+  assert.equal(conversation.laters[c.message.id].cancelled, true);
+});
+
+test('undo and untick change nothing here until the Worker has answered', async () => {
+  const c = await client();
+  await c.messages({ action: 'addressed', conversationId: c.conversationId, through: c.message.created_at });
+  await c.later('discuss', '2027-03-04', { addressed: true });
+  workerDown = true;
+  await assert.rejects(c.undo(), /503/);
+  workerDown = false;
+  assert.equal((await c.state()).state, 'waiting');
+  await c.undo();
+  assert.equal(c.addressed(), true);
+
+  await c.later('discuss', '2027-03-04');
+  await c.check(true);
+  workerDown = true;
+  await assert.rejects(c.check(false), /502/);
+  assert.equal(c.bullet()!.item.checked, true);
+  workerDown = false;
+  // Undo from a page that has not heard about the tick leaves it settled.
+  const { conversation } = await c.undo();
+  assert.equal(conversation.laters[c.message.id].state, 'done');
+  assert.equal(c.addressed(), true);
+});
+
+test('snoozing a Reply later on the Follow-ups page moves its day, and sending from there settles the message', async () => {
+  const c = await client();
+  await c.later('reply', '2027-03-02');
+  const key = c.followUps()[0]!.key;
+  toDay('2027-03-03');
+  assert.equal(await c.toReview(), true);
+  await call(followUpsApi.POST, '/api/follow-ups', { action: 'snooze', key, until: '2027-03-06' });
+  assert.deepEqual(await c.state(), { kind: 'reply', state: 'waiting', date: '2027-03-06' });
+  assert.equal(await c.toReview(), false);
+
+  // The nightly job's own draft for the conversation, sent from its card, answers it too.
+  const draft = { key: `thread:${uuid()}#1`, email: c.email, client: 'Client', kind: 'owed', title: 'Reply about the knee', source: 'Open thread', prepared: { type: 'message', text: 'Slow the descent.', conversationId: c.conversationId } };
+  assert.equal((await call(followUpsApi.POST, '/api/follow-ups', { action: 'queue', item: draft })).action, 'queued');
+  await call(followUpsApi.POST, '/api/follow-ups', { action: 'send', key: draft.key, text: 'Slow the descent.' });
+  assert.deepEqual(c.followUps().map((item) => item.outcome), ['sent', 'sent']);
+  assert.equal(await c.toReview(), false);
+});
+
+test('a review page of nothing but waiting conversations reads on to the next one', async () => {
+  const c = await client();
+  const waiting = [];
+  for (let n = 0; n < 51; n++) waiting.push((await c.write(`Note ${n}`)).message);
+  for (const message of waiting) await c.messages({ action: 'later', kind: 'reply', conversationId: message.conversation_id, messageId: message.id, through: message.created_at, text: 'Note', date: '2027-03-03' });
+  const { conversations } = await c.messages(undefined, '&filter=review');
+  assert.deepEqual(conversations.map(({ id }: { id: string }) => id), [c.conversationId]);
 });
 
 test("Today's inbox drops a waiting conversation's video until it is due", async () => {
