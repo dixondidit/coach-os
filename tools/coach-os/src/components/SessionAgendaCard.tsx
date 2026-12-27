@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { coachDay } from '../lib/dateKeys';
 import { agendaReference, startBlankAgenda, type AgendaSaveState } from '../lib/liveAgenda';
 import { formatShortDate } from '../lib/todayDashboard';
+import AgendaMessageLinks from './AgendaMessageLinks';
+import type { OpenLedgerVideo } from './DayLedgerView';
 import { ExerciseAgendaContext } from './ExerciseAgenda';
 import type { LedgerDay } from '../lib/dayLedger';
 import { useSessionAgendas } from './useSessionAgendas';
@@ -18,19 +20,22 @@ import { useSessionAgendas } from './useSessionAgendas';
  * Chicago date, even while another day's agenda is on screen, so an
  * unplanned visit still gets its own note.
  *
+ * A bullet from Messages (issue #82) links to its message and plays its video
+ * here, so a live call beside it carries on.
+ *
  * `date` is the day the Cockpit opened on; the card opens on that day's
  * agenda, else the next one. `active` is true while the Cockpit is the mode on
  * screen. `onDirtyChange` hears true only while an edit is unsaved or failed;
  * `onStored` is called each time a write is stored.
  */
-type Props = { children?: ReactNode; email: string; date?: string; workoutDate?: string; workouts?: Record<string, LedgerDay>; active: boolean; onDirtyChange?: (dirty: boolean) => void; onStored?: () => void };
+type Props = { children?: ReactNode; email: string; date?: string; workoutDate?: string; workouts?: Record<string, LedgerDay>; active: boolean; onDirtyChange?: (dirty: boolean) => void; onStored?: () => void; onOpenMessage?: OpenLedgerVideo };
 
 /** The store's limit on a live note. */
 const NOTE_LIMIT = 20_000;
 
 const clock = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
-export default function SessionAgendaCard({ email, date, workoutDate, workouts, active, onDirtyChange, onStored, children }: Props) {
+export default function SessionAgendaCard({ email, date, workoutDate, workouts, active, onDirtyChange, onStored, onOpenMessage, children }: Props) {
   const agendas = useSessionAgendas(email, date, active, onDirtyChange, onStored);
   const { selected, live } = agendas;
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -150,6 +155,7 @@ export default function SessionAgendaCard({ email, date, workoutDate, workouts, 
                   <input type="checkbox" checked={item.checked} onChange={() => live.toggle(item.id)} />
                   <span className="agenda-text"><b>{index + 1}</b> {item.text}{item.tag && <> <small>{item.tag}</small></>}</span>
                 </label>
+                {item.message && <AgendaMessageLinks email={email} text={item.text} message={item.message} onOpenMessage={onOpenMessage} />}
                 <button type="button" className="agenda-ref" aria-label={`Tick bullet ${index + 1} and add it to the note`} title={`Tick and add ${agendaReference(index + 1).trim()} to the note`} onClick={() => reference(item.id, index + 1)}>
                   #{index + 1} →<span> note</span>
                 </button>

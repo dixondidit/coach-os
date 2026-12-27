@@ -33,7 +33,7 @@ export default function FollowUpTriage({ initial }: { initial: TriageView }) {
         <div className="triage-meter" aria-hidden="true">
           {Array.from({ length: summary.cap }, (_, index) => <i key={index} data-on={index < waiting || undefined} />)}
         </div>
-        <p className="triage-sub">{formatDay(today)} · {summary.snoozed} snoozed · weekly list {summary.weekly}</p>
+        <p className="triage-sub">{formatDay(today)} · {summary.snoozed} snoozed · weekly list {summary.weekly}{summary.byHand > 0 && ` · ${summary.byHand} added by hand, not counted`}</p>
 
         {open.length === 0 && <p className="triage-empty">Nothing to triage.</p>}
         {open.map((item) => <TriageCard key={item.key} item={item} today={today} onUpdate={update} />)}

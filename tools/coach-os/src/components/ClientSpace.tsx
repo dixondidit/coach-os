@@ -305,6 +305,8 @@ function Workspace(props: Props) {
                     onDirtyChange={actions.communicationDirty}
                     onOpenWorkout={actions.openWorkout}
                     focusMessage={messageFocus}
+                    active={mode === 'messages'}
+                    agendaSaves={agendaSaves}
                 />
             </div>}
 

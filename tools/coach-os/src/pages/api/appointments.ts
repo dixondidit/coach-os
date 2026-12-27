@@ -2,6 +2,7 @@ export const prerender = false;
 
 import type { APIRoute } from 'astro';
 import { libraryServiceHeaders } from '../../lib/libraryApi';
+import { laterDeps, sessionsChanged } from '../../lib/messageLater';
 import { assertSessionWriteOrigin, readSessionJson, sessionErrorResponse, sessionResponse, SESSION_PRIVATE_HEADERS } from '../../lib/sessionRoute';
 
 export const GET: APIRoute = async ({ url }) => {
@@ -16,7 +17,13 @@ export const GET: APIRoute = async ({ url }) => {
 export const POST: APIRoute = async ({ request }) => {
   try {
     assertSessionWriteOrigin(request);
-    return appointments(new URLSearchParams(), await readSessionJson(request));
+    const body = await readSessionJson(request);
+    const response = await appointments(new URLSearchParams(), body);
+    // The session has changed either way: trouble here is logged and caught up with when Messages is next read.
+    if (response.ok && body.action !== 'create' && typeof body.email === 'string') {
+      await sessionsChanged(laterDeps(), body.email.trim().toLowerCase());
+    }
+    return response;
   } catch (error) { return sessionErrorResponse(error); }
 };
 

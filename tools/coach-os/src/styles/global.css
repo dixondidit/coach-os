@@ -587,6 +587,9 @@ button.agenda-date { cursor: pointer; }
 .agenda-text small { border: 1px solid var(--today-border); border-radius: 4px; padding: 0 4px; font-size: 10.5px; font-weight: 650; white-space: nowrap; color: var(--today-muted); }
 .agenda-items li[data-checked] .agenda-text { color: var(--today-faint); text-decoration: line-through; }
 .agenda-items li[data-checked] .agenda-text small { display: inline-block; text-decoration: none; }
+/* A bullet from Messages: its links sit on their own line, so the text keeps the card's width. */
+.agenda-items li:has(.agenda-message) { flex-wrap: wrap; }
+.agenda-message { display: flex; order: 1; flex-basis: 100%; gap: 12px; padding-left: 23px; font-size: 11.5px; }
 .agenda-ref { flex: none; border: 1px solid var(--today-border); border-radius: 6px; padding: 0 6px; font: inherit; font-size: 11px; font-weight: 650; white-space: nowrap; color: var(--today-accent); background: var(--coach-card); cursor: pointer; }
 .agenda-ref:hover { background: var(--today-accent-soft); }
 .agenda-note textarea { display: block; width: 100%; min-height: 120px; border: 1px solid var(--coach-control); border-radius: 8px; padding: 7px 9px; font: inherit; font-size: 13px; line-height: 1.45; color: var(--today-ink); background: var(--coach-surface); resize: vertical; }

@@ -31,7 +31,8 @@ import { autoRestTimer, setAutoRestTimer } from './clientAutoRestTimer';
 const actionSchema = z.discriminatedUnion('action', [
   communicationSendSchema.extend({ action: z.literal('send') }),
   z.object({ action: z.literal('read'), conversationId: z.string().min(1).max(100), through: z.number().int().nonnegative() }).strict(),
-  z.object({ action: z.enum(['addressed', 'reopen']), conversationId: z.string().min(1).max(100) }).strict(),
+  z.object({ action: z.literal('addressed'), conversationId: z.string().min(1).max(100), through: z.number().int().nonnegative().optional() }).strict(),
+  z.object({ action: z.literal('reopen'), conversationId: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal('brief'), summary: z.string().max(12000), privateNote: z.string().max(12000) }).strict(),
   z.object({ action: z.literal('notify'), messageId: z.string().uuid() }).strict(),
   ...fileNoteActions,
@@ -184,7 +185,7 @@ export async function communicationPost(options: {
     await notifyCommunication(options.db, options.email, input.messageId, options.resendApiKey, options.send, emailOptions);
     return { message: await communicationMessage(options.db, options.email, input.messageId) };
   }
-  await updateConversationState(options.db, options.email, input.conversationId, options.role, input.action, input.action === 'read' ? input.through : undefined);
+  await updateConversationState(options.db, options.email, input.conversationId, options.role, input.action, input.action === 'reopen' ? undefined : input.through);
   const conversation = options.role === 'coach'
     ? await coachConversationFor(options.db, options.email, input.conversationId)
     : clientConversation(await conversationFor(options.db, options.email, input.conversationId));

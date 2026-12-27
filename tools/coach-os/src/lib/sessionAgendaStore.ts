@@ -15,7 +15,29 @@ import {
 export type SessionAgendaStatus = 'active' | 'closed' | 'cancelled';
 
 /** One approved bullet. `id` is the caller's, stable across edits, so a check-off survives a reorder. */
-export type SessionAgendaItem = { id: string; text: string; tag: string; checked: boolean };
+export type SessionAgendaItem = { id: string; text: string; tag: string; checked: boolean; message?: AgendaMessage };
+
+const agendaMessageSchema = z.strictObject({
+  conversationId: z.string().min(1).max(100),
+  messageId: z.string().min(1).max(100),
+  /** The newest message the coach had on screen: anything the client writes after it is not covered. */
+  through: z.number().int().nonnegative(),
+  savedAt: z.number().int().nonnegative(),
+  /** The message has a video, so the live call offers it. */
+  video: z.boolean().optional(),
+  /** The booked session it waits for, and the day that session was on. The bullet follows it to another day. */
+  session: z.strictObject({ id: z.string().min(1).max(100), date: z.string().max(10) }).optional(),
+  /** When that session was cancelled. */
+  cancelledAt: z.number().int().optional(),
+  /** Its day went by, and then a reply or Nothing needed dealt with the message. */
+  settled: z.boolean().optional(),
+  /** The conversation was already out of To review, so undo puts it back. */
+  addressed: z.boolean().optional(),
+  /** The agenda was started for this bullet, so undo takes it away again. */
+  startedAgenda: z.boolean().optional(),
+});
+/** The client message a bullet came from (issue #82). */
+export type AgendaMessage = z.infer<typeof agendaMessageSchema>;
 
 // Store only the demo reference. Show obtains a fresh signed URL on every play.
 const exerciseSchema = z.strictObject({
@@ -111,7 +133,7 @@ export function validateAgendaItems(value: unknown): SessionAgendaItem[] {
   const seen = new Set<string>();
   return value.map((entry: unknown) => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new SessionValidationError('Each agenda item must be an object');
-    const { id, text, tag = '', checked = false } = entry as Record<string, unknown>;
+    const { id, text, tag = '', checked = false, message } = entry as Record<string, unknown>;
     if (typeof id !== 'string' || !ITEM_ID_RE.test(id)) throw new SessionValidationError('Agenda item id is invalid');
     if (seen.has(id)) throw new SessionValidationError('Agenda item ids must be unique');
     seen.add(id);
@@ -119,7 +141,9 @@ export function validateAgendaItems(value: unknown): SessionAgendaItem[] {
     if (text.length > MAX_ITEM_TEXT) throw new SessionValidationError('Agenda item text is too long');
     if (typeof tag !== 'string' || tag.length > MAX_TAG) throw new SessionValidationError('Agenda item tag is invalid');
     if (typeof checked !== 'boolean') throw new SessionValidationError('Agenda item checked must be a boolean');
-    return { id, text: text.trim(), tag: tag.trim(), checked };
+    const source = agendaMessageSchema.optional().safeParse(message);
+    if (!source.success) throw new SessionValidationError('Agenda item message is invalid');
+    return { id, text: text.trim(), tag: tag.trim(), checked, ...(source.data ? { message: source.data } : {}) };
   });
 }
 

@@ -317,7 +317,7 @@ test('Cockpit counts only unread client messages, including legacy feedback, wit
   db.sqlite.exec('PRAGMA query_only = ON');
   const threads = await coachInbox(db, email);
   assert.equal(threads.length, 2);
-  assert.deepEqual({ ...threads.find(t => t.id === 'thread') }, { id: 'thread', title: 'Test', unread: 1, video: 'old' });
+  assert.deepEqual({ ...threads.find(t => t.id === 'thread') }, { id: 'thread', title: 'Test', updated_at: 3000, unread: 1, last_client_at: 2500, video: 'old' });
   assert.deepEqual(await coachInbox(db, 'other@example.com'), []);
   db.sqlite.exec('PRAGMA query_only = OFF');
   db.sqlite.exec("UPDATE client_conversations SET addressed_at = 4000, coach_read_at = 4000 WHERE id = 'thread'");
