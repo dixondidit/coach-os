@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, emptyHistory, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, loopDone, loopRange, moveShapes, nextRate, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes,
+  DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, loopDone, loopFrames, loopRange, moveShapes, nextRate, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes,
   type CompareLayout, type MarkupHistory, type MarkupLoop, type MarkupTool, type Point, type Shape, type Zoom,
 } from '../../lib/frameMarkup';
 import { deleteMarkupDraft, loadMarkupDraft, saveMarkupDraft, type MarkupDraft, type MarkupDraftPanel } from '../../lib/markupDrafts';
@@ -242,6 +242,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   function close(force = false) {
     if (!force && voiceOver && voiceOver.phase !== 'setup' && !window.confirm('Close the mark-up? The voice-over will be lost.')) return;
     finished.current = true;
+    pause();
     if (dialog.current?.open) dialog.current.close();
     void saving.current.then(onClose);
   }
@@ -284,15 +285,12 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     setSeeking(false);
     setTime(element.currentTime);
   }
-  /** `resuming`, the loop's last frame has been seen already, however briefly. */
-  function pastLoop(resuming = false) {
-    const shown = onScreen.current;
-    return loop.on && loopDone(position(), shown && { mediaTime: shown.mediaTime, forMs: resuming ? Infinity : performance.now() - shown.at }, loopRange(loop, duration).end, frame, rate, duration);
-  }
-  /** With the loop on, playing from outside it starts at its start. */
+  const looping = loopFrames(loop, frame, duration);
+  const toLoopStart = () => seekTo(loopRange(loop, duration).start);
+  /** With the loop on, playing from outside it, or from its last frame, starts at its start. */
   function play() {
-    const { start } = loopRange(loop, duration);
-    if (pastLoop(true) || (loop.on && seen() < start - frame / 2)) seekTo(start);
+    const at = frameAt(seen(), frame);
+    if (loop.on && (at < looping.first || at >= looping.last)) toLoopStart();
     void video.current?.play().catch(() => undefined);
   }
   function pause() {
@@ -307,8 +305,12 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     pause();
     seekTo(stepTime(seen(), direction, frame, duration));
   }
-  /** A jump leaves the video playing if it was. */
-  function jump(seconds: number) { seekTo(jumpTime(seen(), seconds, frame, duration)); }
+  /** A jump leaves the video playing if it was. Out of a loop that is playing, it lands on the loop's start. */
+  function jump(seconds: number) {
+    const target = jumpTime(seen(), seconds, frame, duration);
+    const at = frameAt(target, frame);
+    if (loop.on && playing && (at < looping.first || at > looping.last)) toLoopStart(); else seekTo(target);
+  }
   function changeRate(next: number) {
     setRate(next);
     if (video.current) video.current.playbackRate = next;
@@ -345,7 +347,10 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     if (!playing || !loop.on) return;
     let handle = 0;
     const check = () => {
-      if (video.current && !video.current.seeking && pastLoop()) seekTo(loopRange(loop, duration).start);
+      const shown = onScreen.current;
+      // Turned on while the video plays before the loop, it goes to the start too, give or take the frame the clock can lag.
+      if (video.current && !video.current.seeking && (frameAt(position(), frame) < looping.first - 1
+        || loopDone(position(), shown && { mediaTime: shown.mediaTime, forMs: performance.now() - shown.at }, looping.last, frame, rate))) toLoopStart();
       handle = requestAnimationFrame(check);
     };
     handle = requestAnimationFrame(check);
@@ -650,6 +655,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   function show(next: 'video' | number) {
     commitText();
     setComparing(false);
+    // A stroke still being drawn belongs to the still it was started on.
+    drawing.current = null;
     // Out of sight, the video waits where it was left.
     if (next !== 'video') pause();
     setView(next);

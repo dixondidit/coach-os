@@ -163,7 +163,7 @@ test('On an iPhone, Coach steps a client video with on-screen buttons, grabs fra
       expect(box.height, name).toBeGreaterThanOrEqual(40);
     }
     await onScreen(page, dialog.getByRole('slider', { name: 'Scrub' }));
-    await expect(dialog.getByRole('button', { name: 'Keyboard shortcuts' })).toBeHidden();
+    await onScreen(page, dialog.getByRole('button', { name: 'Keyboard shortcuts' }));
     expect((await dialog.getByRole('button', { name: 'Grab frame' }).boundingBox())!.y).toBeGreaterThan(videoBox.y + videoBox.height);
     await fitsTheScreen(dialog);
     await page.screenshot({ path: `${shots}/player.png` });

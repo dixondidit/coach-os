@@ -415,6 +415,12 @@ test('Coach moves through a rep with jumps, a loop, the scrub bar and shortcuts'
     const wrapped = shown.filter((_frame, index) => shown[index + 1] < shown[index]);
     expect(wrapped.length, shown.join()).toBeGreaterThanOrEqual(2);
     expect([...new Set(wrapped)], shown.join()).toEqual([20]);
+    // A jump out of the playing loop lands on its start.
+    await page.keyboard.press('j');
+    await settled();
+    expect((await videoState(dialog)).time).toBeGreaterThanOrEqual(0.5);
+    expect((await videoState(dialog)).time).toBeLessThan(0.7);
+    expect(await paused()).toBe(false);
     await page.keyboard.press('Shift+O');
     await expect(time).toHaveText('0:00.68 / 0:02.00');
     expect(await paused()).toBe(true);
@@ -483,6 +489,16 @@ test('Coach moves through a rep with jumps, a loop, the scrub bar and shortcuts'
     await expect(stills.nth(1)).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('ArrowUp');
     await expect(stills.nth(0)).toHaveAttribute('aria-pressed', 'true');
+    // A stroke still being drawn does not land on the next still.
+    const surface = (await canvas.boundingBox())!;
+    await page.mouse.move(surface.x + 40, surface.y + 40);
+    await page.mouse.down();
+    await page.mouse.move(surface.x + 120, surface.y + 90);
+    await page.keyboard.press('ArrowDown');
+    await expect(stills.nth(1)).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.up();
+    await expect(button('Clear')).toBeDisabled();
+    await page.keyboard.press('ArrowUp');
     await page.keyboard.press('v');
     // A still opened in the middle of a drag leaves the video paused.
     await page.keyboard.press('k');

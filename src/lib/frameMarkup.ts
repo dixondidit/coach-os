@@ -262,6 +262,14 @@ export function loopRange(loop: MarkupLoop, duration: number) {
   return { start: loop.start ?? 0, end: loop.end ?? duration };
 }
 
+/** Which frame of the video shows at a time. */
+export const frameAt = (time: number, frameSeconds: number) => Math.floor(time / frameSeconds + 1e-6);
+/** The loop's first and last frames. The video's own last frame starts before its duration, whatever the loop's end says. */
+export function loopFrames(loop: MarkupLoop, frameSeconds: number, duration: number) {
+  const { start, end } = loopRange(loop, duration);
+  return { first: frameAt(start, frameSeconds), last: Math.min(frameAt(end, frameSeconds), Math.ceil(duration / frameSeconds - 1e-6) - 1) };
+}
+
 /** The frame on screen, as the browser reported it, and how long it has been there. */
 export type ShownFrame = { mediaTime: number; forMs: number };
 /**
@@ -269,15 +277,13 @@ export type ShownFrame = { mediaTime: number; forMs: number };
  * start. The video's clock can read a whole frame behind the picture, so the
  * frame on screen decides. It goes back a quarter of the last frame's time
  * early, or two display refreshes if that is longer, so the next frame does not
- * appear; the last one stays up until the seek lands. The clock decides at the
- * end of the video, and where the browser does not report frames.
+ * appear; the last one stays up until the seek lands. The clock decides only
+ * while the browser has reported no frame.
  */
-export function loopDone(current: number, shown: ShownFrame | null, end: number, frameSeconds: number, rate: number, duration: number) {
+export function loopDone(current: number, shown: ShownFrame | null, last: number, frameSeconds: number, rate: number) {
   const refresh = 1 / 60;
-  const last = Math.floor(end / frameSeconds + 1e-6);
-  const lasts = frameSeconds / rate;
-  if (current + rate * refresh >= duration) return true;
   if (!shown) return current + Math.min(frameSeconds / 2, rate * refresh) >= (last + 1) * frameSeconds;
+  const lasts = frameSeconds / rate;
   const index = Math.round(shown.mediaTime / frameSeconds);
   return index > last || (index === last && shown.forMs / 1000 >= lasts - Math.max(lasts / 4, 2 * refresh));
 }

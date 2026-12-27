@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  DEFAULT_FRAME_SECONDS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, moveShapes, placeShapes, emptyHistory, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, loopDone, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes, type Shape,
+  DEFAULT_FRAME_SECONDS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, moveShapes, placeShapes, emptyHistory, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes, type Shape,
 } from '../src/lib/frameMarkup';
 import { STILL_CONFIRM_RETRY_MS, newStillUpload, restorableStillUpload, stillUploadExpired, type StillUpload } from '../src/lib/stillUploads';
 
@@ -63,24 +63,26 @@ test('the loop turns on once both ends are set, and an end on the wrong side of 
   assert.deepEqual(setLoopEdge(both, 'end', 0.5, frame), { start: null, end: 0.5, on: false });
 });
 
-test('the loop goes back once its last frame has had its time on screen, however far behind the clock reads', () => {
-  const frame = 1 / 30, end = 20.5 * frame;
+test('the loop goes back once its last frame has had its time on screen, wherever the clock reads', () => {
+  const frame = 1 / 30;
   const showing = (index: number, forMs: number) => ({ mediaTime: Math.round(index * frame * 1000) / 1000, forMs });
   // At 0.1× a frame stays up for 333 ms.
-  assert.equal(loopDone(19.5 * frame, showing(19, 5000), end, frame, 0.1, 2), false);
-  assert.equal(loopDone(19.5 * frame, showing(20, 200), end, frame, 0.1, 2), false);
-  assert.equal(loopDone(19.5 * frame, showing(20, 260), end, frame, 0.1, 2), true);
-  assert.equal(loopDone(19.5 * frame, showing(21, 0), end, frame, 0.1, 2), true);
+  assert.equal(loopDone(19.5 * frame, showing(19, 5000), 20, frame, 0.1), false);
+  assert.equal(loopDone(19.5 * frame, showing(20, 200), 20, frame, 0.1), false);
+  assert.equal(loopDone(19.5 * frame, showing(20, 260), 20, frame, 0.1), true);
+  assert.equal(loopDone(19.5 * frame, showing(21, 0), 20, frame, 0.1), true);
   // Nor does a clock ahead of the picture skip the last frame.
-  assert.equal(loopDone(20.75 * frame, showing(19, 40), end, frame, 1, 2), false);
-  // Without reported frames, the clock decides.
-  for (const rate of [0.1, 1, 2]) {
-    assert.equal(loopDone(20.1 * frame, null, end, frame, rate, 2), false, `${rate}×`);
-    assert.equal(loopDone(20.99 * frame, null, end, frame, rate, 2), true, `${rate}×`);
-  }
-  // With no end set it goes back just before the video would stop.
-  assert.equal(loopDone(1.9, null, 2, frame, 1, 2), false);
-  assert.equal(loopDone(1.99, null, 2, frame, 1, 2), true);
+  assert.equal(loopDone(20.99 * frame, showing(19, 40), 20, frame, 1), false);
+  // Until a frame is reported, the clock decides.
+  assert.equal(loopDone(20.1 * frame, null, 20, frame, 2), false);
+  assert.equal(loopDone(20.99 * frame, null, 20, frame, 0.1), true);
+});
+
+test('a loop with an end left open runs to the first or last frame of the video', () => {
+  const frame = 1 / 30;
+  assert.deepEqual(loopFrames({ start: 0.5, end: 15.5 * frame + 0.5, on: true }, frame, 2), { first: 15, last: 30 });
+  assert.deepEqual(loopFrames({ ...NO_LOOP, on: true }, frame, 2), { first: 0, last: 59 });
+  assert.deepEqual(loopFrames({ ...NO_LOOP, end: 2, on: true }, frame, 1.99), { first: 0, last: 59 });
 });
 
 test('shortcuts ignore Cmd, Ctrl and Alt, take Shift only where it is part of the key, and work with Caps Lock', () => {
