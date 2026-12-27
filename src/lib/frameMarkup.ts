@@ -53,18 +53,26 @@ export function markupScale(size: { width: number; height: number }) {
 /** Two points of an angle closer than this are one click made twice. */
 export const anglePointGap = (size: { width: number; height: number }) => markupScale(size).stroke * 4;
 
+/** How long a mark is where it is shortest: a line's length, an angle's shorter side, a spotlight's width. Freehand and text count at any size. */
+export function markLength(shape: Shape) {
+  switch (shape.tool) {
+    case 'text': case 'pen': return Infinity;
+    case 'angle': {
+      const [first, middle, last] = shape.points;
+      return shape.points.length === 3 ? Math.min(...[first, last].map(point => Math.hypot(point.x - middle.x, point.y - middle.y))) : 0;
+    }
+    case 'spotlight': return Math.min(Math.abs(shape.to.x - shape.from.x), Math.abs(shape.to.y - shape.from.y));
+    default: return Math.hypot(shape.to.x - shape.from.x, shape.to.y - shape.from.y);
+  }
+}
+
 /** A line, arrow or circle shorter than this many pixels of the still is a stray click, not a mark. */
+export const markMinimum = (shape: Shape, size: { width: number; height: number }) => shape.tool === 'angle' ? anglePointGap(size) : markupScale(size).stroke * 1.5;
+
 export function isMark(shape: Shape, size: { width: number; height: number }) {
   if (shape.tool === 'text') return shape.text.trim().length > 0;
   if (shape.tool === 'pen') return shape.points.length > 0;
-  if (shape.tool === 'angle') {
-    const [first, middle, last] = shape.points;
-    return shape.points.length === 3 && [first, last].every(point => Math.hypot(point.x - middle.x, point.y - middle.y) >= anglePointGap(size));
-  }
-  const minimum = markupScale(size).stroke * 1.5;
-  // A flat spotlight would dim the whole picture.
-  if (shape.tool === 'spotlight') return Math.min(Math.abs(shape.to.x - shape.from.x), Math.abs(shape.to.y - shape.from.y)) >= minimum;
-  return Math.hypot(shape.to.x - shape.from.x, shape.to.y - shape.from.y) >= minimum;
+  return markLength(shape) >= markMinimum(shape, size);
 }
 
 /** The degrees at the middle of three points, 0 to 180, as they lie in the picture. */
@@ -73,8 +81,11 @@ export function angleDegrees([first, middle, last]: readonly Point[]) {
   return Math.atan2(Math.abs(a.x * b.y - a.y * b.x), a.x * b.x + a.y * b.y) * 180 / Math.PI;
 }
 
+/** How an angle's degrees are written: their size, and the areas they stay inside. */
+export type AngleLabels = { font: number; areas: readonly Area[] };
+
 /** The centre of an angle's degrees: outside the angle, clear of the limbs it measures, and inside its picture. */
-export function angleLabelAt([first, middle, last]: readonly Point[], font: number, areas: readonly Area[]): Point {
+export function angleLabelAt([first, middle, last]: readonly Point[], { font, areas }: AngleLabels): Point {
   const unit = (point: Point) => { const length = Math.hypot(point.x - middle.x, point.y - middle.y) || 1; return { x: (point.x - middle.x) / length, y: (point.y - middle.y) / length }; };
   const a = unit(first), b = unit(last);
   let out = { x: -a.x - b.x, y: -a.y - b.y };
@@ -180,9 +191,9 @@ function dim(context: MarkupContext, spotlights: readonly Extract<Shape, { tool:
 
 /**
  * Draw the shapes over whatever is already on the context (the grabbed frame),
- * in order. An angle's degrees stay inside whichever of `areas` it is in.
+ * in order.
  */
-export function drawShapes(context: MarkupContext, shapes: readonly Shape[], size: { width: number; height: number }, areas: readonly Area[] = []) {
+export function drawShapes(context: MarkupContext, shapes: readonly Shape[], size: { width: number; height: number }, labels: AngleLabels = { font: markupScale(size).font, areas: [] }) {
   const { stroke, outline, font } = markupScale(size);
   context.save();
   context.lineCap = 'round';
@@ -203,7 +214,7 @@ export function drawShapes(context: MarkupContext, shapes: readonly Shape[], siz
     context.lineWidth = stroke;
     context.stroke();
     if (shape.tool === 'angle' && shape.points.length === 3) {
-      write(context, `${Math.round(angleDegrees(shape.points))}°`, angleLabelAt(shape.points, font, areas), font, shape.colour, 'center');
+      write(context, `${Math.round(angleDegrees(shape.points))}°`, angleLabelAt(shape.points, labels), labels.font, shape.colour, 'center');
     }
   }
   context.restore();
@@ -316,10 +327,14 @@ export type MarkedStill = Size & { compare?: { layout: CompareLayout; panels: re
 export const markSize = (still: MarkedStill): Size => still.compare ? compareMarkSize(still.compare.panels, still.compare.layout) : still;
 const stillAreas = (still: MarkedStill): Area[] => still.compare ? compareGeometry(still.compare.panels, still.compare.layout).placements : [{ x: 0, y: 0, width: still.width, height: still.height }];
 
-/** Where an angle's degrees can go: its picture, clear of the note `drawStill` puts along the bottom. */
-export function labelAreas(still: MarkedStill): Area[] {
-  const note = markupScale(markSize(still)).font * 1.4;
-  return stillAreas(still).map(area => ({ ...area, height: Math.min(area.height, still.height - note - area.y) }));
+/**
+ * An angle's degrees go in its own picture, clear of the note `drawStill` puts
+ * along the bottom. They are a thirtieth of the still's width at least, about
+ * 12 pixels on a phone, where two landscape pictures side by side shrink a lot.
+ */
+export function angleLabels(still: MarkedStill): AngleLabels {
+  const font = Math.max(markupScale(markSize(still)).font, Math.round(still.width / 30));
+  return { font, areas: stillAreas(still).map(area => ({ ...area, height: Math.min(area.height, still.height - font * 1.4 - area.y) })) };
 }
 
 /** The whole degrees of every angle, listed by the picture it is in. */
@@ -351,8 +366,8 @@ export function compareCaution(panels: readonly (Size & { timeMs: number | null 
  * camera was. The note is shrunk to fit a narrow still.
  */
 export function drawStill(context: MarkupContext, shapes: readonly Shape[], still: MarkedStill) {
-  const size = markSize(still);
-  drawShapes(context, shapes, size, labelAreas(still));
+  const labels = angleLabels(still);
+  drawShapes(context, shapes, markSize(still), labels);
   const angles = stillAngles(shapes, still);
   const count = angles.flat().length;
   if (!count) return;
@@ -360,7 +375,7 @@ export function drawStill(context: MarkupContext, shapes: readonly Shape[], stil
   const note = difference !== null ? `Difference in the pictures: ${difference}°` : count > 1 ? 'Angles in the picture' : 'Angle in the picture';
   context.save();
   context.lineJoin = 'round';
-  let { font } = markupScale(size);
+  let { font } = labels;
   context.font = markupFont(font);
   font *= Math.min(1, still.width * 0.92 / context.measureText(note).width);
   write(context, note, { x: still.width / 2, y: still.height - font * 0.9 }, font, '#ffffff', 'center');

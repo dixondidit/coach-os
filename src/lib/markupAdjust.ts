@@ -4,7 +4,7 @@
  * a handle makes of it. Everything is in the still's own pixels; the caller
  * turns a finger's reach on screen into them.
  */
-import { angleLabelAt, isMark, labelAreas, mapShape, markSize, markupFont, markupScale, type MarkedStill, type MarkupContext, type Point, type Shape, type Size } from './frameMarkup';
+import { angleLabelAt, angleLabels, mapShape, markLength, markMinimum, markSize, markupFont, markupScale, type MarkedStill, type MarkupContext, type Point, type Shape, type Size } from './frameMarkup';
 
 type TextShape = Extract<Shape, { tool: 'text' }>;
 type BoxShape = Extract<Shape, { from: Point } | { tool: 'pen' }>;
@@ -14,12 +14,25 @@ const MAX_TEXT_SCALE = 3;
 
 const tenth = (value: number) => Math.round(value * 10) / 10;
 
+/** The point on the way from `from` to `to` where the picture ends, or `to` when it is in the picture. */
+function withinPicture(from: Point, to: Point, { width, height }: Size): Point {
+  const share = (start: number, end: number, length: number) => end < 0 ? start / (start - end) : end > length ? (length - start) / (end - start) : 1;
+  const part = Math.max(0, Math.min(share(from.x, to.x, width), share(from.y, to.y, height)));
+  return { x: tenth(from.x + (to.x - from.x) * part), y: tenth(from.y + (to.y - from.y) * part) };
+}
+
 /** Where a line from `from` towards `to` ends when it is kept vertical, horizontal or at 45°, whichever is nearest. */
-export function snapLine(from: Point, to: Point): Point {
+export function snapLine(from: Point, to: Point, still: Size): Point {
   const eighth = Math.PI / 4;
   const angle = Math.round(Math.atan2(to.y - from.y, to.x - from.x) / eighth) * eighth;
   const length = (to.x - from.x) * Math.cos(angle) + (to.y - from.y) * Math.sin(angle);
-  return { x: tenth(from.x + length * Math.cos(angle)), y: tenth(from.y + length * Math.sin(angle)) };
+  return withinPicture(from, { x: from.x + length * Math.cos(angle), y: from.y + length * Math.sin(angle) }, still);
+}
+
+/** The corner opposite `from` of the square a drag to `to` makes: a spotlight is a circle, as wide as the drag's longer side. */
+export function squareCorner(from: Point, to: Point, still: Size): Point {
+  const side = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
+  return withinPicture(from, { x: from.x + (to.x < from.x ? -side : side), y: from.y + (to.y < from.y ? -side : side) }, still);
 }
 
 function textWidth(context: MarkupContext, shape: TextShape, still: MarkedStill) {
@@ -67,12 +80,17 @@ export function reshapeMark(context: MarkupContext, shape: Shape, handle: number
     case 'angle': return { ...shape, points: shape.points.map((point, index) => index === handle ? to : point) };
     case 'line': case 'arrow': {
       const fixed = handle === 0 ? shape.to : shape.from;
-      return { ...shape, [handle === 0 ? 'from' : 'to']: snap ? snapLine(fixed, to) : to };
+      return { ...shape, [handle === 0 ? 'from' : 'to']: snap ? snapLine(fixed, to, still) : to };
     }
     case 'text': {
       const width = textWidth(context, shape, still);
       const wider = 1 + (to.x - markHandles(context, shape, still)[0].x) / width;
       return { ...shape, scale: Math.min(MAX_TEXT_SCALE, Math.max(MIN_TEXT_SCALE, (shape.scale ?? 1) * wider)) };
+    }
+    case 'spotlight': {
+      const corners = markHandles(context, shape, still);
+      const fixed = corners[(handle + 2) % 4];
+      return { ...shape, from: fixed, to: squareCorner(fixed, to, still) };
     }
     default: {
       const before = boxOf(shape);
@@ -92,8 +110,8 @@ export function reshapeMark(context: MarkupContext, shape: Shape, handle: number
   }
 }
 
-/** Whether an adjusted mark can stay: not one squeezed to nothing, though a mark a smaller layout already shrank can still be changed. */
-export const isAdjusted = (before: Shape, after: Shape, size: Size) => isMark(after, size) || !isMark(before, size);
+/** Whether a reshaped mark is still one. A mark that a smaller layout shrank below the usual minimum can lose up to half of what it has left. */
+export const isAdjusted = (before: Shape, after: Shape, size: Size) => markLength(after) >= Math.min(markMinimum(after, size), markLength(before) / 2);
 
 export const moveMark = (shape: Shape, x: number, y: number) => mapShape(shape, point => ({ x: point.x + x, y: point.y + y }));
 
@@ -121,8 +139,9 @@ function distanceTo(context: MarkupContext, shape: Shape, at: Point, still: Mark
     default: {
       const lines = shape.points.map((point, index) => toSegment(at, shape.points[Math.max(0, index - 1)], point));
       if (shape.tool === 'angle') {
-        const label = angleLabelAt(shape.points, font, labelAreas(still));
-        lines.push(Math.max(0, Math.hypot(at.x - label.x, at.y - label.y) - font * 0.6));
+        const labels = angleLabels(still);
+        const label = angleLabelAt(shape.points, labels);
+        lines.push(Math.max(0, Math.hypot(at.x - label.x, at.y - label.y) - labels.font * 0.6));
       }
       return lines.reduce((a, b) => Math.min(a, b));
     }

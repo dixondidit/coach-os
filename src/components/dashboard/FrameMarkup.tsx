@@ -4,7 +4,7 @@ import {
   DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, angleDifference, anglePointGap, commitShapes, compareCaution, compareGeometry, defaultCompareLayout, drawStill, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, loopRange, marksLoop, markSize, moveShapes, nextRate, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes,
   type CompareLayout, type MarkupHistory, type MarkupLoop, type MarkupTool, type Point, type Shape, type Zoom,
 } from '../../lib/frameMarkup';
-import { drawHandles, handleAt, isAdjusted, markAt, markHandles, moveMark, reshapeMark, snapLine } from '../../lib/markupAdjust';
+import { drawHandles, handleAt, isAdjusted, markAt, markHandles, moveMark, reshapeMark, snapLine, squareCorner } from '../../lib/markupAdjust';
 import { markTime, playbackStart, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
 import { deleteMarkupDraft, loadMarkupDraft, saveMarkupDraft, type MarkupDraft, type MarkupDraftPanel } from '../../lib/markupDrafts';
 import { COACH_IMAGE_MAX_SIZE_BYTES } from '../../lib/coachReplyLimits';
@@ -549,8 +549,9 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
       if (!adjustment.moved && Math.hypot(at.x - from.x, at.y - from.y) < adjustment.slack) return;
       adjustment.moved = true;
       if (handle) {
-        const to = inPicture({ x: handle.at.x + at.x - from.x, y: handle.at.y + at.y - from.y });
-        drawing.current = reshapeMark(canvas.current!.getContext('2d')!, mark, handle.index, to, active, shift);
+        const to = { x: handle.at.x + at.x - from.x, y: handle.at.y + at.y - from.y };
+        // A label can grow past the edge.
+        drawing.current = reshapeMark(canvas.current!.getContext('2d')!, mark, handle.index, mark.tool === 'text' ? to : inPicture(to), active, shift);
       } else {
         // The mark is within reach of the pointer, so keeping the pointer that far inside the edges keeps some of the mark in the picture.
         const { width, height } = canvas.current!;
@@ -558,7 +559,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
         drawing.current = moveMark(mark, travel(at.x, from.x, width), travel(at.y, from.y, height));
       }
     } else if (shape.tool === 'angle') shape.points = [...placedRef.current, inPicture(at)];
-    else if (shape.tool !== 'pen' && shape.tool !== 'text') shape.to = shift && (shape.tool === 'line' || shape.tool === 'arrow') ? snapLine(shape.from, at) : at;
+    else if (shape.tool === 'spotlight') shape.to = squareCorner(shape.from, at, active);
+    else if (shape.tool !== 'pen' && shape.tool !== 'text') shape.to = shift && (shape.tool === 'line' || shape.tool === 'arrow') ? snapLine(shape.from, at, active) : at;
     redraw();
   }
   /** The pointer lifted on one of an angle's three points. A second click on the same spot adds none. */

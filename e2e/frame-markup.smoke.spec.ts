@@ -761,7 +761,7 @@ test('Coach measures angles by mouse and touch, adjusts marks, compares two stil
       // The first angle's red degrees, over blue and yellow at the bottom left of its middle point.
       const degrees = (data: Uint8ClampedArray) => {
         let red = 0;
-        for (let y = 125; y < 150; y++) for (let x = 130; x < 170; x++) { const index = (y * 642 + x) * 4; if (data[index] > 170 && data[index + 1] < 120 && data[index + 2] < 120) red++; }
+        for (let y = 125; y < 160; y++) for (let x = 125; x < 170; x++) { const index = (y * 642 + x) * 4; if (data[index] > 170 && data[index + 1] < 120 && data[index + 2] < 120) red++; }
         return red;
       };
       return { overall: sent.reduce((sum, value, index) => sum + Math.abs(value - seen[index]), 0) / sent.length, sent: degrees(sent), seen: degrees(seen) };
