@@ -626,6 +626,11 @@ test('Coach measures angles by mouse and touch, adjusts marks, compares two stil
     await click(240, 120);
     await expect(readout).toContainText('Angle in the picture: 90°.');
     await expect(readout).toContainText('It depends on where the camera was.');
+    // Placed, it is done with the mouse.
+    const placed = await canvasPicture(dialog);
+    const away = await onScreen(60, 60);
+    await page.mouse.move(away.x, away.y);
+    expect(await canvasPicture(dialog)).toBe(placed);
     // Any point can be dragged as soon as it is placed.
     await dragTo([240, 120], [240, 200]);
     await expect(readout).toContainText('135°');
@@ -659,8 +664,12 @@ test('Coach measures angles by mouse and touch, adjusts marks, compares two stil
     await dragTo([70, 200], [70, 220]);
     await expect.poll(async () => isRed(await pixel(70, 220))).toBe(true);
     expect(isRed(await pixel(70, 200))).toBe(false);
-    // A click only selects: it adds nothing to undo.
-    await click(70, 220);
+    // A click only selects, even with Shift: it adds nothing to undo.
+    const middle = await onScreen(70, 220);
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down();
+    await page.keyboard.press('Shift');
+    await page.mouse.up();
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(async () => isRed(await pixel(70, 200))).toBe(true);
     await click(70, 200);
@@ -698,18 +707,27 @@ test('Coach measures angles by mouse and touch, adjusts marks, compares two stil
     for (const point of [[60, 120], [160, 120], [160, 40]] as [number, number][]) await click(...point);
     await expect(readout).toContainText('90°');
     await button('Compare with…').click();
+    // The pictures are slow to come together, and a point moved meanwhile is kept.
+    await page.evaluate(() => {
+      const make = window.createImageBitmap.bind(window) as (source: ImageBitmapSource) => Promise<ImageBitmap>;
+      window.createImageBitmap = (async (source: ImageBitmapSource) => { await new Promise(resolve => setTimeout(resolve, 500)); return make(source); }) as typeof window.createImageBitmap;
+    });
     await dialog.getByRole('group', { name: 'Compare with' }).getByRole('button', { name: /^Still at/ }).click();
-    await expect(readout).toContainText('Angles in the pictures: 45° and 90°. Difference: 45°.');
+    await button('Select').click();
+    await click(110, 120);
+    await dragTo([160, 40], [240, 40]);
+    await expect(readout).toContainText('Angle in the picture: 135°.');
+    await expect(readout).toContainText('Angles in the pictures: 45° and 135°. Difference: 90°.');
     // Two frames of one video: nothing to warn about.
     await expect(readout.locator('strong')).toHaveCount(0);
     await button('Side by side').click();
     await expect.poll(() => canvas.evaluate(element => (element as HTMLCanvasElement).width)).toBe(642);
-    await expect(readout).toContainText('Difference: 45°.');
+    await expect(readout).toContainText('Difference: 90°.');
     // The second picture's angle is still in hand's reach in its new place.
     await button('Select').click();
-    await click(322 + 160, 80);
-    await dragTo([322 + 60, 120], [322 + 80, 40]);
-    await expect(readout).toContainText('45° and 45°. Difference: 0°.');
+    await click(322 + 110, 120);
+    await dragTo([322 + 60, 120], [322 + 80, 200]);
+    await expect(readout).toContainText('45° and 180°. Difference: 135°.');
     await page.screenshot({ path: `${shots}/angles-compared.png` });
     await page.keyboard.press('Escape');
     const seen = await canvasPicture(dialog);
@@ -728,10 +746,17 @@ test('Coach measures angles by mouse and touch, adjusts marks, compares two stil
         context.drawImage(bitmap, 0, 0);
         return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
       }));
-      if (sent.length !== seen.length) return Infinity;
-      return sent.reduce((sum, value, index) => sum + Math.abs(value - seen[index]), 0) / sent.length;
+      // The first angle's red degrees, over blue and yellow at the bottom left of its middle point.
+      const degrees = (data: Uint8ClampedArray) => {
+        let red = 0;
+        for (let y = 125; y < 150; y++) for (let x = 130; x < 170; x++) { const index = (y * 642 + x) * 4; if (data[index] > 170 && data[index + 1] < 120 && data[index + 2] < 120) red++; }
+        return red;
+      };
+      return { overall: sent.reduce((sum, value, index) => sum + Math.abs(value - seen[index]), 0) / sent.length, sent: degrees(sent), seen: degrees(seen) };
     }, [`data:image/jpeg;base64,${jpeg.toString('base64')}`, seen]);
-    expect(gap).toBeLessThan(6);
+    expect(gap.overall).toBeLessThan(6);
+    expect(gap.seen).toBeGreaterThan(80);
+    expect(gap.sent / gap.seen).toBeGreaterThan(0.6);
   } finally {
     await rm(archiveDir, { recursive: true, force: true });
   }

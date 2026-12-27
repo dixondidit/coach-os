@@ -4,7 +4,7 @@
  * a handle makes of it. Everything is in the still's own pixels; the caller
  * turns a finger's reach on screen into them.
  */
-import { angleLabelAt, mapShape, markSize, markupFont, markupScale, type MarkedStill, type MarkupContext, type Point, type Shape } from './frameMarkup';
+import { angleLabelAt, labelAreas, mapShape, markSize, markupFont, markupScale, type MarkedStill, type MarkupContext, type Point, type Shape } from './frameMarkup';
 
 type TextShape = Extract<Shape, { tool: 'text' }>;
 type BoxShape = Extract<Shape, { from: Point } | { tool: 'pen' }>;
@@ -114,7 +114,7 @@ function distanceTo(context: MarkupContext, shape: Shape, at: Point, still: Mark
     default: {
       const lines = shape.points.map((point, index) => toSegment(at, shape.points[Math.max(0, index - 1)], point));
       if (shape.tool === 'angle') {
-        const label = angleLabelAt(shape.points, font);
+        const label = angleLabelAt(shape.points, font, labelAreas(still));
         lines.push(Math.max(0, Math.hypot(at.x - label.x, at.y - label.y) - font * 0.6));
       }
       return lines.reduce((a, b) => Math.min(a, b));

@@ -32,7 +32,7 @@ export type LibraryStill = { id: string; name: string; thumb?: string; anatomyDe
 type Frame = { timeMs: number; width: number; height: number; image: Blob; thumb: string; history: MarkupHistory; compare?: { layout: CompareLayout; panels: MarkupDraftPanel[] } };
 type TextEntry = { at: Point; value: string };
 /** A mark being moved, or reshaped by one of its handles, from where the pointer went down. It stays put until the pointer has moved past `slack`, so a click only selects. */
-type Adjustment = { index: number; mark: Shape; handle: { index: number; at: Point } | null; from: Point; slack: number; moved: boolean };
+type Adjustment = { index: number; mark: Shape; handle: { index: number; at: Point } | null; from: Point; reach: number; slack: number; moved: boolean };
 /** How near the pointer has to be to take hold of a mark, and how far it moves before the mark does, in screen pixels. */
 const HOLD = { touch: { reach: 22, slack: 6 }, mouse: { reach: 10, slack: 3 } };
 const COMPARE_LAYOUTS: { layout: CompareLayout; label: string }[] = [{ layout: 'side', label: 'Side by side' }, { layout: 'stacked', label: 'Stacked' }];
@@ -525,7 +525,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     const { reach, slack } = HOLD[touch ? 'touch' : 'mouse'];
     const scale = screenScale();
     const hold = (index: number, handle: Adjustment['handle']) => {
-      adjusting.current = { index, mark: shapes[index], handle, from: at, slack: slack / scale, moved: false };
+      adjusting.current = { index, mark: shapes[index], handle, from: at, reach: reach / scale, slack: slack / scale, moved: false };
       drawing.current = shapes[index];
     };
     if (selected !== null) {
@@ -545,16 +545,17 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     lastPoint.current = at;
     const adjustment = adjusting.current;
     if (adjustment) {
-      const { mark, handle, from } = adjustment;
+      const { mark, handle, from, reach } = adjustment;
       if (!adjustment.moved && Math.hypot(at.x - from.x, at.y - from.y) < adjustment.slack) return;
       adjustment.moved = true;
       if (handle) {
         const to = inPicture({ x: handle.at.x + at.x - from.x, y: handle.at.y + at.y - from.y });
         drawing.current = reshapeMark(canvas.current!.getContext('2d')!, mark, handle.index, to, active, shift);
       } else {
-        // Held by a point of the picture, so some of the mark always stays in it.
-        const start = inPicture(from), to = inPicture(at);
-        drawing.current = moveMark(mark, to.x - start.x, to.y - start.y);
+        // The mark is within reach of the pointer, so keeping the pointer that far inside the edges keeps some of the mark in the picture.
+        const { width, height } = canvas.current!;
+        const travel = (to: number, start: number, length: number) => Math.max(Math.min(reach, start), Math.min(Math.max(length - reach, start), to)) - start;
+        drawing.current = moveMark(mark, travel(at.x, from.x, width), travel(at.y, from.y, height));
       }
     } else if (shape.tool === 'angle') shape.points = [...placedRef.current, inPicture(at)];
     else if (shape.tool !== 'pen' && shape.tool !== 'text') shape.to = shift && (shape.tool === 'line' || shape.tool === 'arrow') ? snapLine(shape.from, at) : at;
@@ -565,9 +566,9 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     if (!active) return;
     const before = placedRef.current.at(-1);
     const points = before && Math.hypot(point.x - before.x, point.y - before.y) < anglePointGap(markSize(active)) ? placedRef.current : [...placedRef.current, point];
-    if (points.length === 3) { setPlaced([]); addMark({ tool: 'angle', colour, points }); return; }
-    setPlaced(points);
+    setPlaced(points.length === 3 ? [] : points);
     dropGesture();
+    if (points.length === 3) addMark({ tool: 'angle', colour, points });
   }
   function pointAt(event: React.PointerEvent<HTMLCanvasElement> | PointerEvent): Point {
     const element = canvas.current!;
@@ -604,10 +605,10 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     // A synthetic or already-released pointer cannot be captured; drawing still follows it over the canvas.
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* not capturable */ }
     pressed.current = event.pointerId;
+    lastPoint.current = at;
     if (!placedRef.current.length && takeHold(at, event.pointerType === 'touch')) { redraw(); return; }
     if (tool === 'select') return;
     drawing.current = tool === 'pen' ? { tool, colour, points: [at] } : tool === 'angle' ? { tool, colour, points: [...placedRef.current, inPicture(at)] } : { tool, colour, from: at, to: at };
-    lastPoint.current = at;
     redraw();
   }
   function pointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
@@ -620,6 +621,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
         return;
       }
     }
+    // A mark follows only the pointer that holds it.
+    if (pressed.current !== null && pressed.current !== event.pointerId) return;
     const shape = drawing.current;
     if (!shape) return;
     if (shape.tool === 'pen' && !adjusting.current) {
@@ -738,7 +741,9 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
       }
       const layout = defaultCompareLayout(panels);
       const { geometry, image, bitmap } = await composeCompare(panels, layout);
-      const shapes = own.flatMap((frame, index) => placeShapes(frame.history.shapes, geometry.placements[index]));
+      // The marks as they are now: a demo can take a while to load, and Coach may have kept drawing.
+      letGo();
+      const shapes = own.flatMap((frame, index) => placeShapes((framesRef.current.find(item => item.timeMs === frame.timeMs) ?? frame).history.shapes, geometry.placements[index]));
       const compare: Frame = { timeMs: own[0].timeMs, width: geometry.width, height: geometry.height, image, thumb: URL.createObjectURL(image), history: emptyHistory(shapes), compare: { layout, panels } };
       for (const frame of own) { bitmaps.current.get(frame.timeMs)?.close(); bitmaps.current.delete(frame.timeMs); }
       bitmaps.current.set(compare.timeMs, bitmap);
@@ -762,6 +767,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
       const before = compareGeometry(frame.compare.panels, frame.compare.layout).placements;
       const { geometry, image, bitmap } = await composeCompare(frame.compare.panels, layout);
       const move = (shapes: Shape[]) => moveShapes(shapes, before, geometry.placements);
+      // A mark in hand is still where the old layout had it.
+      letGo();
       bitmaps.current.get(frame.timeMs)?.close();
       bitmaps.current.set(frame.timeMs, bitmap);
       setFrames(previous => previous.map(item => {

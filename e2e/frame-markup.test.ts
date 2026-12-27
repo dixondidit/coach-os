@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  DEFAULT_FRAME_SECONDS, angleDegrees, angleDifference, angleLabelAt, commitShapes, compareCaution, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, marksLoop, moveShapes, placeShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes, type Shape,
+  DEFAULT_FRAME_SECONDS, angleDegrees, angleDifference, angleLabelAt, commitShapes, compareCaution, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, marksLoop, moveShapes, placeShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, labelAreas, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes, type Shape,
 } from '../src/lib/frameMarkup';
 import { handleAt, markAt, markHandles, moveMark, reshapeMark, snapLine } from '../src/lib/markupAdjust';
 import { STILL_CONFIRM_RETRY_MS, newStillUpload, restorableStillUpload, stillUploadExpired, type StillUpload } from '../src/lib/stillUploads';
@@ -273,7 +273,7 @@ test('an angle belongs to the picture its middle point is in, and the difference
 });
 
 test("an angle's degrees sit outside it and inside its picture", () => {
-  const area = { x: 100, y: 0, width: 100, height: 200 };
+  const area = [{ x: 0, y: 0, width: 98, height: 200 }, { x: 100, y: 0, width: 100, height: 200 }];
   const points = (shape: Shape) => (shape as { points: { x: number; y: number }[] }).points;
   // Opening down and to the right, so the degrees go up and to the left.
   const label = angleLabelAt(points(angle([190, 100], [150, 100], [150, 140])), 10, area);
@@ -283,6 +283,13 @@ test("an angle's degrees sit outside it and inside its picture", () => {
   const straight = angleLabelAt(points(angle([110, 100], [150, 100], [190, 100])), 10, area);
   assert.equal(straight.x, 150);
   assert.notEqual(straight.y, 100);
+  // Low in the picture, they stay above the note along the bottom, and can be picked where they show.
+  const still = { width: 320, height: 240 };
+  const low = angle([120, 180], [160, 235], [200, 180]);
+  const shown = angleLabelAt(points(low), 17, labelAreas(still));
+  assert.ok(shown.y + 17 / 2 <= still.height - 17 * 1.4);
+  const corner = angle([60, 5], [5, 5], [5, 60]);
+  assert.equal(markAt({} as never, [corner], angleLabelAt(points(corner), 17, labelAreas(still)), 0, still), 0);
 });
 
 test('the coach is warned about two pictures from different cameras, of different shapes, or from a call', () => {

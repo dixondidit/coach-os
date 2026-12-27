@@ -74,7 +74,7 @@ export function angleDegrees([first, middle, last]: readonly Point[]) {
 }
 
 /** The centre of an angle's degrees: outside the angle, clear of the limbs it measures, and inside its picture. */
-export function angleLabelAt([first, middle, last]: readonly Point[], font: number, area?: Area): Point {
+export function angleLabelAt([first, middle, last]: readonly Point[], font: number, areas: readonly Area[]): Point {
   const unit = (point: Point) => { const length = Math.hypot(point.x - middle.x, point.y - middle.y) || 1; return { x: (point.x - middle.x) / length, y: (point.y - middle.y) / length }; };
   const a = unit(first), b = unit(last);
   let out = { x: -a.x - b.x, y: -a.y - b.y };
@@ -82,6 +82,7 @@ export function angleLabelAt([first, middle, last]: readonly Point[], font: numb
   if (Math.hypot(out.x, out.y) < 1e-6) out = { x: -a.y, y: a.x };
   const length = Math.hypot(out.x, out.y) || 1;
   const at = { x: middle.x + out.x / length * font * 1.6, y: middle.y + out.y / length * font * 1.1 };
+  const area = areas[areaOf(middle, areas)];
   if (!area) return at;
   const clamp = (value: number, start: number, extent: number, margin: number) => Math.max(start + margin, Math.min(start + extent - margin, value));
   return { x: clamp(at.x, area.x, area.width, font * 1.2), y: clamp(at.y, area.y, area.height, font * 0.6) };
@@ -179,7 +180,7 @@ function dim(context: MarkupContext, spotlights: readonly Extract<Shape, { tool:
 
 /**
  * Draw the shapes over whatever is already on the context (the grabbed frame),
- * in order. An angle's degrees stay inside the area, of `areas`, it is in.
+ * in order. An angle's degrees stay inside whichever of `areas` it is in.
  */
 export function drawShapes(context: MarkupContext, shapes: readonly Shape[], size: { width: number; height: number }, areas: readonly Area[] = []) {
   const { stroke, outline, font } = markupScale(size);
@@ -202,7 +203,7 @@ export function drawShapes(context: MarkupContext, shapes: readonly Shape[], siz
     context.lineWidth = stroke;
     context.stroke();
     if (shape.tool === 'angle' && shape.points.length === 3) {
-      write(context, `${Math.round(angleDegrees(shape.points))}°`, angleLabelAt(shape.points, font, areas[areaOf(shape.points[1], areas)]), font, shape.colour, 'center');
+      write(context, `${Math.round(angleDegrees(shape.points))}°`, angleLabelAt(shape.points, font, areas), font, shape.colour, 'center');
     }
   }
   context.restore();
@@ -315,6 +316,12 @@ export type MarkedStill = Size & { compare?: { layout: CompareLayout; panels: re
 export const markSize = (still: MarkedStill): Size => still.compare ? compareMarkSize(still.compare.panels, still.compare.layout) : still;
 const stillAreas = (still: MarkedStill): Area[] => still.compare ? compareGeometry(still.compare.panels, still.compare.layout).placements : [{ x: 0, y: 0, width: still.width, height: still.height }];
 
+/** Where an angle's degrees can go: its picture, clear of the note `drawStill` puts along the bottom. */
+export function labelAreas(still: MarkedStill): Area[] {
+  const note = markupScale(markSize(still)).font * 1.4;
+  return stillAreas(still).map(area => ({ ...area, height: Math.min(area.height, still.height - note - area.y) }));
+}
+
 /** The whole degrees of every angle, listed by the picture it is in. */
 export function stillAngles(shapes: readonly Shape[], still: MarkedStill): number[][] {
   const areas = stillAreas(still);
@@ -345,7 +352,7 @@ export function compareCaution(panels: readonly (Size & { timeMs: number | null 
  */
 export function drawStill(context: MarkupContext, shapes: readonly Shape[], still: MarkedStill) {
   const size = markSize(still);
-  drawShapes(context, shapes, size, stillAreas(still));
+  drawShapes(context, shapes, size, labelAreas(still));
   const angles = stillAngles(shapes, still);
   const count = angles.flat().length;
   if (!count) return;
