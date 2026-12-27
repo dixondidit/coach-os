@@ -322,6 +322,33 @@ test('Mark up opens before the start with the marks on its scrub bar and as its 
     await expect(page.locator('[role="alert"]')).toHaveCount(0);
     await editor.getByRole('button', { name: 'Done' }).click();
 
+    // Opened again from the video while a correction is being saved, Mark up waits and opens where that puts it.
+    asks = 0;
+    let hold = () => {};
+    const slow = (url: URL) => url.pathname === `/api/client-communication/videos/${messageId}/marks`;
+    await page.route(slow, route => { hold = () => void route.fallback(); asks = 1; });
+    const reopen = async () => {
+      await message.getByRole('button', { name: 'Mark up' }).click();
+      await expect.poll(() => seconds(video)).toBeGreaterThan(6);
+    };
+    await reopen();
+    await moveTo(8.4);
+    await button('Set start here').click();
+    await expect.poll(() => asks).toBe(1);
+    await button('Close').click();
+    await expect(dialog).toHaveCount(0);
+    await message.getByRole('button', { name: 'Mark up' }).click();
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)));
+    await expect(dialog).toHaveCount(0);
+    hold();
+    await expect.poll(() => seconds(video)).toBeCloseTo(7.4, 1);
+    await page.unroute(slow);
+    await moveTo(8);
+    await button('Set start here').click();
+    await expect(movement).toContainText('Movement 0:08.0 to 0:09.0');
+    await button('Close').click();
+    await expect(dialog).toHaveCount(0);
+
     // With nothing saved since, the page says which video it was, until dismissed.
     asks = 0;
     await message.getByRole('button', { name: 'Mark up' }).click();
@@ -368,6 +395,19 @@ test('Mark up opens before the start with the marks on its scrub bar and as its 
     pass();
     await dialog.getByRole('button', { name: 'Video', exact: true }).click();
     await expect(movement).toContainText('Movement 0:08.5 to 0:09.0');
+    // It gives way to anything the coach opens while it waits.
+    await moveTo(8.2);
+    const again = page.waitForRequest(request => request.method() === 'POST' && request.url().includes(`/videos/${messageId}/marks`));
+    await button('Set start here').click();
+    await again;
+    await button('Close').click();
+    await page.getByRole('button', { name: 'Resume mark-up' }).click();
+    await page.getByRole('button', { name: 'New message', exact: true }).click();
+    const saved = page.waitForResponse(response => response.request().method() === 'POST' && response.url().includes(`/videos/${messageId}/marks`));
+    pass();
+    await (await saved).finished();
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 500)));
+    await expect(dialog).toHaveCount(0);
   } finally { await rm(archiveDir, { recursive: true, force: true }); }
 });
 
