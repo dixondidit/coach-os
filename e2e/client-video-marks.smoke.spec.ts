@@ -272,14 +272,25 @@ test('Mark up opens before the start with the marks on its scrub bar and as its 
     await moveTo(3);
     await button('Set end here').click();
     await expect(dialog.getByRole('alert')).toHaveText('The movement end must come after its start');
+    // Mark up shows its own failures, so the page behind does not repeat one.
+    await expect(page.locator('[role="alert"]')).toHaveCount(1);
 
-    // Once the coach sets a loop edge, the loop is their own.
+    // Once the coach sets a loop edge, the loop is their own, even set right where the mark was.
+    await button('Go to loop start').click();
+    await expect.poll(() => seconds(video)).toBeCloseTo(7, 1);
     await button('Set loop start').click();
+    await moveTo(7.5);
+    await button('Set start here').click();
+    await expect(movement).toContainText('Movement 0:07.5 to 0:08.5');
+    expect(await left('.comm-markup-loop')).toBeCloseTo(70, 0);
+    await moveTo(7);
+    await button('Set start here').click();
+    await expect(movement).toContainText('Movement 0:07.0 to 0:08.5');
     await moveTo(9);
     await button('Set end here').click();
     await expect(movement).toContainText('Movement 0:07.0 to 0:09.0');
     await expect(dialog.getByRole('alert')).toHaveCount(0);
-    expect(await left('.comm-markup-loop')).toBeCloseTo(30, 0);
+    expect(await left('.comm-markup-loop')).toBeCloseTo(70, 0);
     expect(await loopEnd()).toBeCloseTo(85, 0);
 
     // They are the coach's now, and the thread behind plays from them.
@@ -306,8 +317,40 @@ test('Mark up opens before the start with the marks on its scrub bar and as its 
     await expect(editor.getByRole('button', { name: 'Done' })).toBeDisabled();
     expect(asks).toBe(1);
     fail();
-    await expect(page.getByRole('alert').filter({ hasText: 'Synthetic save failure' })).toBeVisible();
     await expect(editor.getByText('Start 0:08.0 · End 0:09.0 · Set by you')).toBeVisible();
+    // Saved since, so that failure no longer matters.
+    await expect(page.locator('[role="alert"]')).toHaveCount(0);
+    await editor.getByRole('button', { name: 'Done' }).click();
+
+    // With nothing saved since, the page says which video it was, until dismissed.
+    asks = 0;
+    await message.getByRole('button', { name: 'Mark up' }).click();
+    await expect.poll(() => seconds(video)).toBeCloseTo(7, 1);
+    await button('Set start here').click();
+    await expect.poll(() => asks).toBe(1);
+    await button('Close').click();
+    await expect(dialog).toHaveCount(0);
+    fail();
+    const failure = page.getByRole('alert');
+    await expect(failure).toContainText('were not saved. Synthetic save failure');
+    await failure.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(failure).toHaveCount(0);
+
+    // A draft resumed on a video from an earlier page than the thread loads still has its marks.
+    await message.getByRole('button', { name: 'Mark up' }).click();
+    await button('Grab frame').click();
+    await expect(dialog.locator('canvas')).toBeVisible();
+    await button('Close').click();
+    await expect(dialog).toHaveCount(0);
+    await page.route(url => url.pathname === '/api/client-communication' && url.searchParams.has('conversationId'), async route => {
+      const response = await route.fetch();
+      return route.fulfill({ response, json: { ...await response.json(), messages: [] } });
+    });
+    await page.goto(`${coachOs}/builder/${encodeURIComponent(email)}?view=messages`);
+    await page.getByRole('button', { name: 'Resume mark-up' }).click();
+    await dialog.getByRole('button', { name: 'Video', exact: true }).click();
+    await expect(movement).toContainText('Movement 0:08.0 to 0:09.0');
+    await expect.poll(() => seconds(video)).toBeCloseTo(7, 1);
   } finally { await rm(archiveDir, { recursive: true, force: true }); }
 });
 

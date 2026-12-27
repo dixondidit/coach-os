@@ -193,8 +193,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   const [ownMarks, setOwnMarks] = useState<VideoMarks | null>(null);
   const marks = ownMarks ?? givenMarks;
   const [markSaving, setMarkSaving] = useState(false);
-  // The edges the marks last gave the loop: it follows them until the coach sets an edge of their own.
-  const marked = useRef<MarkupLoop>(NO_LOOP);
+  // The loop follows the marks until the coach sets an edge of their own.
+  const ownLoop = useRef(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
@@ -336,6 +336,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   function markLoop(edge: 'start' | 'end') {
     if (!duration) return;
     const at = Math.min(seen(), lastFrame(frame, duration).time);
+    ownLoop.current = true;
     setLoop(previous => setLoopEdge(previous, edge, at, frame));
   }
   function goToLoop(edge: 'start' | 'end') {
@@ -343,11 +344,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     seekTo(Math.min(loopRange(loop, duration)[edge], lastFrame(frame, duration).time));
   }
   useEffect(() => {
-    if (!duration) return;
-    const before = marked.current;
-    const after = marksLoop(marks, duration);
-    marked.current = after;
-    setLoop(previous => previous.start === before.start && previous.end === before.end ? { ...after, on: previous.on } : previous);
+    if (duration && !ownLoop.current) setLoop(previous => ({ ...marksLoop(marks, duration), on: previous.on }));
   }, [marks?.startMs, marks?.endMs, duration]);
   /** Set or correct where the movement starts or ends, at the frame shown. */
   async function markMovement(edge: 'startMs' | 'endMs') {
@@ -850,8 +847,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
             </span>
             {onMark && !voiceOver && <span className="comm-markup-group comm-markup-movement" role="group" aria-label="Movement">
               <span className="comm-muted">Movement{marks?.startMs != null && ` ${markTime(marks.startMs)}${marks.endMs === null ? '' : ` to ${markTime(marks.endMs)}`}`}</span>
-              <button type="button" disabled={markSaving || seeking} onClick={() => void markMovement('startMs')}>Set start here</button>
-              <button type="button" disabled={markSaving || seeking || marks?.startMs == null} onClick={() => void markMovement('endMs')}>Set end here</button>
+              <button type="button" disabled={!duration || markSaving || seeking} onClick={() => void markMovement('startMs')}>Set start here</button>
+              <button type="button" disabled={!duration || markSaving || seeking || marks?.startMs == null} onClick={() => void markMovement('endMs')}>Set end here</button>
             </span>}
             {!voiceOver && <button type="button" className="comm-primary comm-markup-grab" aria-keyshortcuts="G" title="Grab frame (G)" disabled={seeking || source.state !== 'ready'} onClick={() => void grab()}>Grab frame</button>}
             {!voiceOver && <button type="button" className="comm-markup-record" disabled={source.state !== 'ready' || !duration} onClick={startVoiceOver}>Record voice-over</button>}

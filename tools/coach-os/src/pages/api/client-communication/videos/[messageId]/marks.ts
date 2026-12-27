@@ -9,7 +9,7 @@ import { assertSessionWriteOrigin, getSessionStore, readSessionJson, sessionErro
 
 /**
  * Where the movement starts and ends in one client video (issue #78). They
- * stay on this machine.
+ * stay on this machine. GET answers `{ marks }`, null when there are none; POST takes:
  *
  *   { action: 'set', setBy, startMs?, endMs?, dryRun? }   an omitted field is kept; endMs null removes it
  *   { action: 'clear', setBy, dryRun? }
@@ -19,6 +19,15 @@ import { assertSessionWriteOrigin, getSessionStore, readSessionJson, sessionErro
  * client's video, so a page left open cannot bring back an erased client's
  * marks. An agent's marks must also fall inside it.
  */
+export const GET: APIRoute = ({ params, url }) => {
+  try {
+    const { messageId } = params;
+    const email = clientVideoEmail(url.searchParams.get('email'));
+    if (!isClientVideoMessageId(messageId) || !email) throw new SessionValidationError('Invalid video request');
+    return sessionResponse({ marks: getSessionStore().videoMarks.get(email, messageId) });
+  } catch (error) { return sessionErrorResponse(error); }
+};
+
 export const POST: APIRoute = async ({ params, url, request }) => {
   try {
     assertSessionWriteOrigin(request);

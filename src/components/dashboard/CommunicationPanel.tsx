@@ -46,7 +46,7 @@ type ImagesJob = {
   stored?: { resolve: () => void; reject: (failure: unknown) => void };
 };
 /** A frame markup open on a client's video, or a draft of one waiting after a reload. */
-type MarkupTarget = { sourceMessageId: string; conversationId: string; title: string; videoContext?: VideoExerciseContext | null };
+type MarkupTarget = { sourceMessageId: string; conversationId: string; title: string; videoContext?: VideoExerciseContext | null; marks?: VideoMarks | null };
 const imageRequest = (item: StagedImage) => ({ contentType: item.file.type, sizeBytes: item.file.size, width: item.width, height: item.height, ...(item.source ? { sourceVideoMessageId: item.source.videoMessageId, sourceTimeMs: item.source.timeMs } : {}) });
 const waitingVideo = (message: Message) => Boolean(message.video && !message.video.abandoned && (message.video.status === 'uploading' || message.video.status === 'processing'));
 const waitingAttachment = (message: Message) => waitingVideo(message) || Boolean(message.images?.some(image => image.status === 'uploading' && !image.abandoned));
@@ -221,6 +221,8 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
   const stagingGeneration = useRef(0);
   const imagesJob = useRef<ImagesJob | null>(null);
   const [markup, setMarkup] = useState<MarkupTarget | null>(null);
+  const markupRef = useRef(markup);
+  markupRef.current = markup;
   const [markupDrafts, setMarkupDrafts] = useState<(MarkupTarget & { stills: number })[]>([]);
   function refreshMarkupDrafts() {
     if (!coach) return;
@@ -430,12 +432,18 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
     markWrites.current = write.catch(() => undefined);
     const { marks } = await write;
     setMessages(previous => previous.map(item => item.id === messageId && item.video ? { ...item, video: { ...item.video, marks } } : item));
+    dismissMarkFailure(messageId);
     return marks as VideoMarks | null;
   }
-  /** From Mark up, a failure is also shown here: the coach may have closed it by then. */
-  async function markFromMarkup(messageId: string, change: VideoMarkChange) {
-    try { const marks = await saveVideoMarks(messageId, change); setError(''); return marks; }
-    catch (failure) { setError((failure as Error).message); throw failure; }
+  // Saves from Mark up that failed after it closed, by video. While it is open it shows its own.
+  const [markFailures, setMarkFailures] = useState<Record<string, string>>({});
+  function dismissMarkFailure(messageId: string) { setMarkFailures(({ [messageId]: _, ...rest }) => rest); }
+  async function markFromMarkup(target: MarkupTarget, change: VideoMarkChange) {
+    try { return await saveVideoMarks(target.sourceMessageId, change); }
+    catch (failure) {
+      if (markupRef.current !== target) setMarkFailures(previous => ({ ...previous, [target.sourceMessageId]: `The movement marks on ${target.title} were not saved. ${(failure as Error).message}` }));
+      throw failure;
+    }
   }
   /** `<client>-<yyyy-mm-dd>-<exercise-or-title>`: what a downloaded video is saved as. */
   function downloadName(message: Message) {
@@ -901,7 +909,9 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
   /** Reopen unsent frame markup after a reload: its conversation first, then the markup. */
   async function resumeMarkup(target: MarkupTarget) {
     if (selected?.id !== target.conversationId && !await openThread({ id: target.conversationId, title: target.title, workout_date: null, exercise_name: null, updated_at: 0 })) return;
-    setMarkup(target);
+    // Its video may be on an earlier page than the thread just loaded, so its marks are asked for.
+    const marks = await attachmentRequest(attachmentUrl('videos', target.sourceMessageId, '/marks')).then(result => result.marks as VideoMarks | null, () => null);
+    setMarkup({ ...target, marks });
   }
   async function act(input: unknown, success: string) {
     if (sending.current) return;
@@ -1140,6 +1150,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
     {error && !signedOut && <div role="alert" className="comm-error">{error} {(formCheckHref ? !selected && !workoutDate : threads.length === 0) && <button onClick={initialize}>Retry</button>}</div>}
     {choiceError && <div role="alert" className="comm-error">Workout choices could not load. <button type="button" onClick={() => setChoiceRetry(n => n + 1)}>Retry</button></div>}
     {notice && <p role="status" className="comm-notice">{notice}</p>}
+    {Object.entries(markFailures).map(([messageId, text]) => <div key={messageId} role="alert" className="comm-error">{text} <button type="button" onClick={() => dismissMarkFailure(messageId)}>Dismiss</button></div>)}
     {coach && !readOnly && markupDrafts.filter(draft => draft.sourceMessageId !== markup?.sourceMessageId).map(draft => <p key={draft.sourceMessageId} role="note" className="comm-markup-draft">
       Unsent mark-up on {draft.title}: {draft.stills} {draft.stills === 1 ? 'still' : 'stills'}. <button type="button" disabled={busy} onClick={() => void resumeMarkup(draft)}>Resume mark-up</button>
     </p>)}
@@ -1154,8 +1165,8 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
         notifyByDefault={notifyDefault.current}
         loadSource={onProgress => ensureArchive(markup.sourceMessageId, onProgress)}
         loadLibraryStills={selected?.id === markup.conversationId && (markup.videoContext?.exerciseName || markup.videoContext?.exerciseStableId || selected.occurrence_id || selected.exercise_name) ? () => loadDemoStills(selected, markup.videoContext) : undefined}
-        marks={messages.find(message => message.id === markup.sourceMessageId)?.video?.marks}
-        onMark={change => markFromMarkup(markup.sourceMessageId, change)}
+        marks={messages.find(message => message.id === markup.sourceMessageId)?.video?.marks ?? markup.marks}
+        onMark={change => markFromMarkup(markup, change)}
         onSend={(stills, text, wantsEmail, messageId) => sendStills(markup, stills, text, wantsEmail, messageId)}
         onSendVoiceOver={(take, text, wantsEmail) => sendVoiceOver(markup, take, text, wantsEmail)}
         onClose={() => { setMarkup(null); refreshMarkupDrafts(); }}

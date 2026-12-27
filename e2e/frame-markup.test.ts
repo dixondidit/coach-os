@@ -68,6 +68,7 @@ test('the loop turns on once both ends are set, and an end on the wrong side of 
 
 test('a video opens with its movement marks as the loop, off, and a mark past the end is no edge', () => {
   assert.deepEqual(marksLoop({ startMs: 6200, endMs: 8500 }, 10), { start: 6.2, end: 8.5, on: false });
+  assert.deepEqual(marksLoop({ startMs: 6200, endMs: 10_000 }, 9.9996), { start: 6.2, end: 10, on: false });
   assert.deepEqual(marksLoop({ startMs: 6200, endMs: 12_000 }, 10), { start: 6.2, end: null, on: false });
   assert.deepEqual(marksLoop({ startMs: 12_000, endMs: 13_000 }, 10), NO_LOOP);
   assert.deepEqual(marksLoop({ startMs: null, endMs: null }, 10), NO_LOOP);

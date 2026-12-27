@@ -272,8 +272,9 @@ export const NO_LOOP: MarkupLoop = { start: null, end: null, on: false };
 export function marksLoop(marks: Pick<VideoMarks, 'startMs' | 'endMs'> | null | undefined, duration: number): MarkupLoop {
   const start = marks?.startMs == null ? null : marks.startMs / 1000;
   if (start === null || start >= duration) return NO_LOOP;
-  const end = marks?.endMs == null ? null : marks.endMs / 1000;
-  return { start, end: end !== null && end < duration ? end : null, on: false };
+  // Rounded as the mark was, so one set where the video ends is kept.
+  const end = marks?.endMs == null || marks.endMs > Math.round(duration * 1000) ? null : marks.endMs / 1000;
+  return { start, end, on: false };
 }
 
 /** Set one edge. An edge on the wrong side of the new one is dropped. The loop turns on once both are set. */
