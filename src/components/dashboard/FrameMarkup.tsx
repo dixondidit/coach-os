@@ -4,7 +4,7 @@ import {
   DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, angleDifference, anglePointGap, commitShapes, compareCaution, compareGeometry, defaultCompareLayout, drawStill, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, loopRange, marksLoop, markSize, moveShapes, nextRate, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes,
   type CompareLayout, type MarkupHistory, type MarkupLoop, type MarkupTool, type Point, type Shape, type Zoom,
 } from '../../lib/frameMarkup';
-import { drawHandles, handleAt, isAdjusted, markAt, markHandles, moveMark, reshapeMark, snapLine, squareCorner } from '../../lib/markupAdjust';
+import { drawHandles, handleAt, isAdjusted, isMoved, markAt, markHandles, moveMark, reshapeMark, snapLine, squareCorner } from '../../lib/markupAdjust';
 import { markTime, playbackStart, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
 import { deleteMarkupDraft, loadMarkupDraft, saveMarkupDraft, type MarkupDraft, type MarkupDraftPanel } from '../../lib/markupDrafts';
 import { COACH_IMAGE_MAX_SIZE_BYTES } from '../../lib/coachReplyLimits';
@@ -657,8 +657,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     if (!shape || !active) return;
     if (event.type === 'pointerup') {
       if (adjustment) {
-        // A move keeps the mark within reach of the pointer; reshaping can leave too little of it.
-        if (adjustment.moved && (!adjustment.handle || isAdjusted(adjustment.mark, shape, active))) { updateActive(history => commitShapes(history, history.shapes.map((item, index) => index === adjustment.index ? shape : item))); return; }
+        if (adjustment.moved && (adjustment.handle ? isAdjusted : isMoved)(adjustment.mark, shape, active)) { updateActive(history => commitShapes(history, history.shapes.map((item, index) => index === adjustment.index ? shape : item))); return; }
         // A click on a point of the last angle starts another from the same joint.
         if (!adjustment.moved && adjustment.handle && tool === 'angle') { placePoint(adjustment.handle.at); return; }
       } else if (shape.tool === 'angle') { placePoint(shape.points.at(-1)!); return; }

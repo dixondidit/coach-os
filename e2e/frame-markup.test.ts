@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   DEFAULT_FRAME_SECONDS, angleDegrees, angleDifference, angleLabelAt, angleLabels, commitShapes, compareCaution, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, marksLoop, moveShapes, placeShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes, type Shape,
 } from '../src/lib/frameMarkup';
-import { handleAt, isAdjusted, markAt, markHandles, moveMark, reshapeMark, snapLine, squareCorner } from '../src/lib/markupAdjust';
+import { handleAt, isAdjusted, isMoved, markAt, markHandles, moveMark, reshapeMark, snapLine, squareCorner } from '../src/lib/markupAdjust';
 import { STILL_CONFIRM_RETRY_MS, newStillUpload, restorableStillUpload, stillUploadExpired, type StillUpload } from '../src/lib/stillUploads';
 
 // Issue #289: the rules behind Coach OS frame markup that need no browser.
@@ -375,6 +375,11 @@ test('every kind of mark can be picked, moved and reshaped', () => {
   assert.equal(keeps(outside('ellipse', [-160, 360], [40, 160]), 2, 10, 290), false);
   assert.equal(keeps(outside('line', [-100, 100], [60, 60]), 1, 30, 10, true), false);
   assert.equal(keeps(outside('line', [-100, 100], [60, 60]), 1, 90, 110, true), true);
+  // A move can leave little of a mark in the picture, but not nothing. A dot has no length to lose.
+  const clipped = outside('line', [-28, 240], [7, 275]);
+  assert.equal(isMoved(clipped, moveMark(clipped, 0, 35), still), false);
+  assert.equal(isMoved(clipped, moveMark(clipped, -5, 0), still), true);
+  assert.equal(isMoved(dot, moveMark(dot, 5, 5), still), true);
 
   // A short line's handles leave its middle to move it by, even under a finger.
   const short = line(30);

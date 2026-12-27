@@ -135,7 +135,7 @@ function lengthWithin(from: Point, to: Point, { width, height }: Size) {
   return Math.max(0, leave - enter) * Math.hypot(to.x - from.x, to.y - from.y);
 }
 
-/** How much of a mark's line can be seen. A label has none. */
+/** How much of a mark's line can be seen. A dot has no length, and a label no line. */
 const seenLength = (shape: Shape, still: Size) => shape.tool === 'text' ? Infinity
   : outline(shape).reduce((sum, point, index, points) => sum + (index ? lengthWithin(points[index - 1], point, still) : 0), 0);
 
@@ -147,6 +147,9 @@ export function isAdjusted(before: Shape, after: Shape, still: MarkedStill) {
   const minimum = markMinimum(after, markSize(still));
   return markLength(after) >= Math.min(minimum, markLength(before) / 2) && seenLength(after, still) >= Math.min(minimum, seenLength(before, still) / 2);
 }
+
+/** Whether a move leaves some of a mark in the picture. Near an edge, a line can be picked up by a part already outside it. */
+export const isMoved = (before: Shape, after: Shape, still: Size) => seenLength(after, still) > 0 || !seenLength(before, still);
 
 export const moveMark = (shape: Shape, x: number, y: number) => mapShape(shape, point => ({ x: point.x + x, y: point.y + y }));
 
