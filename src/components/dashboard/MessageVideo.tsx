@@ -96,7 +96,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   const [marking, setMarking] = useState(false);
   // The archive copy's own length, which settles a mark past the end when Stream gave none.
   const [measuredSeconds, setMeasuredSeconds] = useState<number | null>(null);
-  const startMs = coach ? playbackStart(video.marks, measuredSeconds ?? video.duration_seconds) : 0;
+  const startMs = coach ? playbackStart(video.marks, video.duration_seconds ?? measuredSeconds) : 0;
   // What the open Stream player skipped: nothing after From the beginning or a tap on a still's time.
   const [skippedMs, setSkippedMs] = useState(0);
   // The archive copy is placed at the start until it has been played.
@@ -121,7 +121,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   function cueArchive() {
     const copy = archivePlayer.current;
     if (!copy || copy.readyState < 1 || archivePlayed.current) return;
-    const from = coach ? playbackStart(video.marks, copy.duration) / 1000 : 0;
+    const from = coach ? playbackStart(video.marks, video.duration_seconds ?? copy.duration) / 1000 : 0;
     if (copy.currentTime !== from) copy.currentTime = from;
   }
   useEffect(cueArchive, [startMs]);
@@ -170,7 +170,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
       {saving === 'preparing' ? `Preparing download…${progress === null ? '' : ` ${progress}%`}` : 'Download video'}
     </button>
     {markupControl}
-    {onMark && <button type="button" className="comm-video-download" onClick={() => setMarking(true)}>{video.marks?.startMs == null ? 'Set movement start' : 'Correct movement start'}</button>}
+    {onMark && <button type="button" className="comm-video-download" disabled={state === 'loading'} onClick={() => setMarking(true)}>{video.marks?.startMs == null ? 'Set movement start' : 'Correct movement start'}</button>}
     {saving === 'failed' && <p className="comm-video-state" role="alert">{savingFailure || 'The video could not be downloaded.'}</p>}
   </>;
 
@@ -208,6 +208,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
     return <figure ref={setRoot} className="comm-video">
       <MessageVideoFrame key={player} src={iframeUrl} aspect={video.aspect} />
       {skipNote(skippedMs, () => void play(null))}
+      {state === 'failed' && <p className="comm-video-state" role="alert">{failure || 'The video could not load.'} Try again.</p>}
       {coach && archived && <figcaption className="comm-muted">Archived in Coach OS</figcaption>}
       {saveControl}
     </figure>;

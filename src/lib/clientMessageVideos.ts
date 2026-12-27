@@ -396,7 +396,7 @@ const REVIEW_LIST_LIMIT = 200;
 /**
  * Active clients' playable videos in conversations the coach has not marked
  * addressed, newest first. `messageId` instead looks up that one video,
- * addressed or not. Strictly a read: it moves no read receipt, imports no
+ * whatever its conversation or client's status. Strictly a read: it moves no read receipt, imports no
  * feedback and asks Stream nothing.
  */
 export async function listClientVideosForReview(db: D1Database, options: { email?: string | null; messageId?: string | null; now?: number } = {}) {
@@ -408,8 +408,7 @@ export async function listClientVideosForReview(db: D1Database, options: { email
     JOIN client_messages m ON m.id = v.message_id AND m.sender = 'client'
     JOIN client_conversations c ON c.id = m.conversation_id AND c.client_email = v.client_email
     WHERE v.status = 'ready' AND (v.scheduled_deletion_at > ? OR v.archived_at IS NOT NULL)
-      AND ${activeClientCondition('v.client_email')}
-      AND ${messageId ? 'v.message_id = ?' : 'c.addressed_at IS NULL'}${email ? ' AND v.client_email = ?' : ''}
+      AND ${messageId ? 'v.message_id = ?' : `c.addressed_at IS NULL AND ${activeClientCondition('v.client_email')}`}${email ? ' AND v.client_email = ?' : ''}
     ORDER BY m.created_at DESC, m.id DESC LIMIT ${REVIEW_LIST_LIMIT + 1}`)
     .bind(options.now ?? Date.now(), ...(messageId ? [messageId] : []), ...(email ? [email] : []))
     .all<Omit<ReviewVideo, 'unread'> & { unread: number }>();

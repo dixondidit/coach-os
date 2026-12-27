@@ -15,8 +15,9 @@ import { assertSessionWriteOrigin, getSessionStore, readSessionJson, sessionErro
  *   { action: 'clear', setBy, dryRun? }
  *
  * `setBy` is `coach` from Messages and `agent` from `client:videos`. 409 when
- * an agent writes over the coach. An agent's write is also checked against the
- * Worker: the video must be this client's, and the marks inside it.
+ * an agent writes over the coach. The Worker is asked first whether this is the
+ * client's video, so a page left open cannot bring back an erased client's
+ * marks. An agent's marks must also fall inside it.
  */
 export const POST: APIRoute = async ({ params, url, request }) => {
   try {
@@ -25,9 +26,9 @@ export const POST: APIRoute = async ({ params, url, request }) => {
     const email = clientVideoEmail(url.searchParams.get('email'));
     if (!isClientVideoMessageId(messageId) || !email) throw new SessionValidationError('Invalid video request');
     const body = await readSessionJson(request);
+    const [video] = (await reviewVideos({ email, messageId })).videos;
+    if (!video) throw new SessionNotFoundError('This client has no such video ready to play');
     if (body.setBy === 'agent') {
-      const [video] = (await reviewVideos({ email, messageId })).videos;
-      if (!video) throw new SessionNotFoundError('This client has no such video ready to play');
       const seconds = video.durationSeconds;
       // The end may be read from a copy whose length differs slightly from Stream's.
       if (seconds !== null && (Number(body.startMs) >= seconds * 1000 || Number(body.endMs) > seconds * 1000 + 1000)) {

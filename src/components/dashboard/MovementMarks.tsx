@@ -56,7 +56,7 @@ export default function MovementMarks({ marks, frame, loadSource, onSave, onClos
         {start !== null && <button type="button" disabled={saving} onClick={() => void save(null)}>Clear marks</button>}
       </>}
       {!source && error && <button type="button" onClick={() => setAttempt(count => count + 1)}>Try again</button>}
-      <button type="button" onClick={onClose}>Done</button>
+      <button type="button" disabled={saving} onClick={onClose}>Done</button>
     </div>
     {error && <p className="comm-video-state" role="alert">{error}</p>}
   </div>;

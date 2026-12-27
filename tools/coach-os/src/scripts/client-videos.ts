@@ -22,7 +22,10 @@ import 'dotenv/config';
 import { parseArgs } from 'node:util';
 import { clientVideosDir } from '../lib/clientVideoArchive';
 import { archiveVideo, listVideos, markVideo } from '../lib/clientVideosClient';
+import { applyCoachDefaults } from '../lib/coachDefaults';
 import { agendaConnection } from '../lib/sessionAgendaClient';
+
+applyCoachDefaults();
 
 const USAGE = `Usage: client:videos list [--email E]
        client:videos archive --email E --message ID [--save-to DIR] [--dry-run]

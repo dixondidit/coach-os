@@ -173,6 +173,10 @@ test('an agent cannot mark a place past the end, or another client\'s or the coa
   assert.equal(getSessionStore().videoMarks.get(OTHER, id(1)), null);
 });
 
+test('an empty --email is refused rather than listing every client', async () => {
+  await assert.rejects(listVideos(deps, ''), /email is invalid/);
+});
+
 test('the coach corrects an agent\'s mark, and an agent can then neither set nor clear it', async () => {
   const ref = { email: CLIENT, messageId: id(1) };
   await markVideo(deps, ref, { startMs: 3000, endMs: 5000 });
@@ -209,13 +213,15 @@ test('off the Coach OS host, archive copies the video into --save-to or says why
   await assert.rejects(archiveVideo(elsewhere, ref), /on another machine/);
   const saveTo = join(dataDir, 'copies');
   const saved = await archiveVideo(elsewhere, ref, { saveTo });
-  assert.deepEqual(saved, { action: 'saved', path: join(saveTo, `${id(1)}.mp4`) });
+  assert.deepEqual(saved, { action: 'saved', path: join(saveTo, CLIENT, `${id(1)}.mp4`) });
   assert.deepEqual(await readFile(saved.path!), await readFile(footage));
   assert.equal((await stat(saved.path!)).mode & 0o777, 0o600);
   assert.equal((await archiveVideo(elsewhere, ref, { saveTo })).action, 'none');
+  // The same message under another client's email is not handed the copy.
+  await assert.rejects(archiveVideo(elsewhere, { ...ref, email: OTHER }, { saveTo }), /belongs to another client/);
 });
 
-test('erasing the client removes their marks and keeps another client\'s', () => {
+test('erasing the client removes their marks, keeps another client\'s, and an open page cannot bring them back', async () => {
   const { videoMarks } = getSessionStore();
   videoMarks.set(OTHER, id(7), { startMs: 2000 }, { setBy: 'agent' });
   const locations = { coachDbPath: join(dataDir, 'none.db'), sessionDataDir: dataDir, clientFilesDir: join(dataDir, 'none'), followUpsDir: join(dataDir, 'none') };
@@ -223,6 +229,9 @@ test('erasing the client removes their marks and keeps another client\'s', () =>
   eraseLocalClient({ ...locations, email: CLIENT, execute: true });
   assert.equal(videoMarks.get(CLIENT, id(1)), null);
   assert.equal(videoMarks.get(OTHER, id(7))?.startMs, 2000);
+  sql.prepare('DELETE FROM client_message_videos WHERE client_email = ?').run(CLIENT);
+  assert.equal((await asCoach(id(1), { action: 'set', startMs: 6000 })).status, 404);
+  assert.equal(videoMarks.get(CLIENT, id(1)), null);
 });
 
 test('the command refuses flags and times it does not understand before any request', () => {

@@ -6,7 +6,7 @@
  */
 import { createWriteStream, statSync } from 'node:fs';
 import { mkdir, rename, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
@@ -50,13 +50,12 @@ function fileAt(path: string | null): string | null {
 
 /** Where this machine already has the video, or null. */
 function localPath(deps: VideosDeps, { email, messageId }: VideoRef, saveTo?: string): string | null {
-  return fileAt(clientVideoArchivePath(deps.videosDir, email, messageId)) ?? (saveTo ? fileAt(savedPath(saveTo, messageId)) : null);
+  return fileAt(clientVideoArchivePath(deps.videosDir, email, messageId)) ?? (saveTo ? fileAt(clientVideoArchivePath(saveTo, email, messageId)) : null);
 }
-const savedPath = (saveTo: string, messageId: string) => join(saveTo, `${messageId.toLowerCase()}.mp4`);
 
 /** Videos waiting for review, newest first; `path` is the local copy when this machine has one. */
 export async function listVideos(deps: VideosDeps, email?: string) {
-  const response = await send(deps, '/api/client-videos', { filter: 'review', ...(email ? { email } : {}) });
+  const response = await send(deps, '/api/client-videos', { filter: 'review', ...(email === undefined ? {} : { email }) });
   const { videos, hasMore } = await response.json() as { videos: MarkedReviewVideo[]; hasMore: boolean };
   return { videos: videos.map(video => ({ ...video, path: localPath(deps, { email: video.clientEmail, messageId: video.messageId }) })), hasMore };
 }
@@ -64,10 +63,11 @@ export async function listVideos(deps: VideosDeps, email?: string) {
 /**
  * Makes sure Coach OS has archived the video, and says where the file is here.
  * On a machine that is not the Coach OS host, `saveTo` names a folder to copy
- * it into; without it that is an error, since there is no local path to give.
+ * it into, under the client's email; without it that is an error, since there is no local path to give.
  */
 export async function archiveVideo(deps: VideosDeps, ref: VideoRef, options: { saveTo?: string; dryRun?: boolean } = {}) {
-  if (!clientVideoArchivePath(deps.videosDir, ref.email, ref.messageId)) throw new Error('Give a client email and a message id from `list`');
+  const savedPath = clientVideoArchivePath(options.saveTo ?? deps.videosDir, ref.email, ref.messageId);
+  if (!savedPath) throw new Error('Give a client email and a message id from `list`');
   const existing = localPath(deps, ref, options.saveTo);
   if (existing) return { action: 'none' as const, path: existing, ...(options.dryRun ? { dryRun: true } : {}) };
   if (options.dryRun) return { action: 'archive' as const, path: null, dryRun: true };
@@ -78,15 +78,14 @@ export async function archiveVideo(deps: VideosDeps, ref: VideoRef, options: { s
   const archived = localPath(deps, ref);
   if (archived) return { action: 'archived' as const, path: archived };
   if (!options.saveTo) throw new Error('Coach OS has archived this video, but on another machine. Run this there, or pass --save-to DIR for a copy here.');
-  await mkdir(options.saveTo, { recursive: true, mode: 0o700 });
-  const path = savedPath(options.saveTo, ref.messageId);
-  const partial = `${path}.${process.pid}.part`;
+  await mkdir(dirname(savedPath), { recursive: true, mode: 0o700 });
+  const partial = `${savedPath}.${process.pid}.part`;
   try {
     const { body } = await send(deps, `/api/client-communication/videos/${encodeURIComponent(ref.messageId)}/archive`, { email: ref.email }, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
     await pipeline(Readable.fromWeb(body as unknown as NodeReadableStream), createWriteStream(partial, { flags: 'wx', mode: 0o600 }));
-    await rename(partial, path);
+    await rename(partial, savedPath);
   } finally { await rm(partial, { force: true }); }
-  return { action: 'saved' as const, path: resolve(path) };
+  return { action: 'saved' as const, path: resolve(savedPath) };
 }
 
 /** Sets an agent's marks, replacing any an agent set before. `null` clears them. Refused where the coach has set the marks. */
