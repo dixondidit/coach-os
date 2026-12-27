@@ -19,6 +19,8 @@ const app = 'http://127.0.0.1:4323';
 const shots = 'test-results/client-video-marks';
 const footage = path.join('e2e', 'fixtures', 'client-video-still-opening-10s.webm');
 const note = 'Does this look deep enough?';
+/** A client of its own for each attempt, so a retry does not meet the last one's video. */
+const clientEmail = (name: string) => `${name}-${randomUUID().slice(0, 8)}@example.com`;
 
 /** A client's video, sent and processed the way the dashboard does it, with its archive copy on disk. */
 async function seedVideo(request: APIRequestContext, email: string) {
@@ -65,7 +67,7 @@ async function openThread(page: Page, email: string, conversationId: string, mes
 const seconds = (video: Locator) => video.evaluate(element => (element as HTMLVideoElement).currentTime);
 
 test('an agent marks the start without reading the message; Stream playback skips to it and the coach corrects it', async ({ page, request }) => {
-  const email = 'e2e-video-marks@example.com';
+  const email = clientEmail('e2e-video-marks');
   const { messageId, conversationId, archiveDir } = await seedVideo(request, email);
   const ref = ['--email', email, '--message', messageId];
   const unread = async () => {
@@ -98,8 +100,10 @@ test('an agent marks the start without reading the message; Stream playback skip
     // The coach corrects it where the movement really is, and an agent cannot take it back.
     await message.getByRole('button', { name: 'Correct movement start' }).click();
     const editor = message.getByRole('group', { name: 'Movement marks' });
-    await expect(editor.getByRole('status')).toHaveText('Start 0:06.2 · Set by an agent');
     const video = editor.locator('video');
+    // Until it is there, a second status says the video is being prepared.
+    await expect(video).toBeVisible();
+    await expect(editor.getByRole('status')).toHaveText('Start 0:06.2 · Set by an agent');
     await expect.poll(() => seconds(video)).toBeCloseTo(6.2, 1);
     await video.evaluate(element => { (element as HTMLVideoElement).currentTime = 7; });
     await editor.getByRole('button', { name: 'Set start here' }).click();
@@ -131,7 +135,7 @@ test('an agent marks the start without reading the message; Stream playback skip
 });
 
 test('the archive copy is placed before the start, and plays as usual with a mark near zero, past the end or none', async ({ page, request }) => {
-  const email = 'e2e-video-marks-archive@example.com';
+  const email = clientEmail('e2e-video-marks-archive');
   const { messageId, conversationId, archiveDir } = await seedVideo(request, email);
   // Stream has deleted the video: the thread says so, and the archive copy plays instead.
   await page.route(url => url.pathname === '/api/client-communication' && url.searchParams.has('conversationId'), async route => {
@@ -174,7 +178,7 @@ test('the archive copy is placed before the start, and plays as usual with a mar
 });
 
 test('a tap on a still\'s time closes the editor mid-save without hiding a failed save, and only the latest playback request opens', async ({ page, request }) => {
-  const email = 'e2e-video-marks-races@example.com';
+  const email = clientEmail('e2e-video-marks-races');
   const { messageId, conversationId, archiveDir } = await seedVideo(request, email);
   await page.route(url => url.pathname === '/api/client-communication' && url.searchParams.has('conversationId'), async route => {
     const response = await route.fetch();
