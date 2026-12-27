@@ -618,7 +618,7 @@ figure.comm-video .comm-video-download {
 .comm-markup-player video {
   display: block;
   max-width: 100%;
-  max-height: calc(100dvh - 210px);
+  max-height: calc(100dvh - 270px);
   background: #111;
   border-radius: 6px;
 }
@@ -630,10 +630,136 @@ figure.comm-video .comm-video-download {
   justify-content: center;
   gap: 8px;
 }
-.comm-markup-controls input[type="range"] {
-  flex: 1 1 200px;
-  min-width: 140px;
-  accent-color: var(--comm-accent);
+.comm-markup-controls {
+  width: 100%;
+}
+/* The scrub bar (issue #80). The handle's middle marks the time, so the track under it starts and ends half a handle in. */
+.comm-markup-scrub {
+  --scrub-handle: 14px;
+  position: relative;
+  flex: 1 1 calc(100% - 160px);
+  min-width: 0;
+  height: 36px;
+}
+.comm-markup-track {
+  position: absolute;
+  inset: 8px calc(var(--scrub-handle) / 2);
+  border-radius: 4px;
+  background: var(--comm-border);
+}
+.comm-markup-loop,
+.comm-markup-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+.comm-markup-loop {
+  min-width: 2px;
+  border-inline: 2px solid var(--comm-accent);
+  background: color-mix(in srgb, var(--comm-accent) 15%, transparent);
+}
+.comm-markup-loop[data-on] {
+  background: color-mix(in srgb, var(--comm-accent) 50%, transparent);
+}
+.comm-markup-tick {
+  top: -5px;
+  bottom: -5px;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: #d97706;
+}
+.comm-markup-scrub input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+.comm-markup-scrub input::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--scrub-handle);
+  height: 36px;
+  border: 2px solid var(--comm-surface);
+  border-radius: 6px;
+  background: var(--comm-ink);
+}
+.comm-markup-scrub input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--scrub-handle);
+  height: 36px;
+  border: 2px solid var(--comm-surface);
+  border-radius: 6px;
+  background: var(--comm-ink);
+}
+.comm-markup-play {
+  min-width: 56px;
+}
+.comm-markup kbd {
+  display: inline-block;
+  min-width: 1.5em;
+  padding: 1px 5px;
+  border: 1px solid var(--comm-border);
+  border-radius: 4px;
+  font: 650 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: center;
+}
+.comm-markup-shortcuts {
+  width: min(38rem, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 16px;
+  overflow: auto;
+  border: 1px solid var(--comm-border);
+  border-radius: 8px;
+  background: var(--comm-surface);
+  color: var(--comm-ink);
+}
+.comm-markup-shortcuts::backdrop {
+  background: rgba(0, 0, 0, 0.4);
+}
+.comm-markup-shortcuts header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.comm-markup-shortcuts > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px 24px;
+  margin: 14px 0;
+}
+.comm-markup-shortcuts h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--comm-muted);
+}
+.comm-markup-shortcuts dl {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.comm-markup-shortcuts dl > div {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 13px;
+}
+.comm-markup-shortcuts dt {
+  display: flex;
+  align-items: flex-start;
+  gap: 3px;
+}
+.comm-markup-shortcuts dd {
+  margin: 0;
+}
+.comm-markup-shortcuts > p {
+  margin: 0;
 }
 .comm-markup-controls output {
   font-variant-numeric: tabular-nums;
@@ -996,7 +1122,7 @@ figure.comm-video .comm-video-download {
   min-height: 0;
 }
 .comm-voiceover .comm-markup-canvas canvas {
-  max-height: calc(100dvh - 260px);
+  max-height: calc(100dvh - 330px);
 }
 .comm-voiceover-preview {
   display: block;
@@ -1094,14 +1220,22 @@ figure.comm-video .comm-video-download {
     gap: 6px;
     width: 100%;
   }
-  .comm-markup-controls input[type="range"] {
-    order: -2;
-    flex: 1 1 calc(100% - 130px);
-    min-width: 0;
-    min-height: 32px;
+  .comm-markup-word {
+    display: none;
   }
-  .comm-markup-controls output {
-    order: -1;
+  .comm-markup-scrub {
+    flex-basis: calc(100% - 140px);
+  }
+  .comm-markup-controls {
+    row-gap: 4px;
+  }
+  .comm-markup-controls > .comm-markup-group {
+    flex: 1 1 100%;
+  }
+  .communication .comm-markup-controls > .comm-markup-group > button {
+    flex: 1 1 auto;
+    padding-inline: 4px;
+    white-space: nowrap;
   }
   .communication .comm-markup .comm-markup-grab,
   .communication .comm-markup .comm-markup-record {
@@ -1229,6 +1363,12 @@ figure.comm-video .comm-video-download {
     width: auto;
     height: 32px;
     aspect-ratio: 3 / 4;
+  }
+}
+/* A small iPhone gives a little of the video's height to the playback controls (issue #80). */
+@media (max-width: 760px) and (max-height: 600px) {
+  .comm-markup-player video {
+    min-height: 136px;
   }
 }
 

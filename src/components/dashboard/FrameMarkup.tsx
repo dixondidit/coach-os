@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupScale, MARKUP_MAX_FRAMES, MARKUP_TOOLS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, emptyHistory, frameSecondsFrom, frameTimeLabel, isMark, moveShapes, NO_ZOOM, pinchZoom, placeShapes, redoShapes, stepTime, stillInBox, stillPoint, undoShapes,
-  type CompareLayout, type MarkupHistory, type MarkupTool, type Point, type Shape, type Zoom,
+  DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, loopRange, moveShapes, nextRate, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes,
+  type CompareLayout, type MarkupHistory, type MarkupLoop, type MarkupTool, type Point, type Shape, type Zoom,
 } from '../../lib/frameMarkup';
 import { deleteMarkupDraft, loadMarkupDraft, saveMarkupDraft, type MarkupDraft, type MarkupDraftPanel } from '../../lib/markupDrafts';
 import { COACH_IMAGE_MAX_SIZE_BYTES } from '../../lib/coachReplyLimits';
@@ -29,7 +29,6 @@ export type LibraryStill = { id: string; name: string; thumb?: string; anatomyDe
  */
 type Frame = { timeMs: number; width: number; height: number; image: Blob; thumb: string; history: MarkupHistory; compare?: { layout: CompareLayout; panels: MarkupDraftPanel[] } };
 type TextEntry = { at: Point; value: string };
-const RATES = [0.25, 0.5, 1] as const;
 const COMPARE_LAYOUTS: { layout: CompareLayout; label: string }[] = [{ layout: 'side', label: 'Side by side' }, { layout: 'stacked', label: 'Stacked' }];
 
 /** The grabbed frame as a lossless PNG, exactly as the video showed it. */
@@ -67,7 +66,32 @@ async function composeCompare(panels: readonly MarkupDraftPanel[], layout: Compa
   return { geometry, image: await canvasBlob(canvas, 'image/png'), bitmap: await createImageBitmap(canvas) };
 }
 
-const typing = (target: EventTarget | null) => target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type !== 'range' && target.type !== 'checkbox');
+const typing = (target: EventTarget | null) => target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLInputElement && target.type !== 'range' && target.type !== 'checkbox');
+
+/** The ? overlay (issue #80), over the markup. Esc and Close close it; the markup's own handler closes it on ?. */
+function ShortcutList({ video, onClose }: { video: boolean; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  // Closed before it leaves the page, so focus goes back to where it was.
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return <dialog ref={dialog} className="comm-markup-shortcuts" aria-labelledby="comm-markup-shortcuts-title" onCancel={event => { event.preventDefault(); onClose(); }}>
+    <header>
+      <h2 id="comm-markup-shortcuts-title">Mark up shortcuts</h2>
+      <button type="button" onClick={onClose}>Close</button>
+    </header>
+    <div>{MARKUP_SHORTCUT_GROUPS.filter(group => video || !group.video).map(group => <section key={group.heading}>
+      <h3>{group.heading}</h3>
+      <dl>{group.shortcuts.map(entry => <div key={entry.label}>
+        <dt>{entry.keys.map(key => <kbd key={key}>{key}</kbd>)}</dt>
+        <dd>{entry.label}</dd>
+      </div>)}</dl>
+    </section>)}</div>
+    <p className="comm-muted">Shortcuts pause while you type or hold Cmd, Ctrl or Alt.</p>
+  </dialog>;
+}
 
 /**
  * Coach OS frame markup (issue #289, map #286). The coach opens a client's video
@@ -80,6 +104,7 @@ const typing = (target: EventTarget | null) => target instanceof HTMLTextAreaEle
  * (issue #291) records the player with live drawings and the coach's voice, and
  * sends it as a reply video instead. On a phone (issue #294) the still fills
  * the space the layout leaves, two fingers zoom it, and the tools sit under it.
+ * Jumps, a loop and shortcuts (issue #80) move between the ends of a rep.
  */
 export default function FrameMarkup({ sourceMessageId, scope, conversationId, title, clientName, notifyByDefault = false, loadSource, grabbed, openWith, loadLibraryStills, onSend, onSendVoiceOver, onClose }: {
   /** The draft's key: the client's video message, or any id unique to the stills' source, such as a live session. */
@@ -115,6 +140,20 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   const finished = useRef(false);
   // One compare still is put together at a time, so a double click cannot build two.
   const composing = useRef(false);
+  const grabbing = useRef(false);
+  const scrub = useRef<HTMLInputElement>(null);
+  // Whether the focus was moved with Tab. (:focus-visible also matches a clicked button once any key is pressed.)
+  const tabbed = useRef(false);
+  // Where the video goes once the seek under way lands. Each seek finishes, so a drag or a held key shows frames as it moves.
+  const wanted = useRef<number | null>(null);
+  // Whether the coach left the video playing. Chrome also reports `ended` for a paused video moved to its last frame, which must not start a loop.
+  const running = useRef(false);
+  // Whether letting go of the scrub bar plays the video on.
+  const resumes = useRef(false);
+  // Whether the video last started by itself, after a drag or at the end of a loop, rather than by the coach.
+  const playedOn = useRef(false);
+  // The frame on screen while the video plays, and when it appeared.
+  const onScreen = useRef<{ mediaTime: number; at: number } | null>(null);
   // Fingers on the still (issue #294): two pinch-zoom it; a label placed by a finger waits for the finger to lift.
   const zoomBox = useRef<HTMLDivElement>(null);
   const touches = useRef(new Map<number, Point>());
@@ -142,6 +181,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   const [duration, setDuration] = useState(0);
   const [seeking, setSeeking] = useState(false);
   const [frameSeconds, setFrameSeconds] = useState<number | null>(null);
+  const [loop, setLoop] = useState<MarkupLoop>(NO_LOOP);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -203,6 +244,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   function close(force = false) {
     if (!force && voiceOver && voiceOver.phase !== 'setup' && !window.confirm('Close the mark-up? The voice-over will be lost.')) return;
     finished.current = true;
+    pause();
     if (dialog.current?.open) dialog.current.close();
     void saving.current.then(onClose);
   }
@@ -212,38 +254,119 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     const element = video.current;
     if (!element || !playing || !('requestVideoFrameCallback' in element)) return;
     let handle = 0;
-    const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
+    const onFrame = (now: number, meta: VideoFrameCallbackMetadata) => {
+      if (!element.seeking) onScreen.current = { mediaTime: meta.mediaTime, at: now };
       samples.current.push({ mediaTime: meta.mediaTime, presentedFrames: meta.presentedFrames });
       if (samples.current.length > 90) samples.current.shift();
       const measured = frameSecondsFrom(samples.current);
       if (measured) setFrameSeconds(measured);
-      setTime(element.currentTime);
+      setTime(position());
       handle = element.requestVideoFrameCallback(onFrame);
     };
     handle = element.requestVideoFrameCallback(onFrame);
     return () => element.cancelVideoFrameCallback(handle);
   }, [playing]);
-  function togglePlay() {
-    const element = video.current;
-    if (!element) return;
-    if (element.paused) void element.play().catch(() => undefined); else element.pause();
-  }
-  function step(direction: -1 | 1) {
+  const frame = frameSeconds ?? DEFAULT_FRAME_SECONDS;
+  /** Where the video is, or is on its way to. */
+  function position() { return wanted.current ?? video.current?.currentTime ?? 0; }
+  /** The frame the coach sees. While the video plays, and once it pauses, the clock can read a frame behind it. */
+  function seen() { return wanted.current === null && onScreen.current ? onScreen.current.mediaTime + frame / 4 : position(); }
+  function seekTo(target: number) {
     const element = video.current;
     if (!element || !element.duration) return;
-    element.pause();
-    element.currentTime = stepTime(element.currentTime, direction, frameSeconds ?? DEFAULT_FRAME_SECONDS, element.duration);
+    setTime(target);
+    onScreen.current = null;
+    if (element.seeking) { wanted.current = target; return; }
+    wanted.current = null;
+    element.currentTime = target;
+  }
+  function seeked(element: HTMLVideoElement) {
+    // A seek asked for since this one landed is under way, and reports itself.
+    if (element.seeking) return;
+    if (wanted.current !== null) { seekTo(wanted.current); return; }
+    setSeeking(false);
+    setTime(element.currentTime);
+  }
+  const looping = loopFrames(loop, frame, duration);
+  const toLoopStart = () => seekTo(loopRange(loop, duration).start);
+  /** With the loop on, playing from outside it, or from its last frame, starts at its start. */
+  function play(byItself = false) {
+    playedOn.current = byItself;
+    // Playing during a drag of the scrub bar leaves nothing for letting go to resume.
+    resumes.current = false;
+    const at = frameAt(seen(), frame);
+    if (loop.on && (at < looping.first || at >= looping.last)) toLoopStart();
+    void video.current?.play().catch(() => undefined);
+  }
+  function pause() {
+    running.current = false;
+    resumes.current = false;
+    video.current?.pause();
+  }
+  function togglePlay() {
+    if (video.current?.paused) play(); else pause();
+  }
+  function step(direction: -1 | 1) {
+    pause();
+    seekTo(stepTime(seen(), direction, frame, duration));
+  }
+  /** A jump leaves the video playing if it was. Out of a loop that is playing, it lands on the loop's start. */
+  function jump(seconds: number) {
+    const target = jumpTime(seen(), seconds, frame, duration);
+    const at = frameAt(target, frame);
+    if (loop.on && playing && (at < looping.first || at > looping.last)) toLoopStart(); else seekTo(target);
   }
   function changeRate(next: number) {
     setRate(next);
     if (video.current) video.current.playbackRate = next;
   }
+  function markLoop(edge: 'start' | 'end') {
+    if (!duration) return;
+    const at = Math.min(seen(), lastFrame(frame, duration).time);
+    setLoop(previous => setLoopEdge(previous, edge, at, frame));
+  }
+  function goToLoop(edge: 'start' | 'end') {
+    pause();
+    seekTo(Math.min(loopRange(loop, duration)[edge], lastFrame(frame, duration).time));
+  }
+  /** The video holds still while the scrub bar is dragged, then plays on from there, unless something else pauses it first. */
+  function holdWhileScrubbing({ pointerId }: React.PointerEvent) {
+    const element = video.current;
+    if (!element || element.paused) return;
+    pause();
+    resumes.current = true;
+    const release = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      if (resumes.current) resume.current();
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+  }
+  const resume = useRef(() => {});
+  // Dropped at the end of the video, it stays there: playing on would start again from the beginning.
+  resume.current = () => { if (loop.on || position() < duration - frame) play(true); };
+  useEffect(() => {
+    if (!playing || !loop.on) return;
+    let handle = 0;
+    const check = () => {
+      const shown = onScreen.current;
+      // Turned on while the video plays before the loop, it goes to the start too. Without a reported frame, the clock can lag by one.
+      const before = shown ? Math.round(shown.mediaTime / frame) < looping.first : frameAt(position(), frame) < looping.first - 1;
+      if (video.current && !video.current.seeking && (before
+        || loopDone(position(), shown && { mediaTime: shown.mediaTime, forMs: performance.now() - shown.at }, looping.last, frame, rate))) toLoopStart();
+      handle = requestAnimationFrame(check);
+    };
+    handle = requestAnimationFrame(check);
+    return () => cancelAnimationFrame(handle);
+  }, [playing, loop, frame, rate, duration]);
 
   /** Draw the frame on screen into a still at the video's own resolution. */
   async function grab() {
     const element = video.current;
-    if (!element || element.seeking || !element.videoWidth) return;
-    element.pause();
+    if (!element || element.seeking || !element.videoWidth || grabbing.current) return;
+    pause();
     setError('');
     const timeMs = Math.round(element.currentTime * 1000);
     const existing = frames.find(frame => frame.timeMs === timeMs || frame.compare?.panels.some(panel => panel.timeMs === timeMs));
@@ -251,6 +374,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     if (frames.length >= MARKUP_MAX_FRAMES) { setError(`A reply carries up to ${MARKUP_MAX_FRAMES} stills. Remove one to grab another.`); return; }
     const capture = Object.assign(document.createElement('canvas'), { width: element.videoWidth, height: element.videoHeight });
     capture.getContext('2d')!.drawImage(element, 0, 0, capture.width, capture.height);
+    grabbing.current = true;
     try {
       const image = await canvasBlob(capture, 'image/png');
       bitmaps.current.set(timeMs, await createImageBitmap(capture));
@@ -258,6 +382,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
       setFrames(previous => [...previous, frame].sort((a, b) => a.timeMs - b.timeMs));
       setView(timeMs);
     } catch (failure) { setError((failure as Error).message); }
+    finally { grabbing.current = false; }
   }
 
   /** Add a frame grabbed from the live call (#582), or show it when it is already a still. */
@@ -532,17 +657,72 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     finally { setSending(false); }
   }
 
-  function keyDown(event: KeyboardEvent) {
+  function show(next: 'video' | number) {
+    commitText();
+    setComparing(false);
+    // A stroke still being drawn belongs to the still it was started on.
+    if (next !== view) drawing.current = null;
+    // Out of sight, the video waits where it was left.
+    if (next !== 'video') pause();
+    setView(next);
+  }
+  function chooseTool(next: MarkupTool) { commitText(); setTool(next); }
+
+  /** What a shortcut does here, or null when it has nothing to act on and the key is left alone. */
+  function hotkeyAction(event: KeyboardEvent): { run: () => void; repeats?: boolean } | null {
+    const hotkey = markupHotkey(event.key, event.shiftKey, event.metaKey || event.ctrlKey || event.altKey);
+    if (!hotkey) return null;
+    if (hotkey.kind === 'help') return { run: () => setHelpOpen(true) };
     // A recorded voice-over is being previewed: the client's video is out of sight.
-    if (typing(event.target) || voiceOver?.take) return;
-    const mod = event.metaKey || event.ctrlKey;
+    if (voiceOver?.take) return null;
+    if (!voiceOver) {
+      if (hotkey.kind === 'video') return { run: () => show('video') };
+      const still = hotkey.kind === 'still' ? nextStill(frames.map(item => item.timeMs), view, hotkey.direction) : null;
+      if (still !== null) return { run: () => show(still) };
+    }
     if (active) {
-      if (mod && event.key.toLowerCase() === 'z') { event.preventDefault(); updateActive(event.shiftKey ? redoShapes : undoShapes); }
-      else if (mod && event.key.toLowerCase() === 'y') { event.preventDefault(); updateActive(redoShapes); }
+      const item = hotkey.kind === 'tool' ? MARKUP_TOOLS[hotkey.index] : null;
+      return item ? { run: () => chooseTool(item.tool) } : null;
+    }
+    if (!source.url) return null;
+    switch (hotkey.kind) {
+      case 'play': return { run: togglePlay };
+      case 'step': return { run: () => step(hotkey.direction), repeats: true };
+      case 'jump': return { run: () => jump(hotkey.seconds), repeats: true };
+      case 'rate': return { run: () => changeRate(nextRate(rate, hotkey.direction)) };
+      case 'loopSet': return { run: () => markLoop(hotkey.edge) };
+      case 'loopGo': return { run: () => goToLoop(hotkey.edge) };
+      case 'loop': return { run: () => setLoop(previous => ({ ...previous, on: !previous.on })) };
+      case 'grab': return voiceOver ? null : { run: () => void grab() };
+      default: return null;
+    }
+  }
+  function keyDown(event: KeyboardEvent) {
+    if (event.isComposing) return;
+    if (event.key === 'Tab') tabbed.current = true;
+    if (helpOpen) {
+      if (markupHotkey(event.key, event.shiftKey, event.metaKey || event.ctrlKey || event.altKey)?.kind !== 'help') return;
+      event.preventDefault();
+      if (!event.repeat) setHelpOpen(false);
       return;
     }
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); step(event.key === 'ArrowLeft' ? -1 : 1); }
-    else if (event.key === ' ' && !(event.target instanceof HTMLButtonElement)) { event.preventDefault(); togglePlay(); }
+    const { target } = event;
+    if (typing(target)) return;
+    const mod = event.metaKey || event.ctrlKey;
+    if (active && !voiceOver?.take) {
+      if (mod && event.key.toLowerCase() === 'z') { event.preventDefault(); updateActive(event.shiftKey ? redoShapes : undoShapes); return; }
+      if (mod && event.key.toLowerCase() === 'y') { event.preventDefault(); updateActive(redoShapes); return; }
+    }
+    // Space ticks a checkbox, and arrows move a slider other than the scrub bar, such as a 3D demo's.
+    if (target instanceof HTMLInputElement && (target.type === 'checkbox' ? event.key === ' ' : target !== scrub.current && event.key.startsWith('Arrow'))) return;
+    // Space presses a button reached with Tab. Otherwise it plays, and its key-up must not click a button left focused by the mouse.
+    if (event.key === ' ' && target instanceof HTMLButtonElement && tabbed.current) return;
+    const action = hotkeyAction(event);
+    if (!action) return;
+    event.preventDefault();
+    if (event.repeat && !action.repeats) return;
+    if (event.key === ' ' && target instanceof HTMLButtonElement) target.blur();
+    action.run();
   }
   // On the window, not the dialog: a button that disables itself (Redo at the end of history) drops focus to the body.
   const keyHandler = useRef(keyDown);
@@ -556,6 +736,10 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   function frameLabel(frame: Frame) {
     return frame.compare ? `Compare: ${frame.compare.panels.map(panel => panel.label).join(' and ')}` : `Still at ${frameTimeLabel(frame.timeMs / 1000)}`;
   }
+  // The scrub bar: the loop, and every frame of the video held in a still.
+  const looped = loopRange(loop, duration);
+  const share = (seconds: number) => duration ? Math.min(100, seconds / duration * 100) : 0;
+  const stillTimes = frames.flatMap(item => item.compare ? item.compare.panels.flatMap(panel => panel.timeMs ?? []) : item.timeMs);
   // Where the still sits in its box, unzoomed: a label is placed inside the zoomed box, so it zooms with it.
   // Zoomed, the box on screen is scaled, so its layout size is read instead.
   const element = canvas.current;
@@ -565,13 +749,19 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   return <dialog
     ref={dialog}
     className="comm-markup"
+    onPointerDownCapture={() => { tabbed.current = false; }}
     aria-label={`Mark up ${clientName}'s video`}
-    onCancel={event => { event.preventDefault(); if (textEntry) setTextEntry(null); else close(); }}
+    // React passes on the shortcut list's own cancel, which is not for this dialog.
+    onCancel={event => { if (event.target !== event.currentTarget) return; event.preventDefault(); if (textEntry) setTextEntry(null); else close(); }}
   >
     <header className="comm-markup-header">
       <h2>Mark up · {title}</h2>
-      <button type="button" onClick={() => close()}>Close</button>
+      <span className="comm-markup-group">
+        <button type="button" className="comm-markup-help" aria-label="Keyboard shortcuts" aria-keyshortcuts="?" aria-haspopup="dialog" title="Keyboard shortcuts (?)" onClick={() => setHelpOpen(true)}><kbd>?</kbd><span className="comm-markup-word"> Shortcuts</span></button>
+        <button type="button" onClick={() => close()}>Close</button>
+      </span>
     </header>
+    {helpOpen && <ShortcutList video={Boolean(loadSource)} onClose={() => setHelpOpen(false)} />}
     <div className="comm-markup-body">
       <div className="comm-markup-stage">
         <div className={`comm-markup-player${voiceOver ? ' comm-markup-voiceover' : ''}`} hidden={view !== 'video'}>
@@ -585,22 +775,42 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
             preload="auto"
             aria-label="Client video"
             onLoadedMetadata={event => { setDuration(event.currentTarget.duration); event.currentTarget.playbackRate = rate; }}
-            onTimeUpdate={event => setTime(event.currentTarget.currentTime)}
-            onPlay={() => setPlaying(true)}
-            onPause={() => setPlaying(false)}
-            onSeeking={() => { setSeeking(true); samples.current = []; }}
-            onSeeked={event => { setSeeking(false); setTime(event.currentTarget.currentTime); }}
+            onTimeUpdate={() => setTime(position())}
+            onPlay={() => { running.current = true; setPlaying(true); }}
+            onPause={event => { if (!event.currentTarget.ended) running.current = false; setPlaying(false); }}
+            onSeeking={() => { setSeeking(true); samples.current = []; onScreen.current = null; }}
+            onSeeked={event => seeked(event.currentTarget)}
+            onEnded={() => { if (loop.on && running.current) { toLoopStart(); play(true); } else running.current = false; }}
             onClick={togglePlay}
           />}
-          {voiceOver && <VoiceOverRecorder video={video.current} disabled={sending} onChange={setVoiceOver} onExit={leaveVoiceOver} />}
+          {voiceOver && <VoiceOverRecorder video={video.current} disabled={sending} keysOff={helpOpen} playedOn={playedOn} onChange={setVoiceOver} onExit={leaveVoiceOver} />}
           {source.url && !voiceOver?.take && <div className="comm-markup-controls">
-            <button type="button" onClick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
-            <button type="button" aria-label="Previous frame" title="Previous frame (←)" onClick={() => step(-1)}>← Frame</button>
-            <button type="button" aria-label="Next frame" title="Next frame (→)" onClick={() => step(1)}>Frame →</button>
-            <span className="comm-markup-group" role="group" aria-label="Playback speed">{RATES.map(value => <button key={value} type="button" aria-pressed={rate === value} onClick={() => changeRate(value)}>{value}×</button>)}</span>
-            <input type="range" aria-label="Scrub" min={0} max={duration || 0} step="any" value={Math.min(time, duration || 0)} onChange={event => { if (video.current) video.current.currentTime = Number(event.target.value); }} />
+            <div className="comm-markup-scrub">
+              <div className="comm-markup-track" aria-hidden="true">
+                {(loop.on || loop.start !== null || loop.end !== null) && <span className="comm-markup-loop" data-on={loop.on || undefined} style={{ left: `${share(looped.start)}%`, right: `${100 - share(looped.end)}%` }} />}
+                {stillTimes.map(timeMs => <span key={timeMs} className="comm-markup-tick" style={{ left: `${share(timeMs / 1000)}%` }} />)}
+              </div>
+              <input ref={scrub} type="range" aria-label="Scrub" aria-valuetext={frameTimeLabel(time)} min={0} max={duration || 0} step="any" value={Math.min(time, duration || 0)} onPointerDown={holdWhileScrubbing} onChange={event => seekTo(Number(event.target.value))} />
+            </div>
             <output aria-label="Current time">{frameTimeLabel(time)} / {frameTimeLabel(duration)}</output>
-            {!voiceOver && <button type="button" className="comm-primary comm-markup-grab" disabled={seeking || source.state !== 'ready'} onClick={() => void grab()}>Grab frame</button>}
+            <span className="comm-markup-group" role="group" aria-label="Move">
+              <button type="button" aria-label="Back 2 seconds" aria-keyshortcuts="J" title="Back 2 seconds (J)" onClick={() => jump(-2)}>−2s</button>
+              <button type="button" aria-label="Back half a second" aria-keyshortcuts="Shift+ArrowLeft" title="Back half a second (⇧←)" onClick={() => jump(-0.5)}>−½s</button>
+              <button type="button" aria-label="Previous frame" aria-keyshortcuts="ArrowLeft" title="Previous frame (←)" onClick={() => step(-1)}>←<span className="comm-markup-word"> Frame</span></button>
+              <button type="button" className="comm-markup-play" aria-keyshortcuts="Space K" title={`${playing ? 'Pause' : 'Play'} (Space or K)`} onClick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
+              <button type="button" aria-label="Next frame" aria-keyshortcuts="ArrowRight" title="Next frame (→)" onClick={() => step(1)}><span className="comm-markup-word">Frame </span>→</button>
+              <button type="button" aria-label="Forward half a second" aria-keyshortcuts="Shift+ArrowRight" title="Forward half a second (⇧→)" onClick={() => jump(0.5)}>+½s</button>
+              <button type="button" aria-label="Forward 2 seconds" aria-keyshortcuts="L" title="Forward 2 seconds (L)" onClick={() => jump(2)}>+2s</button>
+            </span>
+            <span className="comm-markup-group" role="group" aria-label="Playback speed" title="Slower or faster ([ or ])">{MARKUP_RATES.map(value => <button key={value} type="button" aria-pressed={rate === value} onClick={() => changeRate(value)}>{value}×</button>)}</span>
+            <span className="comm-markup-group" role="group" aria-label="Loop">
+              <button type="button" aria-label="Go to loop start" aria-keyshortcuts="Shift+I" title="Go to loop start (⇧I)" onClick={() => goToLoop('start')}>⇤</button>
+              <button type="button" aria-label="Set loop start" aria-keyshortcuts="I" title="Set loop start (I)" onClick={() => markLoop('start')}>Set start</button>
+              <button type="button" aria-pressed={loop.on} aria-keyshortcuts="P" title="Loop on or off (P)" onClick={() => setLoop(previous => ({ ...previous, on: !previous.on }))}>Loop</button>
+              <button type="button" aria-label="Set loop end" aria-keyshortcuts="O" title="Set loop end (O)" onClick={() => markLoop('end')}>Set end</button>
+              <button type="button" aria-label="Go to loop end" aria-keyshortcuts="Shift+O" title="Go to loop end (⇧O)" onClick={() => goToLoop('end')}>⇥</button>
+            </span>
+            {!voiceOver && <button type="button" className="comm-primary comm-markup-grab" aria-keyshortcuts="G" title="Grab frame (G)" disabled={seeking || source.state !== 'ready'} onClick={() => void grab()}>Grab frame</button>}
             {!voiceOver && <button type="button" className="comm-markup-record" disabled={source.state !== 'ready' || !duration} onClick={startVoiceOver}>Record voice-over</button>}
           </div>}
           {grabbed && <div className="comm-markup-grabbed" role="group" aria-label="Grabbed frames">
@@ -613,11 +823,11 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
             })}
             <p className="comm-muted">Pick a grabbed frame to mark it up. Up to {MARKUP_MAX_FRAMES} stills.</p>
           </div>}
-          {source.url && !voiceOver && <p className="comm-muted comm-markup-keys">← / → step one frame{frameSeconds ? ` (${Math.round(1 / frameSeconds)} fps)` : ''} · Space plays or pauses · Up to {MARKUP_MAX_FRAMES} stills</p>}
+          {source.url && !voiceOver && <p className="comm-muted comm-markup-keys">← / → one frame{frameSeconds ? ` (${Math.round(1 / frameSeconds)} fps)` : ''} · Space plays or pauses · ? shows every shortcut · Up to {MARKUP_MAX_FRAMES} stills</p>}
         </div>
         {active && <div className="comm-markup-editor">
           <div className="comm-markup-tools">
-            <span className="comm-markup-group" role="group" aria-label="Drawing tool">{MARKUP_TOOLS.map(item => <button key={item.tool} type="button" aria-pressed={tool === item.tool} onClick={() => { commitText(); setTool(item.tool); }}>{item.label}</button>)}</span>
+            <span className="comm-markup-group" role="group" aria-label="Drawing tool">{MARKUP_TOOLS.map((item, index) => <button key={item.tool} type="button" aria-pressed={tool === item.tool} aria-keyshortcuts={String(index + 1)} title={`${item.label} (${index + 1})`} onClick={() => chooseTool(item.tool)}>{item.label}</button>)}</span>
             <span className="comm-markup-group" role="group" aria-label="Colour">{MARKUP_COLOURS.map(item => <button key={item.value} type="button" className="comm-markup-colour" aria-pressed={colour === item.value} aria-label={item.name} title={item.name} onClick={() => setColour(item.value)}><span style={{ background: item.value }} /></button>)}</span>
             <span className="comm-markup-group">
               <button type="button" disabled={!active.history.past.length} onClick={() => updateActive(undoShapes)} title="Undo (⌘Z)">Undo</button>
@@ -701,8 +911,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
       </div>
       <aside className={`comm-markup-side${replyOpen ? ' comm-markup-reply-open' : ''}`}>
         <ol className="comm-markup-frames" aria-label="Stills">
-          <li><button type="button" aria-pressed={view === 'video'} onClick={() => { commitText(); setComparing(false); setView('video'); }}>{grabbed ? 'Grabbed' : 'Video'}</button></li>
-          {frames.map(frame => <li key={frame.timeMs}><button type="button" disabled={Boolean(voiceOver)} aria-pressed={view === frame.timeMs} aria-label={frameLabel(frame)} onClick={() => { commitText(); setComparing(false); setView(frame.timeMs); }}>
+          <li><button type="button" aria-pressed={view === 'video'} onClick={() => show('video')}>{grabbed ? 'Grabbed' : 'Video'}</button></li>
+          {frames.map(frame => <li key={frame.timeMs}><button type="button" disabled={Boolean(voiceOver)} aria-pressed={view === frame.timeMs} aria-label={frameLabel(frame)} onClick={() => show(frame.timeMs)}>
             <img src={frame.thumb} alt="" className={frame.compare ? 'comm-markup-pair' : undefined} /><span>{frame.compare ? 'Compare · ' : ''}{frameTimeLabel(frame.timeMs / 1000)}{frame.history.shapes.length ? ' ✎' : ''}</span>
           </button></li>)}
         </ol>

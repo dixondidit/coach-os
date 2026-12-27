@@ -28,9 +28,13 @@ const readClearOnPlay = () => {
  * scrub bar stay the player's own, so the recording shows the video exactly
  * as he drove it. Stop gives a preview; the markup sends it as a reply video.
  */
-export default function VoiceOverRecorder({ video, disabled, onChange, onExit }: {
+export default function VoiceOverRecorder({ video, disabled, keysOff, playedOn, onChange, onExit }: {
   video: HTMLVideoElement | null;
   disabled: boolean;
+  /** The markup's shortcut list is open over the recorder. */
+  keysOff: boolean;
+  /** Whether the video last started by itself, after a drag of the scrub bar or at the end of a loop. */
+  playedOn: { readonly current: boolean };
   onChange: (state: VoiceOverState) => void;
   onExit: () => void;
 }) {
@@ -80,10 +84,10 @@ export default function VoiceOverRecorder({ video, disabled, onChange, onExit }:
     return () => cancelAnimationFrame(handle);
   }, [phase, video]);
 
-  // Drawings made on a paused frame go stale once the video moves, so by default playing clears them (undoably).
+  // Drawings made on a paused frame go stale once the video moves, so by default playing clears them (undoably). A video that plays on by itself keeps them.
   useEffect(() => {
     if (!video || !clearOnPlay || phase === 'preview') return;
-    const clear = () => setHistory(previous => previous.shapes.length ? commitShapes(previous, []) : previous);
+    const clear = () => { if (!playedOn.current) setHistory(previous => previous.shapes.length ? commitShapes(previous, []) : previous); };
     video.addEventListener('play', clear);
     return () => video.removeEventListener('play', clear);
   }, [video, clearOnPlay, phase]);
@@ -212,7 +216,7 @@ export default function VoiceOverRecorder({ video, disabled, onChange, onExit }:
   // ⌘Z and ⇧⌘Z undo and redo drawings; the markup's own keys (Space, ← / →) keep driving the video.
   const keyHandler = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keyHandler.current = (event) => {
-    if (phase === 'preview' || !(event.metaKey || event.ctrlKey) || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return;
+    if (keysOff || phase === 'preview' || !(event.metaKey || event.ctrlKey) || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return;
     const key = event.key.toLowerCase();
     if (key === 'z') { event.preventDefault(); setHistory(event.shiftKey ? redoShapes : undoShapes); }
     else if (key === 'y') { event.preventDefault(); setHistory(redoShapes); }

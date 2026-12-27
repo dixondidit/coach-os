@@ -44,4 +44,5 @@ regexes = [
   '''^production-service-secret$''',
   '''^intake-token-123456$''',
   '''^0x4AAAAAAA_dummy$''',
+  '''^Shift\+ArrowLeft$''',
 ]

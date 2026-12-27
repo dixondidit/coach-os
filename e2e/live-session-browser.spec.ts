@@ -1523,6 +1523,21 @@ async function sendGrabbedStills(page: Page, count: number) {
   await expect(dialog).toHaveCount(0);
 }
 
+test("the mark-up's still shortcuts work on grabbed frames, and neither its playback keys nor the call's do anything", async ({ page }) => {
+  await startAsCoach(page);
+  await page.keyboard.press('g');
+  await page.getByRole('button', { name: /^Mark up the frame at / }).click();
+  const dialog = page.getByRole('dialog');
+  const still = dialog.getByRole('list', { name: 'Stills' }).getByRole('button', { name: /^Still at/ });
+  await expect(still).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('v');
+  await expect(dialog.getByRole('button', { name: 'Grabbed', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  for (const key of ['g', 'l', 'k', 'i', 'p']) await page.keyboard.press(key);
+  await expect(dialog.getByRole('group', { name: 'Grabbed frames' }).getByRole('button')).toHaveCount(1);
+  await page.keyboard.press('ArrowDown');
+  await expect(still).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('a still upload cut off by a reload comes back in the tray with Retry, which finishes the same message, sending only what had not landed', async ({ page }) => {
   let holdSecond = true;
   await startAsCoach(page);

@@ -157,12 +157,13 @@ test('On an iPhone, Coach steps a client video with on-screen buttons, grabs fra
     const videoBox = await onScreen(page, video);
     expect(videoBox.width).toBeGreaterThan(360);
     expect(videoBox.height).toBeGreaterThan(220);
-    for (const name of ['Play', 'Previous frame', 'Next frame', '0.25×', 'Grab frame', 'Record voice-over', 'Send still', 'Discard mark-up', 'Close']) {
+    for (const name of ['Play', 'Previous frame', 'Next frame', '0.25×', 'Back 2 seconds', 'Back half a second', 'Forward half a second', 'Forward 2 seconds', '0.1×', '2×', 'Set loop start', 'Set loop end', 'Loop', 'Go to loop start', 'Go to loop end', 'Grab frame', 'Record voice-over', 'Send still', 'Discard mark-up', 'Close']) {
       const box = await onScreen(page, dialog.getByRole('button', { name, exact: true }));
       // Big enough for a thumb.
       expect(box.height, name).toBeGreaterThanOrEqual(40);
     }
     await onScreen(page, dialog.getByRole('slider', { name: 'Scrub' }));
+    await onScreen(page, dialog.getByRole('button', { name: 'Keyboard shortcuts' }));
     expect((await dialog.getByRole('button', { name: 'Grab frame' }).boundingBox())!.y).toBeGreaterThan(videoBox.y + videoBox.height);
     await fitsTheScreen(dialog);
     await page.screenshot({ path: `${shots}/player.png` });
@@ -280,7 +281,7 @@ test('On an iPhone, Coach steps a client video with on-screen buttons, grabs fra
     await fitsTheScreen(dialog);
     for (const name of ['Freehand', 'Text', 'Undo', 'Send still', 'Add reply']) await onScreen(page, dialog.getByRole('button', { name, exact: true }));
     await dialog.getByRole('button', { name: 'Video', exact: true }).tap();
-    for (const name of ['Play', 'Previous frame', 'Next frame', 'Grab frame', 'Record voice-over']) await onScreen(page, dialog.getByRole('button', { name, exact: true }));
+    for (const name of ['Play', 'Previous frame', 'Next frame', 'Forward 2 seconds', '2×', 'Loop', 'Grab frame', 'Record voice-over']) await onScreen(page, dialog.getByRole('button', { name, exact: true }));
     await fitsTheScreen(dialog);
     await page.screenshot({ path: `${shots}/player-small-iphone.png` });
     await page.setViewportSize({ width: 390, height: 664 });
@@ -323,7 +324,7 @@ test('On an iPhone, Coach records a voice-over, drawing by finger, and sends it'
     const canvas = dialog.getByLabel('Client video with your drawings. Draw on it.');
     const canvasBox = await onScreen(page, canvas);
     expect(canvasBox.width).toBeGreaterThan(360);
-    for (const name of ['Freehand', 'Arrow', 'Red', 'Undo', 'Start recording', 'Leave voice-over', 'Play', 'Previous frame', 'Next frame', 'Send voice-over', 'Add reply']) {
+    for (const name of ['Freehand', 'Arrow', 'Red', 'Undo', 'Start recording', 'Leave voice-over', 'Play', 'Previous frame', 'Next frame', 'Forward 2 seconds', '2×', 'Loop', 'Send voice-over', 'Add reply']) {
       const box = await onScreen(page, dialog.getByRole('button', { name, exact: true }));
       expect(box.y, `${name} sits under the picture`).toBeGreaterThan(canvasBox.y + canvasBox.height);
     }

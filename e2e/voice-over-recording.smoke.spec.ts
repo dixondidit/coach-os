@@ -114,7 +114,40 @@ test('Coach records a voice-over of a client video, slowed, paused, scrubbed and
     await dialog.getByRole('button', { name: 'Freehand', exact: true }).click();
     await drag(page, canvas, [0.1, 0.1], [0.3, 0.2]);
     await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeEnabled();
+    // Undo waits while the shortcut list is open.
+    await page.keyboard.press('?');
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.keyboard.press('?');
+    await expect(page.getByRole('dialog', { name: 'Mark up shortcuts' })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeEnabled();
     await dialog.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeDisabled();
+    // Playback keys drive the recording; grabbing waits.
+    await page.keyboard.press('k');
+    await expect.poll(async () => (await videoState(dialog)).paused).toBe(true);
+    await page.keyboard.press('g');
+    await page.keyboard.press('k');
+    await expect.poll(async () => (await videoState(dialog)).paused).toBe(false);
+    await expect(dialog.getByRole('list', { name: 'Stills' }).getByRole('listitem')).toHaveCount(1);
+    // A drag of the scrub bar plays on by itself, so it keeps what was drawn while the video played.
+    await drag(page, canvas, [0.1, 0.1], [0.3, 0.2]);
+    await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeEnabled();
+    await drag(page, dialog.getByRole('slider', { name: 'Scrub' }), [0.3, 0.5], [0.1, 0.5]);
+    await expect.poll(async () => { const state = await videoState(dialog); return !state.paused && !state.seeking; }).toBe(true);
+    await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeEnabled();
+    await dialog.getByRole('button', { name: 'Clear', exact: true }).click();
+    // Pressing K during a drag is the coach's own Play, so it clears them even when the bar is let go at once.
+    await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeEnabled();
+    const bar = (await dialog.getByRole('slider', { name: 'Scrub' }).boundingBox())!;
+    await page.mouse.move(bar.x + bar.width * 0.1, bar.y + bar.height / 2);
+    await page.mouse.down();
+    await expect.poll(async () => { const state = await videoState(dialog); return state.paused && !state.seeking; }).toBe(true);
+    await page.evaluate(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true }));
+      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }));
+    });
+    await page.mouse.up();
     await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeDisabled();
     await expect.poll(async () => (await videoState(dialog)).time).toBeGreaterThan(0.4);
     await dialog.getByRole('button', { name: 'Pause', exact: true }).click();

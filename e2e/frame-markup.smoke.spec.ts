@@ -27,9 +27,9 @@ const fixture = (name: string) => path.join('e2e', 'fixtures', name);
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAARElEQVR42u3PQQkAAAgEsGthPQPY/20Fv8JgBZaafi0CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAlcLYJGkl3Pxl+UAAAAASUVORK5CYII=', 'base64');
 
 /** A client form check, sent and processed the way the dashboard does it, without the client UI. */
-async function seedClientVideo(request: APIRequestContext, bytes: Buffer) {
+async function seedClientVideo(request: APIRequestContext, bytes: Buffer, client = email) {
   const messageId = randomUUID();
-  const asClient = `impersonate=${encodeURIComponent(email)}`;
+  const asClient = `impersonate=${encodeURIComponent(client)}`;
   const headers = { Origin: app };
   const start = await request.post(`${app}/api/communication/videos?${asClient}`, { headers, data: { messageId, body: 'Is my knee caving at the bottom?', workoutDate: '2026-09-09', occurrenceId, sizeBytes: bytes.byteLength, durationSeconds: 2 } });
   expect(start.status(), await start.text()).toBe(200);
@@ -301,6 +301,251 @@ test('Coach grabs frames from a client video at 0.25×, draws on them, keeps the
     await expect(reply.locator('.comm-images-2 img')).toHaveCount(2);
     await client.screenshot({ path: `${shots}/client-thread.png`, fullPage: true });
     await clientContext.close();
+  } finally {
+    await rm(archiveDir, { recursive: true, force: true });
+  }
+});
+
+test('Coach moves through a rep with jumps, a loop, the scrub bar and shortcuts', async ({ page, request }) => {
+  test.setTimeout(150_000);
+  const client = 'e2e-frame-playback@example.com';
+  const source = await readFile(fixture('markup-source-2s-30fps.webm'));
+  const plan = { name: 'Playback Client', email: client, joined: '2026-01-01', trainingPlan: [{ date: '2026-09-09', title: 'Lower body', nodes: [{ kind: 'group', title: 'Strength', rounds: 3, children: [
+    { kind: 'prescription', occurrenceId, name: exercise, uniform: true, perRound: [{ reps: '8', load: '20 kg', rpe: '' }], notes: '' },
+  ] }] }] };
+  const saved = await savePlanFixture(request, 'http://127.0.0.1:4324/api/admin/save-plan', { headers: serviceHeaders, data: { email: client, data: JSON.stringify(plan) } });
+  expect(saved.status(), await saved.text()).toBe(200);
+  const videoMessageId = await seedClientVideo(request, source, client);
+  const archiveDir = path.join('tools', 'coach-os', '.session-data', 'client-videos', client);
+  await mkdir(archiveDir, { recursive: true });
+  await writeFile(path.join(archiveDir, `${videoMessageId}.mp4`), source);
+  try {
+    await answerArchive(page, videoMessageId, source);
+    await page.goto(`${coachOs}/builder/${encodeURIComponent(client)}?view=messages`);
+    await page.getByRole('button', { name: new RegExp(exercise) }).first().click();
+    await page.locator('.comm-messages li').filter({ hasText: 'Is my knee caving at the bottom?' }).getByRole('button', { name: 'Mark up', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: "Mark up Playback Client's video" });
+    await expect.poll(async () => (await videoState(dialog)).ready, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+    const time = dialog.getByLabel('Current time');
+    const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+    const settled = () => expect.poll(async () => (await videoState(dialog)).seeking).toBe(false);
+    const rate = async () => (await videoState(dialog)).rate;
+    const paused = async () => (await videoState(dialog)).paused;
+
+    // On the last frame Chrome reports either its middle or the video's length.
+    const atEnd = /^0:0(1\.98|2\.00) \/ 0:02\.00$/;
+    // Jumps are whole frames, and stop on the first and last frames.
+    await button('Forward half a second').click();
+    await expect(time).toHaveText('0:00.51 / 0:02.00');
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(time).toHaveText('0:01.01 / 0:02.00');
+    await page.keyboard.press('l');
+    await expect(time).toHaveText(atEnd);
+    await button('Forward 2 seconds').click();
+    await settled();
+    await expect(time).toHaveText(atEnd);
+    await page.keyboard.press('Shift+ArrowLeft');
+    await expect(time).toHaveText('0:01.48 / 0:02.00');
+    await button('Back 2 seconds').click();
+    await expect(time).toHaveText('0:00.00 / 0:02.00');
+    await page.keyboard.press('j');
+    await settled();
+    await expect(time).toHaveText('0:00.00 / 0:02.00');
+
+    // Held, an arrow keeps stepping, one frame a repeat. A held Space plays once.
+    for (let repeat = 0; repeat < 10; repeat++) await page.keyboard.down('ArrowRight');
+    await page.keyboard.up('ArrowRight');
+    await expect(time).toHaveText('0:00.35 / 0:02.00');
+    await settled();
+    for (let repeat = 0; repeat < 4; repeat++) await page.keyboard.down(' ');
+    await page.keyboard.up(' ');
+    expect(await paused()).toBe(false);
+    await page.keyboard.press('k');
+    expect(await paused()).toBe(true);
+
+    // Speed stops at each end.
+    for (let press = 0; press < 4; press++) await page.keyboard.press('[');
+    expect(await rate()).toBe(0.1);
+    for (let press = 0; press < 6; press++) await page.keyboard.press(']');
+    expect(await rate()).toBe(2);
+    // Space plays even with a button just clicked, and does not click it again. A button reached with Tab keeps Space.
+    await button('0.1×').click();
+    await page.keyboard.press(']');
+    await page.keyboard.press(' ');
+    await expect.poll(paused).toBe(false);
+    expect(await rate()).toBe(0.25);
+    await page.keyboard.press(' ');
+    await expect.poll(paused).toBe(true);
+    await button('0.1×').click();
+    await page.keyboard.press('Tab');
+    await expect(button('0.25×')).toBeFocused();
+    await page.keyboard.press(' ');
+    expect(await rate()).toBe(0.25);
+    expect(await paused()).toBe(true);
+
+    // Loop frames 15 to 20 at 0.1×: nothing outside the loop is shown, and it goes back from its last frame.
+    await dialog.getByRole('slider', { name: 'Scrub' }).fill('0');
+    await settled();
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('i');
+    for (let press = 0; press < 5; press++) await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('o');
+    await expect(button('Loop')).toHaveAttribute('aria-pressed', 'true');
+    await button('0.1×').click();
+    // Played from before the loop, it starts at the loop's start.
+    await dialog.getByRole('slider', { name: 'Scrub' }).fill('0');
+    await settled();
+    const recording = await dialog.locator('video').evaluateHandle((element) => {
+      const video = element as HTMLVideoElement;
+      const frames: number[] = [];
+      let resolve: (frames: number[]) => void;
+      const done = new Promise<number[]>((settle) => { resolve = settle; });
+      const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
+        frames.push(Math.round(meta.mediaTime * 30));
+        if (frames.length < 15) video.requestVideoFrameCallback(onFrame); else resolve(frames);
+      };
+      // The frame at 0 may be reported again before the seek to the loop.
+      video.addEventListener('seeked', () => video.requestVideoFrameCallback(onFrame), { once: true });
+      return { done };
+    });
+    await page.keyboard.press('k');
+    const shown = await recording.evaluate(({ done }) => done);
+    expect(Math.min(...shown), shown.join()).toBeGreaterThanOrEqual(15);
+    expect(Math.max(...shown), shown.join()).toBe(20);
+    const wrapped = shown.filter((_frame, index) => shown[index + 1] < shown[index]);
+    expect(wrapped.length, shown.join()).toBeGreaterThanOrEqual(2);
+    expect([...new Set(wrapped)], shown.join()).toEqual([20]);
+    // A jump out of the playing loop lands on its start.
+    await page.keyboard.press('j');
+    await settled();
+    expect((await videoState(dialog)).time).toBeGreaterThanOrEqual(0.5);
+    expect((await videoState(dialog)).time).toBeLessThan(0.7);
+    expect(await paused()).toBe(false);
+    await page.keyboard.press('Shift+O');
+    await expect(time).toHaveText('0:00.68 / 0:02.00');
+    expect(await paused()).toBe(true);
+    // Off, the video plays on past the loop, to its end.
+    await page.keyboard.press('p');
+    await button('2×').click();
+    await page.keyboard.press('k');
+    await expect(time).toHaveText('0:02.00 / 0:02.00');
+    expect(await paused()).toBe(true);
+    // On with no end set, it comes round from the end of the video too.
+    await dialog.getByRole('slider', { name: 'Scrub' }).fill('1.5');
+    await page.keyboard.press('i');
+    await page.keyboard.press('p');
+    await expect(button('Loop')).toHaveAttribute('aria-pressed', 'true');
+    // Going to the end while paused shows the last frame and stays there.
+    await page.keyboard.press('Shift+O');
+    await expect(time).toHaveText(atEnd);
+    await page.waitForTimeout(300);
+    expect(await paused()).toBe(true);
+    await page.keyboard.press('k');
+    await page.waitForTimeout(1000);
+    expect(await paused()).toBe(false);
+    expect((await videoState(dialog)).time).toBeGreaterThanOrEqual(1.5);
+    await page.keyboard.press('k');
+    await page.keyboard.press('p');
+
+    // Dragging the scrub bar shows frames on the way, and a playing video waits for the drag to end.
+    await button('0.25×').click();
+    await dialog.getByRole('slider', { name: 'Scrub' }).fill('0');
+    await settled();
+    await dialog.locator('video').evaluate(element => {
+      const video = element as HTMLVideoElement & { seen: number[] };
+      video.seen = [];
+      video.addEventListener('seeked', () => video.seen.push(video.currentTime));
+    });
+    await page.keyboard.press('k');
+    const bar = (await dialog.getByRole('slider', { name: 'Scrub' }).boundingBox())!;
+    await page.mouse.move(bar.x + bar.width * 0.2, bar.y + bar.height / 2);
+    await page.mouse.down();
+    expect(await paused()).toBe(true);
+    for (let move = 1; move <= 12; move++) {
+      await page.mouse.move(bar.x + bar.width * (0.2 + move * 0.05), bar.y + bar.height / 2);
+      await page.waitForTimeout(40);
+    }
+    await expect.poll(async () => Math.abs((await videoState(dialog)).time - 1.6)).toBeLessThan(0.05);
+    expect(await dialog.locator('video').evaluate(element => (element as HTMLVideoElement & { seen: number[] }).seen.filter(at => at > 0.45 && at < 1.55).length)).toBeGreaterThan(3);
+    await page.mouse.up();
+    await expect.poll(paused).toBe(false);
+    await page.keyboard.press('k');
+
+    // Grab, choose tools, walk the stills, and go back to the video.
+    await settled();
+    await page.keyboard.press('g');
+    const canvas = dialog.locator('canvas');
+    await expect(canvas).toBeVisible();
+    await page.keyboard.press('1');
+    await expect(button('Freehand')).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('v');
+    await expect(canvas).toHaveCount(0);
+    await page.keyboard.press('Shift+ArrowLeft');
+    await settled();
+    await page.keyboard.press('g');
+    const stills = dialog.getByRole('list', { name: 'Stills' }).getByRole('button', { name: /^Still at/ });
+    await expect(stills.nth(0)).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('ArrowDown');
+    await expect(stills.nth(1)).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('ArrowUp');
+    await expect(stills.nth(0)).toHaveAttribute('aria-pressed', 'true');
+    // A stroke being drawn is kept while its still stays open, and does not land on another one.
+    const surface = (await canvas.boundingBox())!;
+    await page.mouse.move(surface.x + 40, surface.y + 40);
+    await page.mouse.down();
+    await page.mouse.move(surface.x + 120, surface.y + 90);
+    await page.keyboard.press('ArrowUp');
+    await page.mouse.up();
+    await expect(button('Clear')).toBeEnabled();
+    await page.mouse.move(surface.x + 40, surface.y + 40);
+    await page.mouse.down();
+    await page.mouse.move(surface.x + 120, surface.y + 90);
+    await page.keyboard.press('ArrowDown');
+    await expect(stills.nth(1)).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.up();
+    await expect(button('Clear')).toBeDisabled();
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('v');
+    // A still opened in the middle of a drag leaves the video paused.
+    await page.keyboard.press('k');
+    await expect.poll(paused).toBe(false);
+    await page.mouse.move(bar.x + bar.width * 0.3, bar.y + bar.height / 2);
+    await page.mouse.down();
+    await page.keyboard.press('ArrowDown');
+    await expect(canvas).toBeVisible();
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    expect(await paused()).toBe(true);
+    await page.keyboard.press('v');
+    await expect(dialog.locator('.comm-markup-tick')).toHaveCount(2);
+    await page.screenshot({ path: `${shots}/player-loop.png` });
+
+    // Nothing fires while typing in the reply, or with Ctrl held.
+    const before = await time.textContent();
+    const reply = dialog.getByLabel('Reply (optional)');
+    await reply.pressSequentially('jl kgv[]p?1 io');
+    await expect(reply).toHaveValue('jl kgv[]p?1 io');
+    await button('Loop').focus();
+    await page.keyboard.press('Control+ArrowRight');
+    await page.keyboard.press('Alt+p');
+    await expect(time).toHaveText(before!);
+    await expect(button('Loop')).toHaveAttribute('aria-pressed', 'false');
+    expect(await paused()).toBe(true);
+    await expect(stills).toHaveCount(2);
+
+    // ? lists the shortcuts and holds them back; ? or Esc closes only the list.
+    const help = page.getByRole('dialog', { name: 'Mark up shortcuts' });
+    await page.keyboard.press('?');
+    await expect(help).toBeVisible();
+    await page.keyboard.press('l');
+    await expect(time).toHaveText(before!);
+    await page.screenshot({ path: `${shots}/shortcuts.png` });
+    await page.keyboard.press('?');
+    await expect(help).toHaveCount(0);
+    await page.keyboard.press('?');
+    await page.keyboard.press('Escape');
+    await expect(help).toHaveCount(0);
+    await expect(dialog).toBeVisible();
   } finally {
     await rm(archiveDir, { recursive: true, force: true });
   }
