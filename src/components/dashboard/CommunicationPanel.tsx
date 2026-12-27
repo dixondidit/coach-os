@@ -934,7 +934,9 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
         const result = await api({}, { action: 'later', kind, ...choice, conversationId: thread.id, messageId: message.id, through, video: Boolean(message.video), addressed: Boolean(thread.addressed_at) });
         if (selectedRef.current?.id === thread.id) setSelected(result.conversation);
         setThreads(previous => previous.map(item => item.id === thread.id ? { ...item, ...result.conversation } : item));
-        setNotice(`${laterLabel(result.conversation.laters[message.id])}.`);
+        // Gone already when another tab closed it meanwhile.
+        const saved = result.conversation.laters?.[message.id];
+        setNotice(saved ? `${laterLabel(saved)}.` : '');
         void loadList().catch(failure => setError(failure.message));
       },
     };

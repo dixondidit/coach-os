@@ -392,6 +392,33 @@ test('the last message out takes the agenda Later started with it', async () => 
   assert.equal(c.agendas().filter((agenda) => agenda.status === 'active').length, 0);
 });
 
+test('a session cancelled with two messages on it takes the agenda Later started', async () => {
+  const c = await client();
+  const second = (await c.write('Also my shoulder.', c.conversationId)).message;
+  const booked = await c.book('2027-03-04');
+  await c.later('discuss', '2027-03-04', { appointmentId: booked.id, through: second.created_at });
+  await c.later('discuss', '2027-03-04', { messageId: second.id, appointmentId: booked.id, through: second.created_at });
+  await c.session(booked, { action: 'cancel' });
+  assert.deepEqual(c.agendas().map((agenda) => agenda.status), ['cancelled']);
+  assert.equal((await c.state()).cancelled, true);
+  assert.equal((await c.state(second.id)).cancelled, true);
+  assert.equal(await c.toReview(), true);
+});
+
+test('a bullet ticked before its session moved still follows that session once unticked', async () => {
+  const c = await client();
+  const second = (await c.write('Also my shoulder.', c.conversationId)).message;
+  const booked = await c.book('2027-03-04');
+  await c.later('discuss', '2027-03-04', { appointmentId: booked.id, through: second.created_at });
+  await c.later('discuss', '2027-03-04', { messageId: second.id, appointmentId: booked.id, through: second.created_at });
+  await c.check(true);
+  await c.session(booked, moveTo('2027-03-09'));
+  await c.check(false);
+  await c.session({ ...booked, revision: booked.revision + 1 }, { action: 'cancel' });
+  assert.deepEqual(await c.state(), { kind: 'discuss', state: 'missed', date: '2027-03-09', cancelled: true });
+  assert.equal(await c.toReview(), true);
+});
+
 test('a stale tab ticking something else does not reopen a message already discussed', async () => {
   const c = await client();
   await c.later('discuss', '2027-03-04');

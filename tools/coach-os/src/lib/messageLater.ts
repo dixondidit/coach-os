@@ -327,15 +327,16 @@ export async function sessionsChanged(deps: LaterDeps, email: string) {
         const moved = { ...message, session: { id, date: next } };
         const others = agenda.items.filter((each) => each !== item);
         if (appointment.status === 'cancelled') {
-          // An agenda with nothing else on it goes with its session.
-          const only = message.startedAgenda && !others.length && !agenda.exercises.length && !agenda.liveNote && !agenda.linkedSessionId;
+          // An agenda Later started, with nothing left on it but cancelled bullets, goes with its session.
+          const only = agenda.items.some((each) => each.message?.startedAgenda) && others.every((each) => each.message?.cancelledAt) && !agenda.exercises.length && !agenda.liveNote && !agenda.linkedSessionId;
           store.update(email, agenda.agendaId, agenda.revision, { items: agenda.items.map((each) => (each === item ? { ...item, message: { ...message, cancelledAt: timestamp(deps) } } : each)), ...(only ? { status: 'cancelled' } : {}) });
         } else if (store.activeOn(email, next) || others.some((each) => each.message?.session && each.message.session.id !== id)) {
           const kept = putBullet(store, email, next, { ...item, message: moved });
           dropBullets(store, email, (each) => each.messageId === message.messageId, kept);
         } else {
+          // Ticked bullets of this session too, so one unticked later still follows it.
           store.update(email, agenda.agendaId, agenda.revision, { scheduledDate: next, items: agenda.items.map((each) =>
-            waitsFor(each, agenda.scheduledDate) === id ? { ...each, message: { ...each.message!, session: { id, date: next } } } : each) });
+            each.message?.session?.id === id && each.message.session.date === agenda.scheduledDate ? { ...each, message: { ...each.message!, session: { id, date: next } } } : each) });
         }
       }
     } catch (error) { logged(error); }
