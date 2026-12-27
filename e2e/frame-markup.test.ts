@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   DEFAULT_FRAME_SECONDS, angleDegrees, angleDifference, angleLabelAt, commitShapes, compareCaution, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, marksLoop, moveShapes, placeShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, labelAreas, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes, type Shape,
 } from '../src/lib/frameMarkup';
-import { handleAt, markAt, markHandles, moveMark, reshapeMark, snapLine } from '../src/lib/markupAdjust';
+import { handleAt, isAdjusted, markAt, markHandles, moveMark, reshapeMark, snapLine } from '../src/lib/markupAdjust';
 import { STILL_CONFIRM_RETRY_MS, newStillUpload, restorableStillUpload, stillUploadExpired, type StillUpload } from '../src/lib/stillUploads';
 
 // Issue #289: the rules behind Coach OS frame markup that need no browser.
@@ -336,6 +336,18 @@ test('every kind of mark can be picked, moved and reshaped', () => {
   const wider = drag(text, 0, 280, 250);
   assert.deepEqual(wider, { ...text, scale: 2 });
   assert.deepEqual(markHandles(context, wider, still), [{ x: 280, y: 250 }]);
+
+  // A label running off the right edge is resized from the edge.
+  const long: Shape = { ...text, at: { x: 280, y: 250 } };
+  assert.deepEqual(markHandles(context, long, still), [{ x: 300, y: 250 }]);
+  assert.deepEqual(drag(long, 0, 290, 250), { ...long, scale: 0.75 });
+  // A dot has no size, so its handle moves it.
+  const dot: Shape = { tool: 'pen', colour: red, points: [{ x: 50, y: 50 }] };
+  assert.deepEqual(drag(dot, 2, 60, 70), { ...dot, points: [{ x: 60, y: 70 }] });
+  // An angle cannot be squeezed to nothing, but one a smaller layout has already shrunk can still be moved.
+  const small = angle([105, 100], [100, 100], [100, 60]);
+  assert.equal(isAdjusted(shapes[4], small, still), false);
+  assert.equal(isAdjusted(small, moveMark(small, 10, 0), still), true);
 
   // A short line's handles leave its middle to move it by, even under a finger.
   const short = line(30);

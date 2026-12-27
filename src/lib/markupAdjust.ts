@@ -4,7 +4,7 @@
  * a handle makes of it. Everything is in the still's own pixels; the caller
  * turns a finger's reach on screen into them.
  */
-import { angleLabelAt, labelAreas, mapShape, markSize, markupFont, markupScale, type MarkedStill, type MarkupContext, type Point, type Shape } from './frameMarkup';
+import { angleLabelAt, isMark, labelAreas, mapShape, markSize, markupFont, markupScale, type MarkedStill, type MarkupContext, type Point, type Shape, type Size } from './frameMarkup';
 
 type TextShape = Extract<Shape, { tool: 'text' }>;
 type BoxShape = Extract<Shape, { from: Point } | { tool: 'pen' }>;
@@ -40,7 +40,8 @@ export function markHandles(context: MarkupContext, shape: Shape, still: MarkedS
   switch (shape.tool) {
     case 'angle': return shape.points;
     case 'line': case 'arrow': return [shape.from, shape.to];
-    case 'text': return [{ x: shape.at.x + textWidth(context, shape, still), y: shape.at.y }];
+    // A label can run past the edge; its handle stays in the picture.
+    case 'text': return [{ x: Math.min(still.width, shape.at.x + textWidth(context, shape, still)), y: shape.at.y }];
     default: {
       const { from, to } = boxOf(shape);
       return [from, { x: to.x, y: from.y }, to, { x: from.x, y: to.y }];
@@ -69,8 +70,9 @@ export function reshapeMark(context: MarkupContext, shape: Shape, handle: number
       return { ...shape, [handle === 0 ? 'from' : 'to']: snap ? snapLine(fixed, to) : to };
     }
     case 'text': {
-      const usual = textWidth(context, { ...shape, scale: 1 }, still);
-      return { ...shape, scale: Math.min(MAX_TEXT_SCALE, Math.max(MIN_TEXT_SCALE, (to.x - shape.at.x) / usual)) };
+      const width = textWidth(context, shape, still);
+      const wider = 1 + (to.x - markHandles(context, shape, still)[0].x) / width;
+      return { ...shape, scale: Math.min(MAX_TEXT_SCALE, Math.max(MIN_TEXT_SCALE, (shape.scale ?? 1) * wider)) };
     }
     default: {
       const before = boxOf(shape);
@@ -78,6 +80,8 @@ export function reshapeMark(context: MarkupContext, shape: Shape, handle: number
       after[handle === 0 || handle === 3 ? 'from' : 'to'].x = to.x;
       after[handle === 0 || handle === 1 ? 'from' : 'to'].y = to.y;
       if (shape.tool !== 'pen') return { ...shape, ...after };
+      // A dot has no size to change, so its handle moves it.
+      if (before.from.x === before.to.x && before.from.y === before.to.y) return mapShape(shape, () => to);
       // A freehand line stretches with its box. One drawn dead straight has no width or height to stretch.
       const stretch = (value: number, axis: 'x' | 'y') => {
         const length = before.to[axis] - before.from[axis];
@@ -87,6 +91,9 @@ export function reshapeMark(context: MarkupContext, shape: Shape, handle: number
     }
   }
 }
+
+/** Whether an adjusted mark can stay: not one squeezed to nothing, though a mark a smaller layout already shrank can still be changed. */
+export const isAdjusted = (before: Shape, after: Shape, size: Size) => isMark(after, size) || !isMark(before, size);
 
 export const moveMark = (shape: Shape, x: number, y: number) => mapShape(shape, point => ({ x: point.x + x, y: point.y + y }));
 

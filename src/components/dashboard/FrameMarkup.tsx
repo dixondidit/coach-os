@@ -4,7 +4,7 @@ import {
   DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, angleDifference, anglePointGap, commitShapes, compareCaution, compareGeometry, defaultCompareLayout, drawStill, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, loopRange, marksLoop, markSize, moveShapes, nextRate, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes,
   type CompareLayout, type MarkupHistory, type MarkupLoop, type MarkupTool, type Point, type Shape, type Zoom,
 } from '../../lib/frameMarkup';
-import { drawHandles, handleAt, markAt, markHandles, moveMark, reshapeMark, snapLine } from '../../lib/markupAdjust';
+import { drawHandles, handleAt, isAdjusted, markAt, markHandles, moveMark, reshapeMark, snapLine } from '../../lib/markupAdjust';
 import { markTime, playbackStart, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
 import { deleteMarkupDraft, loadMarkupDraft, saveMarkupDraft, type MarkupDraft, type MarkupDraftPanel } from '../../lib/markupDrafts';
 import { COACH_IMAGE_MAX_SIZE_BYTES } from '../../lib/coachReplyLimits';
@@ -596,6 +596,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
       }
       if (pinch.current || touches.current.size > 2) return;
     }
+    // Another pointer has a mark in hand.
+    if (pressed.current !== null && pressed.current !== event.pointerId) return;
     const at = pointAt(event);
     if (tool === 'text') {
       // iOS opens the keyboard only for a focus made as the finger lifts, so a finger places the label then.
@@ -653,7 +655,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     if (!shape || !active) return;
     if (event.type === 'pointerup') {
       if (adjustment) {
-        if (adjustment.moved && isMark(shape, markSize(active))) { updateActive(history => commitShapes(history, history.shapes.map((item, index) => index === adjustment.index ? shape : item))); return; }
+        if (adjustment.moved && isAdjusted(adjustment.mark, shape, markSize(active))) { updateActive(history => commitShapes(history, history.shapes.map((item, index) => index === adjustment.index ? shape : item))); return; }
         // A click on a point of the last angle starts another from the same joint.
         if (!adjustment.moved && adjustment.handle && tool === 'angle') { placePoint(adjustment.handle.at); return; }
       } else if (shape.tool === 'angle') { placePoint(shape.points.at(-1)!); return; }
@@ -668,6 +670,9 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     setTextEntry(null);
     if (text) addMark({ tool: 'text', colour, at: entry.at, text });
   }
+  // For work that outlives a render: a label still being typed goes on the still it was started on.
+  const commitOpenText = useRef(commitText);
+  commitOpenText.current = commitText;
   function removeFrame(timeMs: number) {
     bitmaps.current.get(timeMs)?.close();
     bitmaps.current.delete(timeMs);
@@ -742,6 +747,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
       const layout = defaultCompareLayout(panels);
       const { geometry, image, bitmap } = await composeCompare(panels, layout);
       // The marks as they are now: a demo can take a while to load, and Coach may have kept drawing.
+      flushSync(() => commitOpenText.current());
       letGo();
       const shapes = own.flatMap((frame, index) => placeShapes((framesRef.current.find(item => item.timeMs === frame.timeMs) ?? frame).history.shapes, geometry.placements[index]));
       const compare: Frame = { timeMs: own[0].timeMs, width: geometry.width, height: geometry.height, image, thumb: URL.createObjectURL(image), history: emptyHistory(shapes), compare: { layout, panels } };
@@ -767,7 +773,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
       const before = compareGeometry(frame.compare.panels, frame.compare.layout).placements;
       const { geometry, image, bitmap } = await composeCompare(frame.compare.panels, layout);
       const move = (shapes: Shape[]) => moveShapes(shapes, before, geometry.placements);
-      // A mark in hand is still where the old layout had it.
+      // A label being typed and a mark in hand are still where the old layout had them.
+      flushSync(() => commitOpenText.current());
       letGo();
       bitmaps.current.get(frame.timeMs)?.close();
       bitmaps.current.set(frame.timeMs, bitmap);

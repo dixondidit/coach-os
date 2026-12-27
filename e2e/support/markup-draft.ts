@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-type DraftShape = { tool: string; text?: string; points?: { x: number; y: number }[] };
+type DraftShape = { tool: string; text?: string; at?: { x: number; y: number }; points?: { x: number; y: number }[] };
 
 /**
  * The marks in the unsent mark-up draft FrameMarkup keeps in IndexedDB

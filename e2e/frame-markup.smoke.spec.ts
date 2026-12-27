@@ -664,6 +664,13 @@ test('Coach measures angles by mouse and touch, adjusts marks, compares two stil
     await dragTo([70, 200], [70, 220]);
     await expect.poll(async () => isRed(await pixel(70, 220))).toBe(true);
     expect(isRed(await pixel(70, 200))).toBe(false);
+    // A finger that lands while the mouse holds a mark does not take it over.
+    const held = await onScreen(70, 220);
+    await page.mouse.move(held.x, held.y);
+    await page.mouse.down();
+    await finger([200, 200], [220, 150]);
+    await page.mouse.up();
+    expect(isRed(await pixel(70, 220))).toBe(true);
     // A click only selects, even with Shift: it adds nothing to undo.
     const middle = await onScreen(100, 220);
     await page.mouse.move(middle.x, middle.y);
@@ -707,17 +714,22 @@ test('Coach measures angles by mouse and touch, adjusts marks, compares two stil
     for (const point of [[60, 120], [160, 120], [160, 40]] as [number, number][]) await click(...point);
     await expect(readout).toContainText('90°');
     await button('Compare with…').click();
-    // The pictures are slow to come together, and a point moved meanwhile is kept.
+    // The pictures are slow to come together. A point moved meanwhile is kept, and so is a label still being typed, on its own picture.
     await page.evaluate(() => {
       const make = window.createImageBitmap.bind(window) as (source: ImageBitmapSource) => Promise<ImageBitmap>;
-      window.createImageBitmap = (async (source: ImageBitmapSource) => { await new Promise(resolve => setTimeout(resolve, 500)); return make(source); }) as typeof window.createImageBitmap;
+      window.createImageBitmap = (async (source: ImageBitmapSource) => { await new Promise(resolve => setTimeout(resolve, 800)); return make(source); }) as typeof window.createImageBitmap;
     });
     await dialog.getByRole('group', { name: 'Compare with' }).getByRole('button', { name: /^Still at/ }).click();
     await button('Select').click();
     await click(110, 120);
     await dragTo([160, 40], [240, 40]);
     await expect(readout).toContainText('Angle in the picture: 135°.');
+    await button('Text').click();
+    await click(20, 60);
+    await dialog.getByLabel('Label text').fill('Hip');
     await expect(readout).toContainText('Angles in the pictures: 45° and 135°. Difference: 90°.');
+    await expect(dialog.getByLabel('Label text')).toHaveCount(0);
+    await expect.poll(async () => (await shapes()).find(shape => shape.text === 'Hip')?.at).toEqual({ x: 20, y: 303 });
     // Two frames of one video: nothing to warn about.
     await expect(readout.locator('strong')).toHaveCount(0);
     await button('Side by side').click();
