@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  DEFAULT_FRAME_SECONDS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, moveShapes, placeShapes, emptyHistory, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes, type Shape,
+  DEFAULT_FRAME_SECONDS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, moveShapes, placeShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes, type Shape,
 } from '../src/lib/frameMarkup';
 import { STILL_CONFIRM_RETRY_MS, newStillUpload, restorableStillUpload, stillUploadExpired, type StillUpload } from '../src/lib/stillUploads';
 
@@ -41,6 +41,9 @@ test('stepping lands mid-frame, never before the start or past the last frame', 
   assert.equal(DEFAULT_FRAME_SECONDS, 1 / 30);
   // Played out, the video still shows its last frame: one step back is the frame before it.
   assert.ok(Math.abs(stepTime(2, -1, frame, 2) - 58.5 * frame) < 1e-9);
+  // Sound a little longer than the picture adds no frame; a last frame cut short is still reached.
+  assert.deepEqual([2, 2.01, 1.99].map(duration => frameAt(stepTime(1.9, 60, frame, duration), frame)), [59, 59, 59]);
+  assert.ok(lastFrame(frame, 1.99).time < 1.99);
 });
 
 test('a jump is a whole number of frames, at least one, and stops at both ends', () => {

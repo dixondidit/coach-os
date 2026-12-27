@@ -217,6 +217,18 @@ export function moveShapes(shapes: readonly Shape[], from: readonly PanelPlaceme
 /** What a browser cannot tell us until the video plays a few frames: phone footage is usually 30 fps. */
 export const DEFAULT_FRAME_SECONDS = 1 / 30;
 
+/** Which frame of the video shows at a time. */
+export const frameAt = (time: number, frameSeconds: number) => Math.floor(time / frameSeconds + 1e-6);
+/**
+ * The video's last frame, and a time inside it. Sound often runs a little past
+ * the picture, so less than half a frame left over at the end is not a frame.
+ */
+export function lastFrame(frameSeconds: number, duration: number) {
+  if (!Number.isFinite(duration) || duration <= 0) return { index: Infinity, time: Infinity };
+  const index = Math.max(0, Math.round(duration / frameSeconds) - 1);
+  return { index, time: Math.min((index + 0.5) * frameSeconds, (index * frameSeconds + duration) / 2) };
+}
+
 /**
  * Where a move of `frames` frames lands: ← and → move one. A seek aims at the
  * middle of the target frame, so rounding in the media clock never shows the
@@ -224,10 +236,11 @@ export const DEFAULT_FRAME_SECONDS = 1 / 30;
  */
 export function stepTime(current: number, frames: number, frameSeconds: number, duration: number) {
   const frame = Math.max(1e-3, frameSeconds);
-  const last = Number.isFinite(duration) && duration > 0 ? Math.max(0, duration - frame / 2) : Infinity;
-  // A video that played out rests at its duration, past the middle of the last frame it still shows.
-  const index = Math.floor(Math.min(current, last) / frame + 1e-6) + frames;
-  return index <= 0 ? 0 : Math.min((index + 0.5) * frame, last);
+  const last = lastFrame(frame, duration);
+  // A video that played out rests at its duration, past the last frame it still shows.
+  const index = Math.min(frameAt(current, frame), last.index) + frames;
+  if (index <= 0) return 0;
+  return index >= last.index ? last.time : (index + 0.5) * frame;
 }
 
 /** Where a jump of `seconds` lands: the nearest whole number of frames, at least one. */
@@ -262,12 +275,11 @@ export function loopRange(loop: MarkupLoop, duration: number) {
   return { start: loop.start ?? 0, end: loop.end ?? duration };
 }
 
-/** Which frame of the video shows at a time. */
-export const frameAt = (time: number, frameSeconds: number) => Math.floor(time / frameSeconds + 1e-6);
-/** The loop's first and last frames. The video's own last frame starts before its duration, whatever the loop's end says. */
+/** The loop's first and last frames. */
 export function loopFrames(loop: MarkupLoop, frameSeconds: number, duration: number) {
   const { start, end } = loopRange(loop, duration);
-  return { first: frameAt(start, frameSeconds), last: Math.min(frameAt(end, frameSeconds), Math.ceil(duration / frameSeconds - 1e-6) - 1) };
+  const { index } = lastFrame(frameSeconds, duration);
+  return { first: Math.min(frameAt(start, frameSeconds), index), last: Math.min(frameAt(end, frameSeconds), index) };
 }
 
 /** The frame on screen, as the browser reported it, and how long it has been there. */

@@ -489,8 +489,14 @@ test('Coach moves through a rep with jumps, a loop, the scrub bar and shortcuts'
     await expect(stills.nth(1)).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('ArrowUp');
     await expect(stills.nth(0)).toHaveAttribute('aria-pressed', 'true');
-    // A stroke still being drawn does not land on the next still.
+    // A stroke being drawn is kept while its still stays open, and does not land on another one.
     const surface = (await canvas.boundingBox())!;
+    await page.mouse.move(surface.x + 40, surface.y + 40);
+    await page.mouse.down();
+    await page.mouse.move(surface.x + 120, surface.y + 90);
+    await page.keyboard.press('ArrowUp');
+    await page.mouse.up();
+    await expect(button('Clear')).toBeEnabled();
     await page.mouse.move(surface.x + 40, surface.y + 40);
     await page.mouse.down();
     await page.mouse.move(surface.x + 120, surface.y + 90);

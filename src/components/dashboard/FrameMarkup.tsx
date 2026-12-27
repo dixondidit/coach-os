@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, loopDone, loopFrames, loopRange, moveShapes, nextRate, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes,
+  DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, loopRange, moveShapes, nextRate, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes,
   type CompareLayout, type MarkupHistory, type MarkupLoop, type MarkupTool, type Point, type Shape, type Zoom,
 } from '../../lib/frameMarkup';
 import { deleteMarkupDraft, loadMarkupDraft, saveMarkupDraft, type MarkupDraft, type MarkupDraftPanel } from '../../lib/markupDrafts';
@@ -317,13 +317,12 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   }
   function markLoop(edge: 'start' | 'end') {
     if (!duration) return;
-    const at = seen();
+    const at = Math.min(seen(), lastFrame(frame, duration).time);
     setLoop(previous => setLoopEdge(previous, edge, at, frame));
   }
   function goToLoop(edge: 'start' | 'end') {
     pause();
-    const target = loopRange(loop, duration)[edge];
-    seekTo(Math.min(target, Math.max(0, duration - frame / 2)));
+    seekTo(Math.min(loopRange(loop, duration)[edge], lastFrame(frame, duration).time));
   }
   /** The video holds still while the scrub bar is dragged, then plays on from there, unless something else pauses it first. */
   function holdWhileScrubbing({ pointerId }: React.PointerEvent) {
@@ -348,8 +347,9 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     let handle = 0;
     const check = () => {
       const shown = onScreen.current;
-      // Turned on while the video plays before the loop, it goes to the start too, give or take the frame the clock can lag.
-      if (video.current && !video.current.seeking && (frameAt(position(), frame) < looping.first - 1
+      // Turned on while the video plays before the loop, it goes to the start too. Without a reported frame, the clock can lag by one.
+      const before = shown ? Math.round(shown.mediaTime / frame) < looping.first : frameAt(position(), frame) < looping.first - 1;
+      if (video.current && !video.current.seeking && (before
         || loopDone(position(), shown && { mediaTime: shown.mediaTime, forMs: performance.now() - shown.at }, looping.last, frame, rate))) toLoopStart();
       handle = requestAnimationFrame(check);
     };
@@ -656,7 +656,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     commitText();
     setComparing(false);
     // A stroke still being drawn belongs to the still it was started on.
-    drawing.current = null;
+    if (next !== view) drawing.current = null;
     // Out of sight, the video waits where it was left.
     if (next !== 'video') pause();
     setView(next);
@@ -775,7 +775,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
             onPause={event => { if (!event.currentTarget.ended) running.current = false; setPlaying(false); }}
             onSeeking={() => { setSeeking(true); samples.current = []; onScreen.current = null; }}
             onSeeked={event => seeked(event.currentTarget)}
-            onEnded={() => { if (loop.on && running.current) play(); running.current = false; }}
+            onEnded={() => { if (loop.on && running.current) { toLoopStart(); play(); } else running.current = false; }}
             onClick={togglePlay}
           />}
           {voiceOver && <VoiceOverRecorder video={video.current} disabled={sending} keysOff={helpOpen} onChange={setVoiceOver} onExit={leaveVoiceOver} />}
