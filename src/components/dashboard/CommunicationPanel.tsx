@@ -898,19 +898,20 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
     if (impersonate && !runtime.dashboardBase) params.set('impersonate', impersonate);
     return runtime.dashboardUrl(`/dashboard?${params}`);
   }
-  /** Open frame markup where the marks say, so after any still being saved, unless the coach has opened something else by then. */
-  async function openMarkup(target: MarkupTarget, loadMarks?: () => Promise<VideoMarks | null>) {
+  /**
+   * Open frame markup where the marks say, so after any still being saved. A
+   * draft resumed after a reload opens its conversation first. Anything the
+   * coach opens meanwhile wins, so this claims its place before it waits.
+   */
+  async function openMarkup(target: MarkupTarget, resumed = false) {
     const request = ++markupRequest.current;
+    const opened = !resumed || selected?.id === target.conversationId || openThread({ id: target.conversationId, title: target.title, workout_date: null, exercise_name: null, updated_at: 0 });
     const generation = requestGeneration.current;
+    if (!await opened) return;
     await markWrites.current;
-    const marks = await loadMarks?.();
+    // A resumed draft's video may be on an earlier page than the thread just loaded, so its marks are asked for.
+    const marks = resumed ? await attachmentRequest(attachmentUrl('videos', target.sourceMessageId, '/marks')).then(result => result.marks as VideoMarks | null, () => null) : undefined;
     if (request === markupRequest.current && generation === requestGeneration.current) setMarkup({ ...target, marks });
-  }
-  /** Reopen unsent frame markup after a reload: its conversation first, then the markup. */
-  async function resumeMarkup(target: MarkupTarget) {
-    if (selected?.id !== target.conversationId && !await openThread({ id: target.conversationId, title: target.title, workout_date: null, exercise_name: null, updated_at: 0 })) return;
-    // Its video may be on an earlier page than the thread just loaded, so its marks are asked for.
-    await openMarkup(target, () => attachmentRequest(attachmentUrl('videos', target.sourceMessageId, '/marks')).then(result => result.marks as VideoMarks | null, () => null));
   }
   async function act(input: unknown, success: string) {
     if (sending.current) return;
@@ -1151,7 +1152,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
     {notice && <p role="status" className="comm-notice">{notice}</p>}
     {Object.entries(markFailures).map(([messageId, text]) => <div key={messageId} role="alert" className="comm-error">{text} <button type="button" onClick={() => dismissMarkFailure(messageId)}>Dismiss</button></div>)}
     {coach && !readOnly && markupDrafts.filter(draft => draft.sourceMessageId !== markup?.sourceMessageId).map(draft => <p key={draft.sourceMessageId} role="note" className="comm-markup-draft">
-      Unsent mark-up on {draft.title}: {draft.stills} {draft.stills === 1 ? 'still' : 'stills'}. <button type="button" disabled={busy} onClick={() => void resumeMarkup(draft)}>Resume mark-up</button>
+      Unsent mark-up on {draft.title}: {draft.stills} {draft.stills === 1 ? 'still' : 'stills'}. <button type="button" disabled={busy} onClick={() => void openMarkup(draft, true)}>Resume mark-up</button>
     </p>)}
     {coach && markup && <Suspense fallback={<p role="status">Opening mark-up…</p>}>
       <FrameMarkup

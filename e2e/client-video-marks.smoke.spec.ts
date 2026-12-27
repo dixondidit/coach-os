@@ -442,3 +442,36 @@ test('on a phone, Mark up opens at the beginning without a mark, and shows a mar
     await page.screenshot({ path: `${shots}/markup-phone.png` });
   } finally { await rm(archiveDir, { recursive: true, force: true }); }
 });
+
+test('a draft being resumed gives way to a video the coach opens before its conversation has finished loading', async ({ page, request }) => {
+  const email = clientEmail('e2e-video-marks-resume');
+  const { messageId, conversationId, archiveDir } = await seedVideo(request, email);
+  try {
+    const message = await openThread(page, email, conversationId, messageId);
+    const dialog = page.getByRole('dialog', { name: /^Mark up / });
+    const close = async () => { await dialog.getByRole('button', { name: 'Close' }).click(); await expect(dialog).toHaveCount(0); };
+    await message.getByRole('button', { name: 'Mark up' }).click();
+    await dialog.getByRole('button', { name: 'Grab frame' }).click();
+    await expect(dialog.locator('canvas')).toBeVisible();
+    await close();
+
+    // The thread shows its messages before it is marked read; that answer waits here.
+    let answer = () => {};
+    await page.goto(`${coachOs}/builder/${encodeURIComponent(email)}?view=messages`);
+    await page.route(url => url.pathname === '/api/client-communication', route => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      answer = () => void route.fallback();
+    });
+    const reading = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/client-communication');
+    await page.locator('.comm-markup-draft').getByRole('button', { name: 'Resume mark-up' }).click();
+    await reading;
+    await message.getByRole('button', { name: 'Resume mark-up' }).click();
+    await expect(dialog).toBeVisible();
+    await close();
+    const read = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/client-communication');
+    answer();
+    await (await read).finished();
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 1000)));
+    await expect(dialog).toHaveCount(0);
+  } finally { await rm(archiveDir, { recursive: true, force: true }); }
+});
