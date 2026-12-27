@@ -140,7 +140,7 @@ const seenLength = (shape: Shape, still: Size) => shape.tool === 'text' ? Infini
   : outline(shape).reduce((sum, point, index, points) => sum + (index ? lengthWithin(points[index - 1], point, still) : 0), 0);
 
 /**
- * Whether an adjusted mark is still one, with enough of it in the picture to see and pick up again.
+ * Whether a reshaped mark is still one, with enough of it in the picture to see and pick up again.
  * One that was already smaller than the usual minimum can lose up to half of what it has left.
  */
 export function isAdjusted(before: Shape, after: Shape, still: MarkedStill) {
