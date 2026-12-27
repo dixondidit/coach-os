@@ -109,7 +109,7 @@ function ShortcutList({ video, onClose }: { video: boolean; onClose: () => void 
  * video with a movement start (issue #78) opens about a second before it, and
  * its marks are the loop until the coach sets another.
  */
-export default function FrameMarkup({ sourceMessageId, scope, conversationId, title, clientName, notifyByDefault = false, loadSource, grabbed, openWith, loadLibraryStills, marks: givenMarks, onMark, onSend, onSendVoiceOver, onClose }: {
+export default function FrameMarkup({ sourceMessageId, scope, conversationId, title, clientName, notifyByDefault = false, loadSource, grabbed, openWith, loadLibraryStills, marks: givenMarks, onMark, onLateMarkFailure, onSend, onSendVoiceOver, onClose }: {
   /** The draft's key: the client's video message, or any id unique to the stills' source, such as a live session. */
   sourceMessageId: string;
   scope: string;
@@ -130,6 +130,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   marks?: VideoMarks | null;
   /** Saves the coach's own movement start or end, and resolves with the marks as stored. */
   onMark?: (change: VideoMarkChange) => Promise<VideoMarks | null>;
+  /** A save failed once this had closed, where it can no longer say so itself. */
+  onLateMarkFailure?: (reason: string) => void;
   /** Resolves once the reply is stored; the uploads carry on in the composer. */
   onSend: (stills: MarkupStill[], body: string, notify: boolean, messageId: string) => Promise<void>;
   /** Resolves once the reply is stored; the video uploads in the composer. Only with `loadSource`. */
@@ -352,7 +354,10 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     const at = Math.round(Math.min(seen(), lastFrame(frame, duration).time) * 1000);
     setMarkSaving(true); setError('');
     try { setOwnMarks(await onMark({ [edge]: at })); }
-    catch (failure) { setError((failure as Error).message || 'The marks could not be saved.'); }
+    catch (failure) {
+      const reason = (failure as Error).message || 'The marks could not be saved.';
+      if (finished.current) onLateMarkFailure?.(reason); else setError(reason);
+    }
     finally { setMarkSaving(false); }
   }
   /** The video holds still while the scrub bar is dragged, then plays on from there, unless something else pauses it first. */

@@ -351,6 +351,23 @@ test('Mark up opens before the start with the marks on its scrub bar and as its 
     await dialog.getByRole('button', { name: 'Video', exact: true }).click();
     await expect(movement).toContainText('Movement 0:08.0 to 0:09.0');
     await expect.poll(() => seconds(video)).toBeCloseTo(7, 1);
+    // Resumed again while a correction is still being saved, it waits for that one.
+    let pass = () => {};
+    await page.route(url => url.pathname === `/api/client-communication/videos/${messageId}/marks`, route => {
+      if (route.request().method() === 'GET') return route.fallback();
+      pass = () => void route.fallback();
+    });
+    await moveTo(8.5);
+    const correcting = page.waitForRequest(request => request.method() === 'POST' && request.url().includes(`/videos/${messageId}/marks`));
+    await button('Set start here').click();
+    await correcting;
+    await button('Close').click();
+    await page.getByRole('button', { name: 'Resume mark-up' }).click();
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)));
+    await expect(dialog).toHaveCount(0);
+    pass();
+    await dialog.getByRole('button', { name: 'Video', exact: true }).click();
+    await expect(movement).toContainText('Movement 0:08.5 to 0:09.0');
   } finally { await rm(archiveDir, { recursive: true, force: true }); }
 });
 

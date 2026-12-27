@@ -221,8 +221,6 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
   const stagingGeneration = useRef(0);
   const imagesJob = useRef<ImagesJob | null>(null);
   const [markup, setMarkup] = useState<MarkupTarget | null>(null);
-  const markupRef = useRef(markup);
-  markupRef.current = markup;
   const [markupDrafts, setMarkupDrafts] = useState<(MarkupTarget & { stills: number })[]>([]);
   function refreshMarkupDrafts() {
     if (!coach) return;
@@ -435,16 +433,9 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
     dismissMarkFailure(messageId);
     return marks as VideoMarks | null;
   }
-  // Saves from Mark up that failed after it closed, by video. While it is open it shows its own.
+  // Saves from Mark up that failed after it closed, by video.
   const [markFailures, setMarkFailures] = useState<Record<string, string>>({});
   function dismissMarkFailure(messageId: string) { setMarkFailures(({ [messageId]: _, ...rest }) => rest); }
-  async function markFromMarkup(target: MarkupTarget, change: VideoMarkChange) {
-    try { return await saveVideoMarks(target.sourceMessageId, change); }
-    catch (failure) {
-      if (markupRef.current !== target) setMarkFailures(previous => ({ ...previous, [target.sourceMessageId]: `The movement marks on ${target.title} were not saved. ${(failure as Error).message}` }));
-      throw failure;
-    }
-  }
   /** `<client>-<yyyy-mm-dd>-<exercise-or-title>`: what a downloaded video is saved as. */
   function downloadName(message: Message) {
     const videoCtx = message.video?.context;
@@ -909,7 +900,8 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
   /** Reopen unsent frame markup after a reload: its conversation first, then the markup. */
   async function resumeMarkup(target: MarkupTarget) {
     if (selected?.id !== target.conversationId && !await openThread({ id: target.conversationId, title: target.title, workout_date: null, exercise_name: null, updated_at: 0 })) return;
-    // Its video may be on an earlier page than the thread just loaded, so its marks are asked for.
+    // Its video may be on an earlier page than the thread just loaded, so its marks are asked for, after any still being saved.
+    await markWrites.current;
     const marks = await attachmentRequest(attachmentUrl('videos', target.sourceMessageId, '/marks')).then(result => result.marks as VideoMarks | null, () => null);
     setMarkup({ ...target, marks });
   }
@@ -1166,7 +1158,8 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
         loadSource={onProgress => ensureArchive(markup.sourceMessageId, onProgress)}
         loadLibraryStills={selected?.id === markup.conversationId && (markup.videoContext?.exerciseName || markup.videoContext?.exerciseStableId || selected.occurrence_id || selected.exercise_name) ? () => loadDemoStills(selected, markup.videoContext) : undefined}
         marks={messages.find(message => message.id === markup.sourceMessageId)?.video?.marks ?? markup.marks}
-        onMark={change => markFromMarkup(markup, change)}
+        onMark={change => saveVideoMarks(markup.sourceMessageId, change)}
+        onLateMarkFailure={reason => setMarkFailures(previous => ({ ...previous, [markup.sourceMessageId]: `The movement marks on ${markup.title} were not saved. ${reason}` }))}
         onSend={(stills, text, wantsEmail, messageId) => sendStills(markup, stills, text, wantsEmail, messageId)}
         onSendVoiceOver={(take, text, wantsEmail) => sendVoiceOver(markup, take, text, wantsEmail)}
         onClose={() => { setMarkup(null); refreshMarkupDrafts(); }}
