@@ -218,16 +218,145 @@ export function moveShapes(shapes: readonly Shape[], from: readonly PanelPlaceme
 export const DEFAULT_FRAME_SECONDS = 1 / 30;
 
 /**
- * Where ← or → lands. A seek aims at the middle of the next or previous frame,
- * so rounding in the media clock never shows the same frame twice or skips one.
+ * Where a move of `frames` frames lands: ← and → move one. A seek aims at the
+ * middle of the target frame, so rounding in the media clock never shows the
+ * same frame twice or skips one. It stops on the first and last frames.
  */
-export function stepTime(current: number, direction: -1 | 1, frameSeconds: number, duration: number) {
+export function stepTime(current: number, frames: number, frameSeconds: number, duration: number) {
   const frame = Math.max(1e-3, frameSeconds);
-  const index = Math.floor(current / frame + 1e-6) + direction;
-  if (index <= 0) return 0;
-  const target = (index + 0.5) * frame;
-  return Number.isFinite(duration) && duration > 0 ? Math.min(target, Math.max(0, duration - frame / 2)) : target;
+  const last = Number.isFinite(duration) && duration > 0 ? Math.max(0, duration - frame / 2) : Infinity;
+  // A video that played out rests at its duration, past the middle of the last frame it still shows.
+  const index = Math.floor(Math.min(current, last) / frame + 1e-6) + frames;
+  return index <= 0 ? 0 : Math.min((index + 0.5) * frame, last);
 }
+
+/** Where a jump of `seconds` lands: the nearest whole number of frames, at least one. */
+export function jumpTime(current: number, seconds: number, frameSeconds: number, duration: number) {
+  const frames = Math.max(1, Math.round(Math.abs(seconds) / Math.max(1e-3, frameSeconds)));
+  return stepTime(current, Math.sign(seconds) * frames, frameSeconds, duration);
+}
+
+/** Playback speeds, slowest first (issue #80). */
+export const MARKUP_RATES = [0.1, 0.25, 0.5, 1, 2] as const;
+export function nextRate(rate: number, direction: -1 | 1) {
+  const index = MARKUP_RATES.findIndex(value => value === rate) + direction;
+  return MARKUP_RATES[Math.min(MARKUP_RATES.length - 1, Math.max(0, index))];
+}
+
+/**
+ * The section of the video that repeats (issue #80). An edge is the time of a
+ * frame the coach saw, and both of those frames play. An edge not set yet is
+ * that end of the video.
+ */
+export type MarkupLoop = { start: number | null; end: number | null; on: boolean };
+export const NO_LOOP: MarkupLoop = { start: null, end: null, on: false };
+
+/** Set one edge. An edge on the wrong side of the new one is dropped. The loop turns on once both are set. */
+export function setLoopEdge(loop: MarkupLoop, edge: 'start' | 'end', time: number, frameSeconds: number): MarkupLoop {
+  const next = { ...loop, [edge]: time };
+  if (next.start !== null && next.end !== null && next.end - next.start < frameSeconds / 2) next[edge === 'start' ? 'end' : 'start'] = null;
+  return { ...next, on: next.start !== null && next.end !== null };
+}
+
+export function loopRange(loop: MarkupLoop, duration: number) {
+  return { start: loop.start ?? 0, end: loop.end ?? duration };
+}
+
+/** The frame on screen, as the browser reported it, and how long it has been there. */
+export type ShownFrame = { mediaTime: number; forMs: number };
+/**
+ * Whether playback has shown the loop's last frame and should go back to its
+ * start. The video's clock can read a whole frame behind the picture, so the
+ * frame on screen decides. It goes back a quarter of the last frame's time
+ * early, or two display refreshes if that is longer, so the next frame does not
+ * appear; the last one stays up until the seek lands. The clock decides at the
+ * end of the video, and where the browser does not report frames.
+ */
+export function loopDone(current: number, shown: ShownFrame | null, end: number, frameSeconds: number, rate: number, duration: number) {
+  const refresh = 1 / 60;
+  const last = Math.floor(end / frameSeconds + 1e-6);
+  const lasts = frameSeconds / rate;
+  if (shown) {
+    const index = Math.round(shown.mediaTime / frameSeconds);
+    if (index > last || (index === last && shown.forMs / 1000 >= lasts - Math.max(lasts / 4, 2 * refresh))) return true;
+  }
+  return current + Math.min(frameSeconds / 2, rate * refresh) >= (last + 1) * frameSeconds || current + rate * refresh >= duration;
+}
+
+/** The still ↑ or ↓ opens. From the video, either opens the first. */
+export function nextStill(times: readonly number[], view: 'video' | number, direction: -1 | 1): number | null {
+  if (!times.length) return null;
+  const index = view === 'video' ? 0 : times.indexOf(view) + direction;
+  return times[Math.min(times.length - 1, Math.max(0, index))];
+}
+
+export type MarkupHotkey =
+  | { kind: 'play' | 'grab' | 'video' | 'help' | 'loop' }
+  | { kind: 'step' | 'still' | 'rate'; direction: -1 | 1 }
+  | { kind: 'jump'; seconds: number }
+  | { kind: 'loopSet' | 'loopGo'; edge: 'start' | 'end' }
+  | { kind: 'tool'; index: number };
+
+/**
+ * Frame markup's shortcuts (issue #80), from a keydown's `key`, whether Shift is
+ * held, and whether Cmd, Ctrl or Alt is (any of them leaves the key to the
+ * browser, as in live sessions). Shift counts only where it is part of the
+ * shortcut; a digit or symbol is told by its character, however it is typed.
+ */
+export function markupHotkey(key: string, shift: boolean, modified: boolean): MarkupHotkey | null {
+  if (modified) return null;
+  switch (key) {
+    case '?': return { kind: 'help' };
+    case '[': return { kind: 'rate', direction: -1 };
+    case ']': return { kind: 'rate', direction: 1 };
+    case 'ArrowLeft': return shift ? { kind: 'jump', seconds: -0.5 } : { kind: 'step', direction: -1 };
+    case 'ArrowRight': return shift ? { kind: 'jump', seconds: 0.5 } : { kind: 'step', direction: 1 };
+  }
+  if (/^[1-9]$/.test(key)) return { kind: 'tool', index: Number(key) - 1 };
+  const letter = key.toLowerCase();
+  if (letter === 'i' || letter === 'o') return { kind: shift ? 'loopGo' : 'loopSet', edge: letter === 'i' ? 'start' : 'end' };
+  if (shift) return null;
+  switch (letter) {
+    case ' ': case 'k': return { kind: 'play' };
+    case 'j': return { kind: 'jump', seconds: -2 };
+    case 'l': return { kind: 'jump', seconds: 2 };
+    case 'p': return { kind: 'loop' };
+    case 'g': return { kind: 'grab' };
+    case 'v': return { kind: 'video' };
+    case 'arrowup': return { kind: 'still', direction: -1 };
+    case 'arrowdown': return { kind: 'still', direction: 1 };
+    default: return null;
+  }
+}
+
+type ShortcutGroup = { heading: string; video?: true; shortcuts: readonly { keys: readonly string[]; label: string }[] };
+/** What the ? overlay lists. A `video` group is left out when the stills come from a live call. */
+export const MARKUP_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
+  { heading: 'Playback', video: true, shortcuts: [
+    { keys: ['Space', 'K'], label: 'Play or pause' },
+    { keys: ['←', '→'], label: 'Back or forward one frame' },
+    { keys: ['⇧←', '⇧→'], label: 'Back or forward half a second' },
+    { keys: ['J', 'L'], label: 'Back or forward two seconds' },
+    { keys: ['[', ']'], label: 'Slower or faster' },
+  ] },
+  { heading: 'Loop', video: true, shortcuts: [
+    { keys: ['I', 'O'], label: 'Set the loop start or end' },
+    { keys: ['⇧I', '⇧O'], label: 'Go to the loop start or end' },
+    { keys: ['P'], label: 'Loop on or off' },
+  ] },
+  { heading: 'Grab', video: true, shortcuts: [
+    { keys: ['G'], label: 'Grab the frame shown' },
+  ] },
+  { heading: 'Stills', shortcuts: [
+    { keys: ['↑', '↓'], label: 'Previous or next still' },
+    { keys: ['V'], label: 'Back to the video or grabbed frames' },
+    { keys: ['1–9'], label: 'Choose a drawing tool on a still' },
+    { keys: ['⌘Z', '⇧⌘Z'], label: 'Undo or redo a drawing' },
+  ] },
+  { heading: 'Help', shortcuts: [
+    { keys: ['?'], label: 'Show or hide this list' },
+  ] },
+];
 
 /** Frame rates phones and cameras record at; a measured rate within 3% of one is taken to be it. */
 const STANDARD_RATES = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 120, 240];

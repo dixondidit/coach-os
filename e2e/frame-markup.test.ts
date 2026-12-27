@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  DEFAULT_FRAME_SECONDS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, moveShapes, placeShapes, emptyHistory, frameSecondsFrom, frameTimeLabel, isMark, markupScale, MAX_ZOOM, NO_ZOOM, pinchZoom, redoShapes, stepTime, stillInBox, stillPoint, undoShapes, type Shape,
+  DEFAULT_FRAME_SECONDS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, moveShapes, placeShapes, emptyHistory, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, loopDone, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes, type Shape,
 } from '../src/lib/frameMarkup';
 import { STILL_CONFIRM_RETRY_MS, newStillUpload, restorableStillUpload, stillUploadExpired, type StillUpload } from '../src/lib/stillUploads';
 
@@ -39,6 +39,65 @@ test('stepping lands mid-frame, never before the start or past the last frame', 
   assert.ok(Math.abs(stepTime(0.5, 1, frame, 2) - 16.5 * frame) < 1e-9);
   assert.ok(stepTime(1.99, 1, frame, 2) <= 2 - frame / 2);
   assert.equal(DEFAULT_FRAME_SECONDS, 1 / 30);
+  // Played out, the video still shows its last frame: one step back is the frame before it.
+  assert.ok(Math.abs(stepTime(2, -1, frame, 2) - 58.5 * frame) < 1e-9);
+});
+
+test('a jump is a whole number of frames, at least one, and stops at both ends', () => {
+  const frame = 1 / 30;
+  const near = (value: number, expected: number) => assert.ok(Math.abs(value - expected) < 1e-9, `${value} is not ${expected}`);
+  near(jumpTime(30.5 * frame, 0.5, frame, 9), 45.5 * frame);
+  near(jumpTime(75.5 * frame, -2, frame, 9), 15.5 * frame);
+  near(jumpTime(1, 0.5, 1, 9), 2.5);
+  assert.equal(jumpTime(0.4, -0.5, frame, 2), 0);
+  near(jumpTime(0.4, 2, frame, 2), 59.5 * frame);
+});
+
+test('the loop turns on once both ends are set, and an end on the wrong side of the new one is dropped', () => {
+  const frame = 1 / 30;
+  const started = setLoopEdge(NO_LOOP, 'start', 0.5, frame);
+  assert.deepEqual(started, { start: 0.5, end: null, on: false });
+  const both = setLoopEdge(started, 'end', 1, frame);
+  assert.deepEqual(both, { start: 0.5, end: 1, on: true });
+  assert.deepEqual(setLoopEdge(both, 'start', 1.5, frame), { start: 1.5, end: null, on: false });
+  assert.deepEqual(setLoopEdge(both, 'end', 0.5, frame), { start: null, end: 0.5, on: false });
+});
+
+test('the loop goes back once its last frame has had its time on screen, however far behind the clock reads', () => {
+  const frame = 1 / 30, end = 20.5 * frame;
+  const showing = (index: number, forMs: number) => ({ mediaTime: Math.round(index * frame * 1000) / 1000, forMs });
+  // At 0.1× a frame stays up for 333 ms.
+  assert.equal(loopDone(19.5 * frame, showing(19, 5000), end, frame, 0.1, 2), false);
+  assert.equal(loopDone(19.5 * frame, showing(20, 200), end, frame, 0.1, 2), false);
+  assert.equal(loopDone(19.5 * frame, showing(20, 260), end, frame, 0.1, 2), true);
+  assert.equal(loopDone(19.5 * frame, showing(21, 0), end, frame, 0.1, 2), true);
+  // Without reported frames, the clock decides.
+  for (const rate of [0.1, 1, 2]) {
+    assert.equal(loopDone(20.1 * frame, null, end, frame, rate, 2), false, `${rate}×`);
+    assert.equal(loopDone(20.99 * frame, null, end, frame, rate, 2), true, `${rate}×`);
+  }
+  // With no end set it goes back just before the video would stop.
+  assert.equal(loopDone(1.9, null, 2, frame, 1, 2), false);
+  assert.equal(loopDone(1.99, null, 2, frame, 1, 2), true);
+});
+
+test('shortcuts ignore Cmd, Ctrl and Alt, take Shift only where it is part of the key, and work with Caps Lock', () => {
+  for (const key of ['k', ' ', 'ArrowLeft', '?', '1', 'i']) assert.equal(markupHotkey(key, false, true), null, key);
+  for (const key of ['K', ' ', 'J', 'P', 'G', 'V', 'ArrowUp']) assert.equal(markupHotkey(key, true, false), null, key);
+  assert.deepEqual(markupHotkey('K', false, false), { kind: 'play' });
+  assert.deepEqual(markupHotkey('ArrowRight', true, false), { kind: 'jump', seconds: 0.5 });
+  assert.deepEqual(markupHotkey('O', true, false), { kind: 'loopGo', edge: 'end' });
+  assert.deepEqual(markupHotkey('O', false, false), { kind: 'loopSet', edge: 'end' });
+  assert.deepEqual(markupHotkey('9', false, false), { kind: 'tool', index: 8 });
+  assert.equal(markupHotkey('0', false, false), null);
+});
+
+test('↑ and ↓ walk the stills and stop at either end', () => {
+  assert.equal(nextStill([], 'video', 1), null);
+  assert.equal(nextStill([100, 200], 'video', 1), 100);
+  assert.equal(nextStill([100, 200], 100, 1), 200);
+  assert.equal(nextStill([100, 200], 200, 1), 200);
+  assert.equal(nextStill([100, 200], 100, -1), 100);
 });
 
 test('the frame length is the mean presented-frame gap, snapped to a standard rate, ignoring dropped frames and seeks', () => {

@@ -116,6 +116,13 @@ test('Coach records a voice-over of a client video, slowed, paused, scrubbed and
     await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeEnabled();
     await dialog.getByRole('button', { name: 'Play', exact: true }).click();
     await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeDisabled();
+    // Playback keys drive the recording; grabbing waits.
+    await page.keyboard.press('k');
+    await expect.poll(async () => (await videoState(dialog)).paused).toBe(true);
+    await page.keyboard.press('g');
+    await page.keyboard.press('k');
+    await expect.poll(async () => (await videoState(dialog)).paused).toBe(false);
+    await expect(dialog.getByRole('list', { name: 'Stills' }).getByRole('listitem')).toHaveCount(1);
     await expect.poll(async () => (await videoState(dialog)).time).toBeGreaterThan(0.4);
     await dialog.getByRole('button', { name: 'Pause', exact: true }).click();
     await dialog.getByRole('slider', { name: 'Scrub' }).fill('1.2');
