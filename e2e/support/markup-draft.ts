@@ -1,13 +1,15 @@
 import type { Page } from '@playwright/test';
 
+type DraftShape = { tool: string; text?: string; at?: { x: number; y: number }; points?: { x: number; y: number }[] };
+
 /**
- * The text labels in the unsent mark-up draft FrameMarkup keeps in IndexedDB
+ * The marks in the unsent mark-up draft FrameMarkup keeps in IndexedDB
  * for one client video, one list per still. FrameMarkup saves the draft after
  * every change without saying when the save lands, so a spec that reloads polls
  * this until its last change is stored (#380). Empty while there is no draft.
  */
-export function savedDraftLabels(page: Page, sourceMessageId: string): Promise<string[][]> {
-  return page.evaluate(sourceMessageId => new Promise<string[][]>((resolve, reject) => {
+export function savedDraftShapes(page: Page, sourceMessageId: string): Promise<DraftShape[][]> {
+  return page.evaluate(sourceMessageId => new Promise<DraftShape[][]>((resolve, reject) => {
     const opened = indexedDB.open('coach-os-frame-markup');
     // Never create the database here: FrameMarkup's own open would then skip
     // the upgrade that makes its store.
@@ -20,9 +22,14 @@ export function savedDraftLabels(page: Page, sourceMessageId: string): Promise<s
       read.onerror = () => { db.close(); reject(read.error); };
       read.onsuccess = () => {
         db.close();
-        const frames = (read.result?.frames ?? []) as { shapes: { tool: string; text?: string }[] }[];
-        resolve(frames.map(frame => frame.shapes.filter(shape => shape.tool === 'text').map(shape => shape.text ?? '')));
+        const frames = (read.result?.frames ?? []) as { shapes: DraftShape[] }[];
+        resolve(frames.map(frame => frame.shapes));
       };
     };
   }), sourceMessageId);
+}
+
+/** The draft's text labels, one list per still. */
+export async function savedDraftLabels(page: Page, sourceMessageId: string): Promise<string[][]> {
+  return (await savedDraftShapes(page, sourceMessageId)).map(shapes => shapes.filter(shape => shape.tool === 'text').map(shape => shape.text ?? ''));
 }

@@ -5,7 +5,7 @@ import { devices, type APIRequestContext, type Locator, type Page, type Request 
 import { expect, test } from './support/react-browser-test';
 import { savePlanFixture } from './support/plan-fixture';
 import { serviceIdentity } from './support/service-identity';
-import { savedDraftLabels } from './support/markup-draft';
+import { savedDraftLabels, savedDraftShapes } from './support/markup-draft';
 
 // Issue #289: Coach marks up a client's video in Coach OS. He slows it down,
 // steps it frame by frame, grabs stills, draws on them, reloads mid-markup,
@@ -546,6 +546,230 @@ test('Coach moves through a rep with jumps, a loop, the scrub bar and shortcuts'
     await page.keyboard.press('Escape');
     await expect(help).toHaveCount(0);
     await expect(dialog).toBeVisible();
+  } finally {
+    await rm(archiveDir, { recursive: true, force: true });
+  }
+});
+
+test('Coach measures angles by mouse and touch, adjusts marks, compares two stills, and sends what he sees', async ({ page, request }) => {
+  test.setTimeout(150_000);
+  const client = 'e2e-frame-angles@example.com';
+  const source = await readFile(fixture('markup-source-2s-30fps.webm'));
+  const plan = { name: 'Angle Client', email: client, joined: '2026-01-01', trainingPlan: [{ date: '2026-09-09', title: 'Lower body', nodes: [{ kind: 'group', title: 'Strength', rounds: 3, children: [
+    { kind: 'prescription', occurrenceId, name: exercise, uniform: true, perRound: [{ reps: '8', load: '20 kg', rpe: '' }], notes: '' },
+  ] }] }] };
+  const saved = await savePlanFixture(request, 'http://127.0.0.1:4324/api/admin/save-plan', { headers: serviceHeaders, data: { email: client, data: JSON.stringify(plan) } });
+  expect(saved.status(), await saved.text()).toBe(200);
+  const videoMessageId = await seedClientVideo(request, source, client);
+  const archiveDir = path.join('tools', 'coach-os', '.session-data', 'client-videos', client);
+  await mkdir(archiveDir, { recursive: true });
+  await writeFile(path.join(archiveDir, `${videoMessageId}.mp4`), source);
+  try {
+    await answerArchive(page, videoMessageId, source);
+    const imageUploads: Request[] = [];
+    page.on('request', item => { const url = new URL(item.url()); if (item.method() === 'POST' && url.origin === 'http://127.0.0.1:4321' && url.pathname.startsWith('/test/cloudflare/upload/')) imageUploads.push(item); });
+    await page.goto(`${coachOs}/builder/${encodeURIComponent(client)}?view=messages`);
+    await page.getByRole('button', { name: new RegExp(exercise) }).first().click();
+    await page.locator('.comm-messages li').filter({ hasText: 'Is my knee caving at the bottom?' }).getByRole('button', { name: 'Mark up', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: "Mark up Angle Client's video" });
+    await expect.poll(async () => (await videoState(dialog)).ready, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+    const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+    const canvas = dialog.locator('canvas');
+    const readout = dialog.locator('.comm-markup-angles');
+    const cdp = await page.context().newCDPSession(page);
+    /** A point of the still, in its own 320×240 pixels, on screen. */
+    const onScreen = async (x: number, y: number) => {
+      const box = (await canvas.boundingBox())!;
+      const [width, height] = await canvas.evaluate(element => [(element as HTMLCanvasElement).width, (element as HTMLCanvasElement).height]);
+      return { x: box.x + x * box.width / width, y: box.y + y * box.height / height };
+    };
+    const click = async (x: number, y: number) => { const at = await onScreen(x, y); await page.mouse.click(at.x, at.y); };
+    const dragTo = async (from: [number, number], to: [number, number]) => {
+      const [start, end] = [await onScreen(...from), await onScreen(...to)];
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      await page.mouse.move((start.x + end.x) / 2, (start.y + end.y) / 2);
+      await page.mouse.move(end.x, end.y);
+      await page.mouse.up();
+    };
+    const finger = async (...points: [number, number][]) => {
+      const [first, ...rest] = await Promise.all(points.map(point => onScreen(...point)));
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first] });
+      for (const point of rest) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] });
+      // Held still before it lifts, so Chrome starts no fling that would swallow the next tap.
+      if (rest.length) { await page.waitForTimeout(150); await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [rest.at(-1)!] }); }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    const pixel = (x: number, y: number) => canvas.evaluate(async (element, [x, y]) => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return Array.from((element as HTMLCanvasElement).getContext('2d')!.getImageData(x, y, 1, 1).data.slice(0, 3));
+    }, [x, y]);
+    const isRed = ([r, g, b]: number[]) => r > 200 && g < 110 && b < 110;
+    const shapes = async (still = 0) => (await savedDraftShapes(page, videoMessageId))[still] ?? [];
+
+    // By mouse: hip, knee, ankle. Undo takes back a point, then Esc the rest, before the mark-up would close.
+    await button('Grab frame').click();
+    await expect(canvas).toBeVisible();
+    await button('Red').click();
+    await page.keyboard.press('7');
+    await expect(button('Angle')).toHaveAttribute('aria-pressed', 'true');
+    await click(160, 40);
+    await click(160, 120);
+    await page.keyboard.press('ControlOrMeta+z');
+    await click(160, 100);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    await expect(button('Undo')).toBeDisabled();
+    await click(160, 40);
+    await click(160, 120);
+    await expect(readout).toHaveCount(0);
+    await click(240, 120);
+    await expect(readout).toContainText('Angle in the picture: 90°.');
+    await expect(readout).toContainText('It depends on where the camera was.');
+    // Placed, it is done with the mouse.
+    const placed = await canvasPicture(dialog);
+    const away = await onScreen(60, 60);
+    await page.mouse.move(away.x, away.y);
+    expect(await canvasPicture(dialog)).toBe(placed);
+    // Any point can be dragged as soon as it is placed.
+    await dragTo([240, 120], [240, 200]);
+    await expect(readout).toContainText('135°');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(readout).toContainText('90°');
+    await page.keyboard.press('Shift+ControlOrMeta+z');
+    await expect(readout).toContainText('135°');
+
+    // By touch: Select, tap the angle, and drag its point back up.
+    await button('Select').tap();
+    await finger([200, 160]);
+    await expect(button('Delete')).toBeEnabled();
+    await finger([240, 200], [240, 160], [240, 120]);
+    await expect(readout).toContainText('90°');
+    await page.screenshot({ path: `${shots}/angle.png` });
+    // A finger places one too, and Delete removes it.
+    await button('Angle').tap();
+    await page.keyboard.press('Escape');
+    for (const point of [[40, 200], [80, 200], [80, 160]] as [number, number][]) await finger(point);
+    await expect(readout).toContainText('Angles in the picture: 90°, 90°.');
+    await button('Delete').tap();
+    await expect(readout).toContainText('Angle in the picture: 90°.');
+
+    // Shift keeps a line level. Moved with Select, it leaves where it was, and Delete removes it.
+    await button('Line').click();
+    await page.keyboard.down('Shift');
+    await dragTo([20, 200], [120, 214]);
+    await page.keyboard.up('Shift');
+    await expect.poll(async () => isRed(await pixel(110, 200))).toBe(true);
+    await button('Select').click();
+    await dragTo([70, 200], [70, 220]);
+    // Read left of the note at the bottom, which is wider in some fonts.
+    await expect.poll(async () => isRed(await pixel(40, 220))).toBe(true);
+    expect(isRed(await pixel(70, 200))).toBe(false);
+    // A finger that lands while the mouse holds a mark does not take it over.
+    const held = await onScreen(70, 220);
+    await page.mouse.move(held.x, held.y);
+    await page.mouse.down();
+    await finger([200, 200], [220, 150]);
+    await page.mouse.up();
+    expect(isRed(await pixel(40, 220))).toBe(true);
+    // A click only selects, even with Shift: it adds nothing to undo.
+    const middle = await onScreen(100, 220);
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down();
+    await page.keyboard.press('Shift');
+    await page.mouse.up();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(async () => isRed(await pixel(70, 200))).toBe(true);
+    await click(70, 200);
+    await page.keyboard.press('Delete');
+    await expect.poll(async () => isRed(await pixel(70, 200))).toBe(false);
+
+    // A spotlight dims the picture outside it and leaves the inside as it was.
+    const [inside, outside] = [await pixel(200, 80), await pixel(30, 100)];
+    await button('Spotlight').click();
+    await dragTo([110, 20], [290, 180]);
+    await expect.poll(async () => (await pixel(30, 100)).reduce((a, b) => a + b)).toBeLessThan(outside.reduce((a, b) => a + b) * 0.6);
+    expect(await pixel(200, 80)).toEqual(inside);
+
+    // A reload keeps the angle, and it can still be adjusted.
+    await expect.poll(async () => (await shapes()).map(shape => shape.tool)).toEqual(['angle', 'spotlight']);
+    const picture = await canvasPicture(dialog);
+    await page.reload();
+    await answerArchive(page, videoMessageId, source);
+    await page.getByRole('button', { name: 'Resume mark-up' }).click();
+    await expect(readout).toContainText('90°');
+    await expect.poll(() => canvasPicture(dialog)).toBe(picture);
+    await button('Select').click();
+    await click(160, 80);
+    await dragTo([240, 120], [240, 40]);
+    await expect(readout).toContainText('45°');
+
+    // A second still at another angle, then the two compared: both values and the difference, in either layout.
+    await button('Video').click();
+    await expect.poll(async () => (await videoState(dialog)).ready, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+    await button('Forward half a second').click();
+    await expect.poll(async () => (await videoState(dialog)).seeking).toBe(false);
+    await button('Grab frame').click();
+    await expect(canvas).toBeVisible();
+    await button('Angle').click();
+    for (const point of [[60, 120], [160, 120], [160, 40]] as [number, number][]) await click(...point);
+    await expect(readout).toContainText('90°');
+    await button('Compare with…').click();
+    // The pictures are slow to come together. A point moved meanwhile is kept, and so is a label still being typed, on its own picture.
+    await page.evaluate(() => {
+      const make = window.createImageBitmap.bind(window) as (source: ImageBitmapSource) => Promise<ImageBitmap>;
+      window.createImageBitmap = (async (source: ImageBitmapSource) => { await new Promise(resolve => setTimeout(resolve, 800)); return make(source); }) as typeof window.createImageBitmap;
+    });
+    await dialog.getByRole('group', { name: 'Compare with' }).getByRole('button', { name: /^Still at/ }).click();
+    await button('Select').click();
+    await click(110, 120);
+    await dragTo([160, 40], [240, 40]);
+    await expect(readout).toContainText('Angle in the picture: 135°.');
+    await button('Text').click();
+    await click(20, 60);
+    await dialog.getByLabel('Label text').fill('Hip');
+    await expect(readout).toContainText('Angles in the pictures: 45° and 135°. Difference: 90°.');
+    await expect(dialog.getByLabel('Label text')).toHaveCount(0);
+    await expect.poll(async () => (await shapes()).find(shape => shape.text === 'Hip')?.at).toEqual({ x: 20, y: 303 });
+    // Two frames of one video: nothing to warn about.
+    await expect(readout.locator('strong')).toHaveCount(0);
+    await button('Side by side').click();
+    await expect.poll(() => canvas.evaluate(element => (element as HTMLCanvasElement).width)).toBe(642);
+    await expect(readout).toContainText('Difference: 90°.');
+    // The second picture's angle is still in hand's reach in its new place.
+    await button('Select').click();
+    await click(322 + 110, 120);
+    await dragTo([322 + 60, 120], [322 + 80, 200]);
+    await expect(readout).toContainText('45° and 180°. Difference: 135°.');
+    await page.screenshot({ path: `${shots}/angles-compared.png` });
+    await page.keyboard.press('Escape');
+    const seen = await canvasPicture(dialog);
+
+    // The client gets what the coach sees, without the handles.
+    await button('Send still').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText('Reply sent.', { exact: true })).toBeVisible({ timeout: 20_000 });
+    const multipart = imageUploads[0].postDataBuffer()!;
+    const jpeg = multipart.subarray(multipart.indexOf(Buffer.from([0xff, 0xd8, 0xff])), multipart.lastIndexOf(Buffer.from([0xff, 0xd9])) + 2);
+    await writeFile(`${shots}/angles-sent.jpg`, jpeg);
+    const gap = await page.evaluate(async (urls) => {
+      const [sent, seen] = await Promise.all(urls.map(async (url) => {
+        const bitmap = await createImageBitmap(await (await fetch(url)).blob());
+        const context = Object.assign(document.createElement('canvas'), { width: bitmap.width, height: bitmap.height }).getContext('2d')!;
+        context.drawImage(bitmap, 0, 0);
+        return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      }));
+      // The first angle's red degrees, over blue and yellow at the bottom left of its middle point.
+      const degrees = (data: Uint8ClampedArray) => {
+        let red = 0;
+        for (let y = 125; y < 160; y++) for (let x = 125; x < 170; x++) { const index = (y * 642 + x) * 4; if (data[index] > 170 && data[index + 1] < 120 && data[index + 2] < 120) red++; }
+        return red;
+      };
+      return { overall: sent.reduce((sum, value, index) => sum + Math.abs(value - seen[index]), 0) / sent.length, sent: degrees(sent), seen: degrees(seen) };
+    }, [`data:image/jpeg;base64,${jpeg.toString('base64')}`, seen]);
+    expect(gap.overall).toBeLessThan(6);
+    expect(gap.seen).toBeGreaterThan(80);
+    expect(gap.sent / gap.seen).toBeGreaterThan(0.6);
   } finally {
     await rm(archiveDir, { recursive: true, force: true });
   }

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  DEFAULT_FRAME_SECONDS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, moveShapes, placeShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, marksLoop, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes, type Shape,
+  DEFAULT_FRAME_SECONDS, angleDegrees, angleDifference, angleLabelAt, angleLabels, commitShapes, compareCaution, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, marksLoop, moveShapes, placeShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes, type Shape,
 } from '../src/lib/frameMarkup';
+import { handleAt, isAdjusted, isMoved, markAt, markHandles, moveMark, reshapeMark, snapLine, squareCorner } from '../src/lib/markupAdjust';
 import { STILL_CONFIRM_RETRY_MS, newStillUpload, restorableStillUpload, stillUploadExpired, type StillUpload } from '../src/lib/stillUploads';
 
 // Issue #289: the rules behind Coach OS frame markup that need no browser.
@@ -226,6 +227,180 @@ test('marks on a compare still keep the size they had on the picture alone', () 
   const small = compareGeometry([phone, { width: 720, height: 960 }], 'side').placements[0];
   assert.deepEqual(compareMarkSize([phone, { width: 720, height: 960 }], 'side'), small);
   assert.ok(markupScale(small).font < markupScale(phone).font);
+});
+
+// Issue #81: angles, and adjusting the marks already on a still.
+
+const angle = (...points: [number, number][]): Shape => ({ tool: 'angle', colour: red, points: points.map(([x, y]) => ({ x, y })) });
+
+test('an angle reads 0°, 90° and 180° at its middle point, either way round, and the same in both compare layouts', () => {
+  const cases: [Shape, number][] = [
+    [angle([100, 50], [50, 50], [90, 50]), 0],
+    [angle([50, 10], [50, 50], [90, 50]), 90],
+    [angle([90, 50], [50, 50], [50, 10]), 90],
+    [angle([10, 50], [50, 50], [90, 50]), 180],
+    [angle([10, 10], [50, 50], [90, 90]), 180],
+  ];
+  // The second picture is twice the first one's size, so it is shrunk by half to fit.
+  const panels = [{ width: 100, height: 200 }, { width: 200, height: 400 }];
+  for (const [shape, degrees] of cases) {
+    assert.ok(Math.abs(angleDegrees((shape as { points: { x: number; y: number }[] }).points) - degrees) < 1e-9);
+    let marks: Shape[] = [];
+    let from = compareGeometry(panels, 'side').placements;
+    marks = [...placeShapes([shape], from[0]), ...placeShapes([shape], from[1])];
+    for (const layout of ['side', 'stacked', 'side'] as const) {
+      const geometry = compareGeometry(panels, layout);
+      marks = moveShapes(marks, from, geometry.placements);
+      from = geometry.placements;
+      assert.deepEqual(stillAngles(marks, { ...geometry, compare: { layout, panels } }), [[degrees], [degrees]], layout);
+    }
+  }
+});
+
+test('an angle belongs to the picture its middle point is in, and the difference needs exactly one in each', () => {
+  const panels = [{ width: 100, height: 200 }, { width: 100, height: 200 }];
+  const still = { ...compareGeometry(panels, 'side'), compare: { layout: 'side' as const, panels } };
+  // The first point has strayed into the left picture.
+  const right = angle([90, 50], [150, 50], [150, 10]), left = angle([10, 50], [50, 50], [90, 90]);
+  assert.deepEqual(stillAngles([right, left], still), [[135], [90]]);
+  assert.equal(angleDifference([[135], [90]]), 45);
+  assert.equal(angleDifference([[135, 20], [90]]), null);
+  assert.equal(angleDifference([[], [90]]), null);
+  assert.equal(angleDifference([[90]]), null);
+  // It moves with the joint it measures.
+  const stacked = compareGeometry(panels, 'stacked');
+  assert.deepEqual(moveShapes([right], still.placements, stacked.placements)[0], angle([-12, 252], [48, 252], [48, 212]));
+  // A spotlight goes with its middle, whichever corner it was drawn from.
+  const spotlight: Shape = { tool: 'spotlight', colour: red, from: { x: 122, y: 90 }, to: { x: 42, y: 10 } };
+  assert.deepEqual(moveShapes([spotlight], still.placements, stacked.placements)[0], spotlight);
+});
+
+test("an angle's degrees sit outside it and inside its picture", () => {
+  const labels = { font: 10, areas: [{ x: 0, y: 0, width: 98, height: 200 }, { x: 100, y: 0, width: 100, height: 200 }] };
+  const points = (shape: Shape) => (shape as { points: { x: number; y: number }[] }).points;
+  // Opening down and to the right, so the degrees go up and to the left.
+  const label = angleLabelAt(points(angle([190, 100], [150, 100], [150, 140])), labels);
+  assert.ok(label.x < 150 && label.y < 100);
+  const edge = angleLabelAt(points(angle([140, 5], [102, 5], [102, 60])), labels);
+  assert.ok(edge.x >= 112 && edge.y >= 6);
+  const straight = angleLabelAt(points(angle([110, 100], [150, 100], [190, 100])), labels);
+  assert.equal(straight.x, 150);
+  assert.notEqual(straight.y, 100);
+  // Low in the picture, they stay above the note along the bottom, and can be picked where they show.
+  const still = { width: 320, height: 240 };
+  const low = angle([120, 180], [160, 235], [200, 180]);
+  const shown = angleLabelAt(points(low), angleLabels(still));
+  assert.ok(shown.y + 17 / 2 <= still.height - 17 * 1.4);
+  const corner = angle([60, 5], [5, 5], [5, 60]);
+  assert.equal(markAt({} as never, [corner], angleLabelAt(points(corner), angleLabels(still)), 0, still), 0);
+});
+
+test('the coach is warned about two pictures from different cameras, of different shapes, or from a call', () => {
+  const frame = { width: 320, height: 240, timeMs: 83 };
+  assert.equal(compareCaution([frame, { ...frame, timeMs: 1016 }], false), null);
+  assert.match(compareCaution([frame, { ...frame, timeMs: null }], false)!, /another camera/);
+  assert.match(compareCaution([frame, { width: 240, height: 320, timeMs: 1016 }], false)!, /different shapes/);
+  assert.match(compareCaution([frame, { width: 640, height: 480, timeMs: 1016 }], true)!, /during a call/);
+});
+
+test('Shift keeps a line vertical, horizontal or at 45°, as long as the pointer is far along it', () => {
+  const from = { x: 100, y: 100 }, still = { width: 200, height: 160 };
+  assert.deepEqual(snapLine(from, { x: 190, y: 112 }, still), { x: 190, y: 100 });
+  assert.deepEqual(snapLine(from, { x: 94, y: 20 }, still), { x: 100, y: 20 });
+  assert.deepEqual(snapLine(from, { x: 50, y: 160 }, still), { x: 45, y: 155 });
+  // It stops at the edge, still at 45°.
+  assert.deepEqual(snapLine(from, { x: 200, y: 150 }, still), { x: 160, y: 160 });
+  assert.deepEqual(snapLine({ x: 1800, y: 720 }, { x: 400, y: 720 }, { width: 1920, height: 720 }), { x: 400, y: 720 });
+  // From a start outside the picture it stops at the far edge, or follows the pointer when it would end outside.
+  assert.deepEqual(snapLine({ x: -100, y: 80 }, { x: 310, y: 90 }, { width: 300, height: 240 }), { x: 300, y: 80 });
+  assert.deepEqual(snapLine({ x: -100, y: 80 }, { x: 10, y: 140 }, { width: 320, height: 240 }), { x: 10, y: 140 });
+  // A spotlight stays a circle, and in the picture.
+  assert.deepEqual(squareCorner(from, { x: 60, y: 90 }, still), { x: 60, y: 60 });
+  assert.deepEqual(squareCorner(from, { x: 190, y: 110 }, still), { x: 160, y: 160 });
+  // One that starts outside runs past the edge rather than leave the picture.
+  assert.deepEqual(squareCorner({ x: -100, y: 50 }, { x: 10, y: 60 }, { width: 200, height: 100 }), { x: 10, y: 160 });
+});
+
+test('every kind of mark can be picked, moved and reshaped', () => {
+  const still = { width: 300, height: 300 };
+  // Ten pixels a letter, whatever the font.
+  const context = { font: '', measureText: (text: string) => ({ width: text.length * 10 * parseFloat(context.font.split(' ')[1]) / 21 }) } as never as Parameters<typeof markHandles>[0] & { font: string };
+  const spotlight: Shape = { tool: 'spotlight', colour: red, from: { x: 0, y: 0 }, to: { x: 280, y: 280 } };
+  const circle: Shape = { tool: 'ellipse', colour: red, from: { x: 40, y: 40 }, to: { x: 140, y: 140 } };
+  const text: Shape = { tool: 'text', colour: red, at: { x: 200, y: 250 }, text: 'Knee' };
+  const pen: Shape = { tool: 'pen', colour: red, points: [{ x: 200, y: 20 }, { x: 240, y: 20 }, { x: 240, y: 60 }] };
+  const shapes = [spotlight, circle, text, pen, angle([150, 200], [100, 200], [100, 150])];
+  const at = (x: number, y: number) => markAt(context, shapes, { x, y }, 8, still);
+  assert.equal(at(90, 42), 1);
+  // Inside a circle and the spotlight round it, the smaller one.
+  assert.equal(at(90, 90), 1);
+  assert.equal(at(180, 120), 0);
+  assert.equal(at(235, 255), 2);
+  assert.equal(at(243, 40), 3);
+  assert.equal(at(125, 204), 4);
+  assert.equal(at(295, 5), null);
+
+  assert.deepEqual(moveMark(pen, 5, -5), { ...pen, points: [{ x: 205, y: 15 }, { x: 245, y: 15 }, { x: 245, y: 55 }] });
+  const drag = (shape: Shape, handle: number, x: number, y: number, snap = false) => reshapeMark(context, shape, handle, { x, y }, still, snap);
+  assert.deepEqual(drag(circle, 1, 160, 20), { ...circle, from: { x: 40, y: 20 }, to: { x: 160, y: 140 } });
+  assert.deepEqual(drag(pen, 2, 280, 40), { ...pen, points: [{ x: 200, y: 20 }, { x: 280, y: 20 }, { x: 280, y: 40 }] });
+  assert.deepEqual(drag(shapes[4], 1, 90, 210), angle([150, 200], [90, 210], [100, 150]));
+  assert.deepEqual(drag(line(100), 1, 90, 8, true), line(90));
+  assert.deepEqual(markHandles(context, text, still), [{ x: 240, y: 250 }]);
+  const wider = drag(text, 0, 280, 250);
+  assert.deepEqual(wider, { ...text, scale: 2 });
+  assert.deepEqual(markHandles(context, wider, still), [{ x: 280, y: 250 }]);
+
+  // A label running off the right edge is resized from the edge.
+  const long: Shape = { ...text, at: { x: 280, y: 250 } };
+  assert.deepEqual(markHandles(context, long, still), [{ x: 300, y: 250 }]);
+  assert.deepEqual(drag(long, 0, 290, 250), { ...long, scale: 0.75 });
+  assert.deepEqual(drag(long, 0, 320, 250), { ...long, scale: 1.5 });
+  // Any corner of a spotlight leaves the opposite one where it is.
+  assert.deepEqual(drag(spotlight, 3, 80, 260), { ...spotlight, from: { x: 280, y: 0 }, to: { x: 20, y: 260 } });
+  // A dot has no size, so its handle moves it.
+  const dot: Shape = { tool: 'pen', colour: red, points: [{ x: 50, y: 50 }] };
+  assert.deepEqual(drag(dot, 2, 60, 70), { ...dot, points: [{ x: 60, y: 70 }] });
+  // An angle cannot be squeezed to nothing, but one a smaller layout has already shrunk can still be moved.
+  const small = angle([105, 100], [100, 100], [100, 60]);
+  assert.equal(isAdjusted(shapes[4], small, still), false);
+  assert.equal(isAdjusted(small, moveMark(small, 10, 0), still), true);
+  assert.equal(isAdjusted(small, angle([100, 100], [100, 100], [100, 60]), still), false);
+  // Nor can a mark that is partly outside the picture be reshaped out of it: a box can hold the pointer while the circle in it is gone.
+  const outside = (tool: 'line' | 'ellipse' | 'spotlight', from: [number, number], to: [number, number]): Shape => ({ tool, colour: red, from: { x: from[0], y: from[1] }, to: { x: to[0], y: to[1] } });
+  const keeps = (shape: Shape, handle: number, x: number, y: number, snap = false) => isAdjusted(shape, drag(shape, handle, x, y, snap), still);
+  const corner = outside('spotlight', [-160, 298], [20, 118]);
+  assert.equal(keeps(corner, 2, 10, 299), false);
+  assert.equal(keeps(corner, 2, 60, 100), true);
+  assert.equal(keeps(outside('ellipse', [-160, 360], [40, 160]), 2, 10, 290), false);
+  assert.equal(keeps(outside('line', [-100, 100], [60, 60]), 1, 30, 10, true), false);
+  assert.equal(keeps(outside('line', [-100, 100], [60, 60]), 1, 90, 110, true), true);
+  // A move can leave little of a mark in the picture, but not nothing. A dot has no length to lose.
+  const clipped = outside('line', [-28, 240], [7, 275]);
+  assert.equal(isMoved(clipped, moveMark(clipped, 0, 35), still), false);
+  assert.equal(isMoved(clipped, moveMark(clipped, -5, 0), still), true);
+  assert.equal(isMoved(dot, moveMark(dot, 5, 5), still), true);
+
+  // A short line's handles leave its middle to move it by, even under a finger.
+  const short = line(30);
+  assert.equal(handleAt(context, short, { x: 2, y: 0 }, 22, still), 0);
+  assert.equal(handleAt(context, short, { x: 15, y: 0 }, 22, still), -1);
+});
+
+test('an angle reads at 12 pixels on a phone, even in two landscape pictures side by side', () => {
+  const panels = [{ width: 1920, height: 1080 }, { width: 1920, height: 1080 }];
+  const still = { ...compareGeometry(panels, 'side'), compare: { layout: 'side' as const, panels } };
+  assert.ok(angleLabels(still).font / still.width * 360 >= 11.9);
+  // One picture's are the size of its other text.
+  assert.equal(angleLabels(panels[0]).font, markupScale(panels[0]).font);
+});
+
+test('two clicks on one spot make no angle, and a flat spotlight is no mark', () => {
+  const still = { width: 300, height: 300 };
+  assert.equal(isMark(angle([10, 10], [100, 100], [102, 100]), still), false);
+  assert.equal(isMark(angle([10, 10], [100, 100]), still), false);
+  assert.equal(isMark(angle([10, 10], [100, 100], [10, 10]), still), true);
+  assert.equal(isMark({ tool: 'spotlight', colour: red, from: { x: 0, y: 50 }, to: { x: 200, y: 51 } }, still), false);
 });
 
 // Issue #294: the phone layout letterboxes the still in the space it has, and two fingers zoom it.

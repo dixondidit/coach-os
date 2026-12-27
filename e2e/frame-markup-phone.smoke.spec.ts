@@ -187,7 +187,7 @@ test('On an iPhone, Coach steps a client video with on-screen buttons, grabs fra
     expect(await canvas.evaluate(element => [(element as HTMLCanvasElement).width, (element as HTMLCanvasElement).height])).toEqual([270, 480]);
     const canvasBox = await onScreen(page, canvas);
     expect(canvasBox.width).toBeGreaterThan(360);
-    for (const name of ['Freehand', 'Line', 'Arrow', 'Circle', 'Text', 'Red', 'Yellow', 'White', 'Undo', 'Redo', 'Clear', 'Compare with…', 'Remove this still', 'Send still', 'Add reply']) {
+    for (const name of ['Freehand', 'Line', 'Arrow', 'Circle', 'Text', 'Select', 'Angle', 'Spotlight', 'Red', 'Yellow', 'White', 'Undo', 'Redo', 'Delete', 'Clear', 'Compare with…', 'Remove this still', 'Send still', 'Add reply']) {
       const box = await onScreen(page, dialog.getByRole('button', { name, exact: true }));
       expect(box.y, `${name} sits under the still`).toBeGreaterThan(canvasBox.y + canvasBox.height);
     }
@@ -275,6 +275,14 @@ test('On an iPhone, Coach steps a client video with on-screen buttons, grabs fra
     await dialog.getByRole('button', { name: 'Side by side' }).tap();
     await expect.poll(() => canvas.evaluate(element => (element as HTMLCanvasElement).height)).toBe(480);
     await page.screenshot({ path: `${shots}/compare-still.png` });
+
+    // An angle in each picture by finger: the values, the difference and the tools still fit, and the picture says what they are.
+    await dialog.getByRole('button', { name: 'Angle', exact: true }).tap();
+    const pair = await stillOnScreen(canvas);
+    for (const left of [0, 274]) for (const [x, y] of [[60, 200], [160, 200], [160, 320]]) await fingerDrag(cdp, [pair.at(left + x, y)]);
+    await expect(dialog.locator('.comm-markup-angles')).toContainText('Difference: 0°.');
+    await fitsTheScreen(dialog);
+    await page.screenshot({ path: `${shots}/compare-angles.png` });
 
     // A smaller iPhone still fits the player and the still without scrolling.
     await page.setViewportSize({ width: 375, height: 553 });
