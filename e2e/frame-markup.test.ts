@@ -270,6 +270,9 @@ test('an angle belongs to the picture its middle point is in, and the difference
   // It moves with the joint it measures.
   const stacked = compareGeometry(panels, 'stacked');
   assert.deepEqual(moveShapes([right], still.placements, stacked.placements)[0], angle([-12, 252], [48, 252], [48, 212]));
+  // A spotlight goes with its middle, whichever corner it was drawn from.
+  const spotlight: Shape = { tool: 'spotlight', colour: red, from: { x: 122, y: 90 }, to: { x: 42, y: 10 } };
+  assert.deepEqual(moveShapes([spotlight], still.placements, stacked.placements)[0], spotlight);
 });
 
 test("an angle's degrees sit outside it and inside its picture", () => {
@@ -307,6 +310,7 @@ test('Shift keeps a line vertical, horizontal or at 45°, as long as the pointer
   assert.deepEqual(snapLine(from, { x: 50, y: 160 }, still), { x: 45, y: 155 });
   // It stops at the edge, still at 45°.
   assert.deepEqual(snapLine(from, { x: 200, y: 150 }, still), { x: 160, y: 160 });
+  assert.deepEqual(snapLine({ x: 1800, y: 720 }, { x: 400, y: 720 }, { width: 1920, height: 720 }), { x: 400, y: 720 });
   // A spotlight stays a circle, and in the picture.
   assert.deepEqual(squareCorner(from, { x: 60, y: 90 }, still), { x: 60, y: 60 });
   assert.deepEqual(squareCorner(from, { x: 190, y: 110 }, still), { x: 160, y: 160 });

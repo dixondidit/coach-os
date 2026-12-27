@@ -26,7 +26,8 @@ export function snapLine(from: Point, to: Point, still: Size): Point {
   const eighth = Math.PI / 4;
   const angle = Math.round(Math.atan2(to.y - from.y, to.x - from.x) / eighth) * eighth;
   const length = (to.x - from.x) * Math.cos(angle) + (to.y - from.y) * Math.sin(angle);
-  return withinPicture(from, { x: from.x + length * Math.cos(angle), y: from.y + length * Math.sin(angle) }, still);
+  // Rounded first, or a line along the edge would end a hair outside the picture.
+  return withinPicture(from, { x: tenth(from.x + length * Math.cos(angle)), y: tenth(from.y + length * Math.sin(angle)) }, still);
 }
 
 /** The corner opposite `from` of the square a drag to `to` makes: a spotlight is a circle, as wide as the drag's longer side. */

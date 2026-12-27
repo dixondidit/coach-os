@@ -290,8 +290,8 @@ export function mapShape(shape: Shape, move: (point: Point) => Point): Shape {
   if (shape.tool === 'text') return { ...shape, at: move(shape.at) };
   return { ...shape, from: move(shape.from), to: move(shape.to) };
 }
-/** The point that says which picture of a compare still a mark is in; an angle belongs to the joint it measures. */
-const anchor = (shape: Shape) => shape.tool === 'angle' ? shape.points[1] : shape.tool === 'pen' ? shape.points[0] : shape.tool === 'text' ? shape.at : shape.from;
+/** The point that says which picture of a compare still a mark is in; an angle belongs to the joint it measures, and a spotlight to its middle. */
+const anchor = (shape: Shape) => shape.tool === 'angle' ? shape.points[1] : shape.tool === 'spotlight' ? { x: (shape.from.x + shape.to.x) / 2, y: (shape.from.y + shape.to.y) / 2 } : shape.tool === 'pen' ? shape.points[0] : shape.tool === 'text' ? shape.at : shape.from;
 /** The index of the area a point is in, or the nearest one. */
 function areaOf(point: Point, areas: readonly Area[]) {
   const distance = (area: Area) => Math.hypot(
