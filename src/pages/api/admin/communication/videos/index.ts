@@ -2,7 +2,7 @@ export const prerender = false;
 
 import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
-import { listClientVideosForArchive, clientVideoErrorResponse, startCoachVideoUpload } from '../../../../../lib/clientMessageVideos';
+import { listClientVideosForArchive, listClientVideosForReview, clientVideoErrorResponse, startCoachVideoUpload } from '../../../../../lib/clientMessageVideos';
 import { coachRequest, refreshClientVideos, videoJson } from '../../../../../lib/clientVideoRoutes';
 import { streamManagementAdapter } from '../../../../../lib/mediaStreamRoutes';
 
@@ -11,12 +11,17 @@ import { streamManagementAdapter } from '../../../../../lib/mediaStreamRoutes';
  * archive job's work list, `filter=at-risk` is what Today warns about. The
  * hourly archive job's call also catches up any video still processing, so a
  * missed Stream webhook costs at most an hour even if nobody opens the thread.
+ * `filter=review` is what `client:videos` lists, and only reads.
  */
 export const GET: APIRoute = async ({ locals, url }) => {
   const coach = coachRequest(locals, url);
   if (coach.error) return coach.error;
   const filter = url.searchParams.get('filter');
-  if (filter !== 'unarchived' && filter !== 'at-risk') return videoJson({ error: 'filter must be unarchived or at-risk' }, 400);
+  if (filter === 'review') {
+    try { return videoJson(await listClientVideosForReview(env.DB, { email: coach.email, messageId: url.searchParams.get('messageId') })); }
+    catch (error) { return clientVideoErrorResponse(error); }
+  }
+  if (filter !== 'unarchived' && filter !== 'at-risk') return videoJson({ error: 'filter must be unarchived, at-risk or review' }, 400);
   await refreshClientVideos(locals, null);
   try { return videoJson({ videos: await listClientVideosForArchive(env.DB, filter) }); }
   catch (error) { return clientVideoErrorResponse(error); }

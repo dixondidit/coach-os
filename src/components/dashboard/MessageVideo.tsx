@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useDashboardRuntime } from '../../lib/dashboardRuntime';
 import type { ClientVideoView, VideoExerciseContext } from '../../lib/clientVideoViews';
+import { playbackStart, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
 
-/** What a message carries about its video; Coach OS also sees archive state and coach-assigned exercise/set context. */
-export type MessageVideoView = ClientVideoView & { archived_at?: number | null; context?: VideoExerciseContext | null };
+// Coach OS only, so the client's Messages never loads it.
+const MovementMarks = lazy(() => import('./MovementMarks'));
+
+/** What a message carries about its video; Coach OS also sees archive state, coach-assigned exercise/set context and movement marks. */
+export type MessageVideoView = ClientVideoView & { archived_at?: number | null; context?: VideoExerciseContext | null; marks?: VideoMarks | null };
 
 /**
  * Coach OS can save the original MP4 (issue #288): `name` is the file name it
@@ -54,8 +58,12 @@ export function MessageVideoFrame({ src, aspect, title = 'Video message' }: { sr
  * it from that time: a Stream video opens a fresh player at `startTime` (its
  * iframe is cross-origin, so it cannot be scripted), and Coach OS's archive
  * copy is a plain <video>.
+ *
+ * In Coach OS a video with a movement start (issue #78) begins about a second
+ * before it, and says what it skipped beside From the beginning. `onMark` lets
+ * the coach set the marks.
  */
-export default function MessageVideo({ video, coach, sender, loadPlayback, archiveUrl, download = null, markup = null, seek = null }: {
+export default function MessageVideo({ video, coach, sender, loadPlayback, archiveUrl, download = null, markup = null, onMark = null, seek = null }: {
   video: MessageVideoView;
   coach: boolean;
   sender: 'coach' | 'client';
@@ -63,6 +71,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   archiveUrl: string | null;
   download?: MessageVideoDownload | null;
   markup?: MessageVideoMarkup | null;
+  onMark?: ((change: VideoMarkChange | null) => Promise<void>) | null;
   seek?: MessageVideoSeek | null;
 }) {
   const [iframeUrl, setIframeUrl] = useState<string | null>(null);
@@ -84,30 +93,71 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   const [savingFailure, setSavingFailure] = useState('');
   const frame = { aspectRatio: String(video.aspect ?? 9 / 16), maxHeight: '70vh' };
   const { branding } = useDashboardRuntime();
+  const [marking, setMarking] = useState(false);
+  // Kept here because a tap on a still's time closes the editor, even while it saves. One save at a time, so the last one asked for wins.
+  const [markSaving, setMarkSaving] = useState(false);
+  const [markFailure, setMarkFailure] = useState('');
+  // The archive copy's own length, when its file gives one: that file is what plays, so it decides a mark past the end.
+  const [measuredSeconds, setMeasuredSeconds] = useState<number | null>(null);
+  const startMs = coach ? playbackStart(video.marks, measuredSeconds ?? video.duration_seconds) : 0;
+  // What the open Stream player skipped: nothing after From the beginning or a tap on a still's time.
+  const [skippedMs, setSkippedMs] = useState(0);
+  // The archive copy is placed at the start until it has been played.
+  const archivePlayed = useRef(false);
   const own = coach ? sender === 'coach' : sender === 'client';
 
-  async function play(fromMs: number | null) {
+  // Only the latest request may open the player: a tap on a still's time can overtake Play.
+  const playRequest = useRef(0);
+  async function play(fromMs: number | null, skipped = 0) {
+    const request = ++playRequest.current;
     setState('loading');
     try {
       const url = await loadPlayback();
+      if (request !== playRequest.current) return;
+      setSkippedMs(skipped);
       setIframeUrl(fromMs === null ? url : startingAt(url, fromMs));
       setPlayer(current => current + 1);
       setState('idle');
-    } catch (error) { setFailure((error as Error).message); setState('failed'); }
+    } catch (error) {
+      if (request !== playRequest.current) return;
+      setFailure((error as Error).message); setState('failed');
+    }
   }
+  /** Play from about a second before the movement, or as usual without a mark. Stream starts on whole seconds, so take the nearest. */
+  function playFromStart() {
+    const fromMs = Math.round(startMs / 1000) * 1000;
+    void play(fromMs || null, fromMs);
+  }
+  function cueArchive() {
+    const copy = archivePlayer.current;
+    if (!copy || copy.readyState < 1 || archivePlayed.current) return;
+    const from = coach ? playbackStart(video.marks, Number.isFinite(copy.duration) ? copy.duration : video.duration_seconds) / 1000 : 0;
+    if (copy.currentTime !== from) copy.currentTime = from;
+  }
+  useEffect(cueArchive, [startMs]);
+  async function saveMarks(change: VideoMarkChange | null) {
+    setMarkSaving(true); setMarkFailure('');
+    try { await onMark?.(change); }
+    catch (error) { setMarkFailure((error as Error).message || 'The marks could not be saved.'); }
+    finally { setMarkSaving(false); }
+  }
+  function openMarks() { setMarkFailure(''); setMarking(true); }
+  function closeMarks() { setMarking(false); setIframeUrl(null); archivePlayed.current = false; }
   useEffect(() => {
     if (!seek || seek.nonce === handledSeek.current) return;
+    // The player comes back first; this runs again once it has.
+    if (marking) { closeMarks(); return; }
     handledSeek.current = seek.nonce;
     root.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     if (video.status === 'expired') {
       const copy = archivePlayer.current;
-      if (copy) { copy.currentTime = seek.timeMs / 1000; void copy.play().catch(() => undefined); }
+      if (copy) { archivePlayed.current = true; copy.currentTime = seek.timeMs / 1000; void copy.play().catch(() => undefined); }
       return;
     }
     if (video.status !== 'ready') return;
     scrollOnPlayer.current = true;
     void play(seek.timeMs);
-  }, [seek?.nonce]);
+  }, [seek?.nonce, marking]);
   // The player is taller than the play button it replaces, so bring it into view again once it is there.
   useEffect(() => {
     if (!scrollOnPlayer.current || !iframeUrl) return;
@@ -137,13 +187,28 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
       {saving === 'preparing' ? `Preparing download…${progress === null ? '' : ` ${progress}%`}` : 'Download video'}
     </button>
     {markupControl}
+    {onMark && <button type="button" className="comm-video-download" disabled={state === 'loading' || markSaving} onClick={openMarks}>{video.marks?.startMs == null ? 'Set movement start' : 'Correct movement start'}</button>}
     {saving === 'failed' && <p className="comm-video-state" role="alert">{savingFailure || 'The video could not be downloaded.'}</p>}
+    {markFailure && <p className="comm-video-state" role="alert">{markFailure}</p>}
   </>;
+
+  if (marking && onMark && download) {
+    return <div ref={setRoot}><Suspense fallback={<p className="comm-video-state" role="status">Preparing video…</p>}>
+      <MovementMarks marks={video.marks ?? null} frame={frame} loadSource={download.ensure} saving={markSaving} saveFailure={markFailure} onSave={change => void saveMarks(change)} onClose={closeMarks} />
+    </Suspense></div>;
+  }
+  const skipNote = (skipped: number, fromBeginning: () => void) => skipped > 0 && <p className="comm-muted comm-video-skip">
+    Skips the first {videoDuration(skipped / 1000)} · <button type="button" disabled={state === 'loading'} onClick={fromBeginning}>From the beginning</button>
+  </p>;
 
   if (video.status === 'expired') {
     if (coach && archived && archiveUrl) {
       return <figure ref={setRoot} className="comm-video">
-        <video ref={archivePlayer} controls playsInline preload="metadata" src={archiveUrl} style={frame} />
+        <video ref={archivePlayer} controls playsInline preload="metadata" src={archiveUrl} style={frame} onLoadedMetadata={event => { const { duration } = event.currentTarget; setMeasuredSeconds(Number.isFinite(duration) ? duration : null); cueArchive(); }} onPlay={() => { archivePlayed.current = true; }} />
+        {skipNote(startMs, () => {
+          const copy = archivePlayer.current;
+          if (copy) { archivePlayed.current = true; copy.currentTime = 0; void copy.play().catch(() => undefined); }
+        })}
         <figcaption className="comm-muted">Played from the Coach OS archive. Stream deleted this video after 90 days.</figcaption>
         {saveControl}
       </figure>;
@@ -160,13 +225,15 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   if (iframeUrl) {
     return <figure ref={setRoot} className="comm-video">
       <MessageVideoFrame key={player} src={iframeUrl} aspect={video.aspect} />
+      {skipNote(skippedMs, () => void play(null))}
+      {state === 'failed' && <p className="comm-video-state" role="alert">{failure || 'The video could not load.'} Try again.</p>}
       {coach && archived && <figcaption className="comm-muted">Archived in Coach OS</figcaption>}
       {saveControl}
     </figure>;
   }
   return <div ref={setRoot} className="comm-video">
     {coach ? (
-      <button type="button" className="comm-video-play" disabled={state === 'loading'} onClick={() => void play(null)}>
+      <button type="button" className="comm-video-play" disabled={state === 'loading'} onClick={playFromStart}>
         {state === 'loading' ? 'Loading video…' : `▶ Play video${length(video.duration_seconds)}`}
       </button>
     ) : (
@@ -182,6 +249,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
       </button>
     )}
     {saveControl}
+    {skipNote(startMs, () => void play(null))}
     {state === 'failed' && <p className="comm-video-state" role="alert">{failure || 'The video could not load.'} Tap play to try again.</p>}
   </div>;
 }

@@ -383,6 +383,14 @@
 figure.comm-video .comm-video-download {
   margin-top: 6px;
 }
+.comm-messages .comm-video-skip {
+  margin: 6px 0;
+}
+.comm-video-marks-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .comm-messages .comm-video-state {
   color: var(--comm-excerpt);
   font-style: italic;

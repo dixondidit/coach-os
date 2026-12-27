@@ -35,7 +35,7 @@ const extended = {
   messaging: [/communication|message|notif|push|reminder|habit|session/i,
     'always-notify-email coach-reply-attachments habit-prompts push-subscriptions push-toggle session-agenda-cockpit session-closeout workout-reminders'],
   media: [/media|video|recording|markup|attachment/i,
-    'client-message-video frame-markup frame-markup-compare frame-markup-phone media-composition media-image-upload media-reconciliation media-remote-import still-timestamp-chip voice-over-recording'],
+    'client-message-video client-video-marks frame-markup frame-markup-compare frame-markup-phone media-composition media-image-upload media-reconciliation media-remote-import still-timestamp-chip voice-over-recording'],
   performance: [/exercise-library-performance/, 'exercise-library-performance'],
 };
 

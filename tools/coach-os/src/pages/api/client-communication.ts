@@ -2,6 +2,7 @@ export const prerender = false;
 
 import type { APIRoute } from 'astro';
 import { libraryApiErrorResponse, libraryServiceHeaders } from '../../lib/libraryApi';
+import { withVideoMarks } from '../../lib/reviewVideos';
 
 const privateHeaders = { 'Cache-Control': 'private, no-store' };
 
@@ -34,6 +35,11 @@ async function proxy(request: Request) {
       signal: AbortSignal.timeout(30_000),
       redirect: 'error',
     });
+    // A conversation's client videos carry the coach's private movement marks (issue #78), which only this machine holds.
+    const email = target.searchParams.get('email');
+    if (request.method === 'GET' && response.ok && email && target.searchParams.has('conversationId')) {
+      return Response.json(withVideoMarks(await response.json(), email), { headers: privateHeaders });
+    }
     return new Response(response.body, { status: response.status, headers: { 'Content-Type': response.headers.get('Content-Type') || 'application/json', ...privateHeaders } });
   } catch (error) {
     const response = libraryApiErrorResponse(error, 'Communication service request failed');
