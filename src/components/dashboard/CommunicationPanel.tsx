@@ -934,7 +934,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
         const result = await api({}, { action: 'later', kind, ...choice, conversationId: thread.id, messageId: message.id, through, video: Boolean(message.video), addressed: Boolean(thread.addressed_at) });
         if (selectedRef.current?.id === thread.id) setSelected(result.conversation);
         setThreads(previous => previous.map(item => item.id === thread.id ? { ...item, ...result.conversation } : item));
-        setNotice(`${laterLabel({ kind, state: 'waiting', date: choice.date })}.`);
+        setNotice(`${laterLabel(result.conversation.laters[message.id])}.`);
         void loadList().catch(failure => setError(failure.message));
       },
     };
@@ -1242,7 +1242,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
           const headerWorkoutDate = threadDisplayWorkoutDate(selected);
           const headerSetLabel = threadDisplaySetLabel(selected);
           return (
-            <div className="comm-heading"><div><h2 ref={threadHeading} tabIndex={-1} aria-live="polite">{selected ? threadDisplayTitle(selected) : 'New message'}</h2>{headerWorkoutDate && <p className="comm-muted"><span>Workout · {headerWorkoutDate}{headerSetLabel ? ` · ${headerSetLabel}` : ''}</span>{onOpenWorkout && <> <button onClick={() => onOpenWorkout(headerWorkoutDate, [...messages].reverse().find(message => message.sender === 'client')?.body || selected?.excerpt || selected?.title || '')}>Open workout</button></>}</p>}</div>{currentThread && <button disabled={busy} onClick={() => act(currentThread.addressed_at ? { action: 'reopen', conversationId: currentThread.id } : { action: 'addressed', conversationId: currentThread.id, ...(messages.length ? { through: messages.at(-1)!.created_at } : {}) }, currentThread.addressed_at ? 'Reopened for review.' : 'Nothing needed here.')}>{currentThread.addressed_at ? 'Reopen' : 'Nothing needed'}</button>}</div>
+            <div className="comm-heading"><div><h2 ref={threadHeading} tabIndex={-1} aria-live="polite">{selected ? threadDisplayTitle(selected) : 'New message'}</h2>{headerWorkoutDate && <p className="comm-muted"><span>Workout · {headerWorkoutDate}{headerSetLabel ? ` · ${headerSetLabel}` : ''}</span>{onOpenWorkout && <> <button onClick={() => onOpenWorkout(headerWorkoutDate, [...messages].reverse().find(message => message.sender === 'client')?.body || selected?.excerpt || selected?.title || '')}>Open workout</button></>}</p>}</div>{currentThread && <button disabled={busy || !messages.length} onClick={() => act(currentThread.addressed_at ? { action: 'reopen', conversationId: currentThread.id } : { action: 'addressed', conversationId: currentThread.id, through: messages.at(-1)!.created_at }, currentThread.addressed_at ? 'Reopened for review.' : 'Nothing needed here.')}>{currentThread.addressed_at ? 'Reopen' : 'Nothing needed'}</button>}</div>
           );
         })() : (
           formCheckHref ? null : <div className={masterDetail ? 'comm-mobile-bar comm-chat-bar' : 'comm-chat-bar'}>

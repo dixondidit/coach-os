@@ -355,6 +355,52 @@ test('two sessions on one day: moving one takes only its own bullet', async () =
   assert.equal(await c.toReview(), true);
 });
 
+test('an evening session that moves leaves the ticked bullet of the morning one on its day', async () => {
+  const c = await client();
+  const second = (await c.write('Also my shoulder.', c.conversationId)).message;
+  const morning = await c.book('2027-03-04', '09:00');
+  const evening = await c.book('2027-03-04', '17:00');
+  await c.later('discuss', '2027-03-04', { appointmentId: morning.id, through: second.created_at });
+  await c.later('discuss', '2027-03-04', { messageId: second.id, appointmentId: evening.id, through: second.created_at });
+  await c.check(true);
+  await c.session(evening, moveTo('2027-03-09'));
+  assert.deepEqual(await c.state(), { kind: 'discuss', state: 'done', date: '2027-03-04' });
+  assert.equal((await c.state(second.id)).date, '2027-03-09');
+});
+
+test('a move that could not be read is still caught up with after the old day has passed', async () => {
+  const c = await client();
+  const booked = await c.book('2027-03-02');
+  await c.later('discuss', '2027-03-02', { appointmentId: booked.id });
+  appointmentsDown = true;
+  await c.session(booked, moveTo('2027-03-09'));
+  toDay('2027-03-04');
+  assert.equal(await c.toReview(), true);
+  appointmentsDown = false;
+  assert.equal(await c.toReview(), false);
+  assert.equal((await c.state()).date, '2027-03-09');
+});
+
+test('the last message out takes the agenda Later started with it', async () => {
+  const c = await client();
+  const second = (await c.write('Also my shoulder.', c.conversationId)).message;
+  const booked = await c.book('2027-03-04');
+  await c.later('discuss', '2027-03-04', { appointmentId: booked.id, through: second.created_at });
+  await c.later('discuss', '2027-03-04', { messageId: second.id, appointmentId: booked.id, through: second.created_at });
+  await c.undo();
+  await c.session(booked, { action: 'cancel' });
+  assert.equal(c.agendas().filter((agenda) => agenda.status === 'active').length, 0);
+});
+
+test('a stale tab ticking something else does not reopen a message already discussed', async () => {
+  const c = await client();
+  await c.later('discuss', '2027-03-04');
+  const stale = c.bullet()!.agenda;
+  await c.check(true);
+  await assert.rejects(call(agendaApi.POST, '/api/session-agenda', { action: 'update', email: c.email, agendaId: stale.agendaId, revision: stale.revision, items: stale.items }), /409/);
+  assert.equal(c.addressed(), true);
+});
+
 test('a session change the booking read missed is caught up with when Messages is next read', async () => {
   const c = await client();
   const booked = await c.book('2027-03-04');

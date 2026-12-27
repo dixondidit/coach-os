@@ -144,6 +144,9 @@ function dropBullets(store: SessionAgendaStore, email: string, match: (message: 
     const gone = agenda.items.filter((item) => openBullet(item) && match(item.message!));
     if (!gone.length) continue;
     const items = agenda.items.filter((item) => !gone.includes(item));
+    // Another message left on it takes over an agenda started for the first, so the last one out still takes it away.
+    const heir = gone.some((item) => item.message!.startedAgenda) ? items.findIndex((item) => item.message) : -1;
+    if (heir >= 0) items[heir] = { ...items[heir]!, message: { ...items[heir]!.message!, startedAgenda: true } };
     dropped.push(...gone.map((item) => item.message!));
     const empty = !items.length && !agenda.exercises.length && !agenda.liveNote && !agenda.linkedSessionId;
     store.update(email, agenda.agendaId, agenda.revision, { items, ...(empty && gone.some((item) => item.message!.startedAgenda) ? { status: 'cancelled' } : {}) });
@@ -177,7 +180,7 @@ export async function saveLater(deps: LaterDeps, email: string, input: Record<st
   const conversationId = text(input.conversationId, 'conversationId', 100);
   const messageId = text(input.messageId, 'messageId', 100);
   const title = text(input.text, 'text', 120);
-  const before = loadQueue(deps).items.find((item) => item.key === followUpKey(messageId) && item.state !== 'closed')?.message
+  const before = loadQueue(deps).items.find((item) => item.key === followUpKey(messageId) && item.email === email && item.state !== 'closed')?.message
     ?? deps.agendas().list(email).filter((agenda) => agenda.status === 'active').flatMap((agenda) => agenda.items).find((item) => openBullet(item) && item.message!.messageId === messageId)?.message;
   const message = {
     conversationId, messageId, through: Number(input.through), savedAt: timestamp(deps),
@@ -289,7 +292,7 @@ export function closeConversation(deps: LaterDeps, email: string, conversationId
 export async function reopenUnticked(deps: LaterDeps, email: string, before: SessionAgenda | null, items: unknown) {
   const unticked = before?.items.filter((item) => item.message && item.checked && Array.isArray(items) && items.some((entry) => entry?.id === item.id && entry.checked === false)) ?? [];
   await Promise.all([...new Set(unticked.map((item) => item.message!.conversationId))].map((conversationId) =>
-    setState(deps, email, { action: 'reopen', conversationId }, AGENDA_TIMEOUT_MS).catch((error: unknown) => { if (!(error instanceof TriageError) || error.status >= 500) throw error; })));
+    setState(deps, email, { action: 'reopen', conversationId }, AGENDA_TIMEOUT_MS).catch((error: unknown) => { if (!(error instanceof TriageError) || error.status !== 404) throw error; })));
 }
 
 /** After an agenda write: a bullet just ticked resolves its message. */
@@ -301,7 +304,7 @@ export async function resolveTicked(deps: LaterDeps, email: string, before: Sess
 /**
  * Follows the booked sessions bullets wait for: one that moved takes its bullet
  * to the new day, one that was cancelled returns its message to To review. The
- * whole agenda moves when the new day has none and nothing on it waits for
+ * whole agenda moves when the new day has none and nothing on it belongs to
  * another session, since it was prepared for that one. An agenda the coach
  * already rescheduled by hand stays where they put it. Runs after a session
  * changes and again whenever Messages is read, so a lookup that failed, or a
@@ -310,8 +313,8 @@ export async function resolveTicked(deps: LaterDeps, email: string, before: Sess
 export async function sessionsChanged(deps: LaterDeps, email: string) {
   const store = deps.agendas();
   const clock = appointmentClock(coachTimeZone());
-  const waitsFor = (item: SessionAgendaItem, date: string) => openBullet(item) && !item.message!.cancelledAt && item.message!.session?.date === date ? item.message!.session.id : null;
-  const waiting = () => store.list(email).filter((agenda) => agenda.status === 'active' && agenda.scheduledDate >= today(deps))
+  const waitsFor = (item: SessionAgendaItem, date: string) => openBullet(item) && !item.message!.cancelledAt && !item.message!.settled && item.message!.session?.date === date ? item.message!.session.id : null;
+  const waiting = () => store.list(email).filter((agenda) => agenda.status === 'active')
     .flatMap((agenda) => agenda.items.map((item) => ({ agenda, item, id: waitsFor(item, agenda.scheduledDate) })).filter((entry) => entry.id !== null));
   await Promise.all([...new Set(waiting().map((entry) => entry.id!))].map(async (id) => {
     try {
@@ -327,7 +330,7 @@ export async function sessionsChanged(deps: LaterDeps, email: string) {
           // An agenda with nothing else on it goes with its session.
           const only = message.startedAgenda && !others.length && !agenda.exercises.length && !agenda.liveNote && !agenda.linkedSessionId;
           store.update(email, agenda.agendaId, agenda.revision, { items: agenda.items.map((each) => (each === item ? { ...item, message: { ...message, cancelledAt: timestamp(deps) } } : each)), ...(only ? { status: 'cancelled' } : {}) });
-        } else if (store.activeOn(email, next) || others.some((each) => { const other = waitsFor(each, agenda.scheduledDate); return other && other !== id; })) {
+        } else if (store.activeOn(email, next) || others.some((each) => each.message?.session && each.message.session.id !== id)) {
           const kept = putBullet(store, email, next, { ...item, message: moved });
           dropBullets(store, email, (each) => each.messageId === message.messageId, kept);
         } else {

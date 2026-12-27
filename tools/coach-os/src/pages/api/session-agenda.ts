@@ -67,7 +67,8 @@ export const POST: APIRoute = async ({ request }) => {
       }
       case 'update': {
         const before = agendas.get(email, agendaId);
-        try { await reopenUnticked(laterDeps(), email, before, body.items); } catch (error) {
+        // A write from a stale copy is refused below. The ticks it leaves out are not the coach unticking them.
+        try { if (before?.revision === revision) await reopenUnticked(laterDeps(), email, before, body.items); } catch (error) {
           console.error(`message not reopened: ${error instanceof Error ? error.message : String(error)}`);
           return sessionResponse({ error: 'Could not reopen the message, so nothing was saved. Coach OS will try again.' }, 502);
         }
