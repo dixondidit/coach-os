@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  DEFAULT_FRAME_SECONDS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, moveShapes, placeShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes, type Shape,
+  DEFAULT_FRAME_SECONDS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, moveShapes, placeShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, marksLoop, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes, type Shape,
 } from '../src/lib/frameMarkup';
 import { STILL_CONFIRM_RETRY_MS, newStillUpload, restorableStillUpload, stillUploadExpired, type StillUpload } from '../src/lib/stillUploads';
 
@@ -64,6 +64,14 @@ test('the loop turns on once both ends are set, and an end on the wrong side of 
   assert.deepEqual(both, { start: 0.5, end: 1, on: true });
   assert.deepEqual(setLoopEdge(both, 'start', 1.5, frame), { start: 1.5, end: null, on: false });
   assert.deepEqual(setLoopEdge(both, 'end', 0.5, frame), { start: null, end: 0.5, on: false });
+});
+
+test('a video opens with its movement marks as the loop, off, and a mark past the end is no edge', () => {
+  assert.deepEqual(marksLoop({ startMs: 6200, endMs: 8500 }, 10), { start: 6.2, end: 8.5, on: false });
+  assert.deepEqual(marksLoop({ startMs: 6200, endMs: 12_000 }, 10), { start: 6.2, end: null, on: false });
+  assert.deepEqual(marksLoop({ startMs: 12_000, endMs: 13_000 }, 10), NO_LOOP);
+  assert.deepEqual(marksLoop({ startMs: null, endMs: null }, 10), NO_LOOP);
+  assert.deepEqual(marksLoop(null, 10), NO_LOOP);
 });
 
 test('the loop goes back once its last frame has had its time on screen, wherever the clock reads', () => {

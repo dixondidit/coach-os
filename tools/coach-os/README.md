@@ -39,8 +39,10 @@ Clients often film themselves setting up. A client video can carry a movement
 start and an optional end, kept in `sessions.sqlite` on this machine and never
 sent to the client. **Play video** then begins about a second before the start
 and offers **From the beginning**. In Messages, **Set movement start** plays the
-archive copy so the coach can set, correct or clear both. Once the coach has,
-an agent cannot change them. `client:erase` removes them.
+archive copy so the coach can set, correct or clear both. Mark up opens at the
+same place, shows both on its scrub bar and starts with them as its loop; **Set
+start here** and **Set end here** correct them at the frame shown. Once the coach
+has set or cleared them, an agent cannot change them. `client:erase` removes them.
 
 `client:videos` lets an agent go through client videos without marking any
 message read. Opening a thread in the browser marks it read, so agents should

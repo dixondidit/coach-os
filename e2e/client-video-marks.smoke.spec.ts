@@ -229,3 +229,116 @@ test('a tap on a still\'s time closes the editor mid-save without hiding a faile
     await expect(player).toHaveAttribute('src', /startTime=3(&|$)/);
   } finally { await rm(archiveDir, { recursive: true, force: true }); }
 });
+
+test('Mark up opens before the start with the marks on its scrub bar and as its loop, and the coach corrects them there', async ({ page, request }) => {
+  const email = clientEmail('e2e-video-marks-markup');
+  const { messageId, conversationId, archiveDir } = await seedVideo(request, email);
+  const ref = ['--email', email, '--message', messageId];
+  try {
+    await clientVideos('mark', ...ref, '--start', '6.2', '--end', '8.5');
+    const message = await openThread(page, email, conversationId, messageId);
+    await message.getByRole('button', { name: 'Mark up' }).click();
+    const dialog = page.getByRole('dialog', { name: /^Mark up / });
+    const video = dialog.locator('video');
+    const movement = dialog.getByRole('group', { name: 'Movement' });
+    const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+    const left = (selector: string) => dialog.locator(selector).evaluate(element => parseFloat((element as HTMLElement).style.left));
+    const loopEnd = () => dialog.locator('.comm-markup-loop').evaluate(element => 100 - parseFloat((element as HTMLElement).style.right));
+    const moveTo = async (time: number) => {
+      await dialog.getByLabel('Scrub').fill(String(time));
+      await expect.poll(() => video.evaluate(element => (element as HTMLVideoElement).seeking ? -1 : (element as HTMLVideoElement).currentTime)).toBeCloseTo(time, 1);
+    };
+
+    // About a second before the start, with both marks shown and as the loop, which waits to be turned on.
+    await expect.poll(() => seconds(video)).toBeCloseTo(5.2, 1);
+    await expect(movement).toContainText('Movement 0:06.2 to 0:08.5');
+    expect(await left('.comm-markup-mark[data-edge="start"]')).toBeCloseTo(62, 0);
+    expect(await left('.comm-markup-mark[data-edge="end"]')).toBeCloseTo(85, 0);
+    expect(await left('.comm-markup-loop')).toBeCloseTo(62, 0);
+    await expect(button('Loop')).toHaveAttribute('aria-pressed', 'false');
+    await page.screenshot({ path: `${shots}/markup-open.png` });
+    await button('Loop').click();
+    await page.keyboard.press('k');
+    await expect.poll(() => seconds(video)).toBeGreaterThan(6.15);
+    await page.keyboard.press('k');
+
+    // One click corrects a mark, and the loop follows it.
+    await moveTo(7);
+    await button('Set start here').click();
+    await expect(movement).toContainText('Movement 0:07.0 to 0:08.5');
+    expect(await left('.comm-markup-mark[data-edge="start"]')).toBeCloseTo(70, 0);
+    expect(await left('.comm-markup-loop')).toBeCloseTo(70, 0);
+    await expect(button('Loop')).toHaveAttribute('aria-pressed', 'true');
+    await moveTo(3);
+    await button('Set end here').click();
+    await expect(dialog.getByRole('alert')).toHaveText('The movement end must come after its start');
+
+    // Once the coach sets a loop edge, the loop is their own.
+    await button('Set loop start').click();
+    await moveTo(9);
+    await button('Set end here').click();
+    await expect(movement).toContainText('Movement 0:07.0 to 0:09.0');
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    expect(await left('.comm-markup-loop')).toBeCloseTo(30, 0);
+    expect(await loopEnd()).toBeCloseTo(85, 0);
+
+    // They are the coach's now, and the thread behind plays from them.
+    await expect(clientVideos('mark', ...ref, '--start', '1')).rejects.toThrow(/coach has set the marks/);
+    // A save that fails after Mark up closes is still reported.
+    let asks = 0;
+    let fail = () => {};
+    await page.route(url => url.pathname === `/api/client-communication/videos/${messageId}/marks`, route => {
+      if (++asks > 1) return route.fallback();
+      fail = () => void route.fulfill({ status: 502, json: { error: 'Synthetic save failure' } });
+    });
+    const asked = page.waitForRequest(request => request.url().includes(`/videos/${messageId}/marks`));
+    await button('Set start here').click();
+    await asked;
+    await button('Close').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(message.locator('.comm-video-skip')).toContainText('Skips the first 0:06');
+    // Meanwhile one from the message waits its turn, so the last one asked for wins.
+    await message.getByRole('button', { name: 'Correct movement start' }).click();
+    const editor = message.getByRole('group', { name: 'Movement marks' });
+    await expect.poll(() => seconds(editor.locator('video'))).toBeCloseTo(7, 1);
+    await editor.locator('video').evaluate(element => { (element as HTMLVideoElement).currentTime = 8; });
+    await editor.getByRole('button', { name: 'Set start here' }).click();
+    await expect(editor.getByRole('button', { name: 'Done' })).toBeDisabled();
+    expect(asks).toBe(1);
+    fail();
+    await expect(page.getByRole('alert').filter({ hasText: 'Synthetic save failure' })).toBeVisible();
+    await expect(editor.getByText('Start 0:08.0 · End 0:09.0 · Set by you')).toBeVisible();
+  } finally { await rm(archiveDir, { recursive: true, force: true }); }
+});
+
+test('on a phone, Mark up opens at the beginning without a mark, and shows a mark set from the message', async ({ page, request }) => {
+  const email = clientEmail('e2e-video-marks-phone');
+  const { messageId, conversationId, archiveDir } = await seedVideo(request, email);
+  try {
+    await page.setViewportSize({ width: 390, height: 664 });
+    const message = await openThread(page, email, conversationId, messageId);
+    const dialog = page.getByRole('dialog', { name: /^Mark up / });
+    const open = async () => {
+      await message.getByRole('button', { name: 'Mark up' }).click();
+      await expect.poll(() => dialog.locator('video').evaluate(element => (element as HTMLVideoElement).seeking ? 0 : (element as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(2);
+      // The video keeps the room, so the marks are set from the message here.
+      await expect(dialog.getByRole('group', { name: 'Movement' })).toBeHidden();
+    };
+    await open();
+    expect(await seconds(dialog.locator('video'))).toBe(0);
+    await expect(dialog.locator('.comm-markup-mark, .comm-markup-loop')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    await message.getByRole('button', { name: 'Set movement start' }).click();
+    const editor = message.getByRole('group', { name: 'Movement marks' });
+    await expect.poll(() => editor.locator('video').evaluate(element => (element as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(1);
+    await editor.locator('video').evaluate(element => { (element as HTMLVideoElement).currentTime = 6; });
+    await editor.getByRole('button', { name: 'Set start here' }).click();
+    await expect(editor.getByText('Start 0:06.0 · Set by you')).toBeVisible();
+    await editor.getByRole('button', { name: 'Done' }).click();
+    await open();
+    await expect.poll(() => seconds(dialog.locator('video'))).toBeCloseTo(5, 1);
+    await expect(dialog.locator('.comm-markup-mark')).toHaveCount(1);
+    await page.screenshot({ path: `${shots}/markup-phone.png` });
+  } finally { await rm(archiveDir, { recursive: true, force: true }); }
+});

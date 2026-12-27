@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, loopRange, moveShapes, nextRate, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes,
+  DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, loopRange, marksLoop, moveShapes, nextRate, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes,
   type CompareLayout, type MarkupHistory, type MarkupLoop, type MarkupTool, type Point, type Shape, type Zoom,
 } from '../../lib/frameMarkup';
+import { markTime, playbackStart, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
 import { deleteMarkupDraft, loadMarkupDraft, saveMarkupDraft, type MarkupDraft, type MarkupDraftPanel } from '../../lib/markupDrafts';
 import { COACH_IMAGE_MAX_SIZE_BYTES } from '../../lib/coachReplyLimits';
 import type { AnatomyDemoSpec } from '../../lib/anatomyDemo';
@@ -104,9 +105,11 @@ function ShortcutList({ video, onClose }: { video: boolean; onClose: () => void 
  * (issue #291) records the player with live drawings and the coach's voice, and
  * sends it as a reply video instead. On a phone (issue #294) the still fills
  * the space the layout leaves, two fingers zoom it, and the tools sit under it.
- * Jumps, a loop and shortcuts (issue #80) move between the ends of a rep.
+ * Jumps, a loop and shortcuts (issue #80) move between the ends of a rep. A
+ * video with a movement start (issue #78) opens about a second before it, and
+ * its marks are the loop until the coach sets another.
  */
-export default function FrameMarkup({ sourceMessageId, scope, conversationId, title, clientName, notifyByDefault = false, loadSource, grabbed, openWith, loadLibraryStills, onSend, onSendVoiceOver, onClose }: {
+export default function FrameMarkup({ sourceMessageId, scope, conversationId, title, clientName, notifyByDefault = false, loadSource, grabbed, openWith, loadLibraryStills, marks: givenMarks, onMark, onSend, onSendVoiceOver, onClose }: {
   /** The draft's key: the client's video message, or any id unique to the stills' source, such as a live session. */
   sourceMessageId: string;
   scope: string;
@@ -123,6 +126,10 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   openWith?: number;
   /** The demo stills of the Exercise this video is about, to compare a frame with (issue #293). */
   loadLibraryStills?: () => Promise<LibraryStill[]>;
+  /** Where the movement starts and ends in the client's video (issue #78). */
+  marks?: VideoMarks | null;
+  /** Saves the coach's own movement start or end, and resolves with the marks as stored. */
+  onMark?: (change: VideoMarkChange) => Promise<VideoMarks | null>;
   /** Resolves once the reply is stored; the uploads carry on in the composer. */
   onSend: (stills: MarkupStill[], body: string, notify: boolean, messageId: string) => Promise<void>;
   /** Resolves once the reply is stored; the video uploads in the composer. Only with `loadSource`. */
@@ -182,6 +189,12 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   const [seeking, setSeeking] = useState(false);
   const [frameSeconds, setFrameSeconds] = useState<number | null>(null);
   const [loop, setLoop] = useState<MarkupLoop>(NO_LOOP);
+  // What the coach set here, which the thread behind may not hold when the video is on an earlier page.
+  const [ownMarks, setOwnMarks] = useState<VideoMarks | null>(null);
+  const marks = ownMarks ?? givenMarks;
+  const [markSaving, setMarkSaving] = useState(false);
+  // The edges the marks last gave the loop: it follows them until the coach sets an edge of their own.
+  const marked = useRef<MarkupLoop>(NO_LOOP);
   const [helpOpen, setHelpOpen] = useState(false);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
@@ -328,6 +341,22 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   function goToLoop(edge: 'start' | 'end') {
     pause();
     seekTo(Math.min(loopRange(loop, duration)[edge], lastFrame(frame, duration).time));
+  }
+  useEffect(() => {
+    if (!duration) return;
+    const before = marked.current;
+    const after = marksLoop(marks, duration);
+    marked.current = after;
+    setLoop(previous => previous.start === before.start && previous.end === before.end ? { ...after, on: previous.on } : previous);
+  }, [marks?.startMs, marks?.endMs, duration]);
+  /** Set or correct where the movement starts or ends, at the frame shown. */
+  async function markMovement(edge: 'startMs' | 'endMs') {
+    if (!onMark || !duration || markSaving) return;
+    const at = Math.round(Math.min(seen(), lastFrame(frame, duration).time) * 1000);
+    setMarkSaving(true); setError('');
+    try { setOwnMarks(await onMark({ [edge]: at })); }
+    catch (failure) { setError((failure as Error).message || 'The marks could not be saved.'); }
+    finally { setMarkSaving(false); }
   }
   /** The video holds still while the scrub bar is dragged, then plays on from there, unless something else pauses it first. */
   function holdWhileScrubbing({ pointerId }: React.PointerEvent) {
@@ -738,6 +767,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   }
   // The scrub bar: the loop, and every frame of the video held in a still.
   const looped = loopRange(loop, duration);
+  const movement = marksLoop(marks, duration);
   const share = (seconds: number) => duration ? Math.min(100, seconds / duration * 100) : 0;
   const stillTimes = frames.flatMap(item => item.compare ? item.compare.panels.flatMap(panel => panel.timeMs ?? []) : item.timeMs);
   // Where the still sits in its box, unzoomed: a label is placed inside the zoomed box, so it zooms with it.
@@ -774,7 +804,13 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
             muted
             preload="auto"
             aria-label="Client video"
-            onLoadedMetadata={event => { setDuration(event.currentTarget.duration); event.currentTarget.playbackRate = rate; }}
+            onLoadedMetadata={event => {
+              const element = event.currentTarget;
+              setDuration(element.duration);
+              element.playbackRate = rate;
+              const from = playbackStart(marks, element.duration) / 1000;
+              if (from) seekTo(from);
+            }}
             onTimeUpdate={() => setTime(position())}
             onPlay={() => { running.current = true; setPlaying(true); }}
             onPause={event => { if (!event.currentTarget.ended) running.current = false; setPlaying(false); }}
@@ -788,6 +824,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
             <div className="comm-markup-scrub">
               <div className="comm-markup-track" aria-hidden="true">
                 {(loop.on || loop.start !== null || loop.end !== null) && <span className="comm-markup-loop" data-on={loop.on || undefined} style={{ left: `${share(looped.start)}%`, right: `${100 - share(looped.end)}%` }} />}
+                {movement.start !== null && <span className="comm-markup-mark" data-edge="start" style={{ left: `${share(movement.start)}%` }} />}
+                {movement.end !== null && <span className="comm-markup-mark" data-edge="end" style={{ left: `${share(movement.end)}%` }} />}
                 {stillTimes.map(timeMs => <span key={timeMs} className="comm-markup-tick" style={{ left: `${share(timeMs / 1000)}%` }} />)}
               </div>
               <input ref={scrub} type="range" aria-label="Scrub" aria-valuetext={frameTimeLabel(time)} min={0} max={duration || 0} step="any" value={Math.min(time, duration || 0)} onPointerDown={holdWhileScrubbing} onChange={event => seekTo(Number(event.target.value))} />
@@ -810,6 +848,11 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
               <button type="button" aria-label="Set loop end" aria-keyshortcuts="O" title="Set loop end (O)" onClick={() => markLoop('end')}>Set end</button>
               <button type="button" aria-label="Go to loop end" aria-keyshortcuts="Shift+O" title="Go to loop end (⇧O)" onClick={() => goToLoop('end')}>⇥</button>
             </span>
+            {onMark && !voiceOver && <span className="comm-markup-group comm-markup-movement" role="group" aria-label="Movement">
+              <span className="comm-muted">Movement{marks?.startMs != null && ` ${markTime(marks.startMs)}${marks.endMs === null ? '' : ` to ${markTime(marks.endMs)}`}`}</span>
+              <button type="button" disabled={markSaving || seeking} onClick={() => void markMovement('startMs')}>Set start here</button>
+              <button type="button" disabled={markSaving || seeking || marks?.startMs == null} onClick={() => void markMovement('endMs')}>Set end here</button>
+            </span>}
             {!voiceOver && <button type="button" className="comm-primary comm-markup-grab" aria-keyshortcuts="G" title="Grab frame (G)" disabled={seeking || source.state !== 'ready'} onClick={() => void grab()}>Grab frame</button>}
             {!voiceOver && <button type="button" className="comm-markup-record" disabled={source.state !== 'ready' || !duration} onClick={startVoiceOver}>Record voice-over</button>}
           </div>}

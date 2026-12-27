@@ -14,7 +14,7 @@ import { clipLength, readImageDimensions, stageAttachment, stageClientVideo, upl
 import type { LibraryStill, MarkupStill } from './FrameMarkup';
 import type { VoiceOverTake } from './VoiceOverRecorder';
 import { listMarkupDrafts } from '../../lib/markupDrafts';
-import type { VideoMarkChange } from '../../lib/videoMarks';
+import type { VideoMarkChange, VideoMarks } from '../../lib/videoMarks';
 import { forgetStillUpload, insertStillUpload, loadStillUpload, newStillUpload, recordStillLanded } from '../../lib/stillUploads';
 import type { FileNoteView } from '../../lib/clientFileNotes';
 import FileNoteControl from './FileNoteControl';
@@ -422,10 +422,20 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
     }
     throw new Error('The archive copy is taking too long. Try again in a few minutes.');
   }
+  // In turn, so the last one asked for wins: Mark up and the message's own editor can each close mid-save.
+  const markWrites = useRef<Promise<unknown>>(Promise.resolve());
   /** Coach OS only (issue #78): set the coach's own movement marks on a client's video, or clear them. */
   async function saveVideoMarks(messageId: string, change: VideoMarkChange | null) {
-    const { marks } = await attachmentRequest(attachmentUrl('videos', messageId, '/marks'), { action: change ? 'set' : 'clear', ...change, setBy: 'coach' }, 'The marks could not be saved.');
+    const write = markWrites.current.then(() => attachmentRequest(attachmentUrl('videos', messageId, '/marks'), { action: change ? 'set' : 'clear', ...change, setBy: 'coach' }, 'The marks could not be saved.'));
+    markWrites.current = write.catch(() => undefined);
+    const { marks } = await write;
     setMessages(previous => previous.map(item => item.id === messageId && item.video ? { ...item, video: { ...item.video, marks } } : item));
+    return marks as VideoMarks | null;
+  }
+  /** From Mark up, a failure is also shown here: the coach may have closed it by then. */
+  async function markFromMarkup(messageId: string, change: VideoMarkChange) {
+    try { const marks = await saveVideoMarks(messageId, change); setError(''); return marks; }
+    catch (failure) { setError((failure as Error).message); throw failure; }
   }
   /** `<client>-<yyyy-mm-dd>-<exercise-or-title>`: what a downloaded video is saved as. */
   function downloadName(message: Message) {
@@ -1144,6 +1154,8 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
         notifyByDefault={notifyDefault.current}
         loadSource={onProgress => ensureArchive(markup.sourceMessageId, onProgress)}
         loadLibraryStills={selected?.id === markup.conversationId && (markup.videoContext?.exerciseName || markup.videoContext?.exerciseStableId || selected.occurrence_id || selected.exercise_name) ? () => loadDemoStills(selected, markup.videoContext) : undefined}
+        marks={messages.find(message => message.id === markup.sourceMessageId)?.video?.marks}
+        onMark={change => markFromMarkup(markup.sourceMessageId, change)}
         onSend={(stills, text, wantsEmail, messageId) => sendStills(markup, stills, text, wantsEmail, messageId)}
         onSendVoiceOver={(take, text, wantsEmail) => sendVoiceOver(markup, take, text, wantsEmail)}
         onClose={() => { setMarkup(null); refreshMarkupDrafts(); }}
@@ -1226,7 +1238,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onTask, endpoint,
                     {type === 'agenda' ? 'Add to agenda' : 'Follow up'}
                   </button>)}
               </div>}
-              {message.video && <MessageVideo video={message.video} coach={coach} sender={message.sender} loadPlayback={() => loadPlayback(message.id)} archiveUrl={String(attachmentUrl('videos', message.id, '/archive'))} download={{ name: downloadName(message), ensure: onProgress => ensureArchive(message.id, onProgress) }} markup={message.sender === 'client' && selected && !readOnly ? { resume: markupDrafts.some(draft => draft.sourceMessageId === message.id), open: () => setMarkup({ sourceMessageId: message.id, conversationId: selected.id, title: message.video?.context?.exerciseName || threadDisplayTitle(selected), videoContext: message.video?.context ?? null }) } : null} onMark={message.sender === 'client' && !readOnly ? change => saveVideoMarks(message.id, change) : null} seek={seek?.messageId === message.id ? seek : null} />}{!readOnly && message.sender === 'client' && message.video && <VideoContextControl context={message.video.context} conversationWorkoutDate={selected?.workout_date} conversationOccurrenceId={selected?.occurrence_id} conversationExerciseName={selected?.exercise_name} messageCreatedAt={message.created_at} workouts={videoWorkouts ?? []} libraryExercises={libraryExercises} onLoadLibrary={loadLibraryExercises} disabled={busy || needSets} onSave={input => saveVideoContext(message.id, input)} onOpenWorkout={onOpenWorkout ? (date) => onOpenWorkout(date, message.body || message.video?.context?.exerciseName || selected?.title || '') : undefined} />}{message.images?.length ? <MessageImages images={message.images} own={message.sender === 'coach'} loadDelivery={() => loadImages(message.id)} sourceOf={sourceOf} /> : null}{['failed', 'sending', 'pending'].includes(message.notification_status || '') && !attachmentInFlight(message) && <button disabled={busy} onClick={async () => { if (sending.current) return; sending.current = true; setBusy(true); try { const result = await api({}, { action: 'notify', messageId: message.id }); setMessages(previous => previous.map(item => item.id === message.id ? result.message : item)); setNotice(result.message.notification_status === 'sent' ? 'Email notification sent.' : 'Message remains on the dashboard. Email notification was not confirmed.'); } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); } finally { sending.current = false; setBusy(false); } }}>Retry email notification</button>}{message.notification_status === 'sent' && <span className="comm-muted">Email notification sent</span>}{!readOnly && message.sender === 'coach' && <FileNoteControl body={message.body} fileNote={message.file_note} disabled={busy} onSave={note => saveFileNote(message.id, note)} />}</li>
+              {message.video && <MessageVideo video={message.video} coach={coach} sender={message.sender} loadPlayback={() => loadPlayback(message.id)} archiveUrl={String(attachmentUrl('videos', message.id, '/archive'))} download={{ name: downloadName(message), ensure: onProgress => ensureArchive(message.id, onProgress) }} markup={message.sender === 'client' && selected && !readOnly ? { resume: markupDrafts.some(draft => draft.sourceMessageId === message.id), open: () => setMarkup({ sourceMessageId: message.id, conversationId: selected.id, title: message.video?.context?.exerciseName || threadDisplayTitle(selected), videoContext: message.video?.context ?? null }) } : null} onMark={message.sender === 'client' && !readOnly ? async change => { await saveVideoMarks(message.id, change); } : null} seek={seek?.messageId === message.id ? seek : null} />}{!readOnly && message.sender === 'client' && message.video && <VideoContextControl context={message.video.context} conversationWorkoutDate={selected?.workout_date} conversationOccurrenceId={selected?.occurrence_id} conversationExerciseName={selected?.exercise_name} messageCreatedAt={message.created_at} workouts={videoWorkouts ?? []} libraryExercises={libraryExercises} onLoadLibrary={loadLibraryExercises} disabled={busy || needSets} onSave={input => saveVideoContext(message.id, input)} onOpenWorkout={onOpenWorkout ? (date) => onOpenWorkout(date, message.body || message.video?.context?.exerciseName || selected?.title || '') : undefined} />}{message.images?.length ? <MessageImages images={message.images} own={message.sender === 'coach'} loadDelivery={() => loadImages(message.id)} sourceOf={sourceOf} /> : null}{['failed', 'sending', 'pending'].includes(message.notification_status || '') && !attachmentInFlight(message) && <button disabled={busy} onClick={async () => { if (sending.current) return; sending.current = true; setBusy(true); try { const result = await api({}, { action: 'notify', messageId: message.id }); setMessages(previous => previous.map(item => item.id === message.id ? result.message : item)); setNotice(result.message.notification_status === 'sent' ? 'Email notification sent.' : 'Message remains on the dashboard. Email notification was not confirmed.'); } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); } finally { sending.current = false; setBusy(false); } }}>Retry email notification</button>}{message.notification_status === 'sent' && <span className="comm-muted">Email notification sent</span>}{!readOnly && message.sender === 'coach' && <FileNoteControl body={message.body} fileNote={message.file_note} disabled={busy} onSave={note => saveFileNote(message.id, note)} />}</li>
           )) : messages.flatMap((message, index) => {
             const currentDay = formatDateKey(new Date(message.created_at));
             const previousDay = index > 0 ? formatDateKey(new Date(messages[index - 1].created_at)) : null;
