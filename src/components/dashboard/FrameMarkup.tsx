@@ -292,6 +292,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   /** With the loop on, playing from outside it, or from its last frame, starts at its start. */
   function play(byItself = false) {
     playedOn.current = byItself;
+    // Playing during a drag of the scrub bar leaves nothing for letting go to resume.
+    resumes.current = false;
     const at = frameAt(seen(), frame);
     if (loop.on && (at < looping.first || at >= looping.last)) toLoopStart();
     void video.current?.play().catch(() => undefined);
