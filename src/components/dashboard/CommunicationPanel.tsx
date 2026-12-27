@@ -1121,7 +1121,10 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     const states: { state: 'unread' | 'draft' | 'later' | 'missed' | 'done'; label: string }[] = [];
     if (thread.unread) states.push({ state: 'unread', label: 'New' });
     if (markupDrafts.some(draft => draft.conversationId === thread.id)) states.push({ state: 'draft', label: 'Draft' });
-    if (thread.later) states.push({ state: thread.later.state === 'missed' ? 'missed' : 'later', label: laterLabel(thread.later) });
+    // `later` is only ever waiting; what passed undone is listed by message.
+    const missed = thread.addressed_at ? undefined : Object.values(thread.laters ?? {}).filter(later => later.state === 'missed').sort((a, b) => a.date.localeCompare(b.date))[0];
+    if (missed) states.push({ state: 'missed', label: laterLabel(missed) });
+    else if (thread.later) states.push({ state: 'later', label: laterLabel(thread.later) });
     else if (thread.addressed_at) states.push({ state: 'done', label: 'Done' });
     return states;
   }
@@ -1136,7 +1139,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
   const firstNew = coach && readBefore !== null ? messages.find(message => message.sender === 'client' && message.created_at > readBefore)?.id : undefined;
   // The newest video still waiting for the coach: the one whose Mark up stands out.
   const nextVideo = coach && selected && !currentThread?.addressed_at
-    ? messages.slice(messages.findLastIndex(message => message.sender === 'coach') + 1).findLast(message => message.video && videoPlayable(message.video) && selected.laters?.[message.id]?.state !== 'waiting')?.id
+    ? messages.slice(messages.findLastIndex(message => message.sender === 'coach') + 1).findLast(message => message.video && videoPlayable(message.video) && !['waiting', 'done'].includes(selected.laters?.[message.id]?.state ?? ''))?.id
     : undefined;
   const linkedWorkout = workoutDate ? workouts.find(workout => workout.date === workoutDate) ?? null : null;
   // A coach inbox carries just the workout headings. Fetch one day's exercises

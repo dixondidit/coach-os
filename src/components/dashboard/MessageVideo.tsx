@@ -146,7 +146,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   }
   const playable = videoPlayable({ ...video, archived_at: archived ? 1 : null });
   const posterMs = posterTime(video.marks, measuredSeconds ?? video.duration_seconds);
-  const [poster, setPoster] = useState<string | null>(null);
+  const [poster, setPoster] = useState<{ url: string; ms: number } | null>(null);
   // Signed once the video is near the screen, so a long thread does not sign them all.
   useEffect(() => {
     if (!coach || !loadPoster || video.status !== 'ready' || !root.current) return;
@@ -154,7 +154,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
     const observer = new IntersectionObserver(entries => {
       if (!entries.some(entry => entry.isIntersecting)) return;
       observer.disconnect();
-      loadPoster(posterMs / 1000).then(url => { if (current) setPoster(url); }, () => { if (current) setPoster(null); });
+      loadPoster(posterMs / 1000).then(url => { if (current) setPoster({ url, ms: posterMs }); }, () => { if (current) setPoster(null); });
     }, { rootMargin: '400px' });
     observer.observe(root.current);
     return () => { current = false; observer.disconnect(); };
@@ -238,7 +238,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
       </Suspense>
       : video.status === 'expired' ? (playable && archiveUrl
         ? <div className="comm-video-poster" style={archiveOpen ? undefined : inline}>
-          <video ref={archivePlayer} controls={archiveOpen} playsInline preload="metadata" src={archiveUrl} style={archiveOpen ? frame : undefined} aria-label="Video message"
+          <video ref={archivePlayer} controls={archiveOpen} playsInline preload="metadata" src={archiveUrl} style={archiveOpen ? frame : undefined} aria-label="Video message" aria-hidden={!archiveOpen || undefined}
             onLoadedMetadata={event => { const { duration } = event.currentTarget; setMeasuredSeconds(Number.isFinite(duration) ? duration : null); cueArchive(); }} />
           {!archiveOpen && cover(() => playArchive(startMs))}
         </div>
@@ -248,7 +248,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
       : video.status === 'error' ? stateBox('note', own ? 'This video could not be processed. Try sending it again.' : 'This video could not be processed.', true)
       : iframeUrl ? <MessageVideoFrame key={player} src={iframeUrl} aspect={video.aspect} />
       : <div className="comm-video-poster" style={inline}>
-        {poster && <img src={poster} alt="" onError={() => setPoster(null)} />}
+        {poster?.ms === posterMs && <img src={poster.url} alt="" onError={() => setPoster(null)} />}
         {cover(playFromStart)}
       </div>;
     const open = playable && (marking || archiveOpen || Boolean(iframeUrl));

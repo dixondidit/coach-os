@@ -118,7 +118,11 @@ test('the video leads with one main action, and the list and thread show what is
     await expect(page.locator('.comm-messages .comm-primary')).toHaveCount(1);
     await expect(message('And this one?').locator('.comm-primary')).toHaveText('Mark up');
     await expect(page.getByRole('button', { name: 'Open workout', exact: true })).toHaveCount(0);
-    await expect(message('Is my knee caving?').locator('.comm-video-context')).toHaveText('Back squat · Lower B, Dec 22 · Set 1');
+    await expect(message('Is my knee caving?').locator('.comm-video-context')).toHaveText(/^Back squat · Lower B, Dec 22(, 2026)? · Set 1$/);
+
+    // Pointing at a video keeps its frame in view.
+    await message('And this one?').locator('.comm-video-cover').hover();
+    await expect(message('And this one?').locator('.comm-video-cover')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 
     // The coach's own video has only More, with only Download in it.
     const own = message('Good depth.');
@@ -147,6 +151,11 @@ test('the video leads with one main action, and the list and thread show what is
 
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await message('And this one?').locator('.comm-video-more > summary').click();
+    const menu = (await message('And this one?').locator('.comm-video-more .comm-menu-list').boundingBox())!;
+    expect(menu.x).toBeGreaterThanOrEqual(0);
+    expect(menu.x + menu.width).toBeLessThanOrEqual(390);
+    await page.keyboard.press('Escape');
     await shot(page, 'narrow');
     await page.setViewportSize({ width: 1280, height: 900 });
 
@@ -196,6 +205,41 @@ test('every video state says where it is, and offers Mark up and More only when 
     await expect(phone.locator('.comm-video-lead, .comm-menu, .comm-video-context, .comm-new, .comm-quiet')).toHaveCount(0);
     await shot(phone, 'client');
     await context.close();
+  } finally { await client.cleanUp(); }
+});
+
+test('something overdue shows on its conversation, a discussed video no longer stands out, and a corrected start drops the old frame', async ({ page, request }) => {
+  const client = await setup(request, 'Overdue Client');
+  try {
+    const { id, conversation_id: conversationId } = await client.write('Discussed clip', { video: { archived: true } });
+    const text = await client.write('One more question.', { conversationId });
+    const laters = {
+      [id]: { kind: 'discuss', state: 'done', date: '2026-12-01' },
+      [text.id]: { kind: 'reply', state: 'missed', date: '2026-12-02' },
+    };
+    await page.route(url => url.pathname === '/api/client-communication', async route => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const response = await route.fetch();
+      const data = await response.json();
+      for (const thread of [data.conversation, ...(data.conversations ?? [])]) if (thread?.id === conversationId) thread.laters = laters;
+      return route.fulfill({ response, json: data });
+    });
+    const message = (await open(page, client.email, conversationId))('Discussed clip');
+    await expect(page.locator('.comm-coach-row .comm-state[data-state="missed"]')).toHaveText(/^Reply was due/);
+    await expect(page.locator('.comm-state-chip')).toHaveText(/^Reply was due/);
+    await expect(message.getByRole('button', { name: 'Mark up', exact: true })).toBeVisible();
+    await expect(page.locator('.comm-messages .comm-primary')).toHaveCount(0);
+
+    await expect(message.locator('.comm-video-poster img')).toHaveAttribute('src', /time=0s/);
+    await page.route(url => url.pathname.endsWith('/poster'), () => {});
+    await message.locator('.comm-video-more > summary').click();
+    await message.getByRole('button', { name: 'Set movement start' }).click();
+    const marks = message.getByRole('group', { name: 'Movement marks' });
+    await marks.locator('video').evaluate((video: HTMLVideoElement) => { video.currentTime = 1.5; });
+    await marks.getByRole('button', { name: /^Set start/ }).click();
+    await marks.getByRole('button', { name: 'Done' }).click();
+    await expect(message.locator('.comm-video-cover')).toBeVisible();
+    await expect(message.locator('.comm-video-poster img')).toHaveCount(0);
   } finally { await client.cleanUp(); }
 });
 

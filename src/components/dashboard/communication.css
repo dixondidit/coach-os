@@ -2144,6 +2144,7 @@
   overflow-wrap: anywhere;
 }
 .communication .comm-text-link:hover:enabled {
+  background: transparent;
   color: var(--comm-ink);
 }
 .communication .comm-video-context-edit {
@@ -2197,6 +2198,9 @@
   padding: 0;
   border: 0;
   border-radius: 8px;
+  background: transparent;
+}
+.communication .comm-video-cover:hover {
   background: transparent;
 }
 .communication .comm-video-cover:focus-visible {
@@ -2452,12 +2456,25 @@
   right: 0;
   left: auto;
 }
+/* Narrow, More can wrap to either edge, so its list hangs from the row instead. */
+@media (max-width: 720px) {
+  .comm-video-actions {
+    position: relative;
+  }
+  .comm-video-actions > .comm-video-more {
+    position: static;
+  }
+  .comm-video-more:not(:first-child) > .comm-menu-list {
+    right: auto;
+    left: 0;
+  }
+}
 .communication .comm-menu-list button {
   border-color: transparent;
   text-align: left;
 }
-.communication .comm-messages > li > .comm-later:not(:has(.comm-later-state)) > .comm-menu > summary:not(:hover),
-.communication .comm-video-actions > .comm-later:first-child:not(:has(.comm-later-state)) > .comm-menu > summary:not(:hover),
+.communication .comm-messages > li > .comm-later:not(:has(.comm-later-state)) > .comm-menu:not([open]) > summary:not(:hover),
+.communication .comm-video-actions > .comm-later:first-child:not(:has(.comm-later-state)) > .comm-menu:not([open]) > summary:not(:hover),
 .communication .comm-video-actions > .comm-video-more:first-child:not([open]) > summary:not(:hover),
 .communication .comm-video-context > .comm-quiet:not(:hover),
 .communication .comm-message-foot > .comm-file-note > .comm-quiet:not(:hover) {
