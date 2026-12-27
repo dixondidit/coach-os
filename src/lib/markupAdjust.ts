@@ -14,11 +14,15 @@ const MAX_TEXT_SCALE = 3;
 
 const tenth = (value: number) => Math.round(value * 10) / 10;
 
-/** The point on the way from `from` to `to` where the picture ends, or `to` when it is in the picture. */
-function withinPicture(from: Point, to: Point, { width, height }: Size): Point {
+/**
+ * The point on the way from `from` to `to` where the picture ends, or `to` when it is in the picture.
+ * A mark can start outside the picture; when nothing on the way ends inside, it is `otherwise`.
+ */
+function withinPicture(from: Point, to: Point, { width, height }: Size, otherwise: Point): Point {
   const share = (start: number, end: number, length: number) => end < 0 ? start / (start - end) : end > length ? (length - start) / (end - start) : 1;
   const part = Math.max(0, Math.min(share(from.x, to.x, width), share(from.y, to.y, height)));
-  return { x: tenth(from.x + (to.x - from.x) * part), y: tenth(from.y + (to.y - from.y) * part) };
+  const end = { x: tenth(from.x + (to.x - from.x) * part), y: tenth(from.y + (to.y - from.y) * part) };
+  return end.x >= 0 && end.x <= width && end.y >= 0 && end.y <= height ? end : otherwise;
 }
 
 /** Where a line from `from` towards `to` ends when it is kept vertical, horizontal or at 45°, whichever is nearest. */
@@ -27,13 +31,14 @@ export function snapLine(from: Point, to: Point, still: Size): Point {
   const angle = Math.round(Math.atan2(to.y - from.y, to.x - from.x) / eighth) * eighth;
   const length = (to.x - from.x) * Math.cos(angle) + (to.y - from.y) * Math.sin(angle);
   // Rounded first, or a line along the edge would end a hair outside the picture.
-  return withinPicture(from, { x: tenth(from.x + length * Math.cos(angle)), y: tenth(from.y + length * Math.sin(angle)) }, still);
+  return withinPicture(from, { x: tenth(from.x + length * Math.cos(angle)), y: tenth(from.y + length * Math.sin(angle)) }, still, to);
 }
 
 /** The corner opposite `from` of the square a drag to `to` makes: a spotlight is a circle, as wide as the drag's longer side. */
 export function squareCorner(from: Point, to: Point, still: Size): Point {
   const side = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
-  return withinPicture(from, { x: from.x + (to.x < from.x ? -side : side), y: from.y + (to.y < from.y ? -side : side) }, still);
+  const corner = { x: from.x + (to.x < from.x ? -side : side), y: from.y + (to.y < from.y ? -side : side) };
+  return withinPicture(from, corner, still, corner);
 }
 
 function textWidth(context: MarkupContext, shape: TextShape, still: MarkedStill) {

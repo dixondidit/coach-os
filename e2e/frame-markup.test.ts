@@ -311,9 +311,14 @@ test('Shift keeps a line vertical, horizontal or at 45°, as long as the pointer
   // It stops at the edge, still at 45°.
   assert.deepEqual(snapLine(from, { x: 200, y: 150 }, still), { x: 160, y: 160 });
   assert.deepEqual(snapLine({ x: 1800, y: 720 }, { x: 400, y: 720 }, { width: 1920, height: 720 }), { x: 400, y: 720 });
+  // From a start outside the picture it stops at the far edge, or follows the pointer when it would end outside.
+  assert.deepEqual(snapLine({ x: -100, y: 80 }, { x: 310, y: 90 }, { width: 300, height: 240 }), { x: 300, y: 80 });
+  assert.deepEqual(snapLine({ x: -100, y: 80 }, { x: 10, y: 140 }, { width: 320, height: 240 }), { x: 10, y: 140 });
   // A spotlight stays a circle, and in the picture.
   assert.deepEqual(squareCorner(from, { x: 60, y: 90 }, still), { x: 60, y: 60 });
   assert.deepEqual(squareCorner(from, { x: 190, y: 110 }, still), { x: 160, y: 160 });
+  // One that starts outside runs past the edge rather than leave the picture.
+  assert.deepEqual(squareCorner({ x: -100, y: 50 }, { x: 10, y: 60 }, { width: 200, height: 100 }), { x: 10, y: 160 });
 });
 
 test('every kind of mark can be picked, moved and reshaped', () => {
