@@ -662,7 +662,8 @@ test('Coach measures angles by mouse and touch, adjusts marks, compares two stil
     await expect.poll(async () => isRed(await pixel(110, 200))).toBe(true);
     await button('Select').click();
     await dragTo([70, 200], [70, 220]);
-    await expect.poll(async () => isRed(await pixel(70, 220))).toBe(true);
+    // Read left of the note at the bottom, which is wider in some fonts.
+    await expect.poll(async () => isRed(await pixel(40, 220))).toBe(true);
     expect(isRed(await pixel(70, 200))).toBe(false);
     // A finger that lands while the mouse holds a mark does not take it over.
     const held = await onScreen(70, 220);
@@ -670,7 +671,7 @@ test('Coach measures angles by mouse and touch, adjusts marks, compares two stil
     await page.mouse.down();
     await finger([200, 200], [220, 150]);
     await page.mouse.up();
-    expect(isRed(await pixel(70, 220))).toBe(true);
+    expect(isRed(await pixel(40, 220))).toBe(true);
     // A click only selects, even with Shift: it adds nothing to undo.
     const middle = await onScreen(100, 220);
     await page.mouse.move(middle.x, middle.y);
