@@ -368,13 +368,20 @@ test('Coach moves through a rep with jumps, a loop, the scrub bar and shortcuts'
     expect(await rate()).toBe(0.1);
     for (let press = 0; press < 6; press++) await page.keyboard.press(']');
     expect(await rate()).toBe(2);
-    // Space plays even with a button just clicked, and does not click it again.
+    // Space plays even with a button just clicked, and does not click it again. A button reached with Tab keeps Space.
     await button('0.1×').click();
     await page.keyboard.press(']');
     await page.keyboard.press(' ');
     await expect.poll(paused).toBe(false);
     expect(await rate()).toBe(0.25);
     await page.keyboard.press(' ');
+    await expect.poll(paused).toBe(true);
+    await button('0.1×').click();
+    await page.keyboard.press('Tab');
+    await expect(button('0.25×')).toBeFocused();
+    await page.keyboard.press(' ');
+    expect(await rate()).toBe(0.25);
+    expect(await paused()).toBe(true);
 
     // Loop frames 15 to 20 at 0.1×: nothing outside the loop is shown, and it goes back from its last frame.
     await dialog.getByRole('slider', { name: 'Scrub' }).fill('0');
@@ -384,20 +391,25 @@ test('Coach moves through a rep with jumps, a loop, the scrub bar and shortcuts'
     for (let press = 0; press < 5; press++) await page.keyboard.press('ArrowRight');
     await page.keyboard.press('o');
     await expect(button('Loop')).toHaveAttribute('aria-pressed', 'true');
-    await page.keyboard.press('Shift+I');
-    await expect(time).toHaveText('0:00.51 / 0:02.00');
-    await settled();
     await button('0.1×').click();
-    const shown = await dialog.locator('video').evaluate(element => new Promise<number[]>((resolve) => {
+    // Played from before the loop, it starts at the loop's start.
+    await dialog.getByRole('slider', { name: 'Scrub' }).fill('0');
+    await settled();
+    const recording = await dialog.locator('video').evaluateHandle((element) => {
       const video = element as HTMLVideoElement;
       const frames: number[] = [];
+      let resolve: (frames: number[]) => void;
+      const done = new Promise<number[]>((settle) => { resolve = settle; });
       const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
         frames.push(Math.round(meta.mediaTime * 30));
         if (frames.length < 15) video.requestVideoFrameCallback(onFrame); else resolve(frames);
       };
-      video.requestVideoFrameCallback(onFrame);
-      void video.play();
-    }));
+      // The frame at 0 may be reported again before the seek to the loop.
+      video.addEventListener('seeked', () => video.requestVideoFrameCallback(onFrame), { once: true });
+      return { done };
+    });
+    await page.keyboard.press('k');
+    const shown = await recording.evaluate(({ done }) => done);
     expect(Math.min(...shown), shown.join()).toBeGreaterThanOrEqual(15);
     expect(Math.max(...shown), shown.join()).toBe(20);
     const wrapped = shown.filter((_frame, index) => shown[index + 1] < shown[index]);
@@ -471,6 +483,17 @@ test('Coach moves through a rep with jumps, a loop, the scrub bar and shortcuts'
     await expect(stills.nth(1)).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('ArrowUp');
     await expect(stills.nth(0)).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('v');
+    // A still opened in the middle of a drag leaves the video paused.
+    await page.keyboard.press('k');
+    await expect.poll(paused).toBe(false);
+    await page.mouse.move(bar.x + bar.width * 0.3, bar.y + bar.height / 2);
+    await page.mouse.down();
+    await page.keyboard.press('ArrowDown');
+    await expect(canvas).toBeVisible();
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    expect(await paused()).toBe(true);
     await page.keyboard.press('v');
     await expect(dialog.locator('.comm-markup-tick')).toHaveCount(2);
     await page.screenshot({ path: `${shots}/player-loop.png` });

@@ -276,11 +276,10 @@ export function loopDone(current: number, shown: ShownFrame | null, end: number,
   const refresh = 1 / 60;
   const last = Math.floor(end / frameSeconds + 1e-6);
   const lasts = frameSeconds / rate;
-  if (shown) {
-    const index = Math.round(shown.mediaTime / frameSeconds);
-    if (index > last || (index === last && shown.forMs / 1000 >= lasts - Math.max(lasts / 4, 2 * refresh))) return true;
-  }
-  return current + Math.min(frameSeconds / 2, rate * refresh) >= (last + 1) * frameSeconds || current + rate * refresh >= duration;
+  if (current + rate * refresh >= duration) return true;
+  if (!shown) return current + Math.min(frameSeconds / 2, rate * refresh) >= (last + 1) * frameSeconds;
+  const index = Math.round(shown.mediaTime / frameSeconds);
+  return index > last || (index === last && shown.forMs / 1000 >= lasts - Math.max(lasts / 4, 2 * refresh));
 }
 
 /** The still ↑ or ↓ opens. From the video, either opens the first. */

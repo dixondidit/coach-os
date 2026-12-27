@@ -142,10 +142,14 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   const composing = useRef(false);
   const grabbing = useRef(false);
   const scrub = useRef<HTMLInputElement>(null);
+  // Whether the focus was moved with Tab. (:focus-visible also matches a clicked button once any key is pressed.)
+  const tabbed = useRef(false);
   // Where the video goes once the seek under way lands. Each seek finishes, so a drag or a held key shows frames as it moves.
   const wanted = useRef<number | null>(null);
   // Whether the coach left the video playing. Chrome also reports `ended` for a paused video moved to its last frame, which must not start a loop.
   const running = useRef(false);
+  // Whether letting go of the scrub bar plays the video on.
+  const resumes = useRef(false);
   // The frame on screen while the video plays, and when it appeared.
   const onScreen = useRef<{ mediaTime: number; at: number } | null>(null);
   // Fingers on the still (issue #294): two pinch-zoom it; a label placed by a finger waits for the finger to lift.
@@ -285,12 +289,15 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     const shown = onScreen.current;
     return loop.on && loopDone(position(), shown && { mediaTime: shown.mediaTime, forMs: resuming ? Infinity : performance.now() - shown.at }, loopRange(loop, duration).end, frame, rate, duration);
   }
+  /** With the loop on, playing from outside it starts at its start. */
   function play() {
-    if (pastLoop(true)) seekTo(loopRange(loop, duration).start);
+    const { start } = loopRange(loop, duration);
+    if (pastLoop(true) || (loop.on && seen() < start - frame / 2)) seekTo(start);
     void video.current?.play().catch(() => undefined);
   }
   function pause() {
     running.current = false;
+    resumes.current = false;
     video.current?.pause();
   }
   function togglePlay() {
@@ -316,15 +323,17 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     const target = loopRange(loop, duration)[edge];
     seekTo(Math.min(target, Math.max(0, duration - frame / 2)));
   }
-  /** The video holds still while the scrub bar is dragged, then plays on from there. */
-  function holdWhileScrubbing() {
+  /** The video holds still while the scrub bar is dragged, then plays on from there, unless something else pauses it first. */
+  function holdWhileScrubbing({ pointerId }: React.PointerEvent) {
     const element = video.current;
     if (!element || element.paused) return;
     pause();
-    const release = () => {
+    resumes.current = true;
+    const release = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
       window.removeEventListener('pointerup', release);
       window.removeEventListener('pointercancel', release);
-      resume.current();
+      if (resumes.current) resume.current();
     };
     window.addEventListener('pointerup', release);
     window.addEventListener('pointercancel', release);
@@ -678,6 +687,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   }
   function keyDown(event: KeyboardEvent) {
     if (event.isComposing) return;
+    if (event.key === 'Tab') tabbed.current = true;
     if (helpOpen) {
       if (markupHotkey(event.key, event.shiftKey, event.metaKey || event.ctrlKey || event.altKey)?.kind !== 'help') return;
       event.preventDefault();
@@ -693,11 +703,12 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     }
     // Space ticks a checkbox, and arrows move a slider other than the scrub bar, such as a 3D demo's.
     if (target instanceof HTMLInputElement && (target.type === 'checkbox' ? event.key === ' ' : target !== scrub.current && event.key.startsWith('Arrow'))) return;
+    // Space presses a button reached with Tab. Otherwise it plays, and its key-up must not click a button left focused by the mouse.
+    if (event.key === ' ' && target instanceof HTMLButtonElement && tabbed.current) return;
     const action = hotkeyAction(event);
     if (!action) return;
     event.preventDefault();
     if (event.repeat && !action.repeats) return;
-    // As in live sessions, Space plays even just after a click on a button, whose key-up must not click it again.
     if (event.key === ' ' && target instanceof HTMLButtonElement) target.blur();
     action.run();
   }
@@ -726,6 +737,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   return <dialog
     ref={dialog}
     className="comm-markup"
+    onPointerDownCapture={() => { tabbed.current = false; }}
     aria-label={`Mark up ${clientName}'s video`}
     // React passes on the shortcut list's own cancel, which is not for this dialog.
     onCancel={event => { if (event.target !== event.currentTarget) return; event.preventDefault(); if (textEntry) setTextEntry(null); else close(); }}
@@ -733,7 +745,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     <header className="comm-markup-header">
       <h2>Mark up · {title}</h2>
       <span className="comm-markup-group">
-        <button type="button" className="comm-markup-help" aria-keyshortcuts="?" aria-haspopup="dialog" title="Keyboard shortcuts (?)" onClick={() => setHelpOpen(true)}><kbd>?</kbd> Shortcuts</button>
+        <button type="button" className="comm-markup-help" aria-label="Keyboard shortcuts" aria-keyshortcuts="?" aria-haspopup="dialog" title="Keyboard shortcuts (?)" onClick={() => setHelpOpen(true)}><kbd>?</kbd><span className="comm-markup-word"> Shortcuts</span></button>
         <button type="button" onClick={() => close()}>Close</button>
       </span>
     </header>
@@ -759,7 +771,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
             onEnded={() => { if (loop.on && running.current) play(); running.current = false; }}
             onClick={togglePlay}
           />}
-          {voiceOver && <VoiceOverRecorder video={video.current} disabled={sending} onChange={setVoiceOver} onExit={leaveVoiceOver} />}
+          {voiceOver && <VoiceOverRecorder video={video.current} disabled={sending} keysOff={helpOpen} onChange={setVoiceOver} onExit={leaveVoiceOver} />}
           {source.url && !voiceOver?.take && <div className="comm-markup-controls">
             <div className="comm-markup-scrub">
               <div className="comm-markup-track" aria-hidden="true">

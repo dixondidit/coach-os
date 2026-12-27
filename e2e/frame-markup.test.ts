@@ -71,6 +71,8 @@ test('the loop goes back once its last frame has had its time on screen, however
   assert.equal(loopDone(19.5 * frame, showing(20, 200), end, frame, 0.1, 2), false);
   assert.equal(loopDone(19.5 * frame, showing(20, 260), end, frame, 0.1, 2), true);
   assert.equal(loopDone(19.5 * frame, showing(21, 0), end, frame, 0.1, 2), true);
+  // Nor does a clock ahead of the picture skip the last frame.
+  assert.equal(loopDone(20.75 * frame, showing(19, 40), end, frame, 1, 2), false);
   // Without reported frames, the clock decides.
   for (const rate of [0.1, 1, 2]) {
     assert.equal(loopDone(20.1 * frame, null, end, frame, rate, 2), false, `${rate}×`);

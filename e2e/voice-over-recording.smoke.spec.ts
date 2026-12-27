@@ -114,6 +114,12 @@ test('Coach records a voice-over of a client video, slowed, paused, scrubbed and
     await dialog.getByRole('button', { name: 'Freehand', exact: true }).click();
     await drag(page, canvas, [0.1, 0.1], [0.3, 0.2]);
     await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeEnabled();
+    // Undo waits while the shortcut list is open.
+    await page.keyboard.press('?');
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.keyboard.press('?');
+    await expect(page.getByRole('dialog', { name: 'Mark up shortcuts' })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeEnabled();
     await dialog.getByRole('button', { name: 'Play', exact: true }).click();
     await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeDisabled();
     // Playback keys drive the recording; grabbing waits.

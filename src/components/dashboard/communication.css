@@ -1220,7 +1220,6 @@ figure.comm-video .comm-video-download {
     gap: 6px;
     width: 100%;
   }
-  .comm-markup-help,
   .comm-markup-word {
     display: none;
   }
@@ -1364,6 +1363,12 @@ figure.comm-video .comm-video-download {
     width: auto;
     height: 32px;
     aspect-ratio: 3 / 4;
+  }
+}
+/* A phone has no keyboard to use the shortcuts with. A narrow window on the Mac does. */
+@media (max-width: 760px) and (hover: none) and (pointer: coarse) {
+  .communication .comm-markup-help {
+    display: none;
   }
 }
 /* A small iPhone gives a little of the video's height to the playback controls (issue #80). */
