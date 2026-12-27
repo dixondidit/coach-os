@@ -129,6 +129,13 @@ test('Coach records a voice-over of a client video, slowed, paused, scrubbed and
     await page.keyboard.press('k');
     await expect.poll(async () => (await videoState(dialog)).paused).toBe(false);
     await expect(dialog.getByRole('list', { name: 'Stills' }).getByRole('listitem')).toHaveCount(1);
+    // A drag of the scrub bar plays on by itself, so it keeps what was drawn while the video played.
+    await drag(page, canvas, [0.1, 0.1], [0.3, 0.2]);
+    await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeEnabled();
+    await drag(page, dialog.getByRole('slider', { name: 'Scrub' }), [0.3, 0.5], [0.1, 0.5]);
+    await expect.poll(async () => { const state = await videoState(dialog); return !state.paused && !state.seeking; }).toBe(true);
+    await expect(dialog.getByRole('button', { name: 'Clear', exact: true })).toBeEnabled();
+    await dialog.getByRole('button', { name: 'Clear', exact: true }).click();
     await expect.poll(async () => (await videoState(dialog)).time).toBeGreaterThan(0.4);
     await dialog.getByRole('button', { name: 'Pause', exact: true }).click();
     await dialog.getByRole('slider', { name: 'Scrub' }).fill('1.2');

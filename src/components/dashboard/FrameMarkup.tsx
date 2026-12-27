@@ -150,6 +150,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   const running = useRef(false);
   // Whether letting go of the scrub bar plays the video on.
   const resumes = useRef(false);
+  // Whether the video last started by itself, after a drag or at the end of a loop, rather than by the coach.
+  const playedOn = useRef(false);
   // The frame on screen while the video plays, and when it appeared.
   const onScreen = useRef<{ mediaTime: number; at: number } | null>(null);
   // Fingers on the still (issue #294): two pinch-zoom it; a label placed by a finger waits for the finger to lift.
@@ -288,7 +290,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   const looping = loopFrames(loop, frame, duration);
   const toLoopStart = () => seekTo(loopRange(loop, duration).start);
   /** With the loop on, playing from outside it, or from its last frame, starts at its start. */
-  function play() {
+  function play(byItself = false) {
+    playedOn.current = byItself;
     const at = frameAt(seen(), frame);
     if (loop.on && (at < looping.first || at >= looping.last)) toLoopStart();
     void video.current?.play().catch(() => undefined);
@@ -339,9 +342,9 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     window.addEventListener('pointerup', release);
     window.addEventListener('pointercancel', release);
   }
-  const resume = useRef(play);
+  const resume = useRef(() => {});
   // Dropped at the end of the video, it stays there: playing on would start again from the beginning.
-  resume.current = () => { if (loop.on || position() < duration - frame) play(); };
+  resume.current = () => { if (loop.on || position() < duration - frame) play(true); };
   useEffect(() => {
     if (!playing || !loop.on) return;
     let handle = 0;
@@ -775,10 +778,10 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
             onPause={event => { if (!event.currentTarget.ended) running.current = false; setPlaying(false); }}
             onSeeking={() => { setSeeking(true); samples.current = []; onScreen.current = null; }}
             onSeeked={event => seeked(event.currentTarget)}
-            onEnded={() => { if (loop.on && running.current) { toLoopStart(); play(); } else running.current = false; }}
+            onEnded={() => { if (loop.on && running.current) { toLoopStart(); play(true); } else running.current = false; }}
             onClick={togglePlay}
           />}
-          {voiceOver && <VoiceOverRecorder video={video.current} disabled={sending} keysOff={helpOpen} onChange={setVoiceOver} onExit={leaveVoiceOver} />}
+          {voiceOver && <VoiceOverRecorder video={video.current} disabled={sending} keysOff={helpOpen} playedOn={playedOn} onChange={setVoiceOver} onExit={leaveVoiceOver} />}
           {source.url && !voiceOver?.take && <div className="comm-markup-controls">
             <div className="comm-markup-scrub">
               <div className="comm-markup-track" aria-hidden="true">
