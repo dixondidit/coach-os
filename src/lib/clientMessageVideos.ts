@@ -376,6 +376,47 @@ export async function listClientVideosForArchive(db: D1Database, filter: Archive
   return result.results || [];
 }
 
+/** One client video as `client:videos` lists it (issue #78). */
+export type ReviewVideo = {
+  messageId: string;
+  clientEmail: string;
+  conversationId: string;
+  conversationTitle: string;
+  exerciseName: string | null;
+  /** What the client wrote with it. */
+  note: string;
+  sentAt: number;
+  durationSeconds: number | null;
+  archivedAt: number | null;
+  /** The coach has not opened the thread since it arrived. */
+  unread: boolean;
+};
+const REVIEW_LIST_LIMIT = 200;
+
+/**
+ * Active clients' playable videos in conversations the coach has not marked
+ * addressed, newest first. `messageId` instead looks up that one video,
+ * addressed or not. Strictly a read: it moves no read receipt, imports no
+ * feedback and asks Stream nothing.
+ */
+export async function listClientVideosForReview(db: D1Database, options: { email?: string | null; messageId?: string | null; now?: number } = {}) {
+  const { email, messageId } = options;
+  const result = await db.prepare(`SELECT v.message_id AS messageId, v.client_email AS clientEmail, c.id AS conversationId, c.title AS conversationTitle,
+      COALESCE(NULLIF(v.exercise_name, ''), c.exercise_name) AS exerciseName, m.body AS note, m.created_at AS sentAt,
+      v.duration_seconds AS durationSeconds, v.archived_at AS archivedAt, m.created_at > c.coach_read_at AS unread
+    FROM client_message_videos v
+    JOIN client_messages m ON m.id = v.message_id AND m.sender = 'client'
+    JOIN client_conversations c ON c.id = m.conversation_id AND c.client_email = v.client_email
+    WHERE v.status = 'ready' AND (v.scheduled_deletion_at > ? OR v.archived_at IS NOT NULL)
+      AND ${activeClientCondition('v.client_email')}
+      AND ${messageId ? 'v.message_id = ?' : 'c.addressed_at IS NULL'}${email ? ' AND v.client_email = ?' : ''}
+    ORDER BY m.created_at DESC, m.id DESC LIMIT ${REVIEW_LIST_LIMIT + 1}`)
+    .bind(options.now ?? Date.now(), ...(messageId ? [messageId] : []), ...(email ? [email] : []))
+    .all<Omit<ReviewVideo, 'unread'> & { unread: number }>();
+  const videos: ReviewVideo[] = result.results.slice(0, REVIEW_LIST_LIMIT).map(row => ({ ...row, unread: Boolean(row.unread) }));
+  return { videos, hasMore: result.results.length > REVIEW_LIST_LIMIT };
+}
+
 /**
  * Ask Stream for the MP4 of a ready video. While Stream builds it the answer is
  * `inprogress`; once ready it carries a one-hour signed download URL.

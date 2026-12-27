@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { SessionRecordingDisabledError, type RecordingChange, type SessionRecordingPreference } from './sessionRecordingPreference';
 import { SessionAgendaStore } from './sessionAgendaStore';
 import { SessionPromiseStore } from './sessionPromiseStore';
+import { VideoMarkStore } from './videoMarkStore';
 import {
   emptySessionDraft,
   type ClientSessionPreview,
@@ -52,6 +53,8 @@ export class SessionStore {
   readonly agendas: SessionAgendaStore;
   /** Durable promise records for the post-session closeout (issue #465), on the same connection. */
   readonly promises: SessionPromiseStore;
+  /** Movement marks on client videos (issue #78), on the same connection. */
+  readonly videoMarks: VideoMarkStore;
 
   constructor(dataDir: string) {
     if (!dataDir) throw new SessionValidationError('Session data directory is required');
@@ -123,6 +126,7 @@ export class SessionStore {
     `);
     this.agendas = new SessionAgendaStore(this.db);
     this.promises = new SessionPromiseStore(this.db);
+    this.videoMarks = new VideoMarkStore(this.db);
   }
 
   close() { this.db.close(); }

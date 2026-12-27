@@ -33,6 +33,42 @@ Use a fresh lookup to check `clientEmail`, `startsAt` and `endsAt` (Unix seconds
 `status` (`scheduled` or `cancelled`) and `revision` before relying on a time
 window. A move or cancellation keeps the ID and increments the revision.
 
+## Movement marks on client videos
+
+Clients often film themselves setting up. A client video can carry a movement
+start and an optional end, kept in `sessions.sqlite` on this machine and never
+sent to the client. **Play video** then begins about a second before the start
+and offers **From the beginning**. In Messages, **Set movement start** plays the
+archive copy so the coach can set, correct or clear both. Once the coach has,
+an agent cannot change them. `client:erase` removes them.
+
+`client:videos` lets an agent go through client videos without marking any
+message read. Opening a thread in the browser marks it read, so agents should
+use this instead. Every command prints JSON, and times are in seconds.
+
+```bash
+npm run client:videos -- list                 # conversations not yet addressed, newest first
+npm run client:videos -- archive --email client@example.com --message <id>
+npm run client:videos -- mark --email client@example.com --message <id> --start 12.4 --end 31
+npm run client:videos -- clear --email client@example.com --message <id>
+```
+
+Add `--dry-run` to `archive`, `mark` or `clear` to write nothing. The server is
+the one `client:agenda` uses, or `--url`. `archive` prints the local path on the
+Coach OS host. On another machine add `--save-to DIR`, and delete that copy when
+you are done: `client:erase` cannot reach it.
+
+**Privacy:** frames, clips or contact sheets shown to a hosted model leave this
+machine. To find the start without that, use a local model or FFmpeg. This
+prints when each still stretch ends. Treat it as a hint, since walking into
+place counts as movement too:
+
+```bash
+ffmpeg -hide_banner -nostats -i <path> -an -vf freezedetect=n=-50dB:d=1 -f null - 2>&1 | grep freeze_end
+```
+
+A wrong mark costs the coach one click.
+
 ## Live transcript timing
 
 Session Review seeks in seconds from the beginning of the local recording. The
