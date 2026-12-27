@@ -836,6 +836,11 @@ figure.comm-video .comm-video-download {
   border-radius: 6px;
   background: #111;
 }
+.comm-markup-angles {
+  margin: 0;
+  font-size: 14px;
+  text-align: center;
+}
 .comm-markup-text {
   position: absolute;
   transform: translateY(-50%);
@@ -1247,6 +1252,16 @@ figure.comm-video .comm-video-download {
   .comm-markup-tools {
     gap: 6px;
     width: 100%;
+  }
+  /* The tools wrap as one run of buttons, so eight of them take no more rows than five did. */
+  .comm-markup-tools {
+    gap: 4px;
+  }
+  .comm-markup-tools > .comm-markup-group {
+    display: contents;
+  }
+  .communication .comm-markup .comm-markup-tools button {
+    padding-inline: 6px;
   }
   .comm-markup-word {
     display: none;

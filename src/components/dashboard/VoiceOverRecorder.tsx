@@ -8,8 +8,9 @@ export type VoiceOverTake = { file: File; durationSeconds: number };
 export type VoiceOverPhase = 'setup' | 'starting' | 'recording' | 'preview';
 export type VoiceOverState = { phase: VoiceOverPhase; take: VoiceOverTake | null };
 
-// Text needs the keyboard, and the coach is talking; the voice-over draws with the other tools.
-const TOOLS = MARKUP_TOOLS.filter(item => item.tool !== 'text');
+// The coach is talking, so the voice-over keeps to the marks made with one drag: text needs the keyboard, and the rest are for a still.
+const VOICE_OVER_TOOLS: readonly MarkupTool[] = ['pen', 'line', 'arrow', 'ellipse'];
+const TOOLS = MARKUP_TOOLS.filter(item => VOICE_OVER_TOOLS.includes(item.tool));
 const CLEAR_ON_PLAY_SUFFIX = 'voice-over-clear-on-play';
 const clearOnPlayKey = () => storageKey(CLEAR_ON_PLAY_SUFFIX, brandingFromDocument());
 const readClearOnPlay = () => {
@@ -205,7 +206,7 @@ export default function VoiceOverRecorder({ video, disabled, keysOff, playedOn, 
     if (shape.tool === 'pen') {
       const events = 'getCoalescedEvents' in event.nativeEvent ? event.nativeEvent.getCoalescedEvents() : [];
       for (const item of events.length ? events : [event.nativeEvent]) shape.points.push(pointAt(item));
-    } else if (shape.tool !== 'text') shape.to = pointAt(event);
+    } else if ('to' in shape) shape.to = pointAt(event);
   }
   function pointerUp(event: React.PointerEvent<HTMLCanvasElement>) {
     const shape = drawing.current;

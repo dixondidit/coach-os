@@ -9,11 +9,17 @@
 import type { VideoMarks } from './videoMarks';
 
 export type Point = { x: number; y: number };
-export type MarkupTool = 'pen' | 'line' | 'arrow' | 'ellipse' | 'text';
 export type Shape =
   | { tool: 'pen'; colour: string; points: Point[] }
   | { tool: 'line' | 'arrow' | 'ellipse'; colour: string; from: Point; to: Point }
-  | { tool: 'text'; colour: string; at: Point; text: string };
+  /** `scale` is the label's size against the usual one; labels in older drafts have none. */
+  | { tool: 'text'; colour: string; at: Point; text: string; scale?: number }
+  /** Three points, the measured one in the middle. Fewer while it is being placed. */
+  | { tool: 'angle'; colour: string; points: Point[] }
+  /** A circle with everything outside it dimmed. */
+  | { tool: 'spotlight'; colour: string; from: Point; to: Point };
+/** What the coach can hold: a tool for each kind of mark, and Select, which adjusts the marks already there. */
+export type MarkupTool = Shape['tool'] | 'select';
 
 /** High-contrast on gym footage, each drawn over a dark outline. */
 export const MARKUP_COLOURS = [
@@ -28,6 +34,10 @@ export const MARKUP_TOOLS: { tool: MarkupTool; label: string }[] = [
   { tool: 'arrow', label: 'Arrow' },
   { tool: 'ellipse', label: 'Circle' },
   { tool: 'text', label: 'Text' },
+  // Number keys choose by position, so a new tool goes at the end.
+  { tool: 'select', label: 'Select' },
+  { tool: 'angle', label: 'Angle' },
+  { tool: 'spotlight', label: 'Spotlight' },
 ];
 
 /** The most stills one reply carries (ADR 0043). */
@@ -40,16 +50,45 @@ export function markupScale(size: { width: number; height: number }) {
   return { stroke, outline: Math.max(1, Math.round(stroke / 2)), font: Math.max(14, Math.round(short / 14)) };
 }
 
+/** Two points of an angle closer than this are one click made twice. */
+export const anglePointGap = (size: { width: number; height: number }) => markupScale(size).stroke * 4;
+
 /** A line, arrow or circle shorter than this many pixels of the still is a stray click, not a mark. */
 export function isMark(shape: Shape, size: { width: number; height: number }) {
   if (shape.tool === 'text') return shape.text.trim().length > 0;
   if (shape.tool === 'pen') return shape.points.length > 0;
+  if (shape.tool === 'angle') {
+    const [first, middle, last] = shape.points;
+    return shape.points.length === 3 && [first, last].every(point => Math.hypot(point.x - middle.x, point.y - middle.y) >= anglePointGap(size));
+  }
   const minimum = markupScale(size).stroke * 1.5;
+  // A flat spotlight would dim the whole picture.
+  if (shape.tool === 'spotlight') return Math.min(Math.abs(shape.to.x - shape.from.x), Math.abs(shape.to.y - shape.from.y)) >= minimum;
   return Math.hypot(shape.to.x - shape.from.x, shape.to.y - shape.from.y) >= minimum;
 }
 
-type Context = Pick<CanvasRenderingContext2D,
-  'save' | 'restore' | 'beginPath' | 'moveTo' | 'lineTo' | 'stroke' | 'fill' | 'arc' | 'ellipse' | 'closePath' | 'strokeText' | 'fillText'
+/** The degrees at the middle of three points, 0 to 180, as they lie in the picture. */
+export function angleDegrees([first, middle, last]: readonly Point[]) {
+  const a = { x: first.x - middle.x, y: first.y - middle.y }, b = { x: last.x - middle.x, y: last.y - middle.y };
+  return Math.atan2(Math.abs(a.x * b.y - a.y * b.x), a.x * b.x + a.y * b.y) * 180 / Math.PI;
+}
+
+/** The centre of an angle's degrees: outside the angle, clear of the limbs it measures, and inside its picture. */
+export function angleLabelAt([first, middle, last]: readonly Point[], font: number, area?: Area): Point {
+  const unit = (point: Point) => { const length = Math.hypot(point.x - middle.x, point.y - middle.y) || 1; return { x: (point.x - middle.x) / length, y: (point.y - middle.y) / length }; };
+  const a = unit(first), b = unit(last);
+  let out = { x: -a.x - b.x, y: -a.y - b.y };
+  // A straight angle has no outside, so its degrees go beside it.
+  if (Math.hypot(out.x, out.y) < 1e-6) out = { x: -a.y, y: a.x };
+  const length = Math.hypot(out.x, out.y) || 1;
+  const at = { x: middle.x + out.x / length * font * 1.6, y: middle.y + out.y / length * font * 1.1 };
+  if (!area) return at;
+  const clamp = (value: number, start: number, extent: number, margin: number) => Math.max(start + margin, Math.min(start + extent - margin, value));
+  return { x: clamp(at.x, area.x, area.width, font * 1.2), y: clamp(at.y, area.y, area.height, font * 0.6) };
+}
+
+export type MarkupContext = Pick<CanvasRenderingContext2D,
+  'canvas' | 'save' | 'restore' | 'beginPath' | 'moveTo' | 'lineTo' | 'stroke' | 'fill' | 'arc' | 'ellipse' | 'rect' | 'clip' | 'fillRect' | 'closePath' | 'strokeText' | 'fillText' | 'measureText'
 > & {
   strokeStyle: CanvasRenderingContext2D['strokeStyle'];
   fillStyle: CanvasRenderingContext2D['fillStyle'];
@@ -58,12 +97,33 @@ type Context = Pick<CanvasRenderingContext2D,
   lineJoin: CanvasLineJoin;
   font: string;
   textBaseline: CanvasTextBaseline;
+  textAlign: CanvasTextAlign;
 };
 
 const OUTLINE = 'rgba(0, 0, 0, 0.7)';
+const DIM = 'rgba(0, 0, 0, 0.6)';
+export const markupFont = (pixels: number) => `700 ${pixels}px system-ui, -apple-system, sans-serif`;
 
-function path(context: Context, shape: Exclude<Shape, { tool: 'text' }>, head: number) {
+function path(context: MarkupContext, shape: Exclude<Shape, { tool: 'text' }>, { stroke, font }: { stroke: number; font: number }) {
   context.beginPath();
+  if (shape.tool === 'angle') {
+    const [first, middle, last] = shape.points;
+    context.moveTo(first.x, first.y);
+    for (const point of shape.points.slice(1)) context.lineTo(point.x, point.y);
+    if (last) {
+      const start = Math.atan2(first.y - middle.y, first.x - middle.x);
+      const sweep = Math.atan2(last.y - middle.y, last.x - middle.x) - start;
+      const radius = Math.min(font * 0.9, ...[first, last].map(point => Math.hypot(point.x - middle.x, point.y - middle.y) / 2));
+      context.moveTo(middle.x + radius * Math.cos(start), middle.y + radius * Math.sin(start));
+      // The short way round.
+      context.arc(middle.x, middle.y, radius, start, start + sweep, Math.sin(sweep) < 0);
+    }
+    for (const point of shape.points) {
+      context.moveTo(point.x + stroke, point.y);
+      context.arc(point.x, point.y, stroke, 0, Math.PI * 2);
+    }
+    return;
+  }
   if (shape.tool === 'pen') {
     const [first, ...rest] = shape.points;
     context.moveTo(first.x, first.y);
@@ -72,7 +132,7 @@ function path(context: Context, shape: Exclude<Shape, { tool: 'text' }>, head: n
     for (const point of rest) context.lineTo(point.x, point.y);
     return;
   }
-  if (shape.tool === 'ellipse') {
+  if (shape.tool === 'ellipse' || shape.tool === 'spotlight') {
     const cx = (shape.from.x + shape.to.x) / 2;
     const cy = (shape.from.y + shape.to.y) / 2;
     context.ellipse(cx, cy, Math.abs(shape.to.x - shape.from.x) / 2, Math.abs(shape.to.y - shape.from.y) / 2, 0, 0, Math.PI * 2);
@@ -81,6 +141,7 @@ function path(context: Context, shape: Exclude<Shape, { tool: 'text' }>, head: n
   context.moveTo(shape.from.x, shape.from.y);
   context.lineTo(shape.to.x, shape.to.y);
   if (shape.tool === 'arrow') {
+    const head = stroke * 5;
     const angle = Math.atan2(shape.to.y - shape.from.y, shape.to.x - shape.from.x);
     for (const side of [-1, 1]) {
       context.moveTo(shape.to.x, shape.to.y);
@@ -89,32 +150,60 @@ function path(context: Context, shape: Exclude<Shape, { tool: 'text' }>, head: n
   }
 }
 
-/** Draw the shapes over whatever is already on the context (the grabbed frame), in order. */
-export function drawShapes(context: Context, shapes: readonly Shape[], size: { width: number; height: number }) {
+function write(context: MarkupContext, text: string, at: Point, font: number, colour: string, align: CanvasTextAlign) {
+  context.font = markupFont(font);
+  context.textBaseline = 'middle';
+  context.textAlign = align;
+  context.lineWidth = Math.max(2, Math.round(font / 6));
+  context.strokeStyle = OUTLINE;
+  context.strokeText(text, at.x, at.y);
+  context.fillStyle = colour;
+  context.fillText(text, at.x, at.y);
+}
+
+/** Dim everything outside every spotlight. It goes under the other marks, so they keep their colours. */
+function dim(context: MarkupContext, spotlights: readonly Extract<Shape, { tool: 'spotlight' }>[]) {
+  const { width, height } = context.canvas;
+  context.save();
+  // Each clip leaves out one circle.
+  for (const { from, to } of spotlights) {
+    context.beginPath();
+    context.rect(0, 0, width, height);
+    context.ellipse((from.x + to.x) / 2, (from.y + to.y) / 2, Math.abs(to.x - from.x) / 2, Math.abs(to.y - from.y) / 2, 0, 0, Math.PI * 2);
+    context.clip('evenodd');
+  }
+  context.fillStyle = DIM;
+  context.fillRect(0, 0, width, height);
+  context.restore();
+}
+
+/**
+ * Draw the shapes over whatever is already on the context (the grabbed frame),
+ * in order. An angle's degrees stay inside the area, of `areas`, it is in.
+ */
+export function drawShapes(context: MarkupContext, shapes: readonly Shape[], size: { width: number; height: number }, areas: readonly Area[] = []) {
   const { stroke, outline, font } = markupScale(size);
   context.save();
   context.lineCap = 'round';
   context.lineJoin = 'round';
+  const spotlights = shapes.filter(shape => shape.tool === 'spotlight');
+  if (spotlights.length) dim(context, spotlights);
   for (const shape of shapes) {
     if (shape.tool === 'text') {
-      context.font = `700 ${font}px system-ui, -apple-system, sans-serif`;
-      context.textBaseline = 'middle';
-      context.lineWidth = Math.max(2, Math.round(font / 6));
-      context.strokeStyle = OUTLINE;
-      context.strokeText(shape.text, shape.at.x, shape.at.y);
-      context.fillStyle = shape.colour;
-      context.fillText(shape.text, shape.at.x, shape.at.y);
+      write(context, shape.text, shape.at, font * (shape.scale ?? 1), shape.colour, 'left');
       continue;
     }
-    const head = stroke * 5;
-    path(context, shape, head);
+    path(context, shape, { stroke, font });
     context.strokeStyle = OUTLINE;
     context.lineWidth = stroke + outline * 2;
     context.stroke();
-    path(context, shape, head);
+    path(context, shape, { stroke, font });
     context.strokeStyle = shape.colour;
     context.lineWidth = stroke;
     context.stroke();
+    if (shape.tool === 'angle' && shape.points.length === 3) {
+      write(context, `${Math.round(angleDegrees(shape.points))}°`, angleLabelAt(shape.points, font, areas[areaOf(shape.points[1], areas)]), font, shape.colour, 'center');
+    }
   }
   context.restore();
 }
@@ -142,7 +231,8 @@ export function redoShapes(history: MarkupHistory): MarkupHistory {
 export type CompareLayout = 'side' | 'stacked';
 /** Where one panel sits in the compare still, and how much it was shrunk to fit. */
 export type PanelPlacement = { x: number; y: number; width: number; height: number; scale: number };
-type Size = { width: number; height: number };
+export type Size = { width: number; height: number };
+type Area = { x: number; y: number; width: number; height: number };
 
 /**
  * Side by side, both panels share the shorter panel's height; stacked, the
@@ -183,12 +273,21 @@ export function defaultCompareLayout(panels: readonly Size[]): CompareLayout {
   return squareness('side') <= squareness('stacked') ? 'side' : 'stacked';
 }
 
-function mapShape(shape: Shape, move: (point: Point) => Point): Shape {
-  if (shape.tool === 'pen') return { ...shape, points: shape.points.map(move) };
+export function mapShape(shape: Shape, move: (point: Point) => Point): Shape {
+  if (shape.tool === 'pen' || shape.tool === 'angle') return { ...shape, points: shape.points.map(move) };
   if (shape.tool === 'text') return { ...shape, at: move(shape.at) };
   return { ...shape, from: move(shape.from), to: move(shape.to) };
 }
-const anchor = (shape: Shape) => shape.tool === 'pen' ? shape.points[0] : shape.tool === 'text' ? shape.at : shape.from;
+/** The point that says which picture of a compare still a mark is in; an angle belongs to the joint it measures. */
+const anchor = (shape: Shape) => shape.tool === 'angle' ? shape.points[1] : shape.tool === 'pen' ? shape.points[0] : shape.tool === 'text' ? shape.at : shape.from;
+/** The index of the area a point is in, or the nearest one. */
+function areaOf(point: Point, areas: readonly Area[]) {
+  const distance = (area: Area) => Math.hypot(
+    Math.max(area.x - point.x, 0, point.x - (area.x + area.width)),
+    Math.max(area.y - point.y, 0, point.y - (area.y + area.height)),
+  );
+  return areas.reduce((best, area, index) => distance(area) < distance(areas[best]) ? index : best, 0);
+}
 /** A single still's marks carried into its panel of a compare still. */
 export function placeShapes(shapes: readonly Shape[], placement: PanelPlacement) {
   return shapes.map(shape => mapShape(shape, point => ({ x: placement.x + point.x * placement.scale, y: placement.y + point.y * placement.scale })));
@@ -201,18 +300,64 @@ export function placeShapes(shapes: readonly Shape[], placement: PanelPlacement)
  */
 export function moveShapes(shapes: readonly Shape[], from: readonly PanelPlacement[], to: readonly PanelPlacement[]) {
   return shapes.map((shape) => {
-    const start = anchor(shape);
-    const distance = (placement: PanelPlacement) => Math.hypot(
-      Math.max(placement.x - start.x, 0, start.x - (placement.x + placement.width)),
-      Math.max(placement.y - start.y, 0, start.y - (placement.y + placement.height)),
-    );
-    const index = from.reduce((best, placement, position) => distance(placement) < distance(from[best]) ? position : best, 0);
+    const index = areaOf(anchor(shape), from);
     const before = from[index], after = to[index];
     return mapShape(shape, point => ({
       x: after.x + (point.x - before.x) / before.scale * after.scale,
       y: after.y + (point.y - before.y) / before.scale * after.scale,
     }));
   });
+}
+
+/** A still as it is drawn on: one picture, or a compare still's two. */
+export type MarkedStill = Size & { compare?: { layout: CompareLayout; panels: readonly Size[] } };
+/** What a still's marks are sized for: the still, or a compare still's first panel. */
+export const markSize = (still: MarkedStill): Size => still.compare ? compareMarkSize(still.compare.panels, still.compare.layout) : still;
+const stillAreas = (still: MarkedStill): Area[] => still.compare ? compareGeometry(still.compare.panels, still.compare.layout).placements : [{ x: 0, y: 0, width: still.width, height: still.height }];
+
+/** The whole degrees of every angle, listed by the picture it is in. */
+export function stillAngles(shapes: readonly Shape[], still: MarkedStill): number[][] {
+  const areas = stillAreas(still);
+  const angles: number[][] = areas.map(() => []);
+  for (const shape of shapes) if (shape.tool === 'angle' && shape.points.length === 3) angles[areaOf(shape.points[1], areas)].push(Math.round(angleDegrees(shape.points)));
+  return angles;
+}
+/** How far apart a compare still's two angles are, as the shown values read. Null unless each picture has exactly one. */
+export function angleDifference(angles: readonly (readonly number[])[]) {
+  return angles.length === 2 && angles.every(list => list.length === 1) ? Math.abs(angles[0][0] - angles[1][0]) : null;
+}
+
+/**
+ * Why the angles in a compare still's two pictures may not be comparable, or
+ * null for two frames of one video, whose camera is taken to have stayed put.
+ */
+export function compareCaution(panels: readonly (Size & { timeMs: number | null })[], live: boolean) {
+  if (panels.some(panel => panel.timeMs === null)) return 'These angles may not be comparable: the demo was seen from another camera.';
+  const [first, second] = panels.map(panel => panel.width / panel.height);
+  if (Math.abs(first - second) > 0.01 * first) return 'These angles may not be comparable: the pictures are different shapes, so the camera moved.';
+  return live ? 'These angles may not be comparable: the camera can move during a call.' : null;
+}
+
+/**
+ * A still's marks as the coach sees them and the client receives them: the
+ * shapes, and along the bottom what an angle is, since it depends on where the
+ * camera was. The note is shrunk to fit a narrow still.
+ */
+export function drawStill(context: MarkupContext, shapes: readonly Shape[], still: MarkedStill) {
+  const size = markSize(still);
+  drawShapes(context, shapes, size, stillAreas(still));
+  const angles = stillAngles(shapes, still);
+  const count = angles.flat().length;
+  if (!count) return;
+  const difference = angleDifference(angles);
+  const note = difference !== null ? `Difference in the pictures: ${difference}°` : count > 1 ? 'Angles in the picture' : 'Angle in the picture';
+  context.save();
+  context.lineJoin = 'round';
+  let { font } = markupScale(size);
+  context.font = markupFont(font);
+  font *= Math.min(1, still.width * 0.92 / context.measureText(note).width);
+  write(context, note, { x: still.width / 2, y: still.height - font * 0.9 }, font, '#ffffff', 'center');
+  context.restore();
 }
 
 /** What a browser cannot tell us until the video plays a few frames: phone footage is usually 30 fps. */
@@ -321,7 +466,7 @@ export function nextStill(times: readonly number[], view: 'video' | number, dire
 }
 
 export type MarkupHotkey =
-  | { kind: 'play' | 'grab' | 'video' | 'help' | 'loop' }
+  | { kind: 'play' | 'grab' | 'video' | 'help' | 'loop' | 'delete' }
   | { kind: 'step' | 'still' | 'rate'; direction: -1 | 1 }
   | { kind: 'jump'; seconds: number }
   | { kind: 'loopSet' | 'loopGo'; edge: 'start' | 'end' }
@@ -339,6 +484,7 @@ export function markupHotkey(key: string, shift: boolean, modified: boolean): Ma
     case '?': return { kind: 'help' };
     case '[': return { kind: 'rate', direction: -1 };
     case ']': return { kind: 'rate', direction: 1 };
+    case 'Delete': case 'Backspace': return { kind: 'delete' };
     case 'ArrowLeft': return shift ? { kind: 'jump', seconds: -0.5 } : { kind: 'step', direction: -1 };
     case 'ArrowRight': return shift ? { kind: 'jump', seconds: 0.5 } : { kind: 'step', direction: 1 };
   }
@@ -381,6 +527,11 @@ export const MARKUP_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     { keys: ['↑', '↓'], label: 'Previous or next still' },
     { keys: ['V'], label: 'Back to the video or grabbed frames' },
     { keys: ['1–9'], label: 'Choose a drawing tool on a still' },
+  ] },
+  { heading: 'Marks', shortcuts: [
+    { keys: ['⌫'], label: 'Delete the selected mark' },
+    { keys: ['⇧'], label: 'Hold to keep a line level, upright or at 45°' },
+    { keys: ['Esc'], label: 'Let go of a mark' },
     { keys: ['⌘Z', '⇧⌘Z'], label: 'Undo or redo a drawing' },
   ] },
   { heading: 'Help', shortcuts: [

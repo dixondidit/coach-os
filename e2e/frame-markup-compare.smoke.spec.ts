@@ -190,8 +190,15 @@ test('Coach compares two frames, and a frame with the library demo still, draws 
     expect(await pixelAt(dialog, 400, 192)).toEqual([32, 64, 192]);
     expect(demoAsks).toHaveLength(1);
     expect(Object.fromEntries(demoAsks[0].searchParams)).toEqual({ email, workoutDate: '2026-09-09', occurrenceId, exercise });
-    await dialog.getByRole('button', { name: 'Text', exact: true }).click();
+    // An angle in each picture: Coach is told the demo's camera was not the client's.
     const box = (await canvas.boundingBox())!;
+    await dialog.getByRole('button', { name: 'Angle', exact: true }).click();
+    for (const left of [0.1, 0.75]) for (const [x, y] of [[0, 0.3], [0.1, 0.3], [0.1, 0.6]]) await page.mouse.click(box.x + box.width * (left + x), box.y + box.height * y);
+    await expect(dialog.locator('.comm-markup-angles')).toContainText('Difference: 0°. These angles may not be comparable: the demo was seen from another camera.');
+    await page.screenshot({ path: `${shots}/angles-with-demo.png` });
+    for (let press = 0; press < 2; press++) await page.keyboard.press('ControlOrMeta+z');
+    await expect(dialog.locator('.comm-markup-angles')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Text', exact: true }).click();
     await page.mouse.click(box.x + box.width * 0.1, box.y + box.height * 0.5);
     await dialog.getByLabel('Label text').fill('Hips');
     await page.keyboard.press('Enter');

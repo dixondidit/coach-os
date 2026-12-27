@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, commitShapes, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, loopRange, marksLoop, moveShapes, nextRate, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillInBox, stillPoint, undoShapes,
+  DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, angleDifference, anglePointGap, commitShapes, compareCaution, compareGeometry, defaultCompareLayout, drawStill, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, loopRange, marksLoop, markSize, moveShapes, nextRate, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes,
   type CompareLayout, type MarkupHistory, type MarkupLoop, type MarkupTool, type Point, type Shape, type Zoom,
 } from '../../lib/frameMarkup';
+import { drawHandles, handleAt, markAt, markHandles, moveMark, reshapeMark, snapLine } from '../../lib/markupAdjust';
 import { markTime, playbackStart, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
 import { deleteMarkupDraft, loadMarkupDraft, saveMarkupDraft, type MarkupDraft, type MarkupDraftPanel } from '../../lib/markupDrafts';
 import { COACH_IMAGE_MAX_SIZE_BYTES } from '../../lib/coachReplyLimits';
@@ -30,6 +31,10 @@ export type LibraryStill = { id: string; name: string; thumb?: string; anatomyDe
  */
 type Frame = { timeMs: number; width: number; height: number; image: Blob; thumb: string; history: MarkupHistory; compare?: { layout: CompareLayout; panels: MarkupDraftPanel[] } };
 type TextEntry = { at: Point; value: string };
+/** A mark being moved, or reshaped by one of its handles, from where the pointer went down. It stays put until the pointer has moved past `slack`, so a click only selects. */
+type Adjustment = { index: number; mark: Shape; handle: { index: number; at: Point } | null; from: Point; slack: number; moved: boolean };
+/** How near the pointer has to be to take hold of a mark, and how far it moves before the mark does, in screen pixels. */
+const HOLD = { touch: { reach: 22, slack: 6 }, mouse: { reach: 10, slack: 3 } };
 const COMPARE_LAYOUTS: { layout: CompareLayout; label: string }[] = [{ layout: 'side', label: 'Side by side' }, { layout: 'stacked', label: 'Stacked' }];
 
 /** The grabbed frame as a lossless PNG, exactly as the video showed it. */
@@ -37,15 +42,12 @@ function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number) {
   return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('The frame could not be captured.')), type, quality));
 }
 
-/** What a still's marks are sized for: the still, or a compare still's smaller panel. */
-const markSize = (frame: Frame) => frame.compare ? compareMarkSize(frame.compare.panels, frame.compare.layout) : frame;
-
 /** One still with its marks drawn in, as the JPEG the client receives. */
 async function flatten(frame: Frame, bitmap: ImageBitmap) {
   const canvas = Object.assign(document.createElement('canvas'), { width: frame.width, height: frame.height });
   const context = canvas.getContext('2d')!;
   context.drawImage(bitmap, 0, 0, frame.width, frame.height);
-  drawShapes(context, frame.history.shapes, markSize(frame));
+  drawStill(context, frame.history.shapes, frame);
   let blob = await canvasBlob(canvas, 'image/jpeg', 0.9);
   if (blob.size > COACH_IMAGE_MAX_SIZE_BYTES) blob = await canvasBlob(canvas, 'image/jpeg', 0.7);
   return new File([blob], `markup-${frame.timeMs}ms.jpg`, { type: 'image/jpeg' });
@@ -65,6 +67,17 @@ async function composeCompare(panels: readonly MarkupDraftPanel[], layout: Compa
     bitmap.close();
   }
   return { geometry, image: await canvasBlob(canvas, 'image/png'), bitmap: await createImageBitmap(canvas) };
+}
+
+function hint(tool: MarkupTool, placed: number) {
+  switch (tool) {
+    case 'text': return 'Click where the label goes, type, then press Enter.';
+    case 'select': return 'Drag a mark to move it, or its handles to reshape it. Delete removes it.';
+    case 'angle': return ['Click the first point, such as the hip. Drag a point to refine it.', 'Click the joint to measure, such as the knee.', 'Click the last point, such as the ankle.'][placed];
+    case 'line': case 'arrow': return 'Drag on the still to draw. Hold Shift to keep it level, upright or at 45°.';
+    case 'spotlight': return 'Drag on the still to dim everything outside a circle.';
+    default: return 'Drag on the still to draw.';
+  }
 }
 
 const typing = (target: EventTarget | null) => target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLInputElement && target.type !== 'range' && target.type !== 'checkbox');
@@ -143,7 +156,12 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   const canvas = useRef<HTMLCanvasElement>(null);
   const textInput = useRef<HTMLInputElement>(null);
   const bitmaps = useRef(new Map<number, ImageBitmap>());
+  // The mark being drawn, placed or adjusted, as it looks now.
   const drawing = useRef<Shape | null>(null);
+  const adjusting = useRef<Adjustment | null>(null);
+  const lastPoint = useRef<Point | null>(null);
+  // The pointer that is down on the still. An angle being placed also follows the mouse between clicks.
+  const pressed = useRef<number | null>(null);
   const samples = useRef<{ mediaTime: number; presentedFrames: number }[]>([]);
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   const finished = useRef(false);
@@ -181,6 +199,12 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   // The open label, read synchronously: a blur and a click can both try to commit it.
   const textRef = useRef<TextEntry | null>(null);
   const setTextEntry = (entry: TextEntry | null) => { textRef.current = entry; setTextEntryState(entry); };
+  // The points of an angle placed so far, read synchronously for the same reason.
+  const placedRef = useRef<Point[]>([]);
+  const [placed, setPlacedState] = useState<Point[]>([]);
+  const setPlaced = (points: Point[]) => { placedRef.current = points; setPlacedState(points); };
+  // The mark last drawn or picked. Select shows its handles, and the angle tool those of an angle.
+  const [selection, setSelection] = useState<{ timeMs: number; index: number } | null>(null);
   const framesRef = useRef<Frame[]>([]);
   const [body, setBody] = useState('');
   const [notify, setNotify] = useState(notifyByDefault);
@@ -210,6 +234,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   // The phone layout folds the reply text away until it is wanted.
   const [replyOpen, setReplyOpen] = useState(false);
   const active = view === 'video' ? null : frames.find(frame => frame.timeMs === view) ?? null;
+  const picked = selection && active?.timeMs === selection.timeMs ? active.history.shapes[selection.index] : undefined;
+  const selected = picked && !placed.length && (tool === 'select' || (tool === 'angle' && picked.tool === 'angle')) ? selection!.index : null;
   framesRef.current = frames;
 
   useEffect(() => {
@@ -444,14 +470,104 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     const context = element.getContext('2d')!;
     context.clearRect(0, 0, element.width, element.height);
     context.drawImage(bitmap, 0, 0, element.width, element.height);
-    drawShapes(context, drawing.current ? [...active.history.shapes, drawing.current] : active.history.shapes, markSize(active));
+    const { shapes } = active.history;
+    const mark = drawing.current;
+    const adjusted = adjusting.current?.index;
+    drawStill(context, !mark ? shapes : adjusted === undefined ? [...shapes, mark] : shapes.map((shape, index) => index === adjusted ? mark : shape), active);
+    const held = adjusted === undefined ? selected === null ? null : shapes[selected] : mark;
+    if (held) drawHandles(context, markHandles(context, held, active), 6 / screenScale());
   }
-  useEffect(redraw, [active, bitmapsReady]);
+  useEffect(redraw, [active, bitmapsReady, selected, placed, zoom]);
+  /** Screen pixels to one of the still's, zoom included. */
+  function screenScale() { return stillInBox(canvas.current!.getBoundingClientRect(), canvas.current!).scaleX || 1; }
   // Another still, or the same one at a new size, starts unzoomed.
   useEffect(() => { setZoom(NO_ZOOM); pinch.current = null; pendingText.current = null; touches.current.clear(); }, [view, active?.width, active?.height]);
   function updateActive(change: (history: MarkupHistory) => MarkupHistory) {
     if (!active) return;
     setFrames(previous => previous.map(frame => frame.timeMs === active.timeMs ? { ...frame, history: change(frame.history) } : frame));
+  }
+  function addMark(shape: Shape) {
+    if (!active) return;
+    setSelection({ timeMs: active.timeMs, index: active.history.shapes.length });
+    updateActive(history => commitShapes(history, [...history.shapes, shape]));
+  }
+  /** Stop what the pointer is doing. The points of an angle already placed stay. */
+  function dropGesture() {
+    adjusting.current = null;
+    pressed.current = null;
+    drawing.current = placedRef.current.length ? { tool: 'angle', colour, points: placedRef.current } : null;
+  }
+  function letGo() {
+    setPlaced([]);
+    dropGesture();
+    setSelection(null);
+  }
+  function undo() {
+    if (placedRef.current.length) { setPlaced(placedRef.current.slice(0, -1)); dropGesture(); return; }
+    letGo();
+    updateActive(undoShapes);
+  }
+  function redo() { letGo(); updateActive(redoShapes); }
+  function deleteSelected() {
+    if (selected === null) return;
+    letGo();
+    updateActive(history => commitShapes(history, history.shapes.filter((_shape, index) => index !== selected)));
+  }
+  function inPicture(point: Point): Point {
+    const { width, height } = canvas.current!;
+    return { x: Math.min(width, Math.max(0, point.x)), y: Math.min(height, Math.max(0, point.y)) };
+  }
+  /** Take hold of the mark under the pointer, or of a handle of the selected one. False leaves the pointer to draw. */
+  function takeHold(at: Point, touch: boolean) {
+    if (!active) return false;
+    const { shapes } = active.history;
+    const context = canvas.current!.getContext('2d')!;
+    const { reach, slack } = HOLD[touch ? 'touch' : 'mouse'];
+    const scale = screenScale();
+    const hold = (index: number, handle: Adjustment['handle']) => {
+      adjusting.current = { index, mark: shapes[index], handle, from: at, slack: slack / scale, moved: false };
+      drawing.current = shapes[index];
+    };
+    if (selected !== null) {
+      const handle = handleAt(context, shapes[selected], at, reach / scale, active);
+      if (handle >= 0) { hold(selected, { index: handle, at: markHandles(context, shapes[selected], active)[handle] }); return true; }
+    }
+    if (tool !== 'select') return false;
+    const index = markAt(context, shapes, at, reach / scale, active);
+    setSelection(index === null ? null : { timeMs: active.timeMs, index });
+    if (index !== null) hold(index, null);
+    return true;
+  }
+  /** Bring the mark being drawn, placed or adjusted to the pointer. Shift keeps a line vertical, horizontal or at 45°. */
+  function follow(at: Point, shift: boolean) {
+    const shape = drawing.current;
+    if (!shape || !active) return;
+    lastPoint.current = at;
+    const adjustment = adjusting.current;
+    if (adjustment) {
+      const { mark, handle, from } = adjustment;
+      if (!adjustment.moved && Math.hypot(at.x - from.x, at.y - from.y) < adjustment.slack) return;
+      adjustment.moved = true;
+      if (handle) {
+        const to = inPicture({ x: handle.at.x + at.x - from.x, y: handle.at.y + at.y - from.y });
+        drawing.current = reshapeMark(canvas.current!.getContext('2d')!, mark, handle.index, to, active, shift);
+      } else {
+        // Held by a point of the picture, so some of the mark always stays in it.
+        const start = inPicture(from), to = inPicture(at);
+        drawing.current = moveMark(mark, to.x - start.x, to.y - start.y);
+      }
+    } else if (shape.tool === 'angle') shape.points = [...placedRef.current, inPicture(at)];
+    else if (shape.tool !== 'pen' && shape.tool !== 'text') shape.to = shift && (shape.tool === 'line' || shape.tool === 'arrow') ? snapLine(shape.from, at) : at;
+    redraw();
+  }
+  /** The pointer lifted on one of an angle's three points. A second click on the same spot adds none. */
+  function placePoint(point: Point) {
+    if (!active) return;
+    const before = placedRef.current.at(-1);
+    const points = before && Math.hypot(point.x - before.x, point.y - before.y) < anglePointGap(markSize(active)) ? placedRef.current : [...placedRef.current, point];
+    if (points.length === 3) { setPlaced([]); addMark({ tool: 'angle', colour, points }); return; }
+    setPlaced(points);
+    dropGesture();
   }
   function pointAt(event: React.PointerEvent<HTMLCanvasElement> | PointerEvent): Point {
     const element = canvas.current!;
@@ -471,7 +587,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
       if (touches.current.size === 2) {
         // A second finger turns the touch into a pinch: the mark the first finger started is dropped.
         const [first, second] = [...touches.current.entries()];
-        drawing.current = null;
+        dropGesture();
         pendingText.current = null;
         pinch.current = { ids: [first[0], second[0]], from: [first[1], second[1]], zoom };
         redraw();
@@ -487,7 +603,11 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     }
     // A synthetic or already-released pointer cannot be captured; drawing still follows it over the canvas.
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* not capturable */ }
-    drawing.current = tool === 'pen' ? { tool, colour, points: [at] } : { tool, colour, from: at, to: at };
+    pressed.current = event.pointerId;
+    if (!placedRef.current.length && takeHold(at, event.pointerType === 'touch')) { redraw(); return; }
+    if (tool === 'select') return;
+    drawing.current = tool === 'pen' ? { tool, colour, points: [at] } : tool === 'angle' ? { tool, colour, points: [...placedRef.current, inPicture(at)] } : { tool, colour, from: at, to: at };
+    lastPoint.current = at;
     redraw();
   }
   function pointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
@@ -502,11 +622,11 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     }
     const shape = drawing.current;
     if (!shape) return;
-    if (shape.tool === 'pen') {
+    if (shape.tool === 'pen' && !adjusting.current) {
       const events = 'getCoalescedEvents' in event.nativeEvent ? event.nativeEvent.getCoalescedEvents() : [];
       for (const item of events.length ? events : [event.nativeEvent]) shape.points.push(pointAt(item));
-    } else if (shape.tool !== 'text') shape.to = pointAt(event);
-    redraw();
+      redraw();
+    } else follow(pointAt(event), event.shiftKey);
   }
   function pointerUp(event: React.PointerEvent<HTMLCanvasElement>) {
     if (event.pointerType === 'touch') {
@@ -523,18 +643,27 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
       flushSync(() => setTextEntry({ at: label.at, value: '' }));
       return;
     }
+    if (pressed.current !== event.pointerId) return;
     const shape = drawing.current;
-    drawing.current = null;
+    const adjustment = adjusting.current;
+    dropGesture();
     if (!shape || !active) return;
-    if (event.type === 'pointerup' && isMark(shape, markSize(active))) updateActive(history => commitShapes(history, [...history.shapes, shape]));
-    else redraw();
+    if (event.type === 'pointerup') {
+      if (adjustment) {
+        if (adjustment.moved && isMark(shape, markSize(active))) { updateActive(history => commitShapes(history, history.shapes.map((item, index) => index === adjustment.index ? shape : item))); return; }
+        // A click on a point of the last angle starts another from the same joint.
+        if (!adjustment.moved && adjustment.handle && tool === 'angle') { placePoint(adjustment.handle.at); return; }
+      } else if (shape.tool === 'angle') { placePoint(shape.points.at(-1)!); return; }
+      else if (isMark(shape, markSize(active))) { addMark(shape); return; }
+    }
+    redraw();
   }
   function commitText() {
     const entry = textRef.current;
     if (!entry) return;
     const text = entry.value.trim();
     setTextEntry(null);
-    if (text && active) updateActive(history => commitShapes(history, [...history.shapes, { tool: 'text', colour, at: entry.at, text }]));
+    if (text) addMark({ tool: 'text', colour, at: entry.at, text });
   }
   function removeFrame(timeMs: number) {
     bitmaps.current.get(timeMs)?.close();
@@ -542,6 +671,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     setFrames(previous => previous.filter(frame => { if (frame.timeMs === timeMs) URL.revokeObjectURL(frame.thumb); return frame.timeMs !== timeMs; }));
     setTextEntry(null);
     setComparing(false);
+    letGo();
     setView('video');
   }
 
@@ -588,6 +718,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     if (!first || first.compare || sending || composing.current) return;
     composing.current = true;
     commitText();
+    letGo();
     setError('');
     try {
       const otherFrame = 'frame' in other ? other.frame : null;
@@ -626,6 +757,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     if (!frame?.compare || frame.compare.layout === layout || composing.current) return;
     composing.current = true;
     commitText();
+    letGo();
     try {
       const before = compareGeometry(frame.compare.panels, frame.compare.layout).placements;
       const { geometry, image, bitmap } = await composeCompare(frame.compare.panels, layout);
@@ -664,6 +796,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
 
   function startVoiceOver() {
     commitText();
+    letGo();
     setView('video');
     setError('');
     setVoiceOver({ phase: 'setup', take: null });
@@ -692,12 +825,17 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     commitText();
     setComparing(false);
     // A stroke still being drawn belongs to the still it was started on.
-    if (next !== view) drawing.current = null;
+    if (next !== view) letGo();
     // Out of sight, the video waits where it was left.
     if (next !== 'video') pause();
     setView(next);
   }
-  function chooseTool(next: MarkupTool) { commitText(); setTool(next); }
+  function chooseTool(next: MarkupTool) {
+    commitText();
+    setPlaced([]);
+    if (drawing.current?.tool === 'angle') dropGesture();
+    setTool(next);
+  }
 
   /** What a shortcut does here, or null when it has nothing to act on and the key is left alone. */
   function hotkeyAction(event: KeyboardEvent): { run: () => void; repeats?: boolean } | null {
@@ -712,6 +850,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
       if (still !== null) return { run: () => show(still) };
     }
     if (active) {
+      if (hotkey.kind === 'delete') return selected === null ? null : { run: deleteSelected };
       const item = hotkey.kind === 'tool' ? MARKUP_TOOLS[hotkey.index] : null;
       return item ? { run: () => chooseTool(item.tool) } : null;
     }
@@ -737,12 +876,15 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
       if (!event.repeat) setHelpOpen(false);
       return;
     }
+    if (event.key === 'Shift' && lastPoint.current) follow(lastPoint.current, true);
     const { target } = event;
     if (typing(target)) return;
+    // Esc lets go of a mark before it closes the mark-up.
+    if (event.key === 'Escape' && active && (drawing.current || placed.length || selected !== null)) { event.preventDefault(); letGo(); return; }
     const mod = event.metaKey || event.ctrlKey;
     if (active && !voiceOver?.take) {
-      if (mod && event.key.toLowerCase() === 'z') { event.preventDefault(); updateActive(event.shiftKey ? redoShapes : undoShapes); return; }
-      if (mod && event.key.toLowerCase() === 'y') { event.preventDefault(); updateActive(redoShapes); return; }
+      if (mod && event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); return; }
+      if (mod && event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); return; }
     }
     // Space ticks a checkbox, and arrows move a slider other than the scrub bar, such as a 3D demo's.
     if (target instanceof HTMLInputElement && (target.type === 'checkbox' ? event.key === ' ' : target !== scrub.current && event.key.startsWith('Arrow'))) return;
@@ -756,12 +898,17 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     action.run();
   }
   // On the window, not the dialog: a button that disables itself (Redo at the end of history) drops focus to the body.
-  const keyHandler = useRef(keyDown);
-  keyHandler.current = keyDown;
+  function keyUp(event: KeyboardEvent) {
+    if (event.key === 'Shift' && lastPoint.current) follow(lastPoint.current, false);
+  }
+  const keyHandler = useRef({ keyDown, keyUp });
+  keyHandler.current = { keyDown, keyUp };
   useEffect(() => {
-    const listener = (event: KeyboardEvent) => keyHandler.current(event);
-    window.addEventListener('keydown', listener);
-    return () => window.removeEventListener('keydown', listener);
+    const down = (event: KeyboardEvent) => keyHandler.current.keyDown(event);
+    const up = (event: KeyboardEvent) => keyHandler.current.keyUp(event);
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); };
   }, []);
 
   function frameLabel(frame: Frame) {
@@ -778,6 +925,9 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   const shown = element && active ? (zoomBox.current?.style.transform ? { width: element.offsetWidth, height: element.offsetHeight } : element.getBoundingClientRect()) : null;
   const fit = active && shown ? stillInBox({ left: 0, top: 0, width: shown.width, height: shown.height }, active) : null;
   const scale = fit?.scaleX ?? 1;
+  const angles = active ? stillAngles(active.history.shapes, active) : [];
+  const difference = angleDifference(angles);
+  const caution = active?.compare && angles.every(list => list.length) ? compareCaution(active.compare.panels, Boolean(grabbed)) : null;
   return <dialog
     ref={dialog}
     className="comm-markup"
@@ -875,9 +1025,10 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
             <span className="comm-markup-group" role="group" aria-label="Drawing tool">{MARKUP_TOOLS.map((item, index) => <button key={item.tool} type="button" aria-pressed={tool === item.tool} aria-keyshortcuts={String(index + 1)} title={`${item.label} (${index + 1})`} onClick={() => chooseTool(item.tool)}>{item.label}</button>)}</span>
             <span className="comm-markup-group" role="group" aria-label="Colour">{MARKUP_COLOURS.map(item => <button key={item.value} type="button" className="comm-markup-colour" aria-pressed={colour === item.value} aria-label={item.name} title={item.name} onClick={() => setColour(item.value)}><span style={{ background: item.value }} /></button>)}</span>
             <span className="comm-markup-group">
-              <button type="button" disabled={!active.history.past.length} onClick={() => updateActive(undoShapes)} title="Undo (⌘Z)">Undo</button>
-              <button type="button" disabled={!active.history.future.length} onClick={() => updateActive(redoShapes)} title="Redo (⇧⌘Z)">Redo</button>
-              <button type="button" disabled={!active.history.shapes.length} onClick={() => updateActive(history => commitShapes(history, []))}>Clear</button>
+              <button type="button" disabled={!active.history.past.length && !placed.length} onClick={undo} title="Undo (⌘Z)">Undo</button>
+              <button type="button" disabled={!active.history.future.length} onClick={redo} title="Redo (⇧⌘Z)">Redo</button>
+              <button type="button" aria-keyshortcuts="Delete Backspace" disabled={selected === null} onClick={deleteSelected} title="Delete the selected mark (⌫)">Delete</button>
+              <button type="button" disabled={!active.history.shapes.length} onClick={() => { letGo(); updateActive(history => commitShapes(history, [])); }}>Clear</button>
             </span>
             {active.compare
               ? <span className="comm-markup-group" role="group" aria-label="Layout">{COMPARE_LAYOUTS.map(item => <button key={item.layout} type="button" aria-pressed={active.compare!.layout === item.layout} onClick={() => void changeLayout(item.layout)}>{item.label}</button>)}</span>
@@ -925,6 +1076,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
                 width={active.width}
                 height={active.height}
                 aria-label={`${frameLabel(active)}. Draw on it.`}
+                style={tool === 'select' ? { cursor: 'default' } : undefined}
                 onPointerDown={pointerDown}
                 onPointerMove={pointerMove}
                 onPointerUp={pointerUp}
@@ -951,7 +1103,13 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
             </div>
             {zoom.scale > 1 && <button type="button" className="comm-markup-fit" onClick={() => setZoom(NO_ZOOM)}>Fit</button>}
           </div>
-          <p className="comm-muted">{frameLabel(active)}<span className="comm-markup-hint"> · {tool === 'text' ? 'Click where the label goes, type, then press Enter.' : 'Drag on the still to draw.'}</span> <button type="button" onClick={() => removeFrame(active.timeMs)}>Remove this still</button></p>
+          {angles.flat().length > 0 && <p className="comm-markup-angles" role="status">
+            {angles.flat().length > 1 ? 'Angles' : 'Angle'} in the {active.compare ? 'pictures' : 'picture'}: {angles.map(list => list.map(value => `${value}°`).join(', ')).filter(Boolean).join(' and ')}.
+            {difference !== null && ` Difference: ${difference}°.`}
+            {active.compare && difference === null && ' For the difference, keep one angle in each picture.'}
+            {caution ? <strong> {caution}</strong> : <span className="comm-markup-hint"> It depends on where the camera was.</span>}
+          </p>}
+          <p className="comm-muted">{frameLabel(active)}<span className="comm-markup-hint"> · {hint(tool, placed.length)}</span> <button type="button" onClick={() => removeFrame(active.timeMs)}>Remove this still</button></p>
         </div>}
       </div>
       <aside className={`comm-markup-side${replyOpen ? ' comm-markup-reply-open' : ''}`}>
