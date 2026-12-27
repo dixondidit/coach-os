@@ -94,7 +94,8 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   const frame = { aspectRatio: String(video.aspect ?? 9 / 16), maxHeight: '70vh' };
   const { branding } = useDashboardRuntime();
   const [marking, setMarking] = useState(false);
-  // Kept here because a tap on a still's time closes the editor, even while it saves.
+  // Kept here because a tap on a still's time closes the editor, even while it saves. One save at a time, so the last one asked for wins.
+  const [markSaving, setMarkSaving] = useState(false);
   const [markFailure, setMarkFailure] = useState('');
   // The archive copy's own length, when its file gives one: that file is what plays, so it decides a mark past the end.
   const [measuredSeconds, setMeasuredSeconds] = useState<number | null>(null);
@@ -135,9 +136,10 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   }
   useEffect(cueArchive, [startMs]);
   async function saveMarks(change: VideoMarkChange | null) {
-    setMarkFailure('');
+    setMarkSaving(true); setMarkFailure('');
     try { await onMark?.(change); }
     catch (error) { setMarkFailure((error as Error).message || 'The marks could not be saved.'); }
+    finally { setMarkSaving(false); }
   }
   function openMarks() { setMarkFailure(''); setMarking(true); }
   function closeMarks() { setMarking(false); setIframeUrl(null); archivePlayed.current = false; }
@@ -185,14 +187,14 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
       {saving === 'preparing' ? `Preparing download…${progress === null ? '' : ` ${progress}%`}` : 'Download video'}
     </button>
     {markupControl}
-    {onMark && <button type="button" className="comm-video-download" disabled={state === 'loading'} onClick={openMarks}>{video.marks?.startMs == null ? 'Set movement start' : 'Correct movement start'}</button>}
+    {onMark && <button type="button" className="comm-video-download" disabled={state === 'loading' || markSaving} onClick={openMarks}>{video.marks?.startMs == null ? 'Set movement start' : 'Correct movement start'}</button>}
     {saving === 'failed' && <p className="comm-video-state" role="alert">{savingFailure || 'The video could not be downloaded.'}</p>}
     {markFailure && <p className="comm-video-state" role="alert">{markFailure}</p>}
   </>;
 
   if (marking && onMark && download) {
     return <div ref={setRoot}><Suspense fallback={<p className="comm-video-state" role="status">Preparing video…</p>}>
-      <MovementMarks marks={video.marks ?? null} frame={frame} loadSource={download.ensure} saveFailure={markFailure} onSave={saveMarks} onClose={closeMarks} />
+      <MovementMarks marks={video.marks ?? null} frame={frame} loadSource={download.ensure} saving={markSaving} saveFailure={markFailure} onSave={change => void saveMarks(change)} onClose={closeMarks} />
     </Suspense></div>;
   }
   const skipNote = (skipped: number, fromBeginning: () => void) => skipped > 0 && <p className="comm-muted comm-video-skip">

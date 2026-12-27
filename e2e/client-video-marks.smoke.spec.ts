@@ -201,10 +201,13 @@ test('a tap on a still\'s time closes the editor mid-save without hiding a faile
     await chip.click();
     await expect(editor).toHaveCount(0);
     await expect(player).toHaveAttribute('src', /startTime=3(&|$)/);
+    // One save at a time: the editor cannot open again until this one settles.
+    const reopen = message.getByRole('button', { name: 'Set movement start' });
+    await expect(reopen).toBeDisabled();
     await held.marks[0]();
     await expect(message.getByRole('alert')).toHaveText('Synthetic save failure');
     // Opening the editor again starts clean.
-    await message.getByRole('button', { name: 'Set movement start' }).click();
+    await reopen.click();
     await expect(message.getByRole('alert')).toHaveCount(0);
     await editor.getByRole('button', { name: 'Done' }).click();
 

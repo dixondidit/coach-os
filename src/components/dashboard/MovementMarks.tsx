@@ -6,20 +6,20 @@ import { markTime, type VideoMarkChange, type VideoMarks } from '../../lib/video
  * in a client's video. It plays the archive copy, because Stream's
  * cross-origin player cannot say where it is. Each button saves at once.
  */
-export default function MovementMarks({ marks, frame, loadSource, saveFailure, onSave, onClose }: {
+export default function MovementMarks({ marks, frame, loadSource, saving, saveFailure, onSave, onClose }: {
   marks: VideoMarks | null;
   frame: React.CSSProperties;
   loadSource: (onProgress: (percent: number | null) => void) => Promise<string>;
-  /** Why the last save failed; the caller keeps it, since this can close mid-save. */
+  /** The caller keeps a save's progress and why it failed, since this can close mid-save. */
+  saving: boolean;
   saveFailure: string;
-  /** Null clears the marks. Settles either way. */
-  onSave: (change: VideoMarkChange | null) => Promise<void>;
+  /** Null clears the marks. */
+  onSave: (change: VideoMarkChange | null) => void;
   onClose: () => void;
 }) {
   const player = useRef<HTMLVideoElement>(null);
   const [source, setSource] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
 
@@ -33,11 +33,6 @@ export default function MovementMarks({ marks, frame, loadSource, saveFailure, o
     return () => { current = false; };
   }, [attempt]);
 
-  async function save(change: VideoMarkChange | null) {
-    setSaving(true);
-    await onSave(change);
-    setSaving(false);
-  }
   const here = () => Math.round((player.current?.currentTime ?? 0) * 1000);
   const start = marks?.startMs ?? null;
   const end = marks?.endMs ?? null;
@@ -52,9 +47,9 @@ export default function MovementMarks({ marks, frame, loadSource, saveFailure, o
     </p>
     <div className="comm-video-marks-actions">
       {source && <>
-        <button type="button" disabled={saving} onClick={() => void save({ startMs: here() })}>Set start here</button>
-        <button type="button" disabled={saving || start === null} onClick={() => void save({ endMs: here() })}>Set end here</button>
-        {start !== null && <button type="button" disabled={saving} onClick={() => void save(null)}>Clear marks</button>}
+        <button type="button" disabled={saving} onClick={() => onSave({ startMs: here() })}>Set start here</button>
+        <button type="button" disabled={saving || start === null} onClick={() => onSave({ endMs: here() })}>Set end here</button>
+        {start !== null && <button type="button" disabled={saving} onClick={() => onSave(null)}>Clear marks</button>}
       </>}
       {!source && error && <button type="button" onClick={() => setAttempt(count => count + 1)}>Try again</button>}
       <button type="button" disabled={saving} onClick={onClose}>Done</button>
