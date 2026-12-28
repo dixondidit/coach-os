@@ -102,6 +102,7 @@ export type SignalHotkey =
   | { kind: 'grab' }
   | { kind: 'moment' }
   | { kind: 'recordSet' }
+  | { kind: 'setDone' }
   | { kind: 'search' }
   | { kind: 'hide' }
   | { kind: 'presentation'; key: string }
@@ -144,6 +145,7 @@ export const LIVE_SHORTCUT_GROUPS: readonly LiveShortcutGroup[] = [
       { keys: ['0'], label: 'Reset rep count', kind: 'reset' },
       { keys: ['1', '2', '3'], label: 'Start 0:30, 1:00, or 2:00 timer', kind: 'preset' },
       { keys: ['T'], label: 'Start, pause, or resume timer', kind: 'timer' },
+      { keys: ['Enter'], label: 'Finish the set and start its rest (run sheet)', kind: 'setDone' },
     ],
   },
   {
@@ -151,7 +153,7 @@ export const LIVE_SHORTCUT_GROUPS: readonly LiveShortcutGroup[] = [
     shortcuts: [
       { keys: ['['], label: 'Show previous exercise agenda demo', kind: 'exerciseStep' },
       { keys: [']'], label: 'Show next exercise agenda demo', kind: 'exerciseStep' },
-      { keys: ['S'], label: 'Search exercises to show', kind: 'search' },
+      { keys: ['S'], label: 'Search exercises to show, or swap in on the run sheet', kind: 'search' },
       { keys: ['X'], label: 'Hide what is shown on client screen', kind: 'hide' },
       { keys: ['Z', 'P', 'D'], label: 'Move, point or draw on a 3D demo', kind: 'presentation' },
       { keys: ['K'], label: 'Play or pause the 3D demo', kind: 'presentation' },
@@ -184,7 +186,8 @@ export const LIVE_SHORTCUT_GROUPS: readonly LiveShortcutGroup[] = [
  * focuses the live note, H opens end-session confirmation, ? toggles the
  * shortcut cheat sheet, G grabs a frame, S focuses the Show search, X hides
  * what is shown, O turns the agenda line on or off, [ and ] show adjacent
- * exercise agenda demos, and Left/Right arrows step the agenda line.
+ * exercise agenda demos, Left/Right arrows step the agenda line, and Enter
+ * finishes a set on the expanded run sheet.
  */
 export function signalHotkey(key: string, modified: boolean): SignalHotkey | null {
   if (modified) return null;
@@ -212,6 +215,7 @@ export function signalHotkey(key: string, modified: boolean): SignalHotkey | nul
     case 'o': case 'O': return { kind: 'agenda' };
     case '[': return { kind: 'exerciseStep', delta: -1 };
     case ']': return { kind: 'exerciseStep', delta: 1 };
+    case 'Enter': return { kind: 'setDone' };
     case 'ArrowRight': return { kind: 'agendaStep', delta: 1 };
     case 'ArrowLeft': return { kind: 'agendaStep', delta: -1 };
     default: return null;

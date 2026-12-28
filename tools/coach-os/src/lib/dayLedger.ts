@@ -101,21 +101,6 @@ export function dayAnatomyDemos(nodes: readonly LedgerNode[]): Record<string, An
     return map;
 }
 
-/**
- * A day's Exercise names in plan order, groups walked in place, for the live
- * call's agenda line to start from (#611). A name straight after itself (the
- * same Exercise twice in a row) is listed once.
- */
-export function exerciseNames(nodes: readonly LedgerNode[]): string[] {
-    const names: string[] = [];
-    const walk = (node: LedgerNode) => {
-        if (node.kind === 'group') node.children.forEach(walk);
-        else if (names.at(-1) !== node.name) names.push(node.name);
-    };
-    nodes.forEach(walk);
-    return names;
-}
-
 /** A Media Asset or 3D anatomy rig an Exercise demonstrates with, which Coach OS can show on a live call (#601, #632). */
 export type DemoMedia =
     | { id: string; kind: 'video' | 'image' }

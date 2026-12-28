@@ -7,6 +7,9 @@ import { usePresentationVideo, type Presentation } from './usePresentationVideo'
 import LiveAnatomyPresentation from './LiveAnatomyPresentation';
 import LiveDrawingTools from './LiveDrawingTools';
 import { ExerciseAgenda, ExerciseAgendaContext } from './ExerciseAgenda';
+import LiveRunSheet, { type RunPicker } from './LiveRunSheet';
+import { LiveHud, LiveMenu, LiveSideNote, useWideWindow } from './LiveWideParts';
+import { NOTE_LIMIT } from './SessionAgendaCard';
 import type { AgendaExercise } from '../lib/sessionAgendaStore';
 import { useContext, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
@@ -52,14 +55,13 @@ import {
   type SignalHotkey,
 } from '../../../../src/lib/liveSignals';
 import {
-  addAgendaLine,
   agendaShown,
   dropAgendaLine,
   lateSeedAgendaLine,
   seedAgendaLine,
   selectAgendaLine,
   stepAgendaLine,
-  todaysNames,
+  todaysItems,
   type AgendaLine,
   type AgendaSeed,
 } from '../../../../src/lib/liveAgendaLine';
@@ -71,8 +73,9 @@ import { useLiveClips, type ClipReview } from './useLiveClips';
 import { CLIP_REVIEW_MINUTES } from '../../../../src/lib/liveClipProtocol';
 import type { ShowOnCall } from './DayLedgerView';
 import LiveFrameTray, { type LibraryDay, type ShowFrame } from './LiveFrameTray';
-import LiveShowRow from './LiveShowRow';
+import LiveShowRow, { IMAGE_ACCEPT } from './LiveShowRow';
 import type { DemoMedia } from '../lib/dayLedger';
+import { addRunItem, finishSet, isFinished, moveOn, parseRest, runItem, setNoteLine, swapRunItem, undoSet, type RunChoice, type RunPlan, type RunSheet } from '../lib/liveRunSheet';
 import { callImageProblem, drawSurface, signedDemoUrl, uploadCallImage } from '../lib/liveShow';
 import { aspectFromDimensions, DEFAULT_STAGE_ASPECT, readRemoteVideoAspect, stageOrientation } from '../lib/liveStageLayout';
 import { addToTray, grabVideoFrame, trayIsLive, type LiveFrame } from '../lib/liveStills';
@@ -99,6 +102,11 @@ import {
  * (#601), draws over the client's video (#582) or over a shown image,
  * a grabbed frame included (#602), and steps a now-and-next agenda line on
  * the client's board (#611) that starts from today's workout.
+ *
+ * Expanded in a wide window, the same call is laid out around a run sheet
+ * instead of the rail: call controls in a bar on top, the picture tools under
+ * the video, reps and rest over it, and today's exercises with the live note
+ * at the side. Docked, or in a small window, the rail stays.
  */
 
 const CONSENT_POLL_INTERVAL_MS = 10_000;
@@ -134,14 +142,18 @@ function hotkeyBelongsElsewhere(target: EventTarget | null, key: string): boolea
   if (!(target instanceof HTMLElement)) return false;
   // Space belongs to Done. Keep the call shortcuts available after checking it.
   if (target.matches('.exercise-agenda input[type=checkbox]')) return key === ' ';
+  // Enter on a button the coach tabbed to presses that button.
+  if (key === 'Enter' && target.closest('button, a, summary')) return true;
   if (key.startsWith('Arrow') && target.closest('video, audio, [role="slider"]')) return true;
   return target.isContentEditable || !!target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]');
 }
 
 /** The real SDK allows five broadcasts a second; a retry waits past that window rather than spend itself inside it. */
 const BROADCAST_RETRY_MS = 1100;
-const NO_SEED: AgendaSeed = {};
-const shownKey = (agenda: AgendaLine) => JSON.stringify(agendaShown(agenda));
+const NO_SEED: AgendaSeed<RunPlan> = {};
+/** The run sheet as the client's agenda line reads it: names only. */
+const agendaNames = (sheet: RunSheet): AgendaLine => ({ ...sheet, items: sheet.items.map((item) => item.name) });
+const shownKey = (sheet: RunSheet) => JSON.stringify(agendaShown(agendaNames(sheet)));
 type RecordingPref = { enabled: boolean; revision: number };
 type ActiveRecorder = { recorder: DualChannelRecorder; revision: number };
 
@@ -257,6 +269,10 @@ type StageProps = {
   /** False while the Cockpit is hidden under another mode: the call carries on, the hotkeys stand down. */
   active: boolean;
   expanded: boolean;
+  /** Expanded with room for the run sheet layout. */
+  wide: boolean;
+  clientName: string;
+  onHelp: () => void;
   onExpand: (expanded: boolean) => void;
   onEnd: (review?: Promise<ClipReview | null>) => void;
   onDropped: () => void;
@@ -277,8 +293,8 @@ type StageProps = {
   onShowOnCallChange?: (show: ShowOnCall | null) => void;
   /** Hears the frame tray's "Show on call" sender while joined with the client, and null otherwise. */
   onShowFrameChange?: (show: ShowFrame | null) => void;
-  /** Each loaded day's published exercise names in plan order, by day; the agenda line starts from today's (#611). */
-  agendaSeed: AgendaSeed;
+  /** Each loaded day's published exercises in plan order, by day; the run sheet and agenda line start from today's (#611). */
+  agendaSeed: AgendaSeed<RunPlan>;
 };
 
 /** Everything inside a joined call. Rendered under the provider so the meeting hooks apply. */
@@ -286,6 +302,9 @@ function Stage({
   session,
   active,
   expanded,
+  wide,
+  clientName,
+  onHelp,
   onExpand,
   onEnd,
   onDropped,
@@ -344,7 +363,7 @@ function Stage({
   const [shown, setShown] = useState<ShownMedia>(null);
   const demo = shown?.kind === 'anatomy' ? shown : null;
   useEffect(() => {
-    if (demo && panel) panel.closest('.live-rail')?.scrollTo({ top: 0 });
+    if (demo && panel) panel.closest('.live-rail, .live-side')?.scrollTo({ top: 0 });
   }, [demo, panel]);
   const shownRef = useRef<ShownMedia>(null);
   // Bumped by every show and Hide, so a demo that is still loading cannot replace a later choice.
@@ -366,10 +385,10 @@ function Stage({
   const [stageImageFailed, setStageImageFailed] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const joinedAtRef = useRef(Date.now());
-  // The agenda line (#611): every call starts from today's workout, off, on the first line; nothing is kept across a reload.
+  // The run sheet, whose names are the agenda line (#611): every call starts from today's workout, off, on the first line; nothing is kept across a reload.
   // agendaRef is the latest, for sends, retries and the arrow keys; agendaDelivered is what the client's screen in this
   // connection is known to have, so a failed send of that same state says nothing.
-  const [agenda, setAgenda] = useState(() => seedAgendaLine(todaysNames(agendaSeed, localDateStamp())));
+  const [agenda, setAgenda] = useState<RunSheet>(() => seedAgendaLine(todaysItems(agendaSeed, localDateStamp()).map(runItem)));
   const agendaRef = useRef(agenda);
   const agendaDelivered = useRef<string | null>(null);
   // Counts the client's connections, so a send that resolves after a rejoin is not taken as delivered to the new screen.
@@ -419,12 +438,24 @@ function Stage({
     return () => window.clearInterval(timer);
   }, [joined]);
 
-  // Escape collapses the stage.
+  // The search over the run sheet, and the last finished set while it can be taken back.
+  const [picker, setPicker] = useState<RunPicker | null>(null);
+  const pickerRef = useRef(picker);
+  pickerRef.current = wide ? picker : null;
+  const [lastSet, setLastSet] = useState<{ id: string; label: string; line: string; count: number; timerId: number | null } | null>(null);
+  const sideNoteRef = useRef<HTMLTextAreaElement>(null);
+  const imageRef = useRef<HTMLInputElement>(null);
+  const [dropping, setDropping] = useState(false);
+
+  // Escape collapses the stage, or first closes the search.
   useEffect(() => {
     if (!expanded) return;
     // Frame markup's dialog takes its own Escape; require a fresh, unmodified, non-composing Escape so holding Escape to dismiss a dialog does not also collapse the stage.
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing && !event.repeat && !(event.metaKey || event.ctrlKey || event.altKey) && !document.querySelector('dialog[open]')) onExpand(false);
+      if (event.key === 'Escape' && !event.isComposing && !event.repeat && !(event.metaKey || event.ctrlKey || event.altKey) && !document.querySelector('dialog[open]')) {
+        if (pickerRef.current) setPicker(null);
+        else onExpand(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -718,24 +749,26 @@ function Stage({
    * since; neither the retry nor the note happens for a state the client
    * already has, say from a join resend.
    */
-  const sendAgenda = (next: AgendaLine) => {
+  const sendAgenda = (next: RunSheet) => {
     agendaRef.current = next;
     setAgenda(next);
     const key = shownKey(next);
     const arrived = () => agendaDelivered.current === key;
+    // A finished set changes the sheet but not what the client sees, so the names decide whether this send is still the latest.
+    const latest = () => shownKey(agendaRef.current) === key;
     const send = (retry: boolean) => {
       const connection = agendaConnection.current;
-      broadcast(agendaLineMessage(agendaShown(next))).then(
+      broadcast(agendaLineMessage(agendaShown(agendaNames(next)))).then(
         () => {
           // A send that resolves after a rejoin says nothing about the new screen: no delivery, and the note stays.
           if (agendaConnection.current !== connection) return;
           agendaDelivered.current = key;
-          if (agendaRef.current === next) setAgendaUnsent(false);
+          if (latest()) setAgendaUnsent(false);
         },
         () => {
-          if (agendaRef.current !== next) return;
+          if (!latest()) return;
           if (arrived()) setAgendaUnsent(false);
-          else if (retry) window.setTimeout(() => { if (agendaRef.current === next && !arrived()) send(false); }, BROADCAST_RETRY_MS);
+          else if (retry) window.setTimeout(() => { if (latest() && !arrived()) send(false); }, BROADCAST_RETRY_MS);
           else setAgendaUnsent(true);
         },
       );
@@ -743,26 +776,34 @@ function Stage({
     send(true);
   };
   /** A line added or dropped: today's workout no longer fills the list. */
-  const editAgenda = (next: AgendaLine) => {
+  const editAgenda = (next: RunSheet) => {
     agendaPristine.current = false;
     sendAgenda(next);
+  };
+  /** A change to the run sheet, sent only when it changes what the client sees. */
+  const updateSheet = (next: RunSheet) => {
+    if (shownKey(next) !== shownKey(agendaRef.current)) { editAgenda(next); return; }
+    agendaPristine.current = false;
+    agendaRef.current = next;
+    setAgenda(next);
   };
 
   // Today's workout loaded after the call joined: it fills a list nobody has touched yet.
   useEffect(() => {
     if (!agendaPristine.current) return;
-    const next = lateSeedAgendaLine(agendaRef.current, todaysNames(agendaSeed, localDateStamp()));
+    const next = lateSeedAgendaLine(agendaRef.current, todaysItems(agendaSeed, localDateStamp()).map(runItem));
     if (next !== agendaRef.current) sendAgenda(next);
   }, [agendaSeed]);
 
   // Each timer's id is its start time, so it stays unique across a reload of this pane,
   // and always above the last one's, so two starts in one millisecond still differ.
-  const startTimer = (ms: number) => {
+  const startTimer = (ms: number, count = boardRef.current.count) => {
     primeChime();
     setTimerEnded(false);
     const { timer: last, endedId } = boardRef.current;
     const id = Math.max(Date.now(), (last?.id ?? endedId ?? 0) + 1);
-    sendBoard({ ...boardRef.current, timer: { state: 'running', endsAt: Date.now() + ms, id }, endedId: null });
+    sendBoard({ count, timer: { state: 'running', endsAt: Date.now() + ms, id }, endedId: null });
+    return id;
   };
   const customMs = parseDuration(customTime);
 
@@ -777,10 +818,10 @@ function Stage({
       const { count, timer, endedId } = boardRef.current;
       void broadcast(signalBoardMessage({ count, timer: signalTimer(timer, endedId, Date.now()) })).catch(() => {});
       const line = agendaRef.current;
-      void broadcast(agendaLineMessage(agendaShown(line))).then(() => {
+      void broadcast(agendaLineMessage(agendaShown(agendaNames(line)))).then(() => {
         if (agendaConnection.current !== connection) return;
         agendaDelivered.current = shownKey(line);
-        if (agendaRef.current === line) setAgendaUnsent(false);
+        if (shownKey(agendaRef.current) === shownKey(line)) setAgendaUnsent(false);
       }, () => {});
     };
     send();
@@ -813,7 +854,7 @@ function Stage({
     return () => window.clearTimeout(timeout);
   }, [timerEnded]);
 
-  const { live, focusLiveNote } = useContext(ExerciseAgendaContext);
+  const { live, workouts, focusLiveNote, startNote, noteError } = useContext(ExerciseAgendaContext);
   const [confirmEnd, setConfirmEnd] = useState(false);
   useEffect(() => { if (ending) setConfirmEnd(false); }, [ending]);
   // Keep the last successful step across Hide and ad hoc shows, but highlight
@@ -829,6 +870,44 @@ function Stage({
     }).catch(() => {}); // Show reports loading and broadcast failures.
   };
 
+  const currentItem = agenda.items[agenda.index];
+  const plannedRest = currentItem ? parseRest(currentItem.rest) : null;
+  /** One set done: it goes in the note with the count, the count clears, and the planned rest starts, in one change to the client's board. */
+  const finishCurrentSet = () => {
+    const item = agendaRef.current.items[agendaRef.current.index];
+    if (!item) return;
+    const { sheet, rest } = finishSet(agendaRef.current);
+    const { count } = boardRef.current;
+    const line = setNoteLine(item, count);
+    const note = live?.view().agenda.liveNote ?? '';
+    const noted = `${note}${note && !note.endsWith('\n') ? '\n' : ''}${line}`;
+    const fits = Boolean(live) && noted.length <= NOTE_LIMIT;
+    if (fits) live?.setNote(noted);
+    let timerId: number | null = null;
+    if (rest) timerId = startTimer(rest, 0);
+    else if (count) sendBoard({ ...boardRef.current, count: 0 });
+    updateSheet(sheet);
+    setLastSet({ id: item.id, label: `${item.name}, set ${item.done + 1} ${fits ? 'is in the note' : 'done'}.`, line: fits ? line : '', count, timerId });
+  };
+  /** Takes back the last finished set: its line in the note if nothing was typed after it, its rest if still running, and its count. */
+  const undoLastSet = () => {
+    if (!lastSet) return;
+    const note = live?.view().agenda.liveNote ?? '';
+    if (lastSet.line && note.endsWith(lastSet.line)) live?.setNote(note.slice(0, -lastSet.line.length).replace(/\n$/, ''));
+    const { timer: running, endedId, count } = boardRef.current;
+    const resting = running && running.id === lastSet.timerId;
+    sendBoard({ count: count || lastSet.count, timer: resting ? null : running, endedId: resting ? null : endedId });
+    updateSheet(undoSet(agendaRef.current, lastSet.id));
+    setLastSet(null);
+  };
+  /** Swaps and additions close the search and leave the set's undo behind, as it names the old exercise. */
+  const changeExercises = (next: RunSheet) => {
+    setPicker(null);
+    setLastSet(null);
+    updateSheet(next);
+  };
+  const showChoice = ({ name, demo: chosen }: RunChoice) => { if (chosen) void showDemo(name, chosen).catch(() => {}); };
+
   const hasExercises = exercises.length > 0;
   const canHandleHotkey = (hotkey: SignalHotkey): boolean => {
     if (hotkey.kind === 'moment' || hotkey.kind === 'recordSet') return clips.phase === 'on' && !ending;
@@ -837,7 +916,8 @@ function Stage({
     if (hotkey.kind === 'camera') return !demo && !restoring && !camera.pending && !ending;
     if (hotkey.kind === 'mic' || hotkey.kind === 'expand' || hotkey.kind === 'fit') return true;
     if (hotkey.kind === 'quiet') return Boolean(clientId || quiet);
-    if (hotkey.kind === 'note') return Boolean(focusLiveNote);
+    if (hotkey.kind === 'note') return Boolean(wide ? live || startNote : focusLiveNote);
+    if (hotkey.kind === 'setDone') return Boolean(wide && !picker && clientId && !ending && currentItem && !isFinished(currentItem));
     if (hotkey.kind === 'end') return !ending;
     if (hotkey.kind === 'agendaStep') return Boolean(clientId && agendaRef.current.items.length);
     if (hotkey.kind === 'exerciseStep') return Boolean(clientId && hasExercises);
@@ -852,7 +932,13 @@ function Stage({
     else if (hotkey.kind === 'camera') void camera.toggle();
     else if (hotkey.kind === 'expand') onExpand(!expanded);
     else if (hotkey.kind === 'fit') setFit((currentFit) => (currentFit === 'contain' ? 'cover' : 'contain'));
-    else if (hotkey.kind === 'note') {
+    else if (hotkey.kind === 'setDone') finishCurrentSet();
+    else if (hotkey.kind === 'note' && wide) {
+      const note = sideNoteRef.current;
+      if (!note) { startNote?.(); return; }
+      note.focus();
+      note.setSelectionRange(note.value.length, note.value.length);
+    } else if (hotkey.kind === 'note') {
       if (expanded) onExpand(false);
       focusLiveNote?.();
     } else if (hotkey.kind === 'end') setConfirmEnd(true);
@@ -860,7 +946,11 @@ function Stage({
     else if (hotkey.kind === 'grab') void grab();
     else if (hotkey.kind === 'moment') clips.actions.current?.mark();
     else if (hotkey.kind === 'recordSet') clips.actions.current?.record('set');
-    else if (hotkey.kind === 'search') searchRef.current?.focus();
+    else if (hotkey.kind === 'search' && wide) {
+      const search = document.querySelector<HTMLInputElement>('.live-side .run-search');
+      if (search) search.focus();
+      else setPicker({ swap: agendaRef.current.items[agendaRef.current.index]?.id ?? null });
+    } else if (hotkey.kind === 'search') searchRef.current?.focus();
     // Always sent, so a Hide that did not arrive can be sent again.
     else if (hotkey.kind === 'hide') hide();
     else if (hotkey.kind === 'presentation') demoShortcut.current?.(hotkey.key);
@@ -873,7 +963,7 @@ function Stage({
       const next = stepAgendaLine(agendaRef.current, hotkey.delta);
       if (next !== agendaRef.current) sendAgenda(next);
     } else if (current.timer) sendBoard({ ...current, timer: toggleTimer(current.timer, Date.now()) });
-    else startTimer(customMs ?? DEFAULT_TIMER_MS);
+    else startTimer((wide ? plannedRest : customMs) ?? DEFAULT_TIMER_MS);
   };
   const canHandleHotkeyRef = useRef(canHandleHotkey);
   canHandleHotkeyRef.current = canHandleHotkey;
@@ -935,6 +1025,161 @@ function Stage({
   const stageFit: 'contain' | 'cover' = surface === 'image' || demo ? 'contain' : fit;
   const orientation = stageOrientation(stageAspect);
 
+  const canClip = joined && clients.length === 1 && remoteVideo && (!ending || clips.phase === 'finishing');
+  // Shared by the rail and the wide layout.
+  const demoPanel = demo && (
+    <section className="live-demo-panel" aria-label="Present 3D demo">
+      <div className="live-demo-heading">
+        <strong>{demo.name}</strong>
+        <button type="button" className="ledger-button" data-small aria-keyshortcuts="X" onClick={hide}>Hide</button>
+      </div>
+      {client && (
+        <p role="status" className={playback === 'failed' || showNote ? 'live-error' : 'live-hint'}>
+          {showNote ?? (playback === 'failed' ? 'No video confirmation from the client'
+            : playback === 'started' ? 'Client video confirmed'
+            : showSettled ? 'Waiting for client video' : 'Preparing movement…')}
+        </p>
+      )}
+      <div ref={setPanel} />
+    </section>
+  );
+  const soundButton = soundBlocked && !quiet && (
+    <button type="button" className="ledger-button" data-small onClick={() => {
+      // Safari only lets play() start sound inside the click itself.
+      const plays = [...document.querySelectorAll<HTMLAudioElement>('.live-pane audio')].filter((audio) => audio.srcObject).map((audio) => audio.play());
+      Promise.all(plays).then(() => setSoundBlocked(false), () => setUnlock((n) => n + 1));
+    }}>Turn on sound</button>
+  );
+  const drawTools = (
+    <LiveDrawingTools tool={tool} setTool={setTool} colour={colour} setColour={setColour} disabled={drawOff}
+      canUndo={!!marks.length} canClear={!!marks.length || unsent}
+      onUndo={() => sendMarks(marksRef.current.slice(0, -1))} onClear={() => sendMarks([])} />
+  );
+  const drawNotes = (
+    <>
+      {drawOff && <span className="live-hint live-draw-off">{!showSettled ? "Drawing waits until the client's screen has changed." : shown?.kind === 'image' ? 'Drawing is off while the client sees the image. Press Draw on it to mark it.' : 'Drawing is off while the client sees the demo.'}</span>}
+      {drawNote && <span className={drawNote.error ? 'live-error' : 'live-note'} role={drawNote.error ? 'alert' : 'status'}>{drawNote.text}</span>}
+    </>
+  );
+  const firstName = clientName.split(' ')[0] || 'Client';
+  const recordingLabel = recordingActive ? 'Recording audio' : !session.transcribeOnEnd ? 'Audio recording off' : canDiscard ? 'Transcript only, local audio failed' : 'Recording stopped';
+  const wideBar = (
+    <header className="live-bar">
+      <strong>{clientName}</strong>
+      <span className="live-bar-status" data-live={client ? '' : undefined} role="status">{status}</span>
+      {canDiscard || canRetryRemoteRevoke ? (
+        <LiveMenu label={revoking ? 'Working…' : recordingLabel} name={`Recording options: ${recordingLabel}`}>
+          {canDiscard && <>
+            <button type="button" className="live-button" disabled={revoking} onClick={() => onRevokeRecording(true)}>Discard this recording only</button>
+            <button type="button" className="live-button" data-danger disabled={revoking} onClick={() => onRevokeRecording(false)}>Discard and turn off future recording</button>
+          </>}
+          {!recordingActive && canRetryRemoteRevoke && <button type="button" className="live-button" data-danger disabled={revoking} onClick={onRetryRemoteRevoke}>{revoking ? 'Retrying…' : 'Retry Cloudflare revoke'}</button>}
+        </LiveMenu>
+      ) : <span className="live-bar-note">{recordingLabel}</span>}
+      <span className="live-bar-gap" />
+      <button type="button" className="live-button" data-off={!audioOn || undefined} aria-pressed={audioOn} aria-keyshortcuts="M" onClick={toggleMic}>{audioOn ? 'Mic on' : 'Mic off'} <kbd>M</kbd></button>
+      {!demo && !restoring && <button type="button" className="live-button" data-off={!camera.on || undefined} aria-pressed={camera.on} aria-keyshortcuts="C" disabled={camera.pending || ending} onClick={camera.toggle}>{camera.on ? 'Camera on' : 'Camera off'} <kbd>C</kbd></button>}
+      <button type="button" className="live-button" data-off={quiet || undefined} aria-pressed={!quiet} aria-keyshortcuts="Q" title="Client sound on this device only" disabled={!client && !quiet} onClick={toggleQuiet}>Client sound {quiet ? 'off' : 'on'} <kbd>Q</kbd></button>
+      <LiveMenu label="Setup">
+        {!demo && !restoring && (
+          <label>Camera
+            <select aria-label="Camera source" title={camera.label} value={camera.selected?.device.deviceId ?? ''} onChange={(event) => camera.select(event.currentTarget.value)} disabled={camera.pending || ending || !camera.options.length}>
+              {!camera.selected && <option value="" disabled>{camera.label}</option>}
+              {camera.options.map(({ device, name }) => <option key={device.deviceId} value={device.deviceId}>{name}</option>)}
+            </select>
+          </label>
+        )}
+        {!demo && camera.listFailed && <button type="button" className="live-button" onClick={camera.retry}>Retry camera list</button>}
+        <button type="button" className="live-button" aria-keyshortcuts="F" onClick={() => setFit(fit === 'contain' ? 'cover' : 'contain')}>{fit === 'contain' ? 'Fill frame' : 'Fit frame'} <kbd>F</kbd></button>
+        {canClip && clips.phase !== 'on' && <ClipControls clips={clips} />}
+      </LiveMenu>
+      <button type="button" className="live-button live-shortcuts" data-quiet aria-haspopup="dialog" aria-keyshortcuts="?" onClick={onHelp}><kbd>?</kbd> Shortcuts</button>
+      <button type="button" className="live-button" aria-keyshortcuts="E" onClick={() => onExpand(false)}>Collapse <kbd>E</kbd></button>
+      <button type="button" className="live-button" data-danger aria-keyshortcuts="H" disabled={ending} onClick={() => setConfirmEnd(true)}>{ending ? 'Ending…' : 'End session'} <kbd>H</kbd></button>
+    </header>
+  );
+  const alerts = [
+    videoError, micError, error, camera.error,
+    boardUnsent && 'The count did not reach the client',
+    agendaUnsent && 'The agenda did not reach the client',
+    !demo && showNote,
+  ].filter(Boolean);
+  // The clip controls show their own note once on; until then they are in Setup, where it would go unseen.
+  const notices = [recordingNote, clips.phase !== 'on' && clips.state.note].filter(Boolean);
+  const onScreen = showBusy ? `${showBusy.toLowerCase()}…` : shown ? shown.name || 'an image' : camera.on ? 'your camera' : 'no picture, your camera is off';
+  const heading = workouts?.[localDateStamp()]?.heading.split(' · ').slice(1).join(' · ');
+  const wideParts = (
+    <>
+      <div className="live-strip">
+        {client && !demo && (
+          <div className="live-draw" role="toolbar" aria-label="Draw on the call" aria-disabled={drawOff || undefined}>
+            <button type="button" className="ledger-button" data-small aria-keyshortcuts="G" disabled={!remoteVideo} onClick={() => void grab()}>Grab frame <kbd>G</kbd></button>
+            <button type="button" className="ledger-button" data-small onClick={() => imageRef.current?.click()}>Show an image</button>
+            {shown?.kind === 'image' && <button type="button" className="ledger-button" data-small data-primary onClick={toggleDrawOnImage}>{onImage ? 'Back to live' : 'Draw on it'}</button>}
+            {drawTools}
+            {drawNotes}
+          </div>
+        )}
+        <input ref={imageRef} type="file" accept={IMAGE_ACCEPT} hidden aria-label="Image to show" onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) showFile(file);
+        }} />
+      </div>
+      <aside
+        className="live-side"
+        data-drop={dropping || undefined}
+        onDragOver={(event) => { if (client && event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDropping(true); } }}
+        onDragLeave={() => setDropping(false)}
+        onDrop={(event) => {
+          setDropping(false);
+          const file = event.dataTransfer.files[0];
+          if (!client || !file) return;
+          event.preventDefault();
+          showFile(file);
+        }}
+      >
+        {(alerts.length > 0 || notices.length > 0 || (soundBlocked && !quiet)) && (
+          <div className="live-side-alerts">
+            {soundButton}
+            {alerts.map((text) => <p key={String(text)} className="live-error" role="alert">{text}</p>)}
+            {notices.map((text) => <p key={String(text)} className="live-note" role="status">{text}</p>)}
+          </div>
+        )}
+        {demoPanel}
+        {canClip && clips.phase === 'on' && <ClipControls clips={clips} />}
+        <LiveRunSheet
+          sheet={agenda}
+          title={heading || 'Today'}
+          ready={Boolean(client) && !ending}
+          shownName={shown?.name || null}
+          lastSet={lastSet?.label ?? null}
+          picker={picker}
+          prepared={exercises.filter((item) => !agenda.items.some((line) => line.name === item.name))}
+          onPicker={setPicker}
+          onFinish={finishCurrentSet}
+          onUndo={undoLastSet}
+          onSelect={(index) => updateSheet(selectAgendaLine(agenda, index))}
+          onDrop={(index) => changeExercises(dropAgendaLine(agenda, index))}
+          onMoveOn={() => updateSheet(moveOn(agenda))}
+          onSwap={(id, choice) => changeExercises(swapRunItem(agenda, id, choice))}
+          onAdd={(choice) => changeExercises(addRunItem(agenda, choice))}
+          onShow={showChoice}
+          onHide={hide}
+          onShowPrepared={showExercise}
+        />
+        <LiveSideNote live={live} noteRef={sideNoteRef} onStart={startNote} error={noteError} />
+        <section className="live-sees" aria-label="On the client's screen">
+          <p>{client ? <>{firstName} sees <b>{[board.count ? `${board.count} ${board.count === 1 ? 'rep' : 'reps'}` : '', timer ? 'the timer' : '', agenda.on && currentItem ? 'now and next' : '', onScreen].filter(Boolean).join(', ')}</b></> : `${firstName} is not in the call yet`}</p>
+          {client && <div>
+            <button type="button" className="live-button" aria-pressed={agenda.on} aria-keyshortcuts="O" aria-label="Agenda on the client's screen" onClick={() => sendAgenda({ ...agenda, on: !agenda.on })}>{agenda.on ? 'Hide' : 'Show'} now and next <kbd>O</kbd></button>
+            {(shown || showBusy || hiding) && !demo && <button type="button" className="live-button" aria-keyshortcuts="X" onClick={hide}>Hide {shown?.kind === 'image' && !shown.name ? 'image' : 'demo'} <kbd>X</kbd></button>}
+          </div>}
+        </section>
+      </aside>
+    </>
+  );
+
   return (
     <div
       className="live-stage"
@@ -942,7 +1187,10 @@ function Stage({
       data-orientation={orientation}
       data-fit={stageFit}
       style={{ '--live-aspect': String(stageAspect) } as CSSProperties}
+      // A clicked button gives focus back, so Enter and Space stay the set's keys rather than pressing it again.
+      onClick={wide ? (event) => { if (event.detail) (event.target as Element).closest<HTMLElement>('button, summary, input[type=checkbox]')?.blur(); } : undefined}
     >
+      {wide && wideBar}
       <div className="live-stage-media">
         <div className="live-videos">
           {client ? (
@@ -1011,166 +1259,152 @@ function Stage({
             </div>
           )}
         </div>
+        {wide && client && (
+          <LiveHud count={board.count} timer={timer} timerEnded={timerEnded} planned={plannedRest}
+            onCount={(delta) => sendBoard({ ...board, count: stepCount(board.count, delta) })}
+            onReset={() => sendBoard({ ...board, count: 0 })}
+            onStart={startTimer}
+            onToggle={() => { if (timer) sendBoard({ ...board, timer: toggleTimer(timer, Date.now()) }); }}
+            onStop={() => sendBoard({ ...board, timer: null, endedId: null })} />
+        )}
       </div>
-      <div className="live-rail">
-        {demo && (
-          <section className="live-demo-panel" aria-label="Present 3D demo">
-            <div className="live-demo-heading">
-              <strong>{demo.name}</strong>
-              <button type="button" className="ledger-button" data-small aria-keyshortcuts="X" onClick={hide}>Hide</button>
-            </div>
-            {client && (
-              <p role="status" className={playback === 'failed' || showNote ? 'live-error' : 'live-hint'}>
-                {showNote ?? (playback === 'failed' ? 'No video confirmation from the client'
-                  : playback === 'started' ? 'Client video confirmed'
-                  : showSettled ? 'Waiting for client video' : 'Preparing movement…')}
-              </p>
-            )}
-            <div ref={setPanel} />
-          </section>
-        )}
-        {videoError && <p className="live-error" role="alert">{videoError}</p>}
-        {soundBlocked && !quiet && (
-          <button type="button" className="ledger-button" data-small onClick={() => {
-            // Safari only lets play() start sound inside the click itself.
-            const plays = [...document.querySelectorAll<HTMLAudioElement>('.live-pane audio')].filter((audio) => audio.srcObject).map((audio) => audio.play());
-            Promise.all(plays).then(() => setSoundBlocked(false), () => setUnlock((n) => n + 1));
-          }}>Turn on sound</button>
-        )}
-        <div className="live-controls">
-          <button type="button" className="ledger-button" data-small aria-pressed={audioOn} aria-keyshortcuts="M" title="Toggle microphone (M)" onClick={toggleMic}>{audioOn ? 'Mic on' : 'Mic off'}</button>
-          <button type="button" className="ledger-button" data-small aria-pressed={!quiet} aria-keyshortcuts={client || quiet ? 'Q' : undefined}
-            title="Toggle client sound on this device only (Q)" disabled={!client && !quiet} onClick={toggleQuiet}>
-            Client sound {quiet ? 'off' : 'on'}{client && ' (Q)'}
-          </button>
-          {!demo && !restoring && <div className="live-camera" aria-busy={camera.pending}>
-            <button type="button" className="ledger-button" data-small aria-pressed={camera.on} aria-keyshortcuts="C" title="Toggle camera (C)" disabled={camera.pending || ending} onClick={camera.toggle}>{camera.on ? 'Camera on' : 'Camera off'}</button>
-            <select className="ledger-button" data-small aria-label="Camera source" title={`${camera.label} · Your choice is saved in this browser`}
-              value={camera.selected?.device.deviceId ?? ''} onChange={event => camera.select(event.currentTarget.value)}
-              disabled={camera.pending || ending || !camera.options.length}>
-              {!camera.selected && <option value="" disabled>{camera.label}</option>}
-              {camera.options.map(({ device, name }) => <option key={device.deviceId} value={device.deviceId}>{name}</option>)}
-            </select>
-          </div>}
-          {!demo && camera.listFailed && <button type="button" className="ledger-button" data-small onClick={camera.retry}>Retry camera list</button>}
-          {camera.error && <p className="live-error" role="alert">{camera.error}</p>}
-          <button type="button" className="ledger-button" data-small aria-keyshortcuts="F" title="Toggle Fill / Fit frame (F)" onClick={() => setFit(fit === 'contain' ? 'cover' : 'contain')}>{fit === 'contain' ? 'Fill frame' : 'Fit frame'}</button>
-          <button type="button" className="ledger-button" data-small aria-keyshortcuts="E" title={expanded ? 'Collapse stage (E or Esc)' : 'Expand stage (E)'} onClick={() => onExpand(!expanded)}>{expanded ? 'Collapse' : 'Expand'}</button>
-          {canDiscard && <>
-            <button type="button" className="ledger-button" data-small disabled={revoking} onClick={() => onRevokeRecording(true)}>
-              Discard this recording only
+      {wide ? wideParts : (
+        <div className="live-rail">
+          {demoPanel}
+          {videoError && <p className="live-error" role="alert">{videoError}</p>}
+          {soundButton}
+          <div className="live-controls">
+            <button type="button" className="ledger-button" data-small aria-pressed={audioOn} aria-keyshortcuts="M" title="Toggle microphone (M)" onClick={toggleMic}>{audioOn ? 'Mic on' : 'Mic off'}</button>
+            <button type="button" className="ledger-button" data-small aria-pressed={!quiet} aria-keyshortcuts={client || quiet ? 'Q' : undefined}
+              title="Toggle client sound on this device only (Q)" disabled={!client && !quiet} onClick={toggleQuiet}>
+              Client sound {quiet ? 'off' : 'on'}{client && ' (Q)'}
             </button>
-            <button type="button" className="ledger-button" data-small data-danger disabled={revoking} onClick={() => onRevokeRecording(false)}>
-              Discard and turn off future recording
-            </button>
-          </>}
-          {!recordingActive && canRetryRemoteRevoke && (
-            <button type="button" className="ledger-button" data-small data-danger disabled={revoking} onClick={onRetryRemoteRevoke}>
-              {revoking ? 'Retrying…' : 'Retry Cloudflare revoke'}
-            </button>
-          )}
-          <button type="button" className="ledger-button" data-small data-danger aria-keyshortcuts="H" title="End session (H, asks to confirm)" disabled={ending} onClick={endCall}>{ending ? 'Ending…' : 'End session'}</button>
-        </div>
-        {joined && clients.length === 1 && remoteVideo && (!ending || clips.phase === 'finishing') && <ClipControls clips={clips} />}
-        {!client && <ExerciseAgenda />}
-        {client && (
-          <section className="live-signal" aria-label="On the client's screen">
-            <h3>On the client's screen</h3>
-            <div className="live-signal-row">
-              <span className="live-signal-label">Reps</span>
-              <button type="button" className="ledger-button" data-small aria-label="One rep fewer" disabled={!board.count} onClick={() => sendBoard({ ...board, count: stepCount(board.count, -1) })}>−</button>
-              <span className="live-readout" aria-label="Count on the client's screen">{board.count}</span>
-              <button type="button" className="ledger-button" data-small aria-label="One more rep" onClick={() => sendBoard({ ...board, count: stepCount(board.count, 1) })}>+</button>
-              <button type="button" className="ledger-button" data-small disabled={!board.count} onClick={() => sendBoard({ ...board, count: 0 })}>Reset</button>
-            </div>
-            <p className="live-hint">Space +1 · Backspace −1 · 0 reset</p>
-            <form className="live-signal-row" onSubmit={(event) => { event.preventDefault(); if (customMs) startTimer(customMs); }}>
-              <span className="live-signal-label">Timer</span>
-              {TIMER_PRESETS.map((preset) => (
-                <button key={preset.label} type="button" className="ledger-button" data-small onClick={() => startTimer(preset.ms)}>{preset.label}</button>
-              ))}
-              <input value={customTime} onChange={(event) => setCustomTime(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing && !event.repeat && !(event.metaKey || event.ctrlKey || event.altKey)) { event.stopPropagation(); event.currentTarget.blur(); } }} placeholder="0:45" aria-label="Custom time" inputMode="numeric" />
-              <button type="submit" className="ledger-button" data-small disabled={!customMs}>Start</button>
-              {timer && (
-                <>
-                  <button type="button" className="ledger-button" data-small onClick={() => sendBoard({ ...board, timer: toggleTimer(timer, Date.now()) })}>{timer.state === 'running' ? 'Pause' : 'Resume'}</button>
-                  <button type="button" className="ledger-button" data-small onClick={() => sendBoard({ ...board, timer: null, endedId: null })}>Stop</button>
-                </>
-              )}
-              {(timer || timerEnded) && (
-                <span className="live-readout" aria-label="Timer on the client's screen" data-state={timer?.state ?? 'ended'}>
-                  {formatCountdown(timer ? remainingMs(timer, Date.now()) : 0)}
-                </span>
-              )}
-            </form>
-            <p className="live-hint">1 2 3 start · T pause</p>
-            {boardUnsent && <p className="live-error" role="alert">The count did not reach the client</p>}
-            <ExerciseAgenda onShow={showExercise} currentId={showSettled && step?.media === shown ? step?.id : undefined} />
-            <LiveShowRow
-              shown={shown}
-              busy={showBusy}
-              hiding={hiding}
-              note={demo ? null : showNote}
-              searchRef={searchRef}
-              onImage={onImage}
-              onShowDemo={(exercise) => void showDemo(exercise.name, exercise.demo).catch(() => {})}
-              onShowFile={showFile}
-              onHide={hide}
-              onDrawToggle={toggleDrawOnImage}
-            />
-            <LiveAgendaRow
-              agenda={agenda}
-              unsent={agendaUnsent}
-              onToggle={() => sendAgenda({ ...agenda, on: !agenda.on })}
-              onStep={(delta) => sendAgenda(stepAgendaLine(agenda, delta))}
-              onSelect={(index) => sendAgenda(selectAgendaLine(agenda, index))}
-              onDrop={(index) => editAgenda(dropAgendaLine(agenda, index))}
-              onAdd={(text) => editAgenda(addAgendaLine(agenda, text))}
-            />
-          </section>
-        )}
-        {client && !demo && (
-          <div className="live-draw" role="toolbar" aria-label="Draw on the call" aria-disabled={drawOff || undefined}>
-            <button type="button" className="ledger-button" data-small data-primary disabled={!remoteVideo} onClick={() => void grab()}>Grab frame</button>
-            <LiveDrawingTools tool={tool} setTool={setTool} colour={colour} setColour={setColour} disabled={drawOff}
-              canUndo={!!marks.length} canClear={!!marks.length || unsent}
-              onUndo={() => sendMarks(marksRef.current.slice(0, -1))} onClear={() => sendMarks([])} />
-            {drawOff && <span className="live-hint live-draw-off">{!showSettled ? "Drawing waits until the client's screen has changed." : shown?.kind === 'image' ? 'Drawing is off while the client sees the image. Press Draw on it to mark it.' : 'Drawing is off while the client sees the demo.'}</span>}
-            {drawNote && <span className={drawNote.error ? 'live-error' : 'live-note'} role={drawNote.error ? 'alert' : 'status'}>{drawNote.text}</span>}
-          </div>
-        )}
-        {recordingNote && <p className="live-note" role="status">{recordingNote}</p>}
-        {micError && <p className="live-error" role="alert">{micError}</p>}
-        {error && <p className="live-error" role="alert">{error}</p>}
-        {confirmEnd && (
-          <CoachDialog open onClose={() => setConfirmEnd(false)} aria-labelledby="live-end-title" aria-describedby="live-end-description" className="live-confirm-dialog">
-            <div className="live-dialog-head">
-              <h2 id="live-end-title">End live session?</h2>
-            </div>
-            <div className="live-confirm-body">
-              <p id="live-end-description">
-                This ends the live call for you and the client.
-                {recordingActive ? ' Stereo recording will stop and archive to Sessions.' : canDiscard && session.transcribeOnEnd ? ' It will still be transcribed. Discard this recording first to prevent that.' : ''}
-              </p>
-            </div>
-            <div className="live-dialog-foot">
-              <button type="button" className="ledger-button" autoFocus onClick={() => setConfirmEnd(false)}>Cancel</button>
-              <button
-                type="button"
-                className="ledger-button"
-                data-danger
-                disabled={ending}
-                onClick={() => {
-                  setConfirmEnd(false);
-                  endCall();
-                }}
-              >
-                {ending ? 'Ending…' : 'End session'}
+            {!demo && !restoring && <div className="live-camera" aria-busy={camera.pending}>
+              <button type="button" className="ledger-button" data-small aria-pressed={camera.on} aria-keyshortcuts="C" title="Toggle camera (C)" disabled={camera.pending || ending} onClick={camera.toggle}>{camera.on ? 'Camera on' : 'Camera off'}</button>
+              <select className="ledger-button" data-small aria-label="Camera source" title={`${camera.label} · Your choice is saved in this browser`}
+                value={camera.selected?.device.deviceId ?? ''} onChange={event => camera.select(event.currentTarget.value)}
+                disabled={camera.pending || ending || !camera.options.length}>
+                {!camera.selected && <option value="" disabled>{camera.label}</option>}
+                {camera.options.map(({ device, name }) => <option key={device.deviceId} value={device.deviceId}>{name}</option>)}
+              </select>
+            </div>}
+            {!demo && camera.listFailed && <button type="button" className="ledger-button" data-small onClick={camera.retry}>Retry camera list</button>}
+            {camera.error && <p className="live-error" role="alert">{camera.error}</p>}
+            <button type="button" className="ledger-button" data-small aria-keyshortcuts="F" title="Toggle Fill / Fit frame (F)" onClick={() => setFit(fit === 'contain' ? 'cover' : 'contain')}>{fit === 'contain' ? 'Fill frame' : 'Fit frame'}</button>
+            <button type="button" className="ledger-button" data-small aria-keyshortcuts="E" title={expanded ? 'Collapse stage (E or Esc)' : 'Expand stage (E)'} onClick={() => onExpand(!expanded)}>{expanded ? 'Collapse' : 'Expand'}</button>
+            {canDiscard && <>
+              <button type="button" className="ledger-button" data-small disabled={revoking} onClick={() => onRevokeRecording(true)}>
+                Discard this recording only
               </button>
+              <button type="button" className="ledger-button" data-small data-danger disabled={revoking} onClick={() => onRevokeRecording(false)}>
+                Discard and turn off future recording
+              </button>
+            </>}
+            {!recordingActive && canRetryRemoteRevoke && (
+              <button type="button" className="ledger-button" data-small data-danger disabled={revoking} onClick={onRetryRemoteRevoke}>
+                {revoking ? 'Retrying…' : 'Retry Cloudflare revoke'}
+              </button>
+            )}
+            <button type="button" className="ledger-button" data-small data-danger aria-keyshortcuts="H" title="End session (H, asks to confirm)" disabled={ending} onClick={endCall}>{ending ? 'Ending…' : 'End session'}</button>
+          </div>
+          {canClip && <ClipControls clips={clips} />}
+          {!client && <ExerciseAgenda />}
+          {client && (
+            <section className="live-signal" aria-label="On the client's screen">
+              <h3>On the client's screen</h3>
+              <div className="live-signal-row">
+                <span className="live-signal-label">Reps</span>
+                <button type="button" className="ledger-button" data-small aria-label="One rep fewer" disabled={!board.count} onClick={() => sendBoard({ ...board, count: stepCount(board.count, -1) })}>−</button>
+                <span className="live-readout" aria-label="Count on the client's screen">{board.count}</span>
+                <button type="button" className="ledger-button" data-small aria-label="One more rep" onClick={() => sendBoard({ ...board, count: stepCount(board.count, 1) })}>+</button>
+                <button type="button" className="ledger-button" data-small disabled={!board.count} onClick={() => sendBoard({ ...board, count: 0 })}>Reset</button>
+              </div>
+              <p className="live-hint">Space +1 · Backspace −1 · 0 reset</p>
+              <form className="live-signal-row" onSubmit={(event) => { event.preventDefault(); if (customMs) startTimer(customMs); }}>
+                <span className="live-signal-label">Timer</span>
+                {TIMER_PRESETS.map((preset) => (
+                  <button key={preset.label} type="button" className="ledger-button" data-small onClick={() => startTimer(preset.ms)}>{preset.label}</button>
+                ))}
+                <input value={customTime} onChange={(event) => setCustomTime(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing && !event.repeat && !(event.metaKey || event.ctrlKey || event.altKey)) { event.stopPropagation(); event.currentTarget.blur(); } }} placeholder="0:45" aria-label="Custom time" inputMode="numeric" />
+                <button type="submit" className="ledger-button" data-small disabled={!customMs}>Start</button>
+                {timer && (
+                  <>
+                    <button type="button" className="ledger-button" data-small onClick={() => sendBoard({ ...board, timer: toggleTimer(timer, Date.now()) })}>{timer.state === 'running' ? 'Pause' : 'Resume'}</button>
+                    <button type="button" className="ledger-button" data-small onClick={() => sendBoard({ ...board, timer: null, endedId: null })}>Stop</button>
+                  </>
+                )}
+                {(timer || timerEnded) && (
+                  <span className="live-readout" aria-label="Timer on the client's screen" data-state={timer?.state ?? 'ended'}>
+                    {formatCountdown(timer ? remainingMs(timer, Date.now()) : 0)}
+                  </span>
+                )}
+              </form>
+              <p className="live-hint">1 2 3 start · T pause</p>
+              {boardUnsent && <p className="live-error" role="alert">The count did not reach the client</p>}
+              <ExerciseAgenda onShow={showExercise} currentId={showSettled && step?.media === shown ? step?.id : undefined} />
+              <LiveShowRow
+                shown={shown}
+                busy={showBusy}
+                hiding={hiding}
+                note={demo ? null : showNote}
+                searchRef={searchRef}
+                onImage={onImage}
+                onShowDemo={(exercise) => void showDemo(exercise.name, exercise.demo).catch(() => {})}
+                onShowFile={showFile}
+                onHide={hide}
+                onDrawToggle={toggleDrawOnImage}
+              />
+              <LiveAgendaRow
+                agenda={agendaNames(agenda)}
+                unsent={agendaUnsent}
+                onToggle={() => sendAgenda({ ...agenda, on: !agenda.on })}
+                onStep={(delta) => sendAgenda(stepAgendaLine(agenda, delta))}
+                onSelect={(index) => sendAgenda(selectAgendaLine(agenda, index))}
+                onDrop={(index) => editAgenda(dropAgendaLine(agenda, index))}
+                onAdd={(text) => editAgenda(addRunItem(agenda, { name: text, demo: null }))}
+              />
+            </section>
+          )}
+          {client && !demo && (
+            <div className="live-draw" role="toolbar" aria-label="Draw on the call" aria-disabled={drawOff || undefined}>
+              <button type="button" className="ledger-button" data-small data-primary disabled={!remoteVideo} onClick={() => void grab()}>Grab frame</button>
+              {drawTools}
+              {drawNotes}
             </div>
-          </CoachDialog>
-        )}
-      </div>
+          )}
+          {recordingNote && <p className="live-note" role="status">{recordingNote}</p>}
+          {micError && <p className="live-error" role="alert">{micError}</p>}
+          {error && <p className="live-error" role="alert">{error}</p>}
+        </div>
+      )}
+      {confirmEnd && (
+        <CoachDialog open onClose={() => setConfirmEnd(false)} aria-labelledby="live-end-title" aria-describedby="live-end-description" className="live-confirm-dialog">
+          <div className="live-dialog-head">
+            <h2 id="live-end-title">End live session?</h2>
+          </div>
+          <div className="live-confirm-body">
+            <p id="live-end-description">
+              This ends the live call for you and the client.
+              {recordingActive ? ' Stereo recording will stop and archive to Sessions.' : canDiscard && session.transcribeOnEnd ? ' It will still be transcribed. Discard this recording first to prevent that.' : ''}
+            </p>
+          </div>
+          <div className="live-dialog-foot">
+            <button type="button" className="ledger-button" autoFocus onClick={() => setConfirmEnd(false)}>Cancel</button>
+            <button
+              type="button"
+              className="ledger-button"
+              data-danger
+              disabled={ending}
+              onClick={() => {
+                setConfirmEnd(false);
+                endCall();
+              }}
+            >
+              {ending ? 'Ending…' : 'End session'}
+            </button>
+          </div>
+        </CoachDialog>
+      )}
     </div>
   );
 }
@@ -1186,8 +1420,8 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
   onShowOnCallChange?: (show: ShowOnCall | null) => void;
   /** The Cockpit day on screen, whose library demos a grabbed frame can be compared with. */
   libraryDay?: LibraryDay | null;
-  /** Each loaded day's published exercise names in plan order, by day; each call's agenda line starts from today's (#611), empty with no workout today. */
-  agendaSeed?: AgendaSeed;
+  /** Each loaded day's published exercises in plan order, by day; each call's run sheet and agenda line start from today's (#611), empty with no workout today. */
+  agendaSeed?: AgendaSeed<RunPlan>;
 }) {
   const [meeting, initMeeting] = useRealtimeKitClient();
   const [phase, setPhase] = useState<Phase>('idle');
@@ -1722,12 +1956,14 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
   const showConsent = inCall ? recordingActive : ready ? pref?.enabled : null;
   // The local copy failed, but nothing has told Cloudflare to stop.
   const transcriptOnly = inCall && !recordingActive && consentWatchRevision !== null && session?.transcribeOnEnd;
-  const classes = `cockpit-card live-pane${expanded && inCall ? ' live-expanded' : ''}`;
+  const wide = useWideWindow() && expanded && Boolean(inCall);
+  const classes = `cockpit-card live-pane${expanded && inCall ? ' live-expanded' : ''}${wide ? ' live-wide' : ''}`;
 
   return (
     <section className={classes} aria-label="Live session">
       <div className="cockpit-section">
-        <div className="live-head">
+        {/* The wide layout has its own bar. */}
+        {!wide && <div className="live-head">
           <h2>
             Live session
             <small>Audio recording: {transcriptOnly ? 'Transcript only' : showConsent == null ? 'Unknown' : showConsent ? 'On' : 'Off'}</small>
@@ -1743,7 +1979,7 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
           >
             <kbd>?</kbd> Shortcuts
           </button>
-        </div>
+        </div>}
         {!inCall && <ExerciseAgenda />}
         {inCall ? (
           <RealtimeKitProvider value={meeting}>
@@ -1751,6 +1987,9 @@ export default function LiveSessionPane({ email, clientName, active, schedule, o
               session={session!}
               active={active}
               expanded={expanded}
+              wide={wide}
+              clientName={clientName}
+              onHelp={() => setHelpOpen(true)}
               onExpand={setExpanded}
               onEnd={review => void end(review)}
               onDropped={onDropped}

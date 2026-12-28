@@ -11,16 +11,22 @@ export const ExerciseAgendaContext = createContext<{
   workoutDate?: string;
   workouts?: Record<string, LedgerDay>;
   focusLiveNote?: () => boolean;
+  /** Starts today's note while no agenda is open; absent when one is, or while it is being made. */
+  startNote?: () => void;
+  noteError?: string | null;
 }>({ live: null });
 
 type Choice = Pick<AgendaExercise, 'name' | 'demo'>;
+
+/** What a demo is, in a word. */
+export const demoKind = (demo: AgendaExercise['demo']) => demo.kind === 'anatomy' ? '3D' : demo.kind === 'video' ? 'Video' : 'Image';
 
 function workoutDemos(nodes: LedgerNode[]): Choice[] {
   return nodes.flatMap(node => node.kind === 'group' ? workoutDemos(node.children)
     : node.demo ? [{ name: node.name, demo: node.demo }] : []);
 }
 
-const kind = ({ demo }: Choice) => demo.kind === 'anatomy' ? '3D' : demo.kind === 'video' ? 'Video' : 'Image';
+const kind = ({ demo }: Choice) => demoKind(demo);
 
 function Picker({ live }: { live: LiveAgenda }) {
   const { workoutDate, workouts = {} } = useContext(ExerciseAgendaContext);

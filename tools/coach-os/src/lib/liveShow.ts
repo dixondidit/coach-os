@@ -8,6 +8,9 @@ import type { LibraryExerciseIndex } from './mediaWalkthroughState';
 /** A library demo or standalone Anatomy Rig motion the coach can show on a call. */
 export type ShowableExercise = { name: string; aliases: readonly string[]; demo: DemoMedia };
 
+/** Any Exercise the run sheet can swap in, with or without a demo. */
+export type LibraryExercise = Omit<ShowableExercise, 'demo'> & { tags: readonly string[]; demo: DemoMedia | null };
+
 /** How many matches the Show search lists. */
 export const SHOW_RESULTS_MAX = 8;
 
@@ -16,14 +19,40 @@ export function showableExercises(index: LibraryExerciseIndex): ShowableExercise
   return index.exercises.flatMap((exercise) => (exercise.isActive && exercise.demo ? [{ name: exercise.canonicalName, aliases: exercise.aliases, demo: exercise.demo }] : []));
 }
 
+/** Every active Exercise, for swapping one in mid-session: a movement needs no demo to be coached. */
+export function libraryExercises(index: LibraryExerciseIndex): LibraryExercise[] {
+  return index.exercises.flatMap((exercise) => (exercise.isActive ? [{ name: exercise.canonicalName, aliases: exercise.aliases, tags: exercise.tags, demo: exercise.demo ?? null }] : []));
+}
+
+/**
+ * The Exercises most like the one named, by the library tags they share. A
+ * tag few Exercises carry says more than a common one, so it counts for more.
+ */
+export function similarExercises(exercises: readonly LibraryExercise[], name: string, max = 5): LibraryExercise[] {
+  const wanted = searchText(name);
+  const source = exercises.find((exercise) => [exercise.name, ...exercise.aliases].some((field) => searchText(field) === wanted));
+  if (!source?.tags.length) return [];
+  const carriers = new Map<string, number>();
+  for (const { tags } of exercises) for (const tag of tags) carriers.set(tag, (carriers.get(tag) ?? 0) + 1);
+  return exercises
+    .flatMap((exercise) => {
+      if (exercise === source) return [];
+      const score = exercise.tags.reduce((sum, tag) => sum + (source.tags.includes(tag) ? 1 / carriers.get(tag)! : 0), 0);
+      return score ? [{ exercise, score }] : [];
+    })
+    .sort((a, b) => b.score - a.score || a.exercise.name.localeCompare(b.exercise.name))
+    .slice(0, max)
+    .map(({ exercise }) => exercise);
+}
+
 /** Keep the coach's framing and aliases for linked motions. A same-name video remains a separate choice. */
-export function withAnatomyMotions(
-  exercises: readonly ShowableExercise[],
+export function withAnatomyMotions<T extends Omit<ShowableExercise, 'demo'> & { demo: DemoMedia | null }>(
+  exercises: readonly T[],
   motions: readonly Pick<MotionEntry, 'id' | 'name' | 'recommended_views'>[],
-): ShowableExercise[] {
+): (T | ShowableExercise)[] {
   const available = new Map(motions.map((motion) => [motion.id, motion]));
-  const combined = exercises.map((exercise) => {
-    if (exercise.demo.kind !== 'anatomy') return exercise;
+  const combined: (T | ShowableExercise)[] = exercises.map((exercise) => {
+    if (exercise.demo?.kind !== 'anatomy') return exercise;
     const motion = available.get(exercise.demo.motionId);
     if (!motion) return exercise;
     available.delete(motion.id);
@@ -42,7 +71,7 @@ export function withAnatomyMotions(
 const searchText = (text: string) => text.toLocaleLowerCase().replace(/[-\s]+/g, ' ').trim();
 
 /** Match names, aliases and motion IDs. Exact matches stay reachable even in a large catalog. */
-export function searchShowable(exercises: readonly ShowableExercise[], term: string, max = SHOW_RESULTS_MAX): ShowableExercise[] {
+export function searchShowable<T extends Pick<ShowableExercise, 'name' | 'aliases'>>(exercises: readonly T[], term: string, max = SHOW_RESULTS_MAX): T[] {
   const wanted = searchText(term);
   if (!wanted) return [];
   const words = wanted.split(' ');
@@ -65,11 +94,13 @@ async function readJson<T>(response: Response, failure: string): Promise<T> {
   return data;
 }
 
+const loadLibraryIndex = async () => readJson<LibraryExerciseIndex>(await fetch('/api/library-exercise-index'), 'The library could not load');
+
 /** The working library's showable Exercises. */
-export async function loadShowableExercises(): Promise<ShowableExercise[]> {
-  const index = await readJson<LibraryExerciseIndex>(await fetch('/api/library-exercise-index'), 'The library could not load');
-  return showableExercises(index);
-}
+export const loadShowableExercises = async (): Promise<ShowableExercise[]> => showableExercises(await loadLibraryIndex());
+
+/** The working library's active Exercises. */
+export const loadLibraryExercises = async (): Promise<LibraryExercise[]> => libraryExercises(await loadLibraryIndex());
 
 /**
  * A signed link for a library demo, through Coach OS's media proxies: the

@@ -13,6 +13,7 @@ import SessionAgendaCard from '../../tools/coach-os/src/components/SessionAgenda
 import LiveSessionPane from '../../tools/coach-os/src/components/LiveSessionPane';
 import DayLedgerView, { type ShowOnCall } from '../../tools/coach-os/src/components/DayLedgerView';
 import type { LedgerDay } from '../../tools/coach-os/src/lib/dayLedger';
+import { barePlan, type RunPlan } from '../../tools/coach-os/src/lib/liveRunSheet';
 import { localDateStamp } from '../../tools/coach-os/src/lib/liveSessionRecorder';
 import { normalizeCoachBranding } from '../../src/lib/coachBranding';
 import './harness.css';
@@ -36,12 +37,21 @@ const LEDGER_DAY: LedgerDay = {
 
 /** Today's made-up workout, which the pane's agenda line starts from (#611); `?agenda=none` starts with no workout, and `window.setAgendaSeed` stands in for the ledger loading later. */
 const AGENDA_NAMES = params.get('agenda') === 'none' ? [] : ['Goblet squat', 'Wall march', 'Box step', 'Band pull'];
+const plansOf = (names: string[]) => names.map((name) => barePlan(name));
+/** `?sheet`: the same day with sets, rests and a superset, for the expanded run sheet. */
+const SHEET_PLANS: RunPlan[] = [
+  { ...barePlan('Goblet squat', { id: 'media-asset:goblet', kind: 'image' }), prescribed: '2 sets · 35 × 8', sets: ['35 × 8', '35 × 8'], rest: '90 s', cue: 'Own the bottom' },
+  { ...barePlan('Wall march'), prescribed: '2 sets · 10 reps', sets: ['10 reps', '10 reps'], rest: '60s', loop: 'b' },
+  { ...barePlan('Box step'), prescribed: '2 sets · 20 × 8', sets: ['20 × 8', '20 × 8'], rest: '60s', loop: 'b' },
+  { ...barePlan('Band pull'), prescribed: '12 reps', sets: ['12 reps'] },
+];
+
 
 
 /** The live pane at the Cockpit rail's width, kept mounted but hidden under another mode the way the client workspace does it, with the day's ledger beside it as the Cockpit wires them. Pass `?cockpit` to render inside the real Cockpit grid and `?dark` for the Coach OS dark theme. */
 function LiveCoach() {
   const [active, setActive] = React.useState(true);
-  const [agendaSeed, setAgendaSeed] = React.useState<Record<string, string[]>>({ [localDateStamp()]: AGENDA_NAMES });
+  const [agendaSeed, setAgendaSeed] = React.useState<Record<string, RunPlan[]>>({ [localDateStamp()]: params.has('sheet') ? SHEET_PLANS : plansOf(AGENDA_NAMES) });
   const shellRef = React.useRef<HTMLDivElement>(null);
   const stripRef = React.useRef<HTMLDivElement>(null);
   const isCockpit = params.has('cockpit');
@@ -61,7 +71,7 @@ function LiveCoach() {
     return () => observer.disconnect();
   }, [isCockpit]);
   // `day` defaults to today on this machine; pass another to stand in for a Cockpit left open overnight.
-  (window as unknown as { setAgendaSeed: (names: string[], day?: string) => void }).setAgendaSeed = (names, day = localDateStamp()) => setAgendaSeed({ [day]: names });
+  (window as unknown as { setAgendaSeed: (names: string[], day?: string) => void }).setAgendaSeed = (names, day = localDateStamp()) => setAgendaSeed({ [day]: plansOf(names) });
   const [showOnCall, setShowOnCall] = React.useState<ShowOnCall | null>(null);
   const onShowOnCallChange = React.useCallback((show: ShowOnCall | null) => setShowOnCall(() => show), []);
   const schedule = useAppointments<Appointment>(params.has('scheduled') ? '/api/appointments?email=browser.fixture%40example.com' : null);

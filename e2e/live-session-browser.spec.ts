@@ -773,6 +773,8 @@ async function outgoingInk(page: Page, colour: 'yellow' | 'laser') {
 }
 
 test('a coach presents a moving demo, points, marks a paused pose and restores the selected camera', async ({ page }) => {
+  // Expanded without room for the run sheet, so the rail and its Show search stay.
+  await page.setViewportSize({ width: 1000, height: 720 });
   const show = await openSquat(page);
   const picker = page.getByRole('combobox', { name: 'Camera source' });
   await picker.selectOption('virtual');
@@ -991,12 +993,15 @@ test('landscape 3D keeps the full movement height when reps, timer and agenda ap
     await live.agenda({ on: true, now: 'Bodyweight Squat', next: 'Push-Up', sentAt: 'now' });
     await live.receive({ count: 999, timer: 'paused', remainingMs: 3_599_000, timerId: 1 });
     await expect(page.getByRole('group', { name: 'Timer' })).toHaveText('59:59');
-    const board = await box(page, 'Reps and timer');
-    const cue = (await page.getByText(/Keep your (feet|heels)/).boundingBox())!;
+    // Measured together: each separate read waits for a 3D frame, which takes over a second on a slow CI runner.
+    const [board, cue, after, ...parts] = await Promise.all([
+      box(page, 'Reps and timer'), page.getByText(/Keep your (feet|heels)/).boundingBox(), canvas.boundingBox(),
+      ...['Rep count', 'Timer', 'Agenda'].map(name => box(page, name)),
+    ]);
     expect(board.x).toBeGreaterThanOrEqual(before.x + before.width - 1);
-    expect(board.y + board.height).toBeLessThanOrEqual(cue.y);
-    for (const name of ['Rep count', 'Timer', 'Agenda']) expect(inside(await box(page, name), board)).toBe(true);
-    expect(await canvas.boundingBox()).toEqual(before);
+    expect(board.y + board.height).toBeLessThanOrEqual(cue!.y);
+    for (const part of parts) expect(inside(part, board)).toBe(true);
+    expect(after).toEqual(before);
     const figure = await figureBounds(canvas);
     expect(figure.height).toBeGreaterThan(height * .65);
     expect(figure.top).toBeGreaterThan(2);
@@ -2103,9 +2108,10 @@ test('cheat sheet, call/stage shortcuts, live note focus, typing guards, and end
   await page.keyboard.press('Escape');
   await expect(pane).not.toHaveClass(/live-expanded/);
 
-  // Seed Live note, expand stage, then press N: collapses stage and focuses note at end with no stray 'n'.
+  // Seed Live note, expand stage in a small window, then press N: collapses stage and focuses note at end with no stray 'n'.
   await liveNote.fill('Existing note');
   await liveNote.blur();
+  await page.setViewportSize({ width: 1000, height: 720 });
   await page.keyboard.press('e');
   await expect(pane).toHaveClass(/live-expanded/);
   await page.keyboard.press('n');
@@ -2113,6 +2119,7 @@ test('cheat sheet, call/stage shortcuts, live note focus, typing guards, and end
   await expect(liveNote).toBeFocused();
   await expect(liveNote).toHaveValue('Existing note');
   expect(await liveNote.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([13, 13]);
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   // Typing shortcuts inside Live note inserts text and triggers no shortcuts.
   await liveNote.pressSequentially('?mcefhhq ');
@@ -2272,6 +2279,7 @@ test('coach live view sizes the stage to the client aspect ratio, uses a side ra
   const stageBoxEl = page.locator('.live-videos');
   const mediaEl = page.locator('.live-stage-media');
   const railEl = page.locator('.live-rail');
+  const sideEl = page.locator('.live-side');
 
   await expect(videoEl).toHaveAttribute('data-fit', 'contain');
   await expect(page.getByRole('button', { name: 'Fill frame' })).toBeVisible();
@@ -2304,15 +2312,21 @@ test('coach live view sizes the stage to the client aspect ratio, uses a side ra
     expect(dockedPortBox.height, `docked portrait fits viewport height at ${vp.label}`).toBeLessThanOrEqual(vp.height * 0.55);
     if (shots && vp.capture) await page.screenshot({ path: `${shots}/docked-${vp.label}-portrait.png` });
 
-    // Expanded landscape (16:9): controls, agenda and Show row sit in a side rail to the right.
+    // Expanded landscape (16:9): the run sheet, or without room for it the controls, agenda and Show row, sit to the right.
+    const wide = vp.width >= 1100;
+    const besideEl = wide ? sideEl : railEl;
     await harness(page).resizeClientVideo(1280, 720);
     await page.getByRole('button', { name: 'Expand' }).click();
     await expectAspect(16 / 9, `expanded landscape ratio at ${vp.label}`);
     const expLandVideo = (await stageBoxEl.boundingBox())!;
-    const expLandRail = (await railEl.boundingBox())!;
+    const expLandRail = (await besideEl.boundingBox())!;
     expect(expLandRail.x, `side rail sits right of video at ${vp.label}`).toBeGreaterThanOrEqual(expLandVideo.x + expLandVideo.width - 1);
     expect(expLandVideo.width, `expanded landscape fills width at ${vp.label}`).toBeGreaterThanOrEqual(vp.width * vp.minExpandedWidthRatio);
-    for (const control of [
+    for (const control of wide ? [
+      page.getByRole('region', { name: 'Run sheet' }),
+      page.getByRole('region', { name: 'Note', exact: true }),
+      page.getByRole('region', { name: "On the client's screen" }),
+    ] : [
       page.locator('.live-controls'),
       page.getByRole('region', { name: "On the client's screen" }),
       page.locator('.live-show-row'),
@@ -2324,8 +2338,20 @@ test('coach live view sizes the stage to the client aspect ratio, uses a side ra
     }
     if (shots && vp.capture) await page.screenshot({ path: `${shots}/expanded-${vp.label}-landscape.png` });
 
+    // The wide layout shows every part without scrolling the page, its picture tools just under the video.
+    if (wide) {
+      const [video, tools, bar, side] = await Promise.all([stageBoxEl, page.getByRole('toolbar', { name: 'Draw on the call' }), page.locator('.live-bar'), sideEl].map(async (part) => (await part.boundingBox())!));
+      expect(tools.y - (video.y + video.height), `picture tools sit against the video at ${vp.label}`).toBeLessThanOrEqual(24);
+      expect(tools.y + tools.height, `picture tools are on screen at ${vp.label}`).toBeLessThanOrEqual(vp.height);
+      expect(side.y + side.height, `the sidebar ends on screen at ${vp.label}`).toBeLessThanOrEqual(vp.height);
+      const spill = await page.locator('.live-bar, .live-side, .run-sheet').evaluateAll((parts) => parts.filter((part) => part.scrollWidth > part.clientWidth + 1).map((part) => part.className));
+      expect(spill, `nothing is cut off at ${vp.label}`).toEqual([]);
+      const end = (await page.getByRole('button', { name: /^End session/ }).boundingBox())!;
+      expect(end.x + end.width, `the bar fits at ${vp.label}`).toBeLessThanOrEqual(bar.x + bar.width + 1);
+    }
+
     // Confirm the Show search dropdown opens visibly inside the expanded side rail without clipping.
-    if (vp.capture) {
+    if (!wide) {
       const search = page.getByRole('combobox', { name: 'Search exercises' });
       await search.fill('squat');
       const results = page.locator('ul.live-show-results');
@@ -2337,14 +2363,13 @@ test('coach live view sizes the stage to the client aspect ratio, uses a side ra
     }
 
     // Fit toggle: Fill frame expands to cover the full stage media box; Fit frame restores contain + aspect ratio.
-    await page.getByRole('button', { name: 'Fill frame' }).click();
+    await page.keyboard.press('f');
     await expect(videoEl).toHaveAttribute('data-fit', 'cover');
-    await expect(page.getByRole('button', { name: 'Fit frame' })).toBeVisible();
     await expect.poll(async () => {
       const [v, m] = [await stageBoxEl.boundingBox(), await mediaEl.boundingBox()];
       return Boolean(v && m && Math.abs(v.width - m.width) <= 2 && Math.abs(v.height - m.height) <= 2);
     }, { message: `cover fills stage media box at ${vp.label}` }).toBe(true);
-    await page.getByRole('button', { name: 'Fit frame' }).click();
+    await page.keyboard.press('f');
     await expect(videoEl).toHaveAttribute('data-fit', 'contain');
     await expectAspect(16 / 9, `fit restores landscape ratio at ${vp.label}`);
 
@@ -2353,7 +2378,7 @@ test('coach live view sizes the stage to the client aspect ratio, uses a side ra
     await expectAspect(9 / 16, `expanded portrait ratio at ${vp.label}`);
     const expPortVideo = (await stageBoxEl.boundingBox())!;
     const expPortMedia = (await mediaEl.boundingBox())!;
-    const expPortRail = (await railEl.boundingBox())!;
+    const expPortRail = (await besideEl.boundingBox())!;
     expect(expPortRail.x, `side rail sits right of portrait video at ${vp.label}`).toBeGreaterThanOrEqual(expPortVideo.x + expPortVideo.width - 1);
     expect(expPortVideo.height, `expanded portrait fills height at ${vp.label}`).toBeGreaterThanOrEqual(expPortMedia.height * 0.8);
     if (shots && vp.capture) await page.screenshot({ path: `${shots}/expanded-${vp.label}-portrait.png` });
@@ -2365,6 +2390,147 @@ test('coach live view sizes the stage to the client aspect ratio, uses a side ra
   await page.setViewportSize({ width: 1440, height: 900 });
   await harness(page).resizeClientVideo(720, 1440);
   await expectAspect(0.5, 'docked tall portrait uses exact 720x1440 ratio');
+});
+
+/** Expands a joined call onto the run sheet of `?sheet`: Goblet squat, then Wall march and Box step in rounds, then Band pull. */
+async function openRunSheet(page: Page) {
+  await page.setViewportSize({ width: 1920, height: 960 });
+  await openCoach(page, [], '/?view=live-coach&exercises&sheet');
+  await startCall(page);
+  await page.keyboard.press('e');
+  const sheet = page.getByRole('region', { name: 'Run sheet' });
+  await expect(sheet).toBeVisible();
+  return { sheet, current: sheet.locator('[aria-current=step]'), note: page.getByRole('textbox', { name: 'Note', exact: true }), count: page.getByLabel("Count on the client's screen"), timer: page.getByLabel("Timer on the client's screen") };
+}
+
+test('on the expanded run sheet Enter finishes a set: the count goes in the note, the rest starts, rounds alternate, and Undo takes it all back', async ({ page }) => {
+  const { sheet, current, note, count, timer } = await openRunSheet(page);
+  const live = harness(page);
+  const heading = current.getByRole('heading');
+  await expect(heading).toHaveText('Goblet squat');
+  await expect(current).toContainText('Set 1 of 2');
+  await page.keyboard.press('o');
+
+  for (let rep = 0; rep < 7; rep++) await page.keyboard.press(' ');
+  await expect(count).toHaveText('7');
+  await page.keyboard.press('Enter');
+  await expect(note).toHaveValue('Goblet squat, set 1: 7 reps (plan 35 × 8)');
+  await expect(current).toContainText('Set 2 of 2');
+  await expect(count).toHaveText('0');
+  await expect(timer).toHaveText(/1:(30|29)/);
+  // One board carries both, so the client never sees the old count beside the rest.
+  await expect.poll(async () => (await live.boards()).at(-1)).toMatchObject({ count: 0, timer: 'running' });
+
+  await sheet.getByRole('button', { name: 'Undo' }).click();
+  await expect(note).toHaveValue('');
+  await expect(current).toContainText('Set 1 of 2');
+  await expect(count).toHaveText('7');
+  await expect(timer).toHaveCount(0);
+
+  // The last set moves on, and the client's now and next follow.
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await expect(heading).toHaveText('Wall march');
+  await expect.poll(async () => (await live.agendas()).at(-1)).toMatchObject({ on: true, now: 'Wall march', next: 'Box step' });
+  await expect(sheet).toContainText('1 of 4 done');
+  await expect(current).toContainText('In rounds with Box step');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.keyboard.press('Enter');
+  await expect(heading).toHaveText('Box step');
+  await expect(timer).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(heading).toHaveText('Wall march');
+  await expect(timer).toHaveText(/1:00|0:59/);
+
+  // Any line is one click away, and Enter is the set's key again after a click. A tabbed-to button keeps its own Enter.
+  await sheet.getByRole('button', { name: /^Band pull/ }).click();
+  await expect(heading).toHaveText('Band pull');
+  await page.getByRole('button', { name: /^Mic on/ }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: /^Mic off/ })).toBeVisible();
+  await expect(heading).toHaveText('Band pull');
+  await page.getByRole('button', { name: /^Mic off/ }).click();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: /^Mic on/ })).toBeVisible();
+  await expect(heading, 'the unfinished rounds come back once nothing is left after them').toHaveText('Wall march');
+  await expect(note).toHaveValue(/Band pull, set 1: done \(plan 12 reps\)$/);
+});
+
+test('the run sheet swaps an exercise by search, puts it back, adds one, and shows a demo, without leaving the expanded call', async ({ page }) => {
+  await routeSquat(page);
+  const { sheet, current, note } = await openRunSheet(page);
+  await page.evaluate(() => { document.documentElement.dataset.anatomyRigAssetBaseUrl = 'https://rig.example'; });
+  const live = harness(page);
+  const pane = page.locator('.live-pane');
+  const heading = current.getByRole('heading');
+  const find = page.getByRole('searchbox', { name: 'Find an exercise' });
+
+  // S opens the search on the current exercise. An exercise with no demo can be swapped in; the sets and progress stay.
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('s');
+  await expect(find).toBeFocused();
+  await find.fill('to box');
+  await expect(page.getByRole('button', { name: 'Swap in Squat to box' })).toBeVisible();
+  await find.press('Enter');
+  await expect(heading).toHaveText('Squat to box');
+  await expect(current).toContainText('Set 2 of 2');
+  await expect(current).toContainText('In for Goblet squat.');
+  await expect(current).not.toContainText('Own the bottom');
+  await page.keyboard.press('Enter');
+  await expect(note).toHaveValue(/\nSquat to box, set 2: done \(plan 35 × 8\)$/);
+  await sheet.getByRole('button', { name: /^Squat to box/ }).click();
+  await sheet.getByRole('button', { name: 'Swap back' }).click();
+  await expect(heading).toHaveText('Goblet squat');
+  await expect(current).toContainText('Own the bottom');
+
+  // Any line can be swapped without going to it, by name as typed when the library has none.
+  await sheet.getByRole('button', { name: 'Swap Band pull' }).click();
+  await find.fill('Face pull');
+  await page.getByRole('button', { name: 'Swap in Face pull' }).click();
+  await expect(heading).toHaveText('Goblet squat');
+  await expect(sheet.getByRole('button', { name: /^Face pull/ })).toBeVisible();
+
+  // Esc closes the search first, wherever focus is, and then the stage.
+  await sheet.getByRole('button', { name: 'Add an exercise' }).click();
+  await find.fill('split');
+  await page.getByRole('button', { name: 'Add Split squat next' }).click();
+  await expect(sheet.getByRole('button', { name: /^Split squat/ })).toBeVisible();
+  await page.keyboard.press('s');
+  await find.blur();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeVisible();
+  await expect(pane).toHaveClass(/live-wide/);
+
+  // The demo shows from the card, and X hides it.
+  await current.getByRole('button', { name: 'Show demo' }).click();
+  await expect.poll(async () => (await live.shows()).at(-1)).toMatchObject({ kind: 'image', name: 'Goblet squat' });
+  await expect(page.getByRole('region', { name: "On the client's screen" })).toContainText('Goblet squat');
+  await page.keyboard.press('x');
+  await expect(current.getByRole('button', { name: 'Show demo' })).toBeVisible();
+
+  // N types in the note without leaving the video, and Esc returns to the keys.
+  await page.keyboard.press('n');
+  await expect(note).toBeFocused();
+  await page.keyboard.type(' felt strong');
+  await page.keyboard.press('Escape');
+  await expect(note).toHaveValue(/ felt strong$/);
+  await expect(pane).toHaveClass(/live-wide/);
+  await expect(page.getByRole('region', { name: 'Note', exact: true })).toContainText('Saved');
+
+  // A 3D demo's controls take the top of the sidebar.
+  await page.keyboard.press('s');
+  await find.fill('squat');
+  await page.getByRole('button', { name: 'Show Squat', exact: true }).click();
+  await expect(page.locator('.live-side').getByRole('region', { name: 'Present 3D demo' })).toBeVisible(RIG_STARTUP);
+
+  // The bar's End session asks first.
+  await page.getByRole('button', { name: /^End session/ }).click();
+  await expect(page.getByRole('dialog', { name: 'End live session?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+
+  // Collapsing keeps the list: the docked agenda has the same lines.
+  await page.keyboard.press('e');
+  expect(await page.getByRole('list', { name: 'Agenda lines' }).locator('.live-agenda-item').allTextContents()).toEqual(['Goblet squat', 'Split squat', 'Wall march', 'Box step', 'Face pull']);
 });
 
 test('expanded controls stay clickable with a grabbed frame in short windows and the Show dropdown stays inside the rail', async ({ page }) => {
@@ -2549,7 +2715,8 @@ test('expanded controls stay clickable with a grabbed frame in short windows and
 
   // Give the idle timer one row. On a narrow rail Start can wrap even after
   // the timer expires, leaving the Show menu with no upward shift to track.
-  await page.setViewportSize({ width: 1440, height: 800 });
+  // Too short for the run sheet, so the rail stays.
+  await page.setViewportSize({ width: 1440, height: 600 });
   await page.getByRole('button', { name: 'Expand' }).click();
   await expect(page.locator('.live-pane.live-expanded')).toBeVisible();
   await page.getByLabel('Custom time').fill('0:01');
