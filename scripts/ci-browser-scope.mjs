@@ -46,6 +46,7 @@ export function browserSuites(files, full = false) {
   const suites = { ...core };
   const all = full || !files.length || files.some(file => [
     '.github/workflows/pr-checks.yml', 'scripts/ci-browser-scope.mjs', 'e2e/run.mjs', 'playwright.config.ts',
+    'e2e/support/browser-slot.mjs',
   ].includes(file));
   for (const [name, [pattern, specs]] of Object.entries(extended)) {
     if (all || files.some(file => browserCanReach(file) && (pattern.test(file) ||

@@ -15,3 +15,16 @@ Nightly and manual runs cover every group, including the large library performan
 Use explicit `e2e/*.smoke.spec.ts` paths to let Playwright skip unused servers. Workout reuse and library performance can run without the client app on port 4323. Media changes and full CI runs include a separate `media-contract` group that exercises disabled media features on port 4325. Run it locally with `node e2e/run.mjs --skip-node-checks e2e/media-contract.smoke.spec.ts`. Unfiltered runs, regular expressions and unrecognized options keep all five servers.
 
 A push that merges an up-to-date, already tested PR reuses the passing build and browser checks. Stale merges recheck affected groups. Direct pushes run the full selection.
+
+### Sharing one browser slot on Linux
+
+On a shared Linux development machine with `flock` installed, run these commands once as the account that runs the tests.
+
+```sh
+mkdir -p ~/.config/coach-os
+touch ~/.config/coach-os/serialize-e2e
+```
+
+This file gives all checkouts under that account one browser slot. The fixture runner waits before resetting its databases. Direct Playwright tests using either repository config also wait before starting servers. Unit tests and Playwright `--list` remain independent.
+
+The file stays in place between runs. Linux releases the lock when the last process holding it exits, including after a crash. To opt out, wait until all runs and waiters have exited, then remove the file. Removing or replacing it during a run would let another suite start early.

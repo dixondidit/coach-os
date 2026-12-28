@@ -2,9 +2,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { defineConfig } from '@playwright/test';
+import { acquirePlaywrightSlot } from './e2e/support/browser-slot.mjs';
 import { SAMPLE_DASHBOARD_GUIDES } from './e2e/support/sample-guides';
 import { serviceIdentity } from './e2e/support/service-identity';
 
+acquirePlaywrightSlot();
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const stateDir = path.join(rootDir, '.e2e-state');
 
