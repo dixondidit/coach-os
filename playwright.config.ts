@@ -1,9 +1,12 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { defineConfig } from '@playwright/test';
+import { acquirePlaywrightSlot } from './e2e/support/browser-slot.mjs';
 import { SAMPLE_DASHBOARD_GUIDES } from './e2e/support/sample-guides';
 import { serviceIdentity } from './e2e/support/service-identity';
 
+acquirePlaywrightSlot();
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const stateDir = path.join(rootDir, '.e2e-state');
 
@@ -53,8 +56,32 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:4322',
     trace: 'retain-on-failure',
   },
-  webServer: [
-    {
+  webServer: webServersFor(process.argv[2] === 'test' ? process.argv.slice(3) : []),
+});
+
+// Playwright accepts regular expressions as file filters. Narrow the stack only
+// for explicit smoke files, never for a grep value or an unknown option.
+function explicitSpecs(args: string[]) {
+  try {
+    const { positionals } = parseArgs({
+      args, allowPositionals: true,
+      options: {
+        grep: { type: 'string', short: 'g' },
+        'grep-invert': { type: 'string' },
+        workers: { type: 'string', short: 'j' },
+        reporter: { type: 'string' },
+      },
+    });
+    const files = positionals.map(arg => arg.replace(/^\.\//, '').toLowerCase());
+    return files.every(file => /^e2e\/[\w-]+\.smoke\.spec\.ts$/.test(file)) ? files : [];
+  } catch {
+    return [];
+  }
+}
+
+export function webServersFor(args: string[]) {
+  const servers = {
+    api: {
       command: './node_modules/.bin/wrangler dev --config e2e/support/wrangler.jsonc --local --persist-to .e2e-state/d1 --ip 127.0.0.1 --port 4321 --log-level error',
       url: 'http://127.0.0.1:4321/health',
       reuseExistingServer: false,
@@ -65,7 +92,7 @@ export default defineConfig({
         WRANGLER_LOG_PATH: path.join(stateDir, 'logs', 'library-api.log'),
       },
     },
-    {
+    client: {
       command: 'npm run dev -- --ignore-lock --host 127.0.0.1 --port 4323',
       url: 'http://127.0.0.1:4323',
       reuseExistingServer: false,
@@ -85,7 +112,7 @@ export default defineConfig({
         E2E_D1_PERSIST_PATH: path.join(stateDir, 'd1'),
       },
     },
-    {
+    coach: {
       command: 'npm --prefix tools/coach-os run dev -- --host 127.0.0.1 --port 4322',
       url: 'http://127.0.0.1:4322',
       reuseExistingServer: false,
@@ -101,7 +128,7 @@ export default defineConfig({
         COACH_OS_REVIEW_BRIEFS: 'true',
       },
     },
-    {
+    admin: {
       command: 'npm run dev -- --ignore-lock --host 127.0.0.1 --port 4324',
       url: 'http://127.0.0.1:4324',
       reuseExistingServer: false,
@@ -126,7 +153,7 @@ export default defineConfig({
         E2E_D1_PERSIST_PATH: path.join(stateDir, 'd1'),
       },
     },
-    {
+    disabled: {
       command: 'npm run dev -- --ignore-lock --host 127.0.0.1 --port 4325',
       url: 'http://127.0.0.1:4325',
       reuseExistingServer: false,
@@ -148,5 +175,17 @@ export default defineConfig({
         E2E_D1_PERSIST_PATH: path.join(stateDir, 'd1'),
       },
     },
-  ],
-});
+  };
+
+  const files = explicitSpecs(args);
+  const contract = 'e2e/media-contract.smoke.spec.ts';
+  const withoutClient = new Set([contract, 'e2e/workout-reuse.smoke.spec.ts', 'e2e/exercise-library-performance.smoke.spec.ts']);
+  // The API forwards admin requests to the enabled app, even in coach-only tests.
+  return [
+    servers.api,
+    ...(!files.length || files.some(file => !withoutClient.has(file)) ? [servers.client] : []),
+    servers.coach,
+    servers.admin,
+    ...(!files.length || files.includes(contract) ? [servers.disabled] : []),
+  ];
+}

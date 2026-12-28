@@ -26,6 +26,7 @@ const core = {
   sessions: '',
 };
 
+const mediaChanges = /media|video|recording|markup|attachment|suggested|footage|brief/i;
 const extended = {
   planning: [/build|plan|program|exercise|workout/i,
     'audit-p2-build-controls build-cleared-day build-draft-revision build-recorded-history build-week-start exercise-library-workspace exercise-media-editor'],
@@ -34,8 +35,9 @@ const extended = {
     'client-progress client-progress-dashboard client-runs client-workspace-navigation dashboard-plan-weeks feedback-dialog print-session rest-timer rounds-written-out touch-targets week-strip-midnight workout-side-order'],
   messaging: [/communication|message|notif|push|reminder|habit|session/i,
     'always-notify-email coach-reply-attachments habit-prompts message-hierarchy message-later push-subscriptions push-toggle reply-drafts session-agenda-cockpit session-closeout workout-reminders'],
-  media: [/media|video|recording|markup|attachment|suggested|footage|brief/i,
+  media: [mediaChanges,
     'client-message-video client-video-marks frame-markup frame-markup-compare frame-markup-overlay frame-markup-path frame-markup-phone media-composition media-image-upload media-reconciliation media-remote-import review-brief still-timestamp-chip suggested-stills voice-over-recording'],
+  'media-contract': [mediaChanges, 'media-contract'],
   performance: [/exercise-library-performance/, 'exercise-library-performance'],
 };
 
@@ -44,6 +46,7 @@ export function browserSuites(files, full = false) {
   const suites = { ...core };
   const all = full || !files.length || files.some(file => [
     '.github/workflows/pr-checks.yml', 'scripts/ci-browser-scope.mjs', 'e2e/run.mjs', 'playwright.config.ts',
+    'e2e/support/browser-slot.mjs',
   ].includes(file));
   for (const [name, [pattern, specs]] of Object.entries(extended)) {
     if (all || files.some(file => browserCanReach(file) && (pattern.test(file) ||
