@@ -64,9 +64,17 @@ async function openCoach(page: Page, requests: string[], path: string) {
     return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, json: { success: true } });
   });
   let agenda = { agendaId: 'queue', clientEmail: 'browser.fixture@example.com', scheduledDate: '2026-12-07', revision: 1, status: 'active', items: [], liveNote: '', exercises: [] };
+  let draft: Record<string, unknown> | null = null;
   await page.route('**/api/**', (route) => {
     const url = new URL(route.request().url());
     requests.push(`${route.request().method()} ${url.pathname}`);
+    if (url.pathname === '/api/client-communication/drafts') {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { drafts: draft ? [draft] : [] } });
+      const text = route.request().postData()!;
+      const { action, ...save } = JSON.parse(text.startsWith('{') ? text : /name="draft"\r\n\r\n(.*)\r\n/.exec(text)![1]);
+      draft = action === 'save' ? { ...save, revision: save.revision + 1, writtenBy: 'coach', updatedAt: 1 } : null;
+      return route.fulfill({ json: { draft } });
+    }
     if (url.pathname === '/api/session-agenda') {
       if (route.request().method() === 'GET') return route.fulfill({ json: { agendas: [agenda] } });
       agenda = { ...agenda, ...route.request().postDataJSON(), revision: agenda.revision + 1 };
@@ -1095,7 +1103,7 @@ test('a pasted image is reserved, uploaded and shown with no name, never posted 
   });
   await expect.poll(async () => (await live.shows()).at(-1)).toEqual({ kind: 'image', url: SIGNED_UPLOAD, name: '', sentAt: expect.any(String) });
   await expect(shown).toHaveText('An image');
-  const calls = requests.filter((item) => /images|upload|communication/.test(item));
+  const calls = requests.filter((item) => /images|upload|communication/.test(item) && item !== 'GET /api/client-communication/drafts');
   expect(calls).toEqual(['POST /api/live-sessions/live-1/images', 'POST upload', 'GET /api/live-sessions/live-1/images/img-1']);
 
   // A file the call cannot take is refused before anything is reserved.

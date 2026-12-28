@@ -18,7 +18,7 @@ test.use({ viewport: { width: 1280, height: 900 }, hasTouch: true });
 
 const coachOs = 'http://127.0.0.1:4322';
 const app = 'http://127.0.0.1:4323';
-const email = 'e2e-frame-markup@example.com';
+const email = `e2e-frame-markup-${randomUUID().slice(0, 8)}@example.com`;
 const occurrenceId = 'occurrence:markup-squat';
 const exercise = 'Markup Squat';
 const serviceHeaders = { 'CF-Access-Client-Id': serviceIdentity.id, 'CF-Access-Client-Secret': serviceIdentity.secret };
@@ -308,7 +308,7 @@ test('Coach grabs frames from a client video at 0.25×, draws on them, keeps the
 
 test('Coach moves through a rep with jumps, a loop, the scrub bar and shortcuts', async ({ page, request }) => {
   test.setTimeout(150_000);
-  const client = 'e2e-frame-playback@example.com';
+  const client = `e2e-frame-playback-${randomUUID().slice(0, 8)}@example.com`;
   const source = await readFile(fixture('markup-source-2s-30fps.webm'));
   const plan = { name: 'Playback Client', email: client, joined: '2026-01-01', trainingPlan: [{ date: '2026-09-09', title: 'Lower body', nodes: [{ kind: 'group', title: 'Strength', rounds: 3, children: [
     { kind: 'prescription', occurrenceId, name: exercise, uniform: true, perRound: [{ reps: '8', load: '20 kg', rpe: '' }], notes: '' },
@@ -553,7 +553,7 @@ test('Coach moves through a rep with jumps, a loop, the scrub bar and shortcuts'
 
 test('Coach measures angles by mouse and touch, adjusts marks, compares two stills, and sends what he sees', async ({ page, request }) => {
   test.setTimeout(150_000);
-  const client = 'e2e-frame-angles@example.com';
+  const client = `e2e-frame-angles-${randomUUID().slice(0, 8)}@example.com`;
   const source = await readFile(fixture('markup-source-2s-30fps.webm'));
   const plan = { name: 'Angle Client', email: client, joined: '2026-01-01', trainingPlan: [{ date: '2026-09-09', title: 'Lower body', nodes: [{ kind: 'group', title: 'Strength', rounds: 3, children: [
     { kind: 'prescription', occurrenceId, name: exercise, uniform: true, perRound: [{ reps: '8', load: '20 kg', rpe: '' }], notes: '' },
@@ -715,6 +715,8 @@ test('Coach measures angles by mouse and touch, adjusts marks, compares two stil
     for (const point of [[60, 120], [160, 120], [160, 40]] as [number, number][]) await click(...point);
     await expect(readout).toContainText('90°');
     await button('Compare with…').click();
+    // Its loading line leaves once the library answers, which moves the still.
+    await expect(dialog.getByText('Finding library stills…')).toHaveCount(0);
     // The pictures are slow to come together. A point moved meanwhile is kept, and so is a label still being typed, on its own picture.
     await page.evaluate(() => {
       const make = window.createImageBitmap.bind(window) as (source: ImageBitmapSource) => Promise<ImageBitmap>;

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useDashboardRuntime } from '../../lib/dashboardRuntime';
 import type { ClientVideoView, VideoExerciseContext } from '../../lib/clientVideoViews';
+import { draftText } from './ReplyDraftStatus';
 import { playbackStart, posterTime, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
 import MessageMenu from './MessageMenu';
 
@@ -19,10 +20,10 @@ export type MessageVideoDownload = { name: string; ensure: (onProgress: (percent
 
 /**
  * Coach OS can grab frames from a client's video and draw on them (issue #289).
- * `draft` is an unsent one, with its number of stills. `next` marks the video
+ * `draft` is an unsent one, with its number of stills and who last wrote it. `next` marks the video
  * waiting for the coach, whose button stands out (issue #83).
  */
-export type MessageVideoMarkup = { draft: { stills: number } | null; next: boolean; open: () => void };
+export type MessageVideoMarkup = { draft: { stills: number; writtenBy: 'coach' | 'agent' } | null; next: boolean; open: () => void };
 
 /**
  * A tap on a still's timestamp chip (issue #290): play this video from
@@ -227,7 +228,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
         <span className="comm-video-cover-play" aria-hidden="true"><svg viewBox="0 0 24 24" width="30" height="30"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg></span>
       </button>
       {video.duration_seconds !== null && <span className="comm-video-length" aria-hidden="true">{videoDuration(video.duration_seconds)}</span>}
-      {markup?.draft && <span className="comm-video-draft">Draft{markup.draft.stills > 0 && ` · ${markup.draft.stills} ${markup.draft.stills === 1 ? 'still' : 'stills'}`}</span>}
+      {markup?.draft && <span className="comm-video-draft">{draftText(markup.draft.writtenBy)}{markup.draft.stills > 0 && ` · ${markup.draft.stills} ${markup.draft.stills === 1 ? 'still' : 'stills'}`}</span>}
     </>;
     const stateBox = (role: 'status' | 'note', text: string, failed = false) => <p className="comm-video-box" role={role} data-failed={failed || undefined}>{text}</p>;
     const inline = { aspectRatio: String(video.aspect ?? 9 / 16) };

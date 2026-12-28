@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { devices, type Page, type Request } from '@playwright/test';
@@ -13,7 +13,7 @@ import { serviceIdentity } from './support/service-identity';
 
 const coachOs = 'http://127.0.0.1:4322';
 const app = 'http://127.0.0.1:4323';
-const email = 'e2e-coach-reply@example.com';
+const email = `e2e-coach-reply-${randomUUID().slice(0, 8)}@example.com`;
 const other = 'e2e-coach-reply-other@example.com';
 const serviceHeaders = { 'CF-Access-Client-Id': serviceIdentity.id, 'CF-Access-Client-Secret': serviceIdentity.secret };
 const shots = 'test-results/coach-reply-attachments';
@@ -212,7 +212,7 @@ test('Coach replies with images and a video from Coach OS; the client sees the g
 
 test('a reply whose images a reload cut off comes back in Messages with Retry, which finishes the same message (#604)', async ({ page, request }) => {
   test.setTimeout(90_000);
-  const restoreEmail = 'e2e-coach-reply-restore@example.com';
+  const restoreEmail = `e2e-coach-reply-restore-${randomUUID().slice(0, 8)}@example.com`;
   const plan = { name: 'Restore Client', email: restoreEmail, joined: '2026-01-01', trainingPlan: [] };
   const saved = await savePlanFixture(request, 'http://127.0.0.1:4324/api/admin/save-plan', { headers: serviceHeaders, data: { email: restoreEmail, data: JSON.stringify(plan) } });
   expect(saved.status(), await saved.text()).toBe(200);
@@ -277,4 +277,94 @@ test('a reply whose images a reload cut off comes back in Messages with Retry, w
   await expect(page.locator('.comm-messages li').filter({ hasText: 'Front and side.' })).toHaveCount(1);
   await expect(page.locator('.comm-messages li').filter({ hasText: 'Front and side.' }).locator('.comm-images-2')).toBeVisible();
   await expect.poll(stored).toEqual([]);
+});
+
+test('a reply that never reached Coach OS is tried again with what the draft says now', async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const retryEmail = `e2e-coach-reply-retry-${randomUUID().slice(0, 8)}@example.com`;
+  const day = (date: string, title: string) => ({ date, title, nodes: [] });
+  const plan = { name: 'Retry Client', email: retryEmail, joined: '2026-01-01', trainingPlan: [day('2026-09-09', 'Lower body'), day('2026-09-10', 'Upper body')] };
+  const saved = await savePlanFixture(request, 'http://127.0.0.1:4324/api/admin/save-plan', { headers: serviceHeaders, data: { email: retryEmail, data: JSON.stringify(plan) } });
+  expect(saved.status(), await saved.text()).toBe(200);
+  await fakeImageHosts(page);
+  let offline = true;
+  const starts: Record<string, unknown>[] = [];
+  for (const kind of ['images', 'videos']) await page.route(url => url.pathname === `/api/client-communication/${kind}`, route => {
+    if (offline) return route.abort('connectionreset');
+    starts.push(route.request().postDataJSON());
+    return route.continue();
+  });
+  await page.goto(`${coachOs}/builder/${encodeURIComponent(retryEmail)}?view=messages`);
+  const picker = page.getByLabel('Attach images or a video');
+
+  // Images about one workout, changed to another.
+  const message = page.getByRole('textbox', { name: 'Message Retry Client', exact: true });
+  await message.fill('About your squat.');
+  await page.getByLabel('About', { exact: true }).selectOption('2026-09-09');
+  await picker.setInputFiles([png('front.png')]);
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  await expect(retry).toBeVisible();
+  await page.getByLabel('About', { exact: true }).selectOption('2026-09-10');
+  await message.fill('About your press.');
+  offline = false;
+  await retry.click();
+  await expect(page.getByText('Reply sent.', { exact: true })).toBeVisible({ timeout: 20_000 });
+  expect(starts).toMatchObject([{ body: 'About your press.', workoutDate: '2026-09-10' }]);
+
+  // A video whose note changed before Resume.
+  offline = true;
+  const reply = page.getByRole('textbox', { name: 'Reply', exact: true });
+  await reply.fill('First note.');
+  await picker.setInputFiles(fixture('client-video-3s.webm'));
+  await page.getByRole('button', { name: 'Send reply', exact: true }).click();
+  const resume = page.getByRole('button', { name: 'Resume upload' });
+  await expect(resume).toBeVisible();
+  await reply.fill('Better note.');
+  offline = false;
+  await resume.click();
+  await expect(page.locator('.comm-messages li').filter({ hasText: 'Better note.' })).toHaveCount(1);
+  await expect(reply).toHaveValue('');
+  expect(starts.slice(1)).toMatchObject([{ body: 'Better note.' }]);
+  await expect(page.getByText('Reply sent.', { exact: true })).toBeVisible({ timeout: 30_000 });
+
+  // The same in a new message, which opens the conversation it starts.
+  offline = true;
+  await page.getByRole('button', { name: 'New message' }).click();
+  await message.fill('A first try.');
+  await picker.setInputFiles(fixture('client-video-3s.webm'));
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect(resume).toBeVisible();
+  await message.fill('A second try.');
+  offline = false;
+  await resume.click();
+  await expect(page.locator('.comm-messages li').filter({ hasText: 'A second try.' })).toHaveCount(1);
+  await expect(page.getByText('Reply sent.', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(reply).toBeVisible();
+
+  // Another tab changes the note, and this one starts reading drafts again just as Resume is pressed. What it had on screen is what it tries, so nothing goes unseen.
+  offline = true;
+  await reply.fill('Seen here.');
+  await picker.setInputFiles(fixture('client-video-3s.webm'));
+  await page.getByRole('button', { name: 'Send reply', exact: true }).click();
+  await expect(resume).toBeVisible();
+  const other = await page.context().newPage();
+  await other.goto(`${coachOs}/builder/${encodeURIComponent(retryEmail)}?view=messages`);
+  await other.locator('.comm-inbox li').filter({ hasText: 'A second try.' }).getByRole('button').click();
+  const theirs = other.getByRole('textbox', { name: 'Reply', exact: true });
+  await expect(theirs).toHaveValue('Seen here.');
+  await theirs.fill('Written elsewhere.');
+  await expect(other.getByText('Draft saved')).toBeVisible();
+  await other.close();
+  await page.route(url => url.pathname === '/api/client-communication/drafts', async route => { const response = await route.fetch(); await new Promise(resolve => setTimeout(resolve, 100)); await route.fulfill({ response }); });
+  offline = false;
+  await expect(reply).toHaveValue('Seen here.');
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'));
+    [...document.querySelectorAll('button')].find(button => button.textContent === 'Resume upload')!.click();
+  });
+  await expect(page.getByRole('alert').filter({ hasText: 'This draft changed in another tab or browser, so nothing was sent.' })).toBeVisible();
+  expect(starts.at(-1)).toMatchObject({ body: 'Seen here.' });
+  await expect(reply).toHaveValue('Written elsewhere.');
+  await expect(page.locator('.comm-messages li')).toHaveCount(1);
 });

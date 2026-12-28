@@ -1,4 +1,5 @@
 import type { MarkupStill } from '../../../../src/components/dashboard/FrameMarkup';
+import { draftQuery, type DraftSend } from '../../../../src/lib/replyDrafts';
 import { uploadImage } from '../../../../src/lib/coachReplyUpload';
 
 /**
@@ -52,12 +53,13 @@ export type LiveStillsJob = { email: string; messageId: string; files: File[]; u
  * Stores marked-up live frames as one coach reply with images, which starts
  * its own thread in the client's messages, and returns the upload job. There
  * is no source video: the frames come from the call, not a message.
- * `messageId` comes from the markup draft, so a repeat after a lost answer
+ * The reply takes the markup draft's identity, so a repeat after a lost answer
  * stores nothing twice. Like a reply sent from Messages, the draft can go once
  * this resolves; `uploadLiveStills` then sends the bytes.
  */
-export async function startLiveStills(email: string, stills: MarkupStill[], body: string, notify: boolean, messageId: string): Promise<LiveStillsJob> {
-  const started = await post(`/api/client-communication/images?email=${encodeURIComponent(email)}`, {
+export async function startLiveStills(email: string, stills: MarkupStill[], body: string, notify: boolean, draft: DraftSend): Promise<LiveStillsJob> {
+  const { messageId } = draft;
+  const started = await post(`/api/client-communication/images?${new URLSearchParams({ email, ...draftQuery(draft, true) })}`, {
     messageId,
     body,
     notify,

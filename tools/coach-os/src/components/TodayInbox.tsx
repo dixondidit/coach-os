@@ -7,7 +7,7 @@ type Thread = { id: string; title: string; video: string | null; unread: number 
 type Client = { email: string; name: string };
 const actions: Record<QueueKind, string> = {
   'session-failed': 'Open failure', 'session-review': 'Review recap', 'follow-ups': 'Follow up',
-  'plan-stale': 'Build plan', 'plan-ending': 'Extend plan', 'draft-unpublished': 'Open draft',
+  'plan-stale': 'Build plan', 'plan-ending': 'Extend plan', 'draft-unpublished': 'Open draft', 'reply-draft': 'Finish reply',
   'intake-new': 'Add client', 'feedback-unread': 'Read message', 'video-review': 'Review video',
 };
 

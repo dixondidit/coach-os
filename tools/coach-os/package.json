@@ -26,6 +26,7 @@
     "sessions:import": "tsx src/scripts/import-session-review.ts",
     "sessions:restore-published": "tsx src/scripts/restore-published-session-recaps.ts",
     "client:agenda": "tsx src/scripts/session-agenda.ts",
+    "client:drafts": "tsx src/scripts/client-drafts.ts",
     "client:videos": "tsx src/scripts/client-videos.ts",
     "client:import-runs": "tsx src/scripts/import-client-runs.ts",
     "client:erase": "tsx src/scripts/erase-client.ts",

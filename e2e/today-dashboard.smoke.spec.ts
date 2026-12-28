@@ -94,7 +94,8 @@ test('Today lists the week board, the queue and the Library, and its Build link 
   page.on('request', (request) => {
     const { pathname } = new URL(request.url());
     if (pathname === '/api/day-ledger') ledgerRequests.push(request.url());
-    if (pathname.startsWith('/api/client-communication')) communicationRequests += 1;
+    // Unsent drafts are on this machine, so the Cockpit may read them; the client's messages come from the Worker.
+    if (pathname.startsWith('/api/client-communication') && pathname !== '/api/client-communication/drafts') communicationRequests += 1;
   });
   // The Cockpit's client-file card reads a file that does not exist on the test machine.
   await page.route('**/api/client-file-context**', route => route.fulfill({

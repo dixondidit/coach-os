@@ -85,7 +85,10 @@ export type TodayClient = {
 
 export type TodayIntake = { id: number; name: string; email: string; createdAt: number | null; goal: string | null };
 
-export type QueueKind = 'plan-ending' | 'feedback-unread' | 'video-review' | 'session-failed' | 'session-review' | 'follow-ups' | 'draft-unpublished' | 'plan-stale' | 'intake-new';
+export type QueueKind = 'plan-ending' | 'feedback-unread' | 'video-review' | 'session-failed' | 'session-review' | 'follow-ups' | 'reply-draft' | 'draft-unpublished' | 'plan-stale' | 'intake-new';
+
+/** A reply the coach or an agent has started and not sent (issue #79). */
+export type UnsentReply = { clientEmail: string; key: string; conversationId: string | null; title: string; writtenBy: 'coach' | 'agent'; updatedAt: number };
 
 /** One line in "Waiting on you": who it concerns, what to do, where to do it. */
 export type QueueItem = { kind: QueueKind; who: string; what: string; href: string };
@@ -322,12 +325,13 @@ export function workspaceHref(email: string, view?: 'messages' | 'build' | 'sess
 
 /**
  * The queue is ordered by how much it blocks: failed processing, then sessions
- * to review, client follow-ups to triage (issue #431), unpublished drafts,
+ * to review, client follow-ups to triage (issue #431), unsent replies (issue
+ * #79), unpublished drafts,
  * clients with nothing scheduled, new intakes. Paused clients are expected to
  * have nothing scheduled, so they never go stale.
  */
 export function buildQueue(clients: TodayClient[], intakes: TodayIntake[], nowMs: number,
-  followUps: { client: string; key: string; title: string; deadline: string }[] = [], today = coachDay(new Date(nowMs))): QueueItem[] {
+  followUps: { client: string; key: string; title: string; deadline: string }[] = [], today = coachDay(new Date(nowMs)), replies: UnsentReply[] = []): QueueItem[] {
   const items: QueueItem[] = [];
   for (const failed of [true, false]) {
     for (const client of clients) {
@@ -341,6 +345,12 @@ export function buildQueue(clients: TodayClient[], intakes: TodayIntake[], nowMs
   for (const item of followUps) {
     items.push({ kind: 'follow-ups', who: item.client, what: `${item.title} · Due ${formatMonthDay(item.deadline)}`,
       href: `/follow-ups#task-${encodeURIComponent(item.key)}` });
+  }
+  for (const reply of replies) {
+    const client = clients.find(entry => entry.email.toLowerCase() === reply.clientEmail);
+    if (!client) continue;
+    const what = [reply.writtenBy === 'agent' ? 'Unsent reply by an agent' : 'Unsent reply', reply.title, `saved ${relativeTime(Math.floor(reply.updatedAt / 1000), nowMs)}`].filter(Boolean).join(' · ');
+    items.push({ kind: 'reply-draft', who: client.name, what, href: replyHref(client.email, reply) });
   }
   for (const client of clients) {
     if (!client.draft) continue;
@@ -365,6 +375,13 @@ export function buildQueue(clients: TodayClient[], intakes: TodayIntake[], nowMs
     items.push({ kind: 'intake-new', who: intake.name, what, href: `/${ADD_CLIENT_HASH}-${intake.id}` });
   }
   return items;
+}
+
+/** Where an unsent reply is finished: its conversation, its video, or the Cockpit for frames from a live call. */
+function replyHref(email: string, { key, conversationId }: UnsentReply) {
+  if (key.startsWith('live:')) return workspaceHref(email);
+  const place = new URLSearchParams({ ...(conversationId ? { conversation: conversationId } : {}), ...(key.startsWith('video:') ? { message: key.slice('video:'.length) } : {}) }).toString();
+  return workspaceHref(email, 'messages') + (place && `&${place}`);
 }
 
 export function programmeDays(plan: ProgrammeState, today: string) {

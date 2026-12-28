@@ -1,32 +1,20 @@
 import type { CompareLayout, Shape } from './frameMarkup';
 
 /**
- * Unsent frame markup survives a reload (issue #289). One draft per client
- * video: the stills grabbed from it, keyed within the draft by frame time, each
- * with its marks, plus the reply's text. The grabbed frame is kept as a
- * lossless PNG so the sent still is the frame the coach saw. Sending or discarding
- * the reply deletes the draft. `messageId` is the reply's identity, chosen when
- * the draft starts, so a retried send stores the reply once.
+ * Mark-up drafts as each browser kept them, in IndexedDB, before they moved to
+ * Coach OS (issue #79). They are only read and deleted now: `replyDrafts.ts`
+ * imports each one, and deletes it here once Coach OS has it.
  */
-export type MarkupDraftFrame = {
-  timeMs: number; width: number; height: number; image: Blob; shapes: Shape[];
-  /**
-   * A compare still (issue #293): `image` is the panels put together in
-   * `layout`, and `shapes` are drawn over that. The panels are kept so the
-   * layout can still change after a reload. Older drafts have none.
-   */
-  compare?: { layout: CompareLayout; panels: MarkupDraftPanel[] };
-};
-/** One picture in a compare still: a grabbed frame (its time) or a library demo still (`timeMs` null). */
-export type MarkupDraftPanel = { timeMs: number | null; label: string; width: number; height: number; image: Blob };
-export type MarkupDraft = {
+type BrowserPanel = { timeMs: number | null; label: string; width: number; height: number; image: Blob };
+export type BrowserDraft = {
   sourceMessageId: string;
-  /** The Communication endpoint the draft belongs to, which names the client. */
+  /** The Communication endpoint with the client's email in its query, or `live-session:<email>`. */
   scope: string;
   conversationId: string;
   title: string;
   messageId: string;
-  frames: MarkupDraftFrame[];
+  /** In a compare still, `image` is the panels put together. */
+  frames: { timeMs: number; width: number; height: number; image: Blob; shapes: Shape[]; compare?: { layout: CompareLayout; panels: BrowserPanel[] } }[];
   body: string;
   notify: boolean;
   updatedAt: number;
@@ -35,20 +23,21 @@ export type MarkupDraft = {
 const DATABASE = 'coach-os-frame-markup';
 const STORE = 'drafts';
 
-function open(): Promise<IDBDatabase> {
+/** Null when this browser never kept a draft, so none is created. */
+function open(): Promise<IDBDatabase | null> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1);
-    request.onupgradeneeded = () => {
-      const store = request.result.createObjectStore(STORE, { keyPath: 'sourceMessageId' });
-      store.createIndex('scope', 'scope');
-    };
+    if (typeof indexedDB === 'undefined') { resolve(null); return; }
+    const request = indexedDB.open(DATABASE);
+    let absent = false;
+    request.onupgradeneeded = () => { absent = true; request.transaction!.abort(); };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onerror = () => absent ? resolve(null) : reject(request.error);
   });
 }
 
-async function run<T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function run<T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => IDBRequest<T>): Promise<T | null> {
   const db = await open();
+  if (!db) return null;
   try {
     return await new Promise<T>((resolve, reject) => {
       const transaction = db.transaction(STORE, mode);
@@ -60,9 +49,11 @@ async function run<T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => 
   } finally { db.close(); }
 }
 
-export const loadMarkupDraft = (sourceMessageId: string) => run<MarkupDraft | undefined>('readonly', store => store.get(sourceMessageId));
-export const saveMarkupDraft = (draft: MarkupDraft) => run('readwrite', store => store.put(draft)).then(() => undefined);
-export const deleteMarkupDraft = (sourceMessageId: string) => run('readwrite', store => store.delete(sourceMessageId)).then(() => undefined);
-/** This client's unsent markup, newest first. */
-export const listMarkupDrafts = (scope: string) => run<MarkupDraft[]>('readonly', store => store.index('scope').getAll(scope))
-  .then(drafts => drafts.sort((a, b) => b.updatedAt - a.updatedAt));
+function scopeEmail(scope: string) {
+  const email = scope.startsWith('live-session:') ? scope.slice('live-session:'.length) : new URLSearchParams(scope.split('?')[1]).get('email');
+  return email?.trim().toLowerCase();
+}
+
+/** One client's, from Messages and from live calls. */
+export const listBrowserDrafts = async (email: string) => (await run<BrowserDraft[]>('readonly', store => store.getAll()) ?? []).filter(draft => scopeEmail(draft.scope) === email);
+export const deleteBrowserDraft = (sourceMessageId: string) => run('readwrite', store => store.delete(sourceMessageId));
