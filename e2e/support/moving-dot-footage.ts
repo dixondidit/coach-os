@@ -14,5 +14,6 @@ export async function movingDotFootage(path: string, fps: number = DOT.fps) {
   const { width, height, frames, radius } = DOT;
   await promisify(execFile)(process.env.FFMPEG_PATH || 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi',
     '-i', `color=black:s=${width}x${height}:r=${fps}:d=${frames / fps},format=gray,geq=lum='if(lte(hypot(X+0.5-(80+4*N),Y+0.5-(200-0.18*N*N)),${radius}),255,20)',format=yuv420p`,
-    '-c:v', 'libvpx', '-b:v', '2M', '-g', '10', '-f', 'webm', path]);
+    // MP4, as client videos are: WebM rounds each frame's time to 1 ms, too coarse to tell 60 fps from 59.94.
+    '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '2M', '-g', '10', '-f', 'mp4', path]);
 }
