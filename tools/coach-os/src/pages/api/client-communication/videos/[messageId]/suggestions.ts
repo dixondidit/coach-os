@@ -1,13 +1,11 @@
 export const prerender = false;
 
-import { existsSync } from 'node:fs';
 import type { APIRoute } from 'astro';
-import { clientVideoArchivePath, clientVideoEmail, clientVideosDir, isClientVideoMessageId } from '../../../../../lib/clientVideoArchive';
+import { clientVideoEmail, isClientVideoMessageId } from '../../../../../lib/clientVideoArchive';
 import { LibraryApiError } from '../../../../../lib/libraryApi';
-import { reviewVideos } from '../../../../../lib/reviewVideos';
+import { archivedSeconds, requireInside, reviewVideos } from '../../../../../lib/reviewVideos';
 import { SessionNotFoundError, SessionValidationError } from '../../../../../lib/sessionReview';
 import { assertSessionWriteOrigin, getSessionStore, readSessionJson, sessionErrorResponse, sessionResponse } from '../../../../../lib/sessionRoute';
-import { FfmpegMissingError, readVideoFrames } from '../../../../../lib/videoFrames';
 import { parseSuggestions } from '../../../../../lib/videoSuggestionStore';
 
 /**
@@ -26,17 +24,6 @@ function target({ params, url }: Parameters<APIRoute>[0]) {
   const email = clientVideoEmail(url.searchParams.get('email'));
   if (!isClientVideoMessageId(messageId) || !email) throw new SessionValidationError('Invalid video request');
   return { email, messageId };
-}
-
-/** How long the archive copy is, which the coach's browser plays. Null without a copy or FFmpeg here, when Stream's rounded length stands in. */
-async function archivedSeconds(email: string, messageId: string): Promise<number | null> {
-  const path = clientVideoArchivePath(clientVideosDir(), email, messageId)!;
-  if (!existsSync(path)) return null;
-  try { return (await readVideoFrames(path)).end; }
-  catch (error) {
-    if (error instanceof FfmpegMissingError) return null;
-    throw new SessionValidationError('The archive copy of this video could not be read');
-  }
 }
 
 export const GET: APIRoute = (context) => {
@@ -60,9 +47,7 @@ export const POST: APIRoute = async (context) => {
         // Asked last, so nothing is stored for a client erased in the meantime.
         const [video] = (await reviewVideos({ email, messageId })).videos;
         if (!video) throw new SessionNotFoundError('This client has no such video ready to play');
-        const latest = Math.max(...suggestions.flatMap(({ timesMs }) => timesMs)) / 1000;
-        const seconds = archived ?? video.durationSeconds ?? 0;
-        if (latest >= seconds) throw new SessionValidationError(seconds ? `The video is ${Number(seconds.toFixed(2))} seconds long; suggest a still inside it` : 'The length of this video is not known yet. Archive it first');
+        requireInside(suggestions.flatMap(({ timesMs }) => timesMs), archived ?? video.durationSeconds);
         return sessionResponse(videoSuggestions.suggest(email, messageId, suggestions, { dryRun }));
       }
       case 'withdraw':

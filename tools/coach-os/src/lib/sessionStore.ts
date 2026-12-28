@@ -9,6 +9,7 @@ import { SessionAgendaStore } from './sessionAgendaStore';
 import { SessionPromiseStore } from './sessionPromiseStore';
 import { VideoMarkStore } from './videoMarkStore';
 import { VideoSuggestionStore } from './videoSuggestionStore';
+import { VideoBriefStore } from './videoBriefStore';
 import { ReplyDraftStore } from './replyDraftStore';
 import {
   emptySessionDraft,
@@ -59,6 +60,8 @@ export class SessionStore {
   readonly videoMarks: VideoMarkStore;
   /** Stills an agent suggests for client videos (issue #84), on the same connection. */
   readonly videoSuggestions: VideoSuggestionStore;
+  /** Private review briefs for client videos (issue #85), on the same connection. */
+  readonly videoBriefs: VideoBriefStore;
   /** Unsent coach replies (issue #79), on the same connection. */
   readonly replyDrafts: ReplyDraftStore;
 
@@ -134,6 +137,7 @@ export class SessionStore {
     this.promises = new SessionPromiseStore(this.db);
     this.videoMarks = new VideoMarkStore(this.db);
     this.videoSuggestions = new VideoSuggestionStore(this.db);
+    this.videoBriefs = new VideoBriefStore(this.db);
     this.replyDrafts = new ReplyDraftStore(this.db);
   }
 

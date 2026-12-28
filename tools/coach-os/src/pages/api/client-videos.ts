@@ -13,7 +13,8 @@ const privateHeaders = { 'Cache-Control': 'private, no-store' };
  * read by src/scripts/archive-client-videos.ts, not through here.
  *
  * `?filter=review[&email=]` is instead what `client:videos list` shows: videos
- * waiting for the coach, with their movement marks (issue #78).
+ * waiting for the coach, in the order to answer them, with their movement
+ * marks (issue #78) and review briefs (issue #85). Today orders its own by it.
  */
 export const GET: APIRoute = async ({ url }) => {
   if (url.searchParams.get('filter') === 'review') {
