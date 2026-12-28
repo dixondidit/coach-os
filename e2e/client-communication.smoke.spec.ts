@@ -224,8 +224,9 @@ test('dashboard conversation round trip keeps private notes private and review d
 });
 
 test('client Messages uses mobile master-detail, supports deep links, auto-scrolls long threads, and links back to workouts (#487)', async ({ page, request, browser }) => {
-  const mobileEmail = 'e2e-mobile-messages@example.com';
-  const otherEmail = 'e2e-mobile-messages-other@example.com';
+  // Its own clients each time, so a retry does not find the last attempt's thread too.
+  const mobileEmail = `e2e-mobile-messages-${Date.now()}@example.com`;
+  const otherEmail = `e2e-mobile-messages-other-${Date.now()}@example.com`;
   const workoutDate = '2026-09-09';
   const occurrenceId = 'occurrence:mobile-hold';
   const legacyDate = '2026-08-01';
@@ -346,10 +347,11 @@ test('client Messages uses mobile master-detail, supports deep links, auto-scrol
   await phone.screenshot({ path: 'test-results/playwright/client-messages-mobile-thread.png', style: 'astro-dev-toolbar { display: none; }' });
 
   // "Earlier messages" prepends older messages without jumping back to the bottom.
-  // After sending message 106, the 100-message page starts at message 7.
-  await phone.evaluate(() => window.scrollTo(0, 0));
+  // After sending message 106, the 100-message page starts at message 7. Until
+  // the send has refreshed the page, message 6 is still there, and losing it moves the rest.
   const earlierBtn = phone.getByRole('button', { name: 'Earlier messages', exact: true });
-  await expect(earlierBtn).toBeVisible();
+  await expect(earlierBtn).toBeEnabled();
+  await phone.evaluate(() => window.scrollTo(0, 0));
   const anchorMsg = phone.locator('.comm-messages li[data-message-id]').filter({ has: phone.locator('p', { hasText: /^Long thread message 7$/ }) });
   const anchorTopBefore = await anchorMsg.evaluate(el => el.getBoundingClientRect().top);
   await earlierBtn.click();
