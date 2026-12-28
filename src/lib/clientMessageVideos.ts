@@ -395,6 +395,8 @@ export async function listClientVideosForArchive(db: D1Database, filter: Archive
 /** One client video as `client:videos` lists it (issue #78). */
 export type ReviewVideo = {
   messageId: string;
+  /** Names the footage itself, so what was written about it is not shown for another. */
+  streamUid: string;
   clientEmail: string;
   conversationId: string;
   conversationTitle: string;
@@ -406,29 +408,33 @@ export type ReviewVideo = {
   archivedAt: number | null;
   /** The coach has not opened the thread since it arrived. */
   unread: boolean;
+  /** The coach has written in the thread since it arrived. */
+  answered: boolean;
 };
 const REVIEW_LIST_LIMIT = 200;
 
 /**
  * Active clients' playable videos in conversations the coach has not marked
- * addressed, newest first. `messageId` instead looks up that one video,
+ * addressed, those still without an answer first, so the limit never drops one
+ * for an answered one, then newest first. `messageId` instead looks up that one video,
  * whatever its conversation or client's status. Strictly a read: it moves no read receipt, imports no
  * feedback and asks Stream nothing.
  */
 export async function listClientVideosForReview(db: D1Database, options: { email?: string | null; messageId?: string | null; now?: number } = {}) {
   const { email, messageId } = options;
-  const result = await db.prepare(`SELECT v.message_id AS messageId, v.client_email AS clientEmail, c.id AS conversationId, c.title AS conversationTitle,
+  const result = await db.prepare(`SELECT v.message_id AS messageId, v.stream_uid AS streamUid, v.client_email AS clientEmail, c.id AS conversationId, c.title AS conversationTitle,
       COALESCE(NULLIF(v.exercise_name, ''), c.exercise_name) AS exerciseName, m.body AS note, m.created_at AS sentAt,
-      v.duration_seconds AS durationSeconds, v.archived_at AS archivedAt, m.created_at > c.coach_read_at AS unread
+      v.duration_seconds AS durationSeconds, v.archived_at AS archivedAt, m.created_at > c.coach_read_at AS unread,
+      EXISTS (SELECT 1 FROM client_messages reply WHERE reply.conversation_id = c.id AND reply.sender = 'coach' AND reply.created_at > m.created_at) AS answered
     FROM client_message_videos v
     JOIN client_messages m ON m.id = v.message_id AND m.sender = 'client'
     JOIN client_conversations c ON c.id = m.conversation_id AND c.client_email = v.client_email
     WHERE v.status = 'ready' AND (v.scheduled_deletion_at > ? OR v.archived_at IS NOT NULL)
       AND ${messageId ? 'v.message_id = ?' : `c.addressed_at IS NULL AND ${activeClientCondition('v.client_email')}`}${email ? ' AND v.client_email = ?' : ''}
-    ORDER BY m.created_at DESC, m.id DESC LIMIT ${REVIEW_LIST_LIMIT + 1}`)
+    ORDER BY answered, m.created_at DESC, m.id DESC LIMIT ${REVIEW_LIST_LIMIT + 1}`)
     .bind(options.now ?? Date.now(), ...(messageId ? [messageId] : []), ...(email ? [email] : []))
-    .all<Omit<ReviewVideo, 'unread'> & { unread: number }>();
-  const videos: ReviewVideo[] = result.results.slice(0, REVIEW_LIST_LIMIT).map(row => ({ ...row, unread: Boolean(row.unread) }));
+    .all<Omit<ReviewVideo, 'unread' | 'answered'> & { unread: number; answered: number }>();
+  const videos: ReviewVideo[] = result.results.slice(0, REVIEW_LIST_LIMIT).map(row => ({ ...row, unread: Boolean(row.unread), answered: Boolean(row.answered) }));
   return { videos, hasMore: result.results.length > REVIEW_LIST_LIMIT };
 }
 

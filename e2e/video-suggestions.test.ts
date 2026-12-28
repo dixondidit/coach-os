@@ -46,7 +46,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   const url = new URL(String(input));
   assert.equal(`${url.origin}${url.pathname}`, `${WORKER}/api/admin/communication/videos`);
   const { email, messageId } = Object.fromEntries(url.searchParams);
-  return Response.json({ hasMore: false, videos: videos.filter(video => email === CLIENT && (!messageId || video.messageId === messageId)).map(video => ({ messageId: video.messageId, clientEmail: CLIENT, durationSeconds: video.seconds })) });
+  return Response.json({ hasMore: false, videos: videos.filter(video => email === CLIENT && (!messageId || video.messageId === messageId)).map(video => ({ messageId: video.messageId, clientEmail: CLIENT, note: '', sentAt: 0, durationSeconds: video.seconds })) });
 }) as typeof fetch;
 test.after(async () => {
   globalThis.fetch = realFetch;

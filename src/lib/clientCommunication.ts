@@ -175,7 +175,7 @@ async function videoContextsForConversations(db: D1Database, conversationIds: st
   return map;
 }
 
-async function buildCoachAttachableWorkouts(db: D1Database, email: string, days: ProgramDay[]): Promise<CoachAttachableWorkout[]> {
+async function buildCoachAttachableWorkouts(db: D1Database, email: string, days: ProgramDay[], strict = false): Promise<CoachAttachableWorkout[]> {
   if (!days.length) return [];
   const validDates = days.map((day) => day.date).filter((date) => typeof date === 'string' && date).sort();
   if (!validDates.length) return [];
@@ -188,7 +188,10 @@ async function buildCoachAttachableWorkouts(db: D1Database, email: string, days:
     ]);
     checksByDate = checks;
     loggedByDate = indexLoggedSets(logged);
-  } catch { /* Attachable workout picker still works with prescribed slots if recorded lookups fail. */ }
+  } catch (error) {
+    // Attachable workout picker still works with prescribed slots if recorded lookups fail.
+    if (strict) throw error;
+  }
 
   return [...days]
     .sort((a, b) => b.date.localeCompare(a.date))
@@ -321,8 +324,9 @@ function exerciseChoices(day: ProgramDay) {
   } catch { return []; } // A malformed historical day can't offer exercises.
 }
 
-export async function coachVideoWorkouts(db: D1Database, email: string) {
-  return buildCoachAttachableWorkouts(db, email, await communicationPlan(db, email));
+/** `strict` fails when what was logged cannot be read, instead of leaving it out. */
+export async function coachVideoWorkouts(db: D1Database, email: string, options: { strict?: boolean } = {}) {
+  return buildCoachAttachableWorkouts(db, email, await communicationPlan(db, email), options.strict);
 }
 
 export async function workoutExercises(db: D1Database, email: string, date: string | null) {

@@ -1,7 +1,7 @@
 /**
  * The caller's side of `client:videos` (issue #78): what an agent uses to go
- * through client videos, mark where the movement starts and suggest stills
- * (issue #84). It talks only to
+ * through client videos, mark where the movement starts, suggest stills
+ * (issue #84) and write review briefs (issue #85). It talks only to
  * Coach OS routes that leave messages unread. `fetch` and the wait are passed
  * in, so tests run it against the real route handlers with no network.
  */
@@ -11,11 +11,13 @@ import { dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
+import type { BriefSource, VideoBrief } from '../../../../src/lib/videoBriefs';
 import type { VideoMarks } from '../../../../src/lib/videoMarks';
 import { MAX_SUGGESTED_STILLS, type VideoSuggestion } from '../../../../src/lib/videoSuggestions';
 import { clientVideoArchivePath } from './clientVideoArchive';
 import type { MarkedReviewVideo } from './reviewVideos';
 import type { AgendaConnection } from './sessionAgendaClient';
+import type { BriefInput } from './videoBriefStore';
 import { evenlySpaced, frameOnScreen, readVideoFrames, saveContactSheet, saveFrame } from './videoFrames';
 
 export type VideosDeps = {
@@ -42,7 +44,7 @@ async function send(deps: VideosDeps, path: string, query: Record<string, string
   throw new Error(typeof payload?.error === 'string' ? payload.error : `${path} answered ${response.status}`);
 }
 
-const post = (deps: VideosDeps, { email, messageId }: VideoRef, action: 'archive' | 'marks' | 'suggestions', body: object) =>
+const post = (deps: VideosDeps, { email, messageId }: VideoRef, action: 'archive' | 'marks' | 'suggestions' | 'brief', body: object) =>
   send(deps, `/api/client-communication/videos/${encodeURIComponent(messageId)}/${action}`, { email }, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Origin: deps.connection.origin }, body: JSON.stringify(body),
   });
@@ -56,7 +58,7 @@ function localPath(deps: VideosDeps, { email, messageId }: VideoRef, saveTo?: st
   return fileAt(clientVideoArchivePath(deps.videosDir, email, messageId)) ?? (saveTo ? fileAt(clientVideoArchivePath(saveTo, email, messageId)) : null);
 }
 
-/** Videos waiting for review, newest first; `path` is the local copy when this machine has one. */
+/** Videos waiting for review, in the order to answer them: a direct question, reported pain, then the longest wait. `path` is the local copy when this machine has one. */
 export async function listVideos(deps: VideosDeps, email?: string) {
   const response = await send(deps, '/api/client-videos', { filter: 'review', ...(email === undefined ? {} : { email }) });
   const { videos, hasMore } = await response.json() as { videos: MarkedReviewVideo[]; hasMore: boolean };
@@ -160,4 +162,31 @@ export async function suggestStills(deps: VideosDeps, ref: VideoRef, ideas: Stil
 export async function withdrawStills(deps: VideosDeps, ref: VideoRef, dryRun = false) {
   const { suggestions } = await (await post(deps, ref, 'suggestions', { action: 'withdraw', dryRun })).json() as { suggestions: VideoSuggestion[] };
   return { action: 'withdraw' as const, ...ref, suggestions, ...(dryRun ? { dryRun: true } : {}) };
+}
+
+/** What a review brief is written from. Refused unless this coach has turned briefs on. */
+export async function briefSource(deps: VideosDeps, ref: VideoRef): Promise<BriefSource> {
+  return await (await send(deps, `/api/client-communication/videos/${encodeURIComponent(ref.messageId)}/brief`, { email: ref.email, for: 'agent' })).json() as BriefSource;
+}
+
+export type BriefIdeas = Pick<BriefInput, 'question' | 'pain' | 'exercise'> & { reps: number[]; checks: { seconds: number; place: string }[] };
+
+/**
+ * Writes the review brief of a video, replacing the one there. Times are
+ * checked against the archive copy and moved to the middle of their frame, like
+ * stills. What the coach has dismissed is not shown again. `streamUid` names
+ * the footage the agent read, so its times never land on a replacement.
+ */
+export async function writeBrief(deps: VideosDeps, ref: VideoRef, streamUid: string, { reps, checks, ...rest }: BriefIdeas, options: { saveTo?: string; dryRun?: boolean } = {}) {
+  let toMs = (seconds: number) => Math.round(seconds * 1000);
+  if (reps.length || checks.length) {
+    // Asked first, so with briefs off nothing is archived for one.
+    if ((await briefSource(deps, ref)).streamUid !== streamUid) throw new Error('This video is not the footage the brief was written from. Run facts again');
+    if (options.dryRun && !localPath(deps, ref, options.saveTo)) throw new Error('This video is not on this machine yet. Run archive first');
+    const { frames } = await openVideo(deps, ref, options.saveTo);
+    toMs = seconds => Math.round(frameOnScreen(frames, seconds).seconds * 1000);
+  }
+  const brief: BriefInput = { ...rest, repsMs: reps.map(toMs), checks: checks.map(({ seconds, place }) => ({ timeMs: toMs(seconds), place })) };
+  const stored = await (await post(deps, ref, 'brief', { action: 'write', streamUid, brief, dryRun: options.dryRun === true })).json() as { brief: VideoBrief | null; dismissed: boolean };
+  return { action: 'brief' as const, ...ref, ...stored, ...(options.dryRun ? { dryRun: true } : {}) };
 }
