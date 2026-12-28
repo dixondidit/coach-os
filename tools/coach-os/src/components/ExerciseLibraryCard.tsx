@@ -35,7 +35,6 @@ export type LibraryCardExercise = {
   committedThumbnailTimeSeconds: number | null;
   baselineThumbnailTimeSeconds: number | null;
   primaryDemoTitle: string | null;
-  primaryDemoSpokenInstruction?: boolean;
   media: ExerciseMediaSnapshot[];
   baselineMedia: ExerciseMediaSnapshot[];
   anatomyDemo?: AnatomyDemoSpec | null;

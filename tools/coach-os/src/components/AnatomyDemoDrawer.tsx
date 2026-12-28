@@ -42,6 +42,7 @@ export default function AnatomyDemoDrawer({
   const [autoMuscleHighlight, setAutoMuscleHighlight] = useState<boolean>(
     initial?.playbackConfig?.autoMuscleHighlight ?? true,
   );
+  const [coachVideoFirst, setCoachVideoFirst] = useState<boolean>(initial?.playbackConfig?.coachVideoFirst ?? false);
   const [posterAssetStableId, setPosterAssetStableId] = useState<string | null>(
     initial?.poster?.mediaAssetStableId ?? null,
   );
@@ -126,10 +127,11 @@ export default function AnatomyDemoDrawer({
         speed,
         autoPlay,
         autoMuscleHighlight,
+        coachVideoFirst,
       },
       poster: posterAssetStableId ? { mediaAssetStableId: posterAssetStableId } : null,
     });
-  }, [autoMuscleHighlight, autoPlay, cameraPreset, defaultPhase, posterAssetStableId, speed, trimmedMotionId, validMotionId]);
+  }, [autoMuscleHighlight, autoPlay, cameraPreset, coachVideoFirst, defaultPhase, posterAssetStableId, speed, trimmedMotionId, validMotionId]);
 
   const isDirty = serializeAnatomyDemo(draftSpec) !== serializeAnatomyDemo(initial);
 
@@ -438,6 +440,18 @@ export default function AnatomyDemoDrawer({
               />
               Highlight active muscles automatically
             </label>
+            <label className="flex items-start gap-2 text-xs font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={coachVideoFirst}
+                onChange={(event) => setCoachVideoFirst(event.target.checked)}
+              />
+              <span>
+                Show my video before the 3D figure
+                <span className="block font-normal text-slate-500">Clients see 3D first unless this is on.</span>
+              </span>
+            </label>
           </div>
         </section>
 
@@ -446,7 +460,7 @@ export default function AnatomyDemoDrawer({
             <div>
               <p className="text-xs font-bold uppercase tracking-wide text-slate-600">Static Poster Image (Optional)</p>
               <p className="text-xs text-slate-500">
-                Used in print sheets, collapsed rows, grid thumbnails, and image markup compare.
+                Used in print sheets, grid thumbnails, and image markup compare, and in place of the standard 3D picture on workout rows.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -496,7 +510,7 @@ export default function AnatomyDemoDrawer({
               <p className="font-mono text-xs text-slate-600">{posterAssetStableId}</p>
             </div>
           ) : (
-            <p className="text-xs text-slate-500">No poster captured yet — grids and print views will display a clean 3D badge.</p>
+            <p className="text-xs text-slate-500">No poster captured. Workout rows use the standard 3D picture.</p>
           )}
         </section>
       </div>

@@ -3,6 +3,8 @@ import { LogContext } from './workoutContext';
 import { useDashboardRuntime } from '../../lib/dashboardRuntime';
 import { lazy, Suspense, useId, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
+  anatomyPosterUrl,
+  anatomyRigAssetBaseUrlFromDocument,
   resolveExerciseVisualTabs,
   type AnatomyDemoSpec,
   type ExerciseVisualTab,
@@ -167,8 +169,9 @@ export default function ExerciseRow({ prescription, framed = false, rowToggle = 
         {hasExpandableContent
           ? (
             <RowStill
-              key={still ? stillIdentity(still) : media.hasAnatomy ? 'anatomy' : 'none'}
+              key={media.stillKey}
               still={still}
+              posterMotionId={media.posterMotionId}
               name={prescription.name}
               playable={media.playable}
               hasAnatomy={media.hasAnatomy}
@@ -343,6 +346,9 @@ export function rowMedia(prescription: GuideLinkedPrescription) {
   const hasAnatomy = Boolean(anatomyDemo?.motionId);
   const hasMedia = hasAnatomy || orderedMedia.length > 0 || legacy.images.length > 0 || Boolean(legacy.video);
   const playable = visual.tabs[0]?.kind === 'media' && visual.tabs[0].media.mediaType === 'video';
+  const still = prescriptionStill(prescription);
+  // A poster the coach captured is already the still; otherwise the row asks for the motion's own.
+  const posterMotionId = visual.anatomyLeads && !anatomyDemo?.poster ? anatomyDemo?.motionId ?? null : null;
   return {
     orderedMedia,
     legacy,
@@ -351,7 +357,10 @@ export function rowMedia(prescription: GuideLinkedPrescription) {
     visualTabs: visual.tabs,
     anatomyLeads: visual.anatomyLeads,
     hasAnatomy,
-    still: prescriptionStill(prescription),
+    still,
+    posterMotionId,
+    // Names what the row rests on, so a different picture remounts its button.
+    stillKey: `${posterMotionId ?? ''}|${still ? stillIdentity(still) : ''}`,
     playable,
     hasExpandableContent: hasMedia || Boolean(prescription.notes) || guides.length > 0,
   };
@@ -461,7 +470,7 @@ function UniformPrescription({ detail, muted = false }: { detail: RoundDetail; m
   );
 }
 
-export function stillIdentity(still: PrescriptionStill) {
+function stillIdentity(still: PrescriptionStill) {
   return still.source === 'url' ? `url:${still.url}` : prescriptionStillKey(still);
 }
 
@@ -474,12 +483,15 @@ export function stillIdentity(still: PrescriptionStill) {
  * From a tablet up the still is a 192×144 box holding the whole frame, large
  * enough to recall the move from: demos are both portrait and landscape, and
  * no one crop shows the body in both.
+ * Where 3D leads, the row rests on the motion's published poster, whole at every
+ * width, and falls back to the still when that motion has none.
  * A still signs only once the row is near the viewport, so a long Library
  * signs what is looked at rather than all of it; the link it gets is shared
  * with the open panel and the print sheet.
  */
-export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLeads = false, isExpanded, onToggle, apiUrl, stretchRow = false, labelDemo = false }: {
+export function RowStill({ still, posterMotionId = null, name, playable, hasAnatomy = false, anatomyLeads = false, isExpanded, onToggle, apiUrl, stretchRow = false, labelDemo = false }: {
   still: PrescriptionStill | null;
+  posterMotionId?: string | null;
   name: string;
   playable: boolean;
   hasAnatomy?: boolean;
@@ -494,12 +506,21 @@ export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLea
   const near = useNearViewport(ref);
   const [src, setSrc] = useState<string | null>(still?.source === 'url' ? still.url : null);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [showPoster, setShowPoster] = useState(Boolean(posterMotionId));
+  const [posterSrc, setPosterSrc] = useState<string | null>(null);
   // One name per exercise; aria-expanded carries open or closed.
   const label = `Show ${labelDemo ? 'demo' : 'details'} for ${name}`;
   const stretchClass = stretchRow ? "after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-dash-accent" : '';
 
   useEffect(() => {
-    if (!near || !still || still.source !== 'signed') return;
+    if (!near || !showPoster || !posterMotionId) return;
+    const url = anatomyPosterUrl(anatomyRigAssetBaseUrlFromDocument(), posterMotionId);
+    if (url) setPosterSrc(url);
+    else setShowPoster(false);
+  }, [near, posterMotionId, showPoster]);
+
+  useEffect(() => {
+    if (!near || showPoster || !still || still.source !== 'signed') return;
     let cancelled = false;
     // When no signed link can be produced the snapshot's own reference is the
     // second rung (ADR 0034), as it is in the open panel; a private one that
@@ -510,9 +531,9 @@ export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLea
       () => { if (!cancelled) setSrc(fallback); },
     );
     return () => { cancelled = true; };
-  }, [near, still]);
+  }, [near, showPoster, still]);
 
-  if (!still) {
+  if (!still && !showPoster) {
     return (
       <span className="flex min-w-[52px] shrink-0 justify-center sm:min-w-48">
         <button type="button" onClick={onToggle} className={`group -my-1.5 flex h-11 min-w-11 items-center justify-center rounded-full ${stretchClass}`} aria-label={label} aria-expanded={isExpanded}>
@@ -529,12 +550,25 @@ export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLea
     );
   }
 
-  const showing = src && loadedSrc === src;
+  const shownSrc = showPoster ? posterSrc : src;
+  const showing = shownSrc && loadedSrc === shownSrc;
   return (
     <button ref={ref} type="button" onClick={onToggle} aria-label={label} aria-expanded={isExpanded} className={`${stretchRow ? 'static' : 'relative overflow-hidden'} h-16 w-[52px] shrink-0 sm:h-36 sm:w-48 rounded-lg bg-dash-ground transition-colors hover:bg-dash-line-soft ${stretchClass}`}>
       <span className="relative block h-full w-full overflow-hidden rounded-lg">
-        {src && <img src={src} alt="" onLoad={() => setLoadedSrc(src)} className={`absolute inset-0 h-full w-full object-cover sm:object-contain ${showing ? '' : 'opacity-0'}`} />}
-        {hasAnatomy && !isExpanded && (
+        {shownSrc && (
+          <img
+            key={shownSrc}
+            src={shownSrc}
+            alt=""
+            // Readable by the service worker, which keeps it with the clip for offline use.
+            crossOrigin={showPoster ? 'anonymous' : undefined}
+            onLoad={() => setLoadedSrc(shownSrc)}
+            onError={showPoster ? () => setShowPoster(false) : undefined}
+            className={`absolute inset-0 h-full w-full ${showPoster ? 'bg-[#172036] object-contain' : 'object-cover sm:object-contain'} ${showing ? '' : 'opacity-0'}`}
+          />
+        )}
+        {/* The figure says 3D by itself, and the badge would cover its head on a phone. */}
+        {hasAnatomy && !isExpanded && !(showPoster && showing) && (
           <span aria-hidden="true" className="absolute left-1 top-1 rounded bg-black/85 px-1 py-0.5 font-mono text-[8px] font-black leading-none text-white">
             3D
           </span>

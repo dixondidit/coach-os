@@ -84,12 +84,11 @@ type Props = {
     initialRefilming?: boolean;
     unresolvedPrescriptions?: UnresolvedPrescription[];
     resolutions?: LibraryResolution[];
-    mediaAssetSpokenInstruction?: Record<string, boolean>;
 };
 
 const PAGE_SIZE = 48;
 
-export default function LibraryManager({ initialExercises, vocabulary: initialVocabulary, initialStagedChanges, baselineVersion, stagedChangeCount, initialModality, initialGuide = 'all', initialTag, initialSearch = '', initialSort = 'name-asc', initialPage = 1, initialUnused = false, initialUsage, initialView = 'all', initialIssue = 'all', initialLifecycle = 'active', initialRefilming = false, unresolvedPrescriptions = [], resolutions = [], mediaAssetSpokenInstruction = {}, publicationMessage }: Props) {
+export default function LibraryManager({ initialExercises, vocabulary: initialVocabulary, initialStagedChanges, baselineVersion, stagedChangeCount, initialModality, initialGuide = 'all', initialTag, initialSearch = '', initialSort = 'name-asc', initialPage = 1, initialUnused = false, initialUsage, initialView = 'all', initialIssue = 'all', initialLifecycle = 'active', initialRefilming = false, unresolvedPrescriptions = [], resolutions = [], publicationMessage }: Props) {
     const [allExercises, setAllExercises] = useState<BrowseExercise[]>(initialExercises);
     const [detailsById, setDetailsById] = useState<Record<string, Exercise>>({});
     const [detailStates, setDetailStates] = useState<Record<string, 'loading' | 'failed'>>({});
@@ -679,9 +678,6 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
                 primaryDemoThumbnailTimeSeconds: primary?.thumbnail?.timeSeconds ?? null,
                 committedThumbnailTimeSeconds: primary?.thumbnail?.timeSeconds ?? null,
                 primaryDemoTitle: primary?.caption || null,
-                primaryDemoSpokenInstruction: primary?.mediaAssetStableId
-                    ? Boolean(mediaAssetSpokenInstruction[primary.mediaAssetStableId])
-                    : false,
             });
             if (!exercise.isDraft) setStagedChanges((previous) => {
                 const next = [...previous.filter((change) => !(change.stableId === exercise.stableId && change.field === 'exerciseMedia')), ...(operation.proposedValue === operation.baselineValue ? [] : [operation])];
@@ -1578,7 +1574,7 @@ export default function LibraryManager({ initialExercises, vocabulary: initialVo
                         <div className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded-xl bg-black">
                             {!CoachMediaPreviewComponent && !previewModuleError && <p role="status" className="p-5 text-sm font-semibold text-white">Loading media preview…</p>}
                             {previewModuleError && <div role="alert" className="p-5 text-center text-white"><p>{previewModuleError}</p>{toolRecoveryMessage && <p role="status" className="mt-3 text-sm">{toolRecoveryMessage}</p>}<button type="button" disabled={reloadingTools} onClick={() => void reloadLibraryForToolRecovery()} className="mt-3 rounded border border-white px-3 py-1 text-sm font-semibold disabled:opacity-50">Reload Library</button></div>}
-                            {CoachMediaPreviewComponent && <CoachMediaPreviewComponent exerciseName={previewExercise.name} media={previewExercise.media} anatomyDemo={previewExercise.anatomyDemo} mediaAssetSpokenInstruction={mediaAssetSpokenInstruction} fallbackUrl={previewExercise.default_demo_url} />}
+                            {CoachMediaPreviewComponent && <CoachMediaPreviewComponent exerciseName={previewExercise.name} media={previewExercise.media} anatomyDemo={previewExercise.anatomyDemo} fallbackUrl={previewExercise.default_demo_url} />}
                         </div>
                     </div>
                 </div>

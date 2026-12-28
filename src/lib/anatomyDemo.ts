@@ -32,6 +32,8 @@ export const anatomyPlaybackConfigSchema = z.object({
   showFloor: z.boolean().optional(),
   showProps: z.boolean().optional(),
   autoMuscleHighlight: z.boolean().optional(),
+  /** The coach's own media opens before the 3D figure for this exercise. */
+  coachVideoFirst: z.boolean().optional(),
 }).strict();
 
 export type AnatomyPlaybackConfig = z.infer<typeof anatomyPlaybackConfigSchema>;
@@ -63,6 +65,7 @@ export function normalizeAnatomyPlaybackConfig(config?: Partial<AnatomyPlaybackC
   const normalized: AnatomyPlaybackConfig = {};
   if (typeof config.autoMuscleHighlight === 'boolean') normalized.autoMuscleHighlight = config.autoMuscleHighlight;
   if (typeof config.autoPlay === 'boolean') normalized.autoPlay = config.autoPlay;
+  if (config.coachVideoFirst === true) normalized.coachVideoFirst = true;
   if (typeof config.showFloor === 'boolean') normalized.showFloor = config.showFloor;
   if (typeof config.showGrid === 'boolean') normalized.showGrid = config.showGrid;
   if (typeof config.showProps === 'boolean') normalized.showProps = config.showProps;
@@ -139,6 +142,12 @@ export function anatomyRigManifestUrl(assetBaseUrl: string): string | null {
   return normalized ? `${normalized}/motions/manifest.json` : null;
 }
 
+/** The still published beside each motion clip, for rows that cannot run a 3D viewer. */
+export function anatomyPosterUrl(assetBaseUrl: string, motionId: string): string | null {
+  const normalized = normalizeAnatomyRigAssetBaseUrl(assetBaseUrl);
+  return normalized && isMotionSlug(motionId) ? `${normalized}/posters/${motionId}.webp` : null;
+}
+
 export function anatomyRigAssetBaseUrlFromDocument(): string {
   if (typeof document === 'undefined') return '';
   return normalizeAnatomyRigAssetBaseUrl(document.documentElement?.dataset?.anatomyRigAssetBaseUrl ?? '');
@@ -178,7 +187,6 @@ export interface CoexistenceMediaItem {
   mediaAssetStableId?: string | null;
   isPrimary?: boolean;
   displayOrder?: number;
-  containsSpokenInstruction?: boolean;
 }
 
 export type ExerciseVisualTab<TMedia extends CoexistenceMediaItem = CoexistenceMediaItem> =
@@ -199,7 +207,6 @@ export type ExerciseVisualTab<TMedia extends CoexistenceMediaItem = CoexistenceM
 export interface ExerciseVisualPrecedence<TMedia extends CoexistenceMediaItem = CoexistenceMediaItem> {
   tabs: ExerciseVisualTab<TMedia>[];
   anatomyLeads: boolean;
-  spokenPrimaryLeads: boolean;
 }
 
 function orderedCoexistenceMedia<TMedia extends CoexistenceMediaItem>(media: readonly TMedia[]): TMedia[] {
@@ -214,34 +221,14 @@ function orderedCoexistenceMedia<TMedia extends CoexistenceMediaItem>(media: rea
 }
 
 /**
- * True when the primary `exerciseMedia` item is flagged as containing spoken instruction.
- * Supports both pre-resolved `containsSpokenInstruction` on snapshot items and lookup maps.
- */
-export function primaryMediaHasSpokenInstruction(
-  media: readonly CoexistenceMediaItem[],
-  mediaAssetSpokenInstruction?: Readonly<Record<string, boolean>>,
-): boolean {
-  if (!media.length) return false;
-  const ordered = orderedCoexistenceMedia(media);
-  const primary = ordered[Math.max(0, ordered.findIndex((item) => item.isPrimary))];
-  if (!primary) return false;
-  if (primary.containsSpokenInstruction === true) return true;
-  if (primary.mediaAssetStableId && mediaAssetSpokenInstruction?.[primary.mediaAssetStableId] === true) {
-    return true;
-  }
-  return false;
-}
-
-/**
  * Smart coexistence precedence when an exercise has `anatomyDemo` and/or `exerciseMedia`:
  * - Default with both: 3D anatomy leads (`3D Anatomy`), uploaded media sits as secondary tabs.
- * - Exception: when primary `exerciseMedia` has `containsSpokenInstruction = true`, the coach
- *   talk-through video leads (`Primary`) and 3D anatomy sits as tab 2.
+ * - Override: `playbackConfig.coachVideoFirst` puts the coach's primary media first (`Primary`)
+ *   and 3D anatomy second.
  */
 export function resolveExerciseVisualTabs<TMedia extends CoexistenceMediaItem>(input: {
   anatomyDemo?: AnatomyDemoSpec | null;
   media?: readonly TMedia[];
-  mediaAssetSpokenInstruction?: Readonly<Record<string, boolean>>;
 }): ExerciseVisualPrecedence<TMedia> {
   const anatomyDemo = input.anatomyDemo ?? null;
   const ordered = orderedCoexistenceMedia(input.media ?? []);
@@ -256,7 +243,6 @@ export function resolveExerciseVisualTabs<TMedia extends CoexistenceMediaItem>(i
         mediaIndex: index,
       })),
       anatomyLeads: false,
-      spokenPrimaryLeads: false,
     };
   }
 
@@ -271,12 +257,10 @@ export function resolveExerciseVisualTabs<TMedia extends CoexistenceMediaItem>(i
     return {
       tabs: [anatomyTab],
       anatomyLeads: true,
-      spokenPrimaryLeads: false,
     };
   }
 
-  const spokenPrimaryLeads = primaryMediaHasSpokenInstruction(ordered, input.mediaAssetSpokenInstruction);
-  if (spokenPrimaryLeads) {
+  if (anatomyDemo.playbackConfig.coachVideoFirst) {
     const [primaryMedia, ...secondaryMedia] = ordered;
     return {
       tabs: [
@@ -300,7 +284,6 @@ export function resolveExerciseVisualTabs<TMedia extends CoexistenceMediaItem>(i
         }),
       ],
       anatomyLeads: false,
-      spokenPrimaryLeads: true,
     };
   }
 
@@ -316,6 +299,5 @@ export function resolveExerciseVisualTabs<TMedia extends CoexistenceMediaItem>(i
       })),
     ],
     anatomyLeads: true,
-    spokenPrimaryLeads: false,
   };
 }

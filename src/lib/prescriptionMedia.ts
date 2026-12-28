@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { primaryMediaHasSpokenInstruction, type AnatomyDemoSpec } from './anatomyDemo';
+import type { AnatomyDemoSpec } from './anatomyDemo';
 import { exerciseMediaTypeSchema, hasValidExerciseMediaIdentity, mediaAssetStableIdSchema, thumbnailSelectionSchema } from './exerciseMediaComposition';
 
 export const prescriptionMediaSnapshotSchema = z.object({
@@ -79,9 +79,8 @@ export function prescriptionStill(prescription: MediaBearingPrescription): Presc
   const media = orderedPrescriptionMedia(prescription);
   const primary = media[Math.max(0, media.findIndex((item) => item.isPrimary))];
   const anatomyPosterId = prescription.anatomyDemo?.poster?.mediaAssetStableId ?? null;
-  const spokenPrimaryLeads = primaryMediaHasSpokenInstruction(media);
 
-  if (prescription.anatomyDemo && !spokenPrimaryLeads && anatomyPosterId) {
+  if (anatomyPosterId && !prescription.anatomyDemo?.playbackConfig.coachVideoFirst) {
     return { source: 'signed', endpoint: 'delivery', mediaAssetStableId: anatomyPosterId };
   }
 

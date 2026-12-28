@@ -5,7 +5,7 @@ import { isEmptyValues } from '../../lib/loggedSets';
 import type { Group } from '../../lib/programGroups';
 import { formatDid, lineWords, roundRest, roundsIntro, writtenOutRounds, type WrittenLine } from '../../lib/roundsWrittenOut';
 import { useDashboardRuntime } from '../../lib/dashboardRuntime';
-import { FormCheckLink, LogConfirmation, LogIconButton, RowDetails, RowStill, rowMedia, stillIdentity, useFormCheck } from './ExerciseRow';
+import { FormCheckLink, LogConfirmation, LogIconButton, RowDetails, RowStill, rowMedia, useFormCheck } from './ExerciseRow';
 import LogSheet from './LogSheet';
 import InstructionMarkers from '../InstructionMarkers';
 import { RestChip } from './RestTimerBar';
@@ -167,8 +167,9 @@ function Line({ line, current }: { line: WrittenLine; current: boolean }) {
                 </div>
                 {showStill && (
                     <RowStill
-                        key={media.still ? stillIdentity(media.still) : media.hasAnatomy ? 'anatomy' : 'none'}
+                        key={media.stillKey}
                         still={media.still}
+                        posterMotionId={media.posterMotionId}
                         name={prescription.name}
                         playable={media.playable}
                         hasAnatomy={media.hasAnatomy}

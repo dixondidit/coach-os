@@ -57,7 +57,6 @@ export function toLibraryBrowseExercise(exercise: LibraryCardExercise): LibraryB
     guides: exercise.guides,
     baselineGuides: exercise.baselineGuides,
     anatomyDemo: exercise.anatomyDemo ?? null,
-    ...(exercise.primaryDemoSpokenInstruction ? { primaryDemoSpokenInstruction: true } : {}),
     default_demo_url: exercise.default_demo_url,
     primaryDemo: primary,
     isActive: exercise.isActive,

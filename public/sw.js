@@ -105,6 +105,7 @@ function isAnatomyCandidatePath(pathname) {
   return pathname.endsWith('.glb')
     || /\/motions\/geometry-[a-f0-9]{64}\.bin$/.test(pathname)
     || pathname.endsWith('/muscle-mask.png')
+    || /\/posters\/[^/]+\.webp$/.test(pathname)
     || pathname.endsWith('/motions/manifest.json');
 }
 
