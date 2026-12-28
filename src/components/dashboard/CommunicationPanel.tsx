@@ -16,6 +16,7 @@ import type { VoiceOverTake } from './VoiceOverRecorder';
 import { conversationDraftKey, draftQuery, EMPTY_DRAFT, markupDraftKey, NEW_MESSAGE_DRAFT, type DraftSend, type ReplyDraft } from '../../lib/replyDrafts';
 import ReplyDraftStatus, { draftText, unsentMarkup, UnsavedDrafts, useReplyDrafts } from './ReplyDraftStatus';
 import type { VideoMarkChange, VideoMarks } from '../../lib/videoMarks';
+import type { VideoSuggestion } from '../../lib/videoSuggestions';
 import { forgetStillUpload, insertStillUpload, loadStillUpload, newStillUpload, recordStillLanded } from '../../lib/stillUploads';
 import type { FileNoteView } from '../../lib/clientFileNotes';
 import FileNoteControl from './FileNoteControl';
@@ -53,7 +54,7 @@ type ImagesJob = {
   stored?: { resolve: () => void; reject: (failure: unknown) => void };
 };
 /** A frame markup open on a client's video, or an unsent one to resume. */
-type MarkupTarget = { sourceMessageId: string; conversationId: string; title: string; videoContext?: VideoExerciseContext | null; marks?: VideoMarks | null };
+type MarkupTarget = { sourceMessageId: string; conversationId: string; title: string; videoContext?: VideoExerciseContext | null; marks?: VideoMarks | null; suggestions?: VideoSuggestion[] };
 /** What a send from a draft says. `conversationId` is the conversation it goes to; without one it starts its own. */
 const written = ({ content }: DraftSend, notifyByDefault: boolean, conversationId?: string) => ({
   body: content.body.trim(), notify: content.notify ?? notifyByDefault,
@@ -456,6 +457,16 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
   // Saves from Mark up that failed after it closed, by video.
   const [markFailures, setMarkFailures] = useState<Record<string, string>>({});
   function dismissMarkFailure(messageId: string) { setMarkFailures(({ [messageId]: _, ...rest }) => rest); }
+  // What was dismissed never waits again, so a thread or list asked for before that does not bring it back.
+  const dismissedSuggestions = useRef(new Set<string>());
+  const stillSuggested = (messageId: string, suggestions: VideoSuggestion[] = []) => suggestions.filter(({ id }) => !dismissedSuggestions.current.has(`${messageId} ${id}`));
+  /** Coach OS only (issue #84): the stills an agent suggests for a video as they are now, or once the coach has dismissed `ids`. */
+  async function updateSuggestions(messageId: string, ids?: string[]) {
+    const { suggestions } = await attachmentRequest(attachmentUrl('videos', messageId, '/suggestions'), ids && { action: 'dismiss', ids }, 'The suggestions could not be dismissed. Try again.') as { suggestions: VideoSuggestion[] };
+    ids?.forEach(id => dismissedSuggestions.current.add(`${messageId} ${id}`));
+    setMessages(previous => previous.map(item => item.id === messageId && item.video ? { ...item, video: { ...item.video, suggestions } } : item));
+    setMarkup(previous => previous?.sourceMessageId === messageId ? { ...previous, suggestions } : previous);
+  }
   /** `<client>-<yyyy-mm-dd>-<exercise-or-title>`: what a downloaded video is saved as. */
   function downloadName(message: Message) {
     const videoCtx = message.video?.context;
@@ -979,7 +990,10 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     await markWrites.current;
     // A resumed draft's video may be on an earlier page than the thread just loaded, so its marks are asked for.
     const marks = resumed ? await attachmentRequest(attachmentUrl('videos', target.sourceMessageId, '/marks')).then(result => result.marks as VideoMarks | null, () => null) : undefined;
-    if (request === markupRequest.current && generation === requestGeneration.current) setMarkup({ ...target, marks });
+    if (request !== markupRequest.current || generation !== requestGeneration.current) return;
+    setMarkup({ ...target, marks });
+    // An agent may have suggested some since this thread loaded, which then stays as it was if this fails.
+    void updateSuggestions(target.sourceMessageId).catch(() => undefined);
   }
   async function act(input: unknown, success: string) {
     if (sending.current) return;
@@ -1065,7 +1079,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     try {
       const result = await api({}, { action: 'video-context', messageId, ...input });
       if (result.video) {
-        setMessages(previous => previous.map(item => item.id === messageId ? { ...item, video: { ...result.video, marks: item.video?.marks } } : item));
+        setMessages(previous => previous.map(item => item.id === messageId ? { ...item, video: { ...result.video, marks: item.video?.marks, suggestions: item.video?.suggestions } } : item));
       }
       if (result.conversation) {
         if (result.conversation.id === selectedRef.current?.id) setSelected(result.conversation);
@@ -1293,6 +1307,8 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
         marks={messages.find(message => message.id === markup.sourceMessageId)?.video?.marks ?? markup.marks}
         onMark={change => saveVideoMarks(markup.sourceMessageId, change)}
         onLateMarkFailure={reason => setMarkFailures(previous => ({ ...previous, [markup.sourceMessageId]: `The movement marks on ${markup.title} were not saved. ${reason}` }))}
+        suggestions={stillSuggested(markup.sourceMessageId, markup.suggestions ?? messages.find(message => message.id === markup.sourceMessageId)?.video?.suggestions)}
+        onDismissSuggestions={ids => updateSuggestions(markup.sourceMessageId, ids)}
         onSend={(stills, text, wantsEmail, sent) => sendStills(markup, stills, text, wantsEmail, sent)}
         onSendVoiceOver={(take, text, wantsEmail, sent, rest) => sendVoiceOver(markup, take, text, wantsEmail, sent, rest)}
         onClose={() => setMarkup(null)}
@@ -1408,7 +1424,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
               {message.id === firstNew && <li className="comm-new"><span>New</span></li>}
               <li data-message-id={message.id} className={[fromClient ? '' : 'comm-from-coach', focusedMessageId === message.id ? 'comm-message-focused' : ''].filter(Boolean).join(' ')}>
                 {message.video ? <MessageVideo
-                  video={message.video} coach sender={message.sender}
+                  video={message.video} coach sender={message.sender} suggestions={stillSuggested(message.id, message.video.suggestions)}
                   loadPlayback={() => loadPlayback(message.id)}
                   loadPoster={timeSeconds => loadPoster(message.id, timeSeconds)}
                   archiveUrl={String(attachmentUrl('videos', message.id, '/archive'))}

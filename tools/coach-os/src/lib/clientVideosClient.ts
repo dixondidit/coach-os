@@ -1,19 +1,22 @@
 /**
  * The caller's side of `client:videos` (issue #78): what an agent uses to go
- * through client videos and mark where the movement starts. It talks only to
+ * through client videos, mark where the movement starts and suggest stills
+ * (issue #84). It talks only to
  * Coach OS routes that leave messages unread. `fetch` and the wait are passed
  * in, so tests run it against the real route handlers with no network.
  */
 import { createWriteStream, statSync } from 'node:fs';
 import { mkdir, rename, rm } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import type { VideoMarks } from '../../../../src/lib/videoMarks';
+import { MAX_SUGGESTED_STILLS, type VideoSuggestion } from '../../../../src/lib/videoSuggestions';
 import { clientVideoArchivePath } from './clientVideoArchive';
 import type { MarkedReviewVideo } from './reviewVideos';
 import type { AgendaConnection } from './sessionAgendaClient';
+import { evenlySpaced, frameOnScreen, readVideoFrames, saveContactSheet, saveFrame } from './videoFrames';
 
 export type VideosDeps = {
   fetch: typeof fetch;
@@ -39,7 +42,7 @@ async function send(deps: VideosDeps, path: string, query: Record<string, string
   throw new Error(typeof payload?.error === 'string' ? payload.error : `${path} answered ${response.status}`);
 }
 
-const post = (deps: VideosDeps, { email, messageId }: VideoRef, action: 'archive' | 'marks', body: object) =>
+const post = (deps: VideosDeps, { email, messageId }: VideoRef, action: 'archive' | 'marks' | 'suggestions', body: object) =>
   send(deps, `/api/client-communication/videos/${encodeURIComponent(messageId)}/${action}`, { email }, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Origin: deps.connection.origin }, body: JSON.stringify(body),
   });
@@ -93,4 +96,68 @@ export async function markVideo(deps: VideosDeps, ref: VideoRef, marks: { startM
   const response = await post(deps, ref, 'marks', { ...(marks ? { action: 'set', ...marks } : { action: 'clear' }), setBy: 'agent', dryRun });
   const stored = (await response.json() as { marks: VideoMarks | null }).marks;
   return { action: marks ? 'set' as const : 'clear' as const, ...ref, marks: stored, ...(dryRun ? { dryRun: true } : {}) };
+}
+
+/** The archive copy on this machine, made first when it is not here, and its frames. */
+async function openVideo(deps: VideosDeps, ref: VideoRef, saveTo?: string) {
+  const { path } = await archiveVideo(deps, ref, { saveTo });
+  return { path, frames: await readVideoFrames(path!) };
+}
+
+/**
+ * Writes one JPEG of `count` frames evenly spaced across the movement: from the
+ * marks when the video has them, else the whole video. Each tile shows its time.
+ */
+export async function contactSheet(deps: VideosDeps, ref: VideoRef, options: { out: string; count?: number; start?: number; end?: number; saveTo?: string }) {
+  const { path, frames } = await openVideo(deps, ref, options.saveTo);
+  const { marks } = await (await send(deps, `/api/client-communication/videos/${encodeURIComponent(ref.messageId)}/marks`, { email: ref.email })).json() as { marks: VideoMarks | null };
+  const start = options.start ?? (marks?.startMs ?? 0) / 1000;
+  const markedEnd = marks?.endMs != null && marks.endMs / 1000 > start ? marks.endMs / 1000 : frames.end;
+  const end = options.end ?? markedEnd;
+  if (end <= start) throw new Error('The end must come after the start');
+  const picked = evenlySpaced(frames, start, end, options.count ?? 24);
+  const sheet = resolve(join(options.out, `${ref.messageId.toLowerCase()}-sheet.jpg`));
+  await saveContactSheet(path!, frames, picked, sheet);
+  return { ...ref, path: sheet, start, end: Math.min(end, frames.end), framesPerSecond: Math.round(100 / frames.frameSeconds) / 100, times: picked.map(({ seconds }) => seconds) };
+}
+
+/** Writes the frame at each time at the video's own size. */
+export async function fullFrames(deps: VideosDeps, ref: VideoRef, times: number[], options: { out: string; saveTo?: string }) {
+  const { path, frames } = await openVideo(deps, ref, options.saveTo);
+  const picked = times.map(time => frameOnScreen(frames, time));
+  const saved = [];
+  for (const frame of picked) {
+    const to = resolve(join(options.out, `${ref.messageId.toLowerCase()}-${frame.seconds.toFixed(3)}s.jpg`));
+    await saveFrame(path!, frames, frame, to);
+    saved.push({ time: frame.seconds, path: to });
+  }
+  return { ...ref, frames: saved };
+}
+
+export type StillIdea = { times: [number] | [number, number]; reason: string };
+
+/**
+ * Suggests stills for the coach, replacing what an agent suggested before.
+ * Each time is checked against the archive copy, which is what the coach's
+ * browser plays, and moved to the middle of its frame. What the coach has
+ * dismissed is not suggested again, and is listed in `skipped`.
+ */
+export async function suggestStills(deps: VideosDeps, ref: VideoRef, ideas: StillIdea[], options: { saveTo?: string; dryRun?: boolean } = {}) {
+  if (ideas.reduce((sum, { times }) => sum + times.length, 0) > MAX_SUGGESTED_STILLS) throw new Error(`Suggest up to ${MAX_SUGGESTED_STILLS} stills for one video. A pair counts as two`);
+  if (options.dryRun && !localPath(deps, ref, options.saveTo)) throw new Error('This video is not on this machine yet. Run archive first');
+  const { frames } = await openVideo(deps, ref, options.saveTo);
+  const suggestions = ideas.map(({ times, reason }) => {
+    const timesMs = times.map(time => Math.round(frameOnScreen(frames, time).seconds * 1000)).sort((a, b) => a - b);
+    if (timesMs[0] === timesMs[1]) throw new Error('A pair needs two different frames');
+    return { timesMs, reason, frameSeconds: frames.frameSeconds };
+  });
+  const response = await post(deps, ref, 'suggestions', { action: 'suggest', suggestions, dryRun: options.dryRun === true });
+  const stored = await response.json() as { suggestions: VideoSuggestion[]; skipped: string[] };
+  return { action: 'suggest' as const, ...ref, ...stored, ...(options.dryRun ? { dryRun: true } : {}) };
+}
+
+/** Takes back what an agent suggested. */
+export async function withdrawStills(deps: VideosDeps, ref: VideoRef, dryRun = false) {
+  const { suggestions } = await (await post(deps, ref, 'suggestions', { action: 'withdraw', dryRun })).json() as { suggestions: VideoSuggestion[] };
+  return { action: 'withdraw' as const, ...ref, suggestions, ...(dryRun ? { dryRun: true } : {}) };
 }

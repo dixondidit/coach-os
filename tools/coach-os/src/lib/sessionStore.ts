@@ -8,6 +8,7 @@ import { SessionRecordingDisabledError, type RecordingChange, type SessionRecord
 import { SessionAgendaStore } from './sessionAgendaStore';
 import { SessionPromiseStore } from './sessionPromiseStore';
 import { VideoMarkStore } from './videoMarkStore';
+import { VideoSuggestionStore } from './videoSuggestionStore';
 import { ReplyDraftStore } from './replyDraftStore';
 import {
   emptySessionDraft,
@@ -56,6 +57,8 @@ export class SessionStore {
   readonly promises: SessionPromiseStore;
   /** Movement marks on client videos (issue #78), on the same connection. */
   readonly videoMarks: VideoMarkStore;
+  /** Stills an agent suggests for client videos (issue #84), on the same connection. */
+  readonly videoSuggestions: VideoSuggestionStore;
   /** Unsent coach replies (issue #79), on the same connection. */
   readonly replyDrafts: ReplyDraftStore;
 
@@ -130,6 +133,7 @@ export class SessionStore {
     this.agendas = new SessionAgendaStore(this.db);
     this.promises = new SessionPromiseStore(this.db);
     this.videoMarks = new VideoMarkStore(this.db);
+    this.videoSuggestions = new VideoSuggestionStore(this.db);
     this.replyDrafts = new ReplyDraftStore(this.db);
   }
 

@@ -1109,6 +1109,61 @@
   object-fit: contain;
 }
 
+/* Stills an agent suggests (issue #84), apart from the reply's own. */
+.comm-markup-suggested {
+  padding: 8px;
+  border: 1px dashed var(--comm-border);
+  border-radius: 6px;
+}
+.comm-markup-suggested header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.comm-markup-suggested h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.comm-markup-suggested ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 32dvh;
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+  overflow: auto;
+}
+.comm-markup-suggested li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 6px;
+  font-size: 13px;
+}
+.communication .comm-markup-suggested button {
+  padding: 2px 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.comm-markup-suggested-dismiss {
+  align-self: start;
+}
+.comm-markup-suggested-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.comm-markup-suggested-reason {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.comm-markup-suggested > p {
+  margin: 0;
+  font-size: 12px;
+}
+
 .comm-markup-voiceover > video {
   position: absolute;
   width: 1px;
@@ -1368,6 +1423,48 @@
     display: flex;
     gap: 6px;
     overflow-x: auto;
+  }
+  /* One row that slides, so the video keeps its room. */
+  .comm-markup-side > .comm-markup-suggested {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 6px;
+    overflow-x: auto;
+  }
+  .comm-markup-suggested header {
+    display: contents;
+  }
+  .comm-markup-suggested header > *,
+  .comm-markup-suggested ul,
+  .comm-markup-suggested li {
+    flex: 0 0 auto;
+  }
+  .comm-markup-suggested header button {
+    order: 1;
+  }
+  .comm-markup-suggested ul {
+    flex-direction: row;
+    max-height: none;
+    margin: 0;
+    overflow: visible;
+  }
+  .comm-markup-suggested li {
+    display: flex;
+    align-items: center;
+  }
+  .comm-markup-suggested-times {
+    flex-wrap: nowrap;
+  }
+  .comm-markup-suggested-reason {
+    order: -1;
+    max-width: 180px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .comm-markup-suggested > .comm-muted {
+    display: none;
   }
   .comm-markup-frames li {
     flex: 0 0 auto;

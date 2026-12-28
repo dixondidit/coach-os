@@ -86,7 +86,7 @@ try {
 console.log([
   'Not reached by this command:',
   `  - copies of the client file pulled to a Mac (client:files pull): delete ${email}.md and ${email}.workshop.md there`,
-  '  - client videos copied to another machine (client:videos archive --save-to): delete them there',
+  '  - client videos copied elsewhere (client:videos --save-to), and contact sheets and frames (client:videos --out): delete them there',
   '  - Todoist tasks, sent emails and ' + `${coachDisplayName()}'s calendar`,
   '  - offsite backup snapshots (restic to R2), which age out under their own retention',
 ].join('\n'));

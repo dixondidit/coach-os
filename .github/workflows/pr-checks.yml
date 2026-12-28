@@ -116,22 +116,7 @@ jobs:
           npm --prefix tools/coach-os run build
           ./node_modules/.bin/tsc -p tools/coach-os/tsconfig.json --noEmit
       - name: Install FFmpeg for synthetic media preparation tests
-        env:
-          FFMPEG_RELEASE: https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1
-        run: |
-          mkdir -p "$RUNNER_TEMP/ffmpeg"
-          cd "$RUNNER_TEMP/ffmpeg"
-          curl -fsSL --retry 3 -o ffmpeg.gz "$FFMPEG_RELEASE/ffmpeg-linux-x64.gz"
-          curl -fsSL --retry 3 -o ffprobe.gz "$FFMPEG_RELEASE/ffprobe-linux-x64.gz"
-          sha256sum --check --strict <<'SUMS'
-          bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa  ffmpeg.gz
-          25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067  ffprobe.gz
-          SUMS
-          gunzip ffmpeg.gz ffprobe.gz
-          chmod +x ffmpeg ffprobe
-          ./ffmpeg -hide_banner -encoders | grep -q libmp3lame
-          ./ffprobe -version | head -n 1
-          echo "$RUNNER_TEMP/ffmpeg" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-ffmpeg
       - name: Run Core unit tests
         run: npm run test:unit
       - name: Verify Coach OS SQLite upgrade and deploy scripts
@@ -176,6 +161,9 @@ jobs:
           if ! node -e 'const {chromium} = require("@playwright/test"); (async () => { for (const options of [{}, {channel:"chromium"}]) await (await chromium.launch(options)).close(); })()'; then
             npx --no-install playwright install-deps chromium
           fi
+      - name: Install FFmpeg for synthetic client videos
+        if: matrix.name == 'media'
+        uses: ./.github/actions/install-ffmpeg
       - name: Run browser scenarios on a fresh fixture
         env:
           SUITE: ${{ matrix.name }}

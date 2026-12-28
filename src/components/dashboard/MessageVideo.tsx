@@ -3,13 +3,14 @@ import { useDashboardRuntime } from '../../lib/dashboardRuntime';
 import type { ClientVideoView, VideoExerciseContext } from '../../lib/clientVideoViews';
 import { draftText } from './ReplyDraftStatus';
 import { playbackStart, posterTime, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
+import { suggestedStillCount, type VideoSuggestion } from '../../lib/videoSuggestions';
 import MessageMenu from './MessageMenu';
 
 // Coach OS only, so the client's Messages never loads it.
 const MovementMarks = lazy(() => import('./MovementMarks'));
 
-/** What a message carries about its video; Coach OS also sees archive state, coach-assigned exercise/set context and movement marks. */
-export type MessageVideoView = ClientVideoView & { archived_at?: number | null; context?: VideoExerciseContext | null; marks?: VideoMarks | null };
+/** What a message carries about its video; Coach OS also sees archive state, coach-assigned exercise/set context, movement marks and the stills an agent suggests. */
+export type MessageVideoView = ClientVideoView & { archived_at?: number | null; context?: VideoExerciseContext | null; marks?: VideoMarks | null; suggestions?: VideoSuggestion[] };
 
 /**
  * Coach OS can save the original MP4 (issue #288): `name` is the file name it
@@ -75,7 +76,7 @@ export const videoPlayable = (video: MessageVideoView) => video.status === 'read
  * second before it, and says so beside From the beginning. `onMark` lets the
  * coach set the marks. A frame that cannot load leaves the play control.
  */
-export default function MessageVideo({ video, coach, sender, loadPlayback, archiveUrl, download = null, markup = null, onMark = null, seek = null, loadPoster, details, later }: {
+export default function MessageVideo({ video, coach, sender, loadPlayback, archiveUrl, download = null, markup = null, onMark = null, suggestions = [], seek = null, loadPoster, details, later }: {
   video: MessageVideoView;
   coach: boolean;
   sender: 'coach' | 'client';
@@ -84,6 +85,8 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   download?: MessageVideoDownload | null;
   markup?: MessageVideoMarkup | null;
   onMark?: ((change: VideoMarkChange | null) => Promise<void>) | null;
+  /** The stills an agent suggests for this video, waiting for the coach (issue #84). */
+  suggestions?: VideoSuggestion[];
   seek?: MessageVideoSeek | null;
   /** A signed still from `timeSeconds` into the video. */
   loadPoster?: (timeSeconds: number) => Promise<string>;
@@ -256,6 +259,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
     // An open Stream player says what it skipped: nothing after From the beginning or a tap on a still's time.
     const begins = marking ? 0 : iframeUrl ? skippedMs : startMs;
     const canSave = playable && download && archiveUrl;
+    const suggested = suggestedStillCount(suggestions);
     return <div ref={setRoot} className="comm-video comm-video-lead" data-wide={(video.aspect ?? 0) >= 1 || !playable || undefined} data-open={open || undefined}>
       <div ref={media} className="comm-video-media" tabIndex={-1}>{shown}</div>
       <div className="comm-video-details">
@@ -263,6 +267,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
         {playable && begins > 0 && <p className="comm-muted comm-video-skip">
           Starts at {videoDuration(begins / 1000)}{video.marks?.setBy === 'agent' && ', suggested'} · <button type="button" className="comm-text-link" disabled={state === 'loading'} onClick={() => { if (video.status === 'expired') playArchive(0); else void play(null); }}>From the beginning</button>
         </p>}
+        {playable && markup && suggested > 0 && <p className="comm-muted comm-video-suggested">{suggested} suggested {suggested === 1 ? 'still' : 'stills'} waiting in Mark up</p>}
         {(later || (playable && markup) || canSave) && <div className="comm-video-actions">
           {playable && markup && <button type="button" className={markup.next ? 'comm-primary' : undefined} onClick={markup.open}>{markup.draft ? 'Resume mark-up' : 'Mark up'}</button>}
           {later}

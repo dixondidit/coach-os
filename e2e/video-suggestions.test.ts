@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { promisify } from 'node:util';
+import { stillFromSuggestion } from '../src/lib/videoSuggestions';
+import { eraseLocalClient } from '../tools/coach-os/src/lib/clientErasure';
+import { contactSheet, fullFrames, listVideos, suggestStills, withdrawStills, type VideosDeps } from '../tools/coach-os/src/lib/clientVideosClient';
+import { evenlySpaced, frameOnScreen, readVideoFrames } from '../tools/coach-os/src/lib/videoFrames';
+import { getSessionStore } from '../tools/coach-os/src/lib/sessionRoute';
+import { GET as marksGET } from '../tools/coach-os/src/pages/api/client-communication/videos/[messageId]/marks';
+import { GET as suggestionsGET, POST as suggestionsPOST } from '../tools/coach-os/src/pages/api/client-communication/videos/[messageId]/suggestions';
+import { GET as videosGET } from '../tools/coach-os/src/pages/api/client-videos';
+import { NUMBERED, numberedFootage, numberShown } from './support/numbered-footage';
+
+/**
+ * Suggested stills and the frames an agent chooses them from (issue #84),
+ * through the real Coach OS route handlers and real FFmpeg. Every frame of the
+ * synthetic footage carries its own number.
+ */
+
+const CLIENT = 'lifter@example.test';
+const OTHER = 'other@example.test';
+const WORKER = 'https://worker.example.test';
+const origin = 'https://coachos.example.test';
+const THIRTY = '00000000-0000-4000-8000-000000000030';
+const SIXTY = '00000000-0000-4000-8000-000000000060';
+const ref = { email: CLIENT, messageId: SIXTY };
+
+const dataDir = await mkdtemp(join(tmpdir(), 'video-suggestions-'));
+const videosDir = join(dataDir, 'client-videos');
+const out = join(dataDir, 'out');
+process.env.COACH_OS_SESSION_DATA_DIR = dataDir;
+process.env.COACH_OS_PUBLIC_ORIGIN = origin;
+process.env.COACH_OS_LIBRARY_API_URL = WORKER;
+await mkdir(join(videosDir, CLIENT), { recursive: true });
+// H.264 with B-frames, as Stream's downloads are.
+const mp4 = ['-c:v', 'libx264', '-bf', '2', '-f', 'mp4'];
+const videos = [{ messageId: THIRTY, fps: 30 }, { messageId: SIXTY, fps: 60 }].map(video => ({ ...video, path: join(videosDir, CLIENT, `${video.messageId}.mp4`) }));
+await Promise.all(videos.map(({ path, fps }) => numberedFootage(path, { fps, seconds: 3, codec: mp4 })));
+
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: RequestInfo | URL) => {
+  const url = new URL(String(input));
+  assert.equal(`${url.origin}${url.pathname}`, `${WORKER}/api/admin/communication/videos`);
+  const { email, messageId } = Object.fromEntries(url.searchParams);
+  return Response.json({ hasMore: false, videos: videos.filter(video => email === CLIENT && (!messageId || video.messageId === messageId)).map(video => ({ messageId: video.messageId, clientEmail: CLIENT, durationSeconds: 3 })) });
+}) as typeof fetch;
+test.after(async () => {
+  globalThis.fetch = realFetch;
+  getSessionStore().close();
+  await rm(dataDir, { recursive: true, force: true });
+});
+
+/** Coach OS as `client:videos` reaches it. The archive copies are already on disk, so nothing else is asked for. */
+const coachOs = (async (input: URL, init: RequestInit = {}) => {
+  const request = new Request(`http://127.0.0.1:4322${input.pathname}${input.search}`, init);
+  const [, messageId, action] = /^\/api\/client-communication\/videos\/([^/]+)\/(marks|suggestions)$/.exec(input.pathname) ?? [];
+  const context = { request, url: new URL(request.url), params: { messageId } } as unknown as Parameters<typeof suggestionsPOST>[0];
+  if (action === 'marks') { assert.equal(request.method, 'GET'); return marksGET(context); }
+  if (action === 'suggestions') return request.method === 'POST' ? suggestionsPOST(context) : suggestionsGET(context);
+  assert.equal(`${request.method} ${input.pathname}`, 'GET /api/client-videos');
+  return videosGET(context);
+}) as unknown as typeof fetch;
+const deps: VideosDeps = { fetch: coachOs, connection: { target: origin, origin }, videosDir, wait: async () => undefined };
+const dismiss = async (ids: string[]) => {
+  const url = new URL(`${origin}/api/client-communication/videos/${SIXTY}/suggestions?email=${encodeURIComponent(CLIENT)}`);
+  return coachOs(url as never, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'dismiss', ids }) });
+};
+const waiting = () => getSessionStore().videoSuggestions.list(CLIENT, SIXTY);
+const still = (time: number, reason = 'bottom of a rep') => ({ times: [time] as [number], reason });
+
+/** The numbers in the tiles of a picture, each `NUMBERED.width` wide with `gap` between. */
+async function numbersIn(path: string, columns = 1, rows = 1, gap = 0) {
+  const width = columns * (NUMBERED.width + gap) - gap, height = rows * (NUMBERED.height + gap) - gap;
+  const { stdout } = await promisify(execFile)('ffmpeg', ['-v', 'error', '-i', path, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { encoding: 'buffer', maxBuffer: 1e8 });
+  assert.equal(stdout.length, width * height, 'the picture is the size expected');
+  return Array.from({ length: columns * rows }, (_, tile) => numberShown((x, y) =>
+    stdout[(Math.floor(tile / columns) * (NUMBERED.height + gap) + Math.floor(y * NUMBERED.height)) * width + tile % columns * (NUMBERED.width + gap) + Math.floor(x * NUMBERED.width)]));
+}
+
+test('a time means the frame on screen then, given back as its middle, and one outside the video is refused', async () => {
+  for (const { path, fps } of videos) {
+    const frames = await readVideoFrames(path);
+    assert.equal(frames.starts.length, fps * 3);
+    assert.ok(Math.abs(frames.frameSeconds - 1 / fps) < 1e-4);
+    for (const index of [0, 1, 47, fps * 3 - 1]) {
+      // Just after it appears, and just before the next one does.
+      for (const part of [0.05, 0.95]) assert.deepEqual(frameOnScreen(frames, (index + part) / fps), { index, seconds: Math.round((index + 0.5) / fps * 1000) / 1000 });
+    }
+    for (const outside of [3, 3.01, 90, -1]) assert.throws(() => frameOnScreen(frames, outside), /The video is 3\.00 seconds long/);
+    assert.deepEqual(evenlySpaced(frames, 1, 2, 3).map(({ index }) => index), [fps, fps * 1.5, fps * 2]);
+    assert.equal(evenlySpaced(frames, 0, 0.1, 50).length, fps / 10 + 1);
+  }
+});
+
+test('full-size frames and the contact sheet show the frames their times say, across the movement marks', async () => {
+  for (const { messageId, fps } of videos) {
+    const { frames } = await fullFrames(deps, { email: CLIENT, messageId }, [0, 20.5 / fps, 2.999], { out });
+    assert.deepEqual(await Promise.all(frames.map(async frame => (await numbersIn(frame.path))[0])), [0, 20, fps * 3 - 1]);
+    assert.equal((await stat(frames[0].path)).mode & 0o777, 0o600);
+  }
+  await assert.rejects(fullFrames(deps, ref, [1, 3.5], { out }), /outside it/);
+
+  const whole = await contactSheet(deps, ref, { out, count: 4 });
+  assert.deepEqual([whole.start, whole.end, whole.framesPerSecond, whole.times.length], [0, 3, 60, 4]);
+  getSessionStore().videoMarks.set(CLIENT, SIXTY, { startMs: 1000, endMs: 2000 }, { setBy: 'agent' });
+  const sheet = await contactSheet(deps, ref, { out, count: 6 });
+  assert.deepEqual([sheet.start, sheet.end], [1, 2]);
+  const numbers = await numbersIn(sheet.path, 2, 3, 4);
+  assert.deepEqual(numbers, [60, 72, 84, 96, 108, 120]);
+  assert.deepEqual(numbers.map(number => Math.round((number + 0.5) / 60 * 1000) / 1000), sheet.times);
+  assert.deepEqual((await contactSheet(deps, ref, { out, count: 2, start: 0.5, end: 0.7 })).times, [0.508, 0.708]);
+});
+
+test('an agent suggests up to 8 stills inside the video, and suggesting again replaces them without touching the reply draft', async () => {
+  const drafts = () => getSessionStore().replyDrafts.list(CLIENT);
+  const dry = await suggestStills(deps, ref, [still(1)], { dryRun: true });
+  assert.deepEqual([dry.dryRun, dry.suggestions.length, waiting().length], [true, 1, 0]);
+
+  const { suggestions } = await suggestStills(deps, ref, [still(2.01, 'bottom of rep 3'), { times: [2.5, 0.5], reason: 'first and last rep' }]);
+  assert.deepEqual(suggestions.map(({ timesMs, reason }) => ({ timesMs, reason })), [{ timesMs: [508, 2508], reason: 'first and last rep' }, { timesMs: [2008], reason: 'bottom of rep 3' }]);
+  assert.ok(Math.abs(suggestions[0].frameSeconds - 1 / 60) < 1e-4);
+  assert.deepEqual((await listVideos(deps, CLIENT)).videos.find(video => video.messageId === SIXTY)?.suggestions, suggestions);
+
+  const before = waiting();
+  await assert.rejects(suggestStills(deps, ref, [still(1), still(3)]), /3\.00 seconds long; 3 is outside it/);
+  await assert.rejects(suggestStills(deps, ref, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7].map(time => still(time)).concat({ times: [1, 2], reason: 'pair' } as never)), /up to 8 stills/);
+  await assert.rejects(suggestStills(deps, ref, [{ times: [1, 1.001], reason: 'pair' }]), /two different frames/);
+  await assert.rejects(suggestStills(deps, ref, [still(1), still(1.001)]), /same frame/);
+  await assert.rejects(suggestStills(deps, ref, [still(1, 'x'.repeat(201))]), /at most 200/);
+  // The route holds the same lines for a caller that skips the command.
+  const direct = (timesMs: number[]) => coachOs(new URL(`${origin}/api/client-communication/videos/${SIXTY}/suggestions?email=${encodeURIComponent(CLIENT)}`) as never, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'suggest', suggestions: timesMs.map(time => ({ timesMs: [time], reason: 'x', frameSeconds: 1 / 60 })) }) });
+  for (const times of [[3000], [1, 2, 3, 4, 5, 6, 7, 8, 9], []]) assert.equal((await direct(times)).status, 400);
+  assert.deepEqual(waiting(), before);
+
+  await suggestStills(deps, ref, [still(1)]);
+  assert.deepEqual(waiting().map(({ timesMs }) => timesMs), [[1008]]);
+  await withdrawStills(deps, ref);
+  assert.deepEqual([waiting(), drafts()], [[], []]);
+});
+
+test('what the coach dismisses stays dismissed when an agent suggests it again', async () => {
+  await suggestStills(deps, ref, [still(1), still(2), still(2.5)]);
+  assert.equal((await dismiss(['1008'])).status, 200);
+  assert.deepEqual(waiting().map(({ id }) => id), ['2008', '2508']);
+  await withdrawStills(deps, ref);
+  const again = await suggestStills(deps, ref, [still(1), still(2)]);
+  assert.deepEqual([again.suggestions.map(({ id }) => id), again.skipped], [['2008'], ['1008']]);
+  assert.equal((await dismiss([])).status, 400);
+});
+
+test('suggestions need the client\'s own video, and erasing the client removes them', async () => {
+  const theirs = { email: OTHER, messageId: SIXTY };
+  await mkdir(join(videosDir, OTHER), { recursive: true });
+  await numberedFootage(join(videosDir, OTHER, `${SIXTY}.mp4`), { fps: 30, seconds: 1, codec: mp4 });
+  await assert.rejects(suggestStills(deps, theirs, [still(0.5)]), /no such video/);
+  const locations = { coachDbPath: join(dataDir, 'none.db'), sessionDataDir: dataDir, clientFilesDir: join(dataDir, 'none'), followUpsDir: join(dataDir, 'none') };
+  // One waiting, and one dismissed.
+  assert.ok(eraseLocalClient({ ...locations, email: CLIENT, execute: false }).some(item => item.place === 'sessions.sqlite client_video_suggestions' && item.count === 2));
+  eraseLocalClient({ ...locations, email: CLIENT, execute: true });
+  assert.deepEqual(waiting(), []);
+});
+
+test('a still belongs to the nearest suggestion within a quarter of a second', () => {
+  const suggested = [1000, 1200, 5000];
+  assert.equal(stillFromSuggestion(1000, suggested, [1033]), 1033);
+  assert.equal(stillFromSuggestion(1200, suggested, [1033]), null);
+  assert.equal(stillFromSuggestion(1200, suggested, [1033, 1167]), 1167);
+  assert.equal(stillFromSuggestion(5000, suggested, [4700, 5300]), null);
+});
