@@ -127,12 +127,14 @@ test('the coach works from a brief beside the video: moves it, confirms the exer
     await message.locator('.comm-brief-previous').getByRole('button', { name: 'Close' }).click();
     await expect(previous).toHaveCount(0);
 
-    // Collapsed, then a line dismissed for good, then the whole of it.
+    // Reopening reloads Work and Previous video. Count the complete brief before collapsing it.
+    const count = await lines.count();
     await brief.locator('summary').click();
     await expect(lines.first()).toBeHidden();
     await brief.locator('summary').click();
-    const count = await lines.count();
-    await brief.getByRole('button', { name: 'Dismiss Asked' }).click();
+    const dismissAsked = brief.getByRole('button', { name: 'Dismiss Asked' });
+    await dismissAsked.click();
+    await expect(dismissAsked).toHaveCount(0);
     await expect(lines).toHaveCount(count - 1);
     await client.command('brief', messageId, '--question', 'Private: again?', '--rep', '0.51');
     await openThread(page, client.email, conversationId, note);

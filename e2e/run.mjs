@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { acquireBrowserSlot } from './support/browser-slot.mjs';
 import { localD1File, migrationFiles, schemaOf } from './support/d1-migrations.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -24,7 +25,8 @@ const playwrightArguments = runnerArguments.filter((arg) => !runnerOnlyArguments
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: rootDir,
-    stdio: 'inherit',
+    // If the runner is killed mid-command, keep the slot until its child exits.
+    stdio: slot === undefined ? 'inherit' : ['inherit', 'inherit', 'inherit', slot],
     ...options,
   });
   if (result.status !== 0) {
@@ -39,6 +41,8 @@ const wranglerEnv = {
   WRANGLER_LOG_PATH: wranglerLogPath,
 };
 
+// A second run in this checkout must not reset another run's fixtures.
+const slot = acquireBrowserSlot();
 rmSync(stateDir, { recursive: true, force: true });
 mkdirSync(d1StateDir, { recursive: true });
 mkdirSync(referenceD1StateDir, { recursive: true });
@@ -195,6 +199,7 @@ try {
         ...process.env,
         COACH_OS_DB_PATH: coachDbPath,
         E2E_LIBRARY_SCALE: libraryScaleEnabled ? '1' : '0',
+        ...(slot === undefined ? {} : { E2E_BROWSER_SLOT_HELD: '1' }),
       },
     },
   );

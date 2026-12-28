@@ -41,7 +41,7 @@
     "test:e2e": "node e2e/run.mjs",
     "profile:library": "npm --prefix tools/coach-os run build && node e2e/profile-library.mjs",
     "profile:workspace": "npm --prefix tools/coach-os run build && node --import tsx e2e/profile-workspace.mjs",
-    "test:e2e:library-performance": "node e2e/run.mjs --library-scale --grep \"Exercise Library input stays responsive at production scale\"",
+    "test:e2e:library-performance": "node e2e/run.mjs --library-scale e2e/exercise-library-performance.smoke.spec.ts",
     "test:migration": "node e2e/verify-exercise-library-migration.mjs",
     "test:coach-db-upgrade": "node e2e/verify-coach-os-database-upgrade.mjs",
     "test:coach-deploy": "node e2e/verify-coach-os-deploy.mjs",

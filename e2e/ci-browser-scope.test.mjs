@@ -41,8 +41,8 @@ test('the core stays on code PRs and only affected extended groups join it', () 
   assert.deepEqual(names(['docs/testing.md']), []);
   const core = names(['src/worker.ts']);
   assert.ok(core.includes('logging') && core.includes('sessions'));
-  assert.deepEqual(names(['src/lib/mediaUploads.ts']), [...core, 'media']);
-  assert.deepEqual(names(['src/components/dashboard/SuggestedStills.tsx']), [...core, 'dashboard', 'media']);
+  assert.deepEqual(names(['src/lib/mediaUploads.ts']), [...core, 'media', 'media-contract']);
+  assert.deepEqual(names(['src/components/dashboard/SuggestedStills.tsx']), [...core, 'dashboard', 'media', 'media-contract']);
   assert.deepEqual(names(['src/components/dashboard/Nav.tsx']), [...core, 'dashboard']);
   assert.deepEqual(names(['e2e/always-notify-email.smoke.spec.ts']), [...core, 'messaging']);
   assert.deepEqual(names(['src/lib/workoutHistory.ts']), [...core, 'planning', 'reuse', 'dashboard']);
@@ -52,6 +52,7 @@ test('full CI selects unique existing specs and isolates stateful cases', async 
   const { existsSync } = await import('node:fs');
   const all = browserSuites(['docs/testing.md'], true);
   assert.deepEqual(browserSuites([]), all);
+  assert.equal(all.find(suite => suite.name === 'media-contract')?.specs, 'e2e/media-contract.smoke.spec.ts');
   const specs = all.flatMap(suite => suite.specs.split(' ').filter(Boolean));
   assert.equal(new Set(specs).size, specs.length);
   for (const spec of specs) assert.ok(existsSync(new URL('../' + spec, import.meta.url)), spec);
