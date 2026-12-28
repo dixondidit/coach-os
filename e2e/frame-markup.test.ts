@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  DEFAULT_FRAME_SECONDS, angleDegrees, angleDifference, angleLabelAt, angleLabels, commitShapes, compareCaution, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, drawStill, marksLoop, overlayPanels, placeShapes, TOP_STILL, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes, type CompareLayout, type ComparePanel, type Shape, type TopStill,
+  DEFAULT_FRAME_SECONDS, angleDegrees, angleDifference, angleLabelAt, angleLabels, commitShapes, compareCaution, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, drawStill, marksLoop, overlayPanels, pathParts, placePath, placeShapes, TOP_STILL, tracePoints, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes, type CompareLayout, type ComparePanel, type Shape, type TopStill,
 } from '../src/lib/frameMarkup';
 import { carryShapes, handleAt, isAdjusted, isMoved, isSeen, markAt, markHandles, moveMark, moveTop, placedByHand, reshapeMark, resizeTop, snapLine, squareCorner, topHandles } from '../src/lib/markupAdjust';
 import { STILL_CONFIRM_RETRY_MS, newStillUpload, restorableStillUpload, stillUploadExpired, type StillUpload } from '../src/lib/stillUploads';
@@ -510,6 +510,69 @@ test('two clicks on one spot make no angle, and a flat spotlight is no mark', ()
   assert.equal(isMark(angle([10, 10], [100, 100]), still), false);
   assert.equal(isMark(angle([10, 10], [100, 100], [10, 10]), still), true);
   assert.equal(isMark({ tool: 'spotlight', colour: red, from: { x: 0, y: 50 }, to: { x: 200, y: 51 } }, still), false);
+});
+
+// Issue #87: the way one point travelled, traced through the video.
+
+const path = (points: [number, number, number][], more: Partial<Extract<Shape, { tool: 'path' }>> = {}) => ({ tool: 'path' as const, colour: red, points: points.map(([x, y, timeMs]) => ({ x, y, timeMs })), ...more });
+
+test('each frame has one traced point, the last one clicked, in the order of the video', () => {
+  const frame = 1 / 30;
+  const click = (index: number, x: number) => ({ x, y: 5, timeMs: Math.round((index + 0.5) * frame * 1000) });
+  const clicks = [click(4, 10), click(7, 20), click(10, 30)];
+  assert.deepEqual(tracePoints(clicks, frame), clicks);
+  // Back to the second frame to correct it, then to one between.
+  assert.deepEqual(tracePoints([...clicks, click(7, 22), click(5, 12)], frame).map(point => point.x), [10, 12, 22, 30]);
+  // The video has no more frames: another click moves the last point.
+  assert.deepEqual(tracePoints([...clicks, click(10, 33)], frame).map(point => point.x), [10, 20, 33]);
+});
+
+test('a path is carried, flipped, moved and reshaped with its frame times, and its vertical line stays vertical', () => {
+  const travelled = path([[200, 1500, 100], [260, 900, 200], [300, 300, 300]], { drift: true });
+  const times = (shape: Shape) => shape.tool === 'path' && shape.points.map(point => point.timeMs);
+  const plain = over([phone, phone], {}), flipped = over([phone, phone], { x: 40, y: -20, scale: 0.8, flip: true });
+  const top = { ...travelled, panel: 1 as const };
+  const [carried] = carryShapes(ruler, [top], plain, flipped) as [typeof top];
+  assert.deepEqual(times(carried), [100, 200, 300]);
+  // The other way round, and the start is still where it was on its own picture.
+  assert.ok(carried.points[0].x > carried.points[2].x);
+  const { guide } = pathParts(ruler, carried, 7, angleLabels(flipped));
+  assert.equal(guide![0].x, guide![1].x);
+  assert.equal(guide![0].x, carried.points[0].x);
+  assert.deepEqual(carryShapes(ruler, [carried], flipped, plain).map(shape => times(shape)), [[100, 200, 300]]);
+  assert.ok(Math.abs((carryShapes(ruler, [carried], flipped, plain)[0] as typeof top).points[1].x - 260) < 1e-6);
+  // Traced on the video, it lands on the mirrored still just as if it had been carried there.
+  assert.deepEqual(placePath(travelled.points, phone, flipped.placements[1]).map(({ x, y }) => [x, y].map(value => value.toFixed(3))), carried.points.map(({ x, y }) => [x, y].map(value => value.toFixed(3))));
+
+  assert.deepEqual(reshapeMark(ruler, travelled, 1, { x: 280, y: 910 }, phone, false), { ...travelled, points: [travelled.points[0], { x: 280, y: 910, timeMs: 200 }, travelled.points[2]] });
+  assert.deepEqual((moveMark(travelled, 5, -5) as typeof travelled).points[0], { x: 205, y: 1495, timeMs: 100 });
+  assert.equal(isMark(path([[1, 1, 0]]), phone), false);
+  // Its vertical line picks it up too, and nothing beside it does.
+  assert.equal(markAt(ruler, [travelled], { x: 200, y: 400 }, 10, phone), 0);
+  assert.equal(markAt(ruler, [{ ...travelled, drift: false }], { x: 200, y: 400 }, 10, phone), null);
+});
+
+test('the names of both ends stay readable and in the picture, and any part of a path that shows counts as seen', () => {
+  const labels = angleLabels(phone);
+  const names = (points: [number, number, number][]) => pathParts(ruler, path(points), 7, labels).names.map(({ text, x, y, width, font }) => ({ text, left: x - width / 2, right: x + width / 2, top: y - font / 2, bottom: y + font / 2 }));
+  // A rep that ends where it began, in the middle and against either edge.
+  for (const x of [540, 4, 1076]) for (const y of [2, 900, 1700]) {
+    const [start, end] = names([[x, y, 0], [x, 600, 50], [x, y, 100]]);
+    assert.deepEqual([start.text, end.text], ['Start', 'End']);
+    assert.ok(start.right <= end.left || end.right <= start.left || start.bottom <= end.top || end.bottom <= start.top, `${x},${y} overlap`);
+    for (const name of [start, end]) assert.ok(name.left >= 0 && name.right <= 1080 && name.top >= 0, `${x},${y} leaves the picture`);
+  }
+  const still = over([phone, phone], {});
+  const seen = (shape: Shape) => isSeen(ruler, { ...shape, panel: 1 }, still);
+  // Its line is off to the left, but its start, its name or its vertical line reaches into the picture.
+  assert.equal(seen(path([[-15, 500, 0], [-90, 900, 50]])), true);
+  assert.equal(seen(path([[-400, 500, 0], [-300, 900, 50]])), false);
+  assert.equal(seen(path([[300, 1960, 0], [500, 2100, 50]])), false);
+  assert.equal(seen(path([[300, 1960, 0], [500, 2100, 50]], { drift: true })), true);
+  // In a stacked pair, the vertical line keeps to its own picture.
+  const stacked = pair([phone, phone], 'stacked');
+  const { guide } = pathParts(ruler, path([[300, 1000, 0], [320, 1900, 50]], { drift: true }), 7, angleLabels(stacked));
+  assert.ok(guide![1].y <= stacked.placements[0].height && guide![0].y < 1000);
 });
 
 // Issue #294: the phone layout letterboxes the still in the space it has, and two fingers zoom it.

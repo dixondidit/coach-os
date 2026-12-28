@@ -1185,14 +1185,16 @@
   font-size: 12px;
 }
 
-.comm-markup-voiceover > video {
+.comm-markup-voiceover > video,
+.comm-markup-tracing > video {
   position: absolute;
   width: 1px;
   height: 1px;
   opacity: 0;
   pointer-events: none;
 }
-.comm-voiceover {
+.comm-voiceover,
+.comm-tracer {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1200,8 +1202,36 @@
   width: 100%;
   min-height: 0;
 }
-.comm-voiceover .comm-markup-canvas canvas {
+.comm-voiceover .comm-markup-canvas canvas,
+.comm-tracer .comm-markup-canvas canvas {
   max-height: calc(100dvh - 330px);
+}
+.comm-tracer-hint {
+  margin: 0;
+  font-size: 14px;
+  text-align: center;
+}
+.comm-tracer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.comm-tracer-bar > .comm-markup-group {
+  align-items: center;
+  gap: 4px;
+}
+.communication .comm-markup .comm-tracer-stills button {
+  display: inline-flex;
+  margin-left: 0;
+  align-items: center;
+  gap: 6px;
+}
+.comm-tracer-stills img {
+  height: 24px;
+  max-width: 48px;
+  object-fit: contain;
 }
 .comm-voiceover-preview {
   display: block;
@@ -1357,8 +1387,11 @@
     white-space: nowrap;
   }
   .communication .comm-markup .comm-markup-grab,
+  .communication .comm-markup .comm-markup-trace,
   .communication .comm-markup .comm-markup-record {
-    flex: 1 1 40%;
+    flex: 1 1 auto;
+    padding-inline: 6px;
+    white-space: nowrap;
     margin-left: 0;
   }
   .comm-markup-canvas {
@@ -1375,7 +1408,8 @@
     height: 100%;
   }
   .comm-markup-canvas canvas,
-  .comm-voiceover .comm-markup-canvas canvas {
+  .comm-voiceover .comm-markup-canvas canvas,
+  .comm-tracer .comm-markup-canvas canvas {
     width: 100%;
     height: 100%;
     max-height: none;
@@ -1402,9 +1436,25 @@
   .comm-markup-editor:has(.comm-markup-compare) .comm-markup-canvas {
     min-height: 96px;
   }
-  .comm-voiceover {
+  .comm-voiceover,
+  .comm-tracer {
     flex: 1 1 0;
     gap: 6px;
+  }
+  /* A row that keeps its height as its words change, so the picture stays where it is between two taps. */
+  .comm-tracer-hint {
+    min-height: 2.4em;
+    font-size: 13px;
+    line-height: 1.2;
+  }
+  .comm-tracer-stills {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    width: 100%;
+    overflow-x: auto;
+  }
+  .comm-tracer-stills button {
+    flex: 0 0 auto;
   }
   .comm-voiceover-preview {
     flex: 1 1 0;

@@ -9,7 +9,7 @@ import { CommunicationError } from '../src/lib/clientCommunication';
 import { communicationGet, communicationPost } from '../src/lib/communicationRoute';
 import { startCoachImagesUpload } from '../src/lib/coachReplyAttachments';
 import { startCoachVideoUpload } from '../src/lib/clientMessageVideos';
-import { conversationDraftKey, draftQuery, EMPTY_DRAFT, ReplyDrafts, type ReplyDraft } from '../src/lib/replyDrafts';
+import { conversationDraftKey, draftQuery, EMPTY_DRAFT, keepStill, keptStill, ReplyDrafts, type ReplyDraft } from '../src/lib/replyDrafts';
 import { clearDraft, listDrafts, writeDraft } from '../tools/coach-os/src/lib/clientDraftsClient';
 import { eraseLocalClient } from '../tools/coach-os/src/lib/clientErasure';
 import { proxyCommunicationAttachment } from '../tools/coach-os/src/lib/communicationProxy';
@@ -168,6 +168,35 @@ test('an overlay is the same in another browser, and a tab from before overlays 
   draft.change({ frames: [{ ...overlaid, compare: apart.compare }] });
   await draft.flush();
   assert.match(draft.view().error!, /Invalid draft/);
+});
+
+test('a path is the same in another browser, and a tab from before paths cannot open it or change it', async () => {
+  const c = await client();
+  const first = await browser(c.email);
+  const still = picture();
+  const image = first.drafts.keepPicture(still);
+  const travelled = { tool: 'path' as const, colour: '#ff3b30', points: [{ x: 1.5, y: 200, timeMs: 17 }, { x: 12, y: 150.5, timeMs: 117 }], drift: true };
+  const frame = { timeMs: 17, width: 90, height: 160 };
+  const kept = { ...frame, shapes: [travelled], ...keepStill([travelled], { image, compare: null }) };
+  const draft = first.drafts.draft(c.key, { conversationId: c.conversationId, title: 'Squat' });
+  draft.change({ frames: [kept] });
+  await draft.flush();
+  assert.equal(draft.view().save, 'saved');
+
+  const second = await browser(c.email);
+  const [found] = second.drafts.list()[0]!.content.frames;
+  assert.deepEqual([found, keptStill(found!)], [kept, { image, compare: null }]);
+  assert.deepEqual(await (await second.drafts.picture(c.key, image)).bytes(), await still.bytes());
+  // The older tab looks for the still where it always was, and there is none, so it neither shows, saves nor sends it.
+  assert.deepEqual([found!.image, found!.compare], [null, null]);
+  // Kept where an older tab would open it, a path is refused.
+  draft.change({ frames: [{ ...frame, shapes: [travelled], image, compare: null }] });
+  await draft.flush();
+  assert.match(draft.view().error!, /Invalid draft/);
+  // Without the path, the still is back where every tab finds it.
+  draft.change({ frames: [{ ...frame, shapes: [], ...keepStill([], { image, compare: null }) }] });
+  await draft.flush();
+  assert.deepEqual(c.stored()[0]!.content.frames, [{ ...frame, shapes: [], image, compare: null }]);
 });
 
 test('two tabs editing at once: the later save is refused, and both texts survive until the coach picks', async () => {
