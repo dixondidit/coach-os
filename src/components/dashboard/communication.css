@@ -1457,8 +1457,10 @@
   .comm-markup-suggested-times {
     flex-wrap: nowrap;
   }
+  .comm-markup-suggested-dismiss {
+    order: 1;
+  }
   .comm-markup-suggested-reason {
-    order: -1;
     white-space: nowrap;
   }
   .comm-markup-suggested > .comm-muted {
