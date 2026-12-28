@@ -502,7 +502,8 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       bitmaps.current.set(timeMs, await createImageBitmap(capture));
       const frame: Frame = { timeMs, width: capture.width, height: capture.height, image, thumb: URL.createObjectURL(image), history: emptyHistory() };
       setFrames(previous => [...previous, frame].sort((a, b) => a.timeMs - b.timeMs));
-      setView(timeMs);
+      // Unless the coach went on to another suggestion meanwhile.
+      if (wentTo.current === null) setView(timeMs);
     } catch (failure) { setError((failure as Error).message); }
     finally { grabbing.current = false; }
   }
@@ -868,7 +869,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       let left: 'rest' | void;
       try { left = await deliver(sent); } catch (failure) { await draft.failSend(sent, failure); throw failure; }
       finished.current = true;
-      if (left) await draft.finishPart(sent); else draft.finishSend(sent);
+      if (left) await draft.finishPart(sent); else { draft.finishSend(sent); grabbedForDraft.delete(draft.key); }
       close(true);
     } catch (failure) {
       if ([409, 410].includes((failure as { status?: number }).status ?? 0)) tried.current = null;
@@ -891,7 +892,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     setSending(true); setError('');
     const failure = await draft.discard();
     setSending(false);
-    if (failure) setError(failure); else close(true);
+    if (failure) setError(failure); else { grabbedForDraft.delete(draft.key); close(true); }
   }
 
   function startVoiceOver() {

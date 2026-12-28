@@ -25,8 +25,9 @@ export type VideoFrames = {
 };
 export type VideoFrame = { index: number; seconds: number };
 
+export class FfmpegMissingError extends Error {}
 function missing(error: unknown): never {
-  if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('This needs FFmpeg. Install it, or set FFMPEG_PATH and FFPROBE_PATH.');
+  if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new FfmpegMissingError('This needs FFmpeg. Install it, or set FFMPEG_PATH and FFPROBE_PATH.');
   throw error;
 }
 

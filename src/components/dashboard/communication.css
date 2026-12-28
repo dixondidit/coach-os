@@ -1437,7 +1437,8 @@
   }
   .comm-markup-suggested header > *,
   .comm-markup-suggested ul,
-  .comm-markup-suggested li {
+  .comm-markup-suggested li,
+  .comm-markup-suggested > .comm-error {
     flex: 0 0 auto;
   }
   .comm-markup-suggested header button {

@@ -28,8 +28,11 @@ export const SUGGESTION_STEP_MS = 250;
 /**
  * The still that came from the suggestion at `timeMs`, or null: that very
  * frame, else the one `grabbedFor` says the coach grabbed after going there. A
- * still that is only near it is the coach's own.
+ * still of that frame grabbed for another suggestion is that one's, once this
+ * has its own. A still that is only near it is the coach's own.
  */
 export function stillFromSuggestion(timeMs: number, stillsMs: readonly number[], grabbedFor: Readonly<Record<number, number>>): number | null {
-  return [timeMs, grabbedFor[timeMs]].find(still => stillsMs.includes(still)) ?? null;
+  const own = stillsMs.includes(grabbedFor[timeMs]) ? grabbedFor[timeMs] : null;
+  const taken = own !== null && Object.entries(grabbedFor).some(([suggested, still]) => still === timeMs && Number(suggested) !== timeMs);
+  return stillsMs.includes(timeMs) && !taken ? timeMs : own;
 }

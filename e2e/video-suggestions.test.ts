@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -143,6 +143,10 @@ test('an agent suggests up to 8 stills inside the video, and suggesting again re
   // The archive copy says how long the video is; Stream may round either way or give nothing.
   videos[1].seconds = 3.05;
   assert.equal((await direct([3025])).status, 400);
+  await rename(videos[1].path, `${videos[1].path}.away`);
+  await writeFile(videos[1].path, 'not a video');
+  assert.equal((await direct([1000])).status, 400);
+  await rename(`${videos[1].path}.away`, videos[1].path);
   for (const seconds of [2.95, null]) {
     videos[1].seconds = seconds;
     assert.equal((await direct([3050])).status, 400);
@@ -197,4 +201,7 @@ test('a still comes from a suggestion when it is that frame or was grabbed after
   // Stepping from one of a pair onto the other leaves each its own still.
   assert.equal(stillFromSuggestion(1000, [1000, 1100], { 1000: 1100 }), 1000);
   assert.equal(stillFromSuggestion(1000, [800, 1800], {}), null);
+  // The first was grabbed on the second's frame, and the second a step on.
+  const links = { 1000: 1067, 1067: 1133 };
+  assert.deepEqual([1000, 1067].map(time => stillFromSuggestion(time, [1067, 1133], links)), [1067, 1133]);
 });
