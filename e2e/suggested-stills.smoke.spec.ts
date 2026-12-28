@@ -13,6 +13,7 @@ import { registerClientFixture } from './support/plan-fixture';
 // Issue #84: an agent suggests stills with client:videos, and the coach finds
 // them in Mark up in another browser. Every frame of the synthetic footage
 // carries its own number, so a still says exactly which frame it is.
+// client:drafts can also put the stills in the reply draft itself.
 
 test.use({ viewport: { width: 1280, height: 900 }, actionTimeout: 15_000 });
 
@@ -43,11 +44,12 @@ async function seed(request: APIRequestContext, fps: number) {
 }
 type Seeded = Awaited<ReturnType<typeof seed>>;
 
-/** The real command, as an agent runs it. */
-async function clientVideos(command: string, { email, messageId }: Seeded, ...args: string[]) {
-  const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', 'src/scripts/client-videos.ts', command, '--email', email, '--message', messageId, ...args, '--url', coachOs], { cwd: path.join('tools', 'coach-os') });
+/** The real commands, as an agent runs them. */
+async function run(script: string, ...args: string[]) {
+  const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', `src/scripts/${script}.ts`, ...args, '--url', coachOs], { cwd: path.join('tools', 'coach-os') });
   return JSON.parse(stdout);
 }
+const clientVideos = (command: string, { email, messageId }: Seeded, ...args: string[]) => run('client-videos', command, '--email', email, '--message', messageId, ...args);
 async function openThread(page: Page, { email, messageId, conversationId }: Seeded) {
   await page.route(url => url.pathname === `/api/client-communication/videos/${messageId}/archive`, route => route.request().method() === 'POST' ? route.fulfill({ json: { status: 'archived', sizeBytes: 1 } }) : route.fallback());
   await page.goto(`${coachOs}/builder/${encodeURIComponent(email)}?view=messages&conversation=${encodeURIComponent(conversationId)}`);
@@ -104,6 +106,47 @@ for (const fps of [30, 60]) test(`stills suggested by command show the intended 
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await message.getByRole('button', { name: 'Resume mark-up' }).click();
     await expect(go(1)).toHaveAccessibleName(/, added:/);
+  } finally { await rm(video.archiveDir, { recursive: true, force: true }); }
+});
+
+test('stills an agent puts in the draft open in Mark up as the frames asked for, ready to draw on and send', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const video = await seed(request, 60);
+  const target = ['--email', video.email, '--video', video.messageId];
+  const at = (frame: number) => String((frame + 0.8) / 60);
+  const saved = async () => (await (await request.get(`${coachOs}/api/client-communication/drafts?email=${encodeURIComponent(video.email)}`)).json()).drafts[0] as { writtenBy: string; revision: number; content: { frames: { shapes: unknown[] }[] } };
+  try {
+    await expect(run('client-drafts', 'write', '--email', video.email, '--conversation', video.conversationId, '--text', 'Hi', '--still', '1')).rejects.toThrow(/Stills go with --video/);
+    await expect(run('client-drafts', 'write', ...target, '--pair', '1')).rejects.toThrow(/--pair is two times/);
+    await run('client-drafts', 'write', ...target, '--text', 'Knees out at the bottom', '--notify', 'no', '--still', at(7), '--pair', `${at(150)},${at(40)}`);
+
+    const message = await openThread(page, video);
+    await message.getByRole('button', { name: 'Resume mark-up' }).click();
+    const dialog = page.getByRole('dialog', { name: /^Mark up / });
+    await expect(stills(dialog)).toHaveCount(3);
+    await expect(dialog.getByLabel('Reply (optional)')).toHaveValue('Knees out at the bottom');
+    await expect(dialog.locator('canvas')).toBeVisible();
+    expect(await stillNumber(dialog)).toBe(7);
+    await page.screenshot({ path: `${shots}/agent-still.png` });
+    await stills(dialog).getByRole('button', { name: /^Compare: / }).first().click();
+    await expect(dialog.locator('canvas')).toHaveAttribute('aria-label', 'Compare: Still at 0:00.67 and Still at 0:02.50. Draw on it.');
+    await page.screenshot({ path: `${shots}/agent-pair.png` });
+    // Looking changes nothing: it is still the agent's.
+    await page.waitForTimeout(1500);
+    await expect(dialog.getByText('Written by an agent.')).toBeVisible();
+    expect(await saved()).toMatchObject({ writtenBy: 'agent', revision: 1 });
+
+    const box = (await dialog.locator('canvas').boundingBox())!;
+    await dialog.getByRole('button', { name: /^Line/ }).click();
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.7, { steps: 5 });
+    await page.mouse.up();
+    await expect(dialog.getByText('Written by an agent.')).toHaveCount(0);
+    await expect.poll(async () => { const { writtenBy, content } = await saved(); return [writtenBy, content.frames.map(({ shapes }) => shapes.length)]; }).toEqual(['coach', [0, 1]]);
+    await dialog.getByRole('button', { name: 'Send 2 stills' }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+    await expect.poll(saved).toBeUndefined();
   } finally { await rm(video.archiveDir, { recursive: true, force: true }); }
 });
 

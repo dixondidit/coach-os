@@ -227,7 +227,19 @@ test('a new worker shows the update banner once, and the next reload clears it',
     navigator.serviceWorker.controller?.scriptURL === new URL('/sw.js?e2e-previous-deploy', location.href).href
     && navigator.serviceWorker.controller.state === 'activated');
 
+  // Chromium can leave a new worker waiting when it finishes installing while
+  // the old one is still serving the page's files. Hold the install (it fetches
+  // /offline) until no file has arrived for half a second.
+  let finishInstall = () => {};
+  const pageLoaded = new Promise<void>((resolve) => { finishInstall = resolve; });
+  await page.context().route('**/offline', async (route) => { await pageLoaded; await route.continue(); });
   await page.goto(`${app}/dashboard/resources`);
+  await page.waitForFunction(() => {
+    const files = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+    return performance.now() - Math.max(...files.map((file) => file.responseEnd)) > 500;
+  });
+  await expect(page.getByText('A new version is ready.')).toBeHidden();
+  finishInstall();
   await expect(page.getByText('A new version is ready.')).toBeVisible();
   expect(await page.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toBe(`${app}/sw.js`);
 
