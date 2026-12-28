@@ -394,6 +394,37 @@ test('images or a video whose first try was stored unheard never go again as som
   assert.deepEqual([await one.drafts.wentAlready(last), await one.drafts.wentAlready(c.stored()[0]!.messageId)], [true, false]);
   assert.equal((await start(null, { durationSeconds: 3 })).status, 409);
   assert.equal(c.replies().length, 4);
+
+  // An image tried without text never arrived. Its note, written since, is sent by another browser, so the retry does not send it again.
+  const alone = uuid();
+  draft.change({ body: 'Goes once' }); await draft.flush();
+  await two.drafts.refresh();
+  assert.equal(await two.reply(other, c.conversationId), 'sent');
+  assert.equal((await start(alone)).status, 409);
+  assert.deepEqual([c.replies().slice(4), draft.content.body], [['Goes once'], '']);
+
+  // Two photos of one size and shape are still two photos.
+  draft.change({ body: 'A photo' }); await draft.flush();
+  const photo = await unheard();
+  assert.match((await start(photo, { images: [{ contentType: 'image/jpeg', sizeBytes: 11, width: 9, height: 16 }] })).error!, /earlier version/);
+});
+
+test('a voice-over without text gets a new identity once its first take is stored', async () => {
+  const c = await client();
+  const tab = await browser(c.email);
+  const draft = tab.drafts.draft(`video:${uuid()}`, { conversationId: c.conversationId, title: 'Squat' });
+  const start = async (durationSeconds: number) => {
+    const sent = await draft.beginSend();
+    const response = await tab.send(`/api/client-communication/videos?${new URLSearchParams({ email: c.email, ...draftQuery(sent, true) })}`, {
+      method: 'POST', body: JSON.stringify({ messageId: sent.messageId, conversationId: c.conversationId, body: '', notify: false, sizeBytes: 1000, durationSeconds }),
+    });
+    if (response.ok) draft.finishSend(sent); else await draft.failSend(sent, response);
+    return response.status;
+  };
+  worker.deaf = true;
+  assert.equal(await start(5), 502);
+  worker.deaf = false;
+  assert.deepEqual([await start(8), await start(8), c.replies().length], [409, 200, 2]);
 });
 
 test('a voice-over goes once under its draft, never from a stale tab, and leaves the stills as another reply', async () => {

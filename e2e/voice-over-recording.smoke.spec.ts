@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { devices, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { devices, type APIRequestContext, type Locator, type Page, type Route } from '@playwright/test';
 import { expect, test } from './support/react-browser-test';
 import { savePlanFixture } from './support/plan-fixture';
 import { serviceIdentity } from './support/service-identity';
@@ -216,6 +216,19 @@ test('Coach records a voice-over of a client video, slowed, paused, scrubbed and
     await page.screenshot({ path: `${shots}/preview.png` });
 
     // Send it with the reply text: one coach reply video in the client's conversation, its length measured by the recorder.
+    // Two tries never arrive. The second goes without the note that was deleted after the first.
+    const lost: string[] = [];
+    const lose = (route: Route) => { lost.push(route.request().postDataJSON().body); return route.abort('connectionreset'); };
+    await page.route(url => url.pathname === '/api/client-communication/videos', lose);
+    for (const [index, note] of ['Not this.', ''].entries()) {
+      await dialog.getByLabel('Reply (optional)').fill(note);
+      await dialog.getByRole('button', { name: 'Send voice-over' }).click();
+      await expect.poll(() => lost.length).toBe(index + 1);
+      await expect(dialog.getByRole('button', { name: 'Send voice-over' })).toBeEnabled();
+    }
+    expect(lost).toEqual(['Not this.', '']);
+    await page.unrouteAll({ behavior: 'wait' });
+    await answerArchive(page, videoMessageId, source);
     await dialog.getByLabel('Reply (optional)').fill('Listen from the bottom position.');
     // The first confirmation fails, so the upload stops at Resume.
     let confirmations = 0;

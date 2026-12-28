@@ -8,8 +8,8 @@ import { getSessionStore, sessionResponse } from './sessionRoute';
 const IDENTITY_USED = 'Message identity already used for different content';
 const EARLIER = 'An earlier version of this reply was already sent. Check the conversation. What you have here is kept, and sending it now adds a second reply.';
 
-/** What a send says. An image's size is left out: another browser may encode the same still differently. */
-const hashOf = (request: object) => createHash('sha256').update(JSON.stringify(request, (key, value) => key === 'images' && Array.isArray(value) ? value.map(({ sizeBytes: _, ...image }) => image) : value)).digest('hex');
+/** What a send says. A still's size is left out (`stills`): another browser may encode the same one differently. */
+const hashOf = (request: object, stills: boolean) => createHash('sha256').update(JSON.stringify(request, (key, value) => stills && key === 'images' && Array.isArray(value) ? value.map(({ sizeBytes: _, ...image }) => image) : value)).digest('hex');
 
 function parsed(body: string | undefined): { messageId?: unknown; conversationId?: unknown } | null {
   try { return body ? JSON.parse(body) as { messageId?: unknown } | null : null; } catch { return null; }
@@ -43,11 +43,12 @@ export async function sendFromDraft(url: URL, email: string | null, body: string
   if (!email || !request || !messageId) return send();
   const draft = url.searchParams.get('draft')?.toLowerCase() ?? null;
   const revision = Number(url.searchParams.get('draftRevision'));
+  const keep = url.searchParams.has('draftKeep');
   const drafts = getSessionStore().replyDrafts;
-  const attempt: ReplyAttempt = { conversationId: typeof request.conversationId === 'string' ? request.conversationId : null, hash: hashOf(request) };
+  const attempt: ReplyAttempt = { conversationId: typeof request.conversationId === 'string' ? request.conversationId : null, hash: hashOf(request, keep) };
   let earlier = false;
   try {
-    if (draft) earlier = drafts.assertCurrent(email, draft, revision);
+    if (draft) earlier = drafts.assertCurrent(email, draft, revision, messageId);
     const tried = drafts.tried(email, messageId);
     earlier ||= tried !== null && tried.hash !== attempt.hash && await stored(email, messageId, tried);
   } catch (error) {
@@ -67,7 +68,7 @@ export async function sendFromDraft(url: URL, email: string | null, body: string
   try {
     // A clip or image first tried without text has an identity of its own, so its draft's is still unused.
     if (!response || earlier || expired) { if (draft === messageId) drafts.sent(email, draft, null); }
-    else if (draft && response.ok) url.searchParams.has('draftKeep') ? drafts.kept(email, draft, revision) : drafts.sent(email, draft, revision);
+    else if (draft && response.ok) keep ? drafts.kept(email, draft, revision) : drafts.sent(email, draft, revision, messageId);
     // No such client or conversation, so nothing went.
     if (response?.status === 404) drafts.attempt(email, messageId, null);
   } catch (error) { console.error(`reply draft not updated: ${error instanceof Error ? error.message : String(error)}`); }

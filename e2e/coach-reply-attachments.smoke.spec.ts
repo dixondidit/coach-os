@@ -341,4 +341,30 @@ test('a reply that never reached Coach OS is tried again with what the draft say
   await expect(page.locator('.comm-messages li').filter({ hasText: 'A second try.' })).toHaveCount(1);
   await expect(page.getByText('Reply sent.', { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(reply).toBeVisible();
+
+  // Another tab changes the note, and this one starts reading drafts again just as Resume is pressed. What it had on screen is what it tries, so nothing goes unseen.
+  offline = true;
+  await reply.fill('Seen here.');
+  await picker.setInputFiles(fixture('client-video-3s.webm'));
+  await page.getByRole('button', { name: 'Send reply', exact: true }).click();
+  await expect(resume).toBeVisible();
+  const other = await page.context().newPage();
+  await other.goto(`${coachOs}/builder/${encodeURIComponent(retryEmail)}?view=messages`);
+  await other.locator('.comm-inbox li').filter({ hasText: 'A second try.' }).getByRole('button').click();
+  const theirs = other.getByRole('textbox', { name: 'Reply', exact: true });
+  await expect(theirs).toHaveValue('Seen here.');
+  await theirs.fill('Written elsewhere.');
+  await expect(other.getByText('Draft saved')).toBeVisible();
+  await other.close();
+  await page.route(url => url.pathname === '/api/client-communication/drafts', async route => { const response = await route.fetch(); await new Promise(resolve => setTimeout(resolve, 100)); await route.fulfill({ response }); });
+  offline = false;
+  await expect(reply).toHaveValue('Seen here.');
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'));
+    [...document.querySelectorAll('button')].find(button => button.textContent === 'Resume upload')!.click();
+  });
+  await expect(page.getByRole('alert').filter({ hasText: 'This draft changed in another tab or browser, so nothing was sent.' })).toBeVisible();
+  expect(starts.at(-1)).toMatchObject({ body: 'Seen here.' });
+  await expect(reply).toHaveValue('Written elsewhere.');
+  await expect(page.locator('.comm-messages li')).toHaveCount(1);
 });

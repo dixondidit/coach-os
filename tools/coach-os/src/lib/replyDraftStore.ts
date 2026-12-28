@@ -78,6 +78,7 @@ const SCHEMA = `
     message_id TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK(outcome IN ('sent', 'discarded')),
     sent_revision INTEGER,
+    reply_id TEXT,
     closed_at INTEGER NOT NULL,
     PRIMARY KEY (client_email, message_id)
   );
@@ -125,10 +126,11 @@ export class ReplyDraftStore {
   private closed(email: string, messageId: string): DraftEnd | null {
     return this.db.prepare('SELECT outcome, sent_revision AS revision FROM reply_drafts_closed WHERE client_email = ? AND message_id = ?').get(email, messageId) as DraftEnd | undefined ?? null;
   }
-  private close(email: string, messageId: string, outcome: DraftClosed, sentRevision: number | null = null) {
+  /** `reply` is the stored message, which has another identity when its attachment was first tried without text. */
+  private close(email: string, messageId: string, outcome: DraftClosed, sentRevision: number | null = null, reply: string | null = null) {
     const now = Date.now();
     this.db.prepare('DELETE FROM reply_drafts_closed WHERE closed_at < ?').run(now - CLOSED_FOR_MS);
-    this.db.prepare('INSERT OR IGNORE INTO reply_drafts_closed (client_email, message_id, outcome, sent_revision, closed_at) VALUES (?, ?, ?, ?, ?)').run(email, messageId, outcome, sentRevision, now);
+    this.db.prepare('INSERT OR IGNORE INTO reply_drafts_closed (client_email, message_id, outcome, sent_revision, reply_id, closed_at) VALUES (?, ?, ?, ?, ?, ?)').run(email, messageId, outcome, sentRevision, reply, now);
   }
   private delete(row: Row) {
     for (const table of ['reply_drafts', 'reply_draft_pictures']) this.db.prepare(`DELETE FROM ${table} WHERE client_email = ? AND draft_key = ?`).run(row.client_email, row.draft_key);
@@ -207,12 +209,12 @@ export class ReplyDraftStore {
    * Before a send: refuses one made from a draft that has since changed or been
    * discarded. True when another revision is already the stored reply.
    */
-  assertCurrent(clientEmail: string, messageId: string, revision: number): boolean {
+  assertCurrent(clientEmail: string, messageId: string, revision: number, reply: string): boolean {
     const email = validateClientEmail(clientEmail);
     const current = this.rowOf(email, messageId);
     // Repeating the very send that was stored is fine: only its answer was lost.
-    const closed = this.closed(email, messageId);
-    if (current ? current.revision !== revision : closed && closed.revision !== revision) throw this.conflict(email, messageId, current);
+    const closed = this.db.prepare('SELECT sent_revision, reply_id FROM reply_drafts_closed WHERE client_email = ? AND message_id = ?').get(email, messageId) as { sent_revision: number | null; reply_id: string | null } | undefined;
+    if (current ? current.revision !== revision : closed && (closed.sent_revision !== revision || closed.reply_id !== reply)) throw this.conflict(email, messageId, current);
     return typeof current?.sent_revision === 'number' && current.sent_revision !== revision;
   }
   /** The last request that went to the Worker under this identity, with or without a draft. */
@@ -235,7 +237,7 @@ export class ReplyDraftStore {
    * reply was on its way (`revision` differs) stays, as another reply. A null
    * `revision` keeps it so whatever it is.
    */
-  sent(clientEmail: string, id: unknown, revision: unknown) {
+  sent(clientEmail: string, id: unknown, revision: unknown, reply?: string) {
     const email = validateClientEmail(clientEmail);
     const messageId = parse(uuid, id);
     this.db.transaction(() => {
@@ -243,7 +245,7 @@ export class ReplyDraftStore {
       // Closed already, or erased while the reply was on its way: nothing about it is written again.
       if (!current) return;
       const whole = current.revision === revision;
-      this.close(email, messageId, 'sent', whole ? current.revision : null);
+      this.close(email, messageId, 'sent', whole ? current.revision : null, reply ?? messageId);
       if (whole) this.delete(current);
       else this.db.prepare('UPDATE reply_drafts SET message_id = ?, revision = revision + 1, sent_revision = NULL WHERE client_email = ? AND message_id = ?').run(crypto.randomUUID(), email, messageId);
     }).immediate();

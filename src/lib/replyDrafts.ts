@@ -361,6 +361,8 @@ export class ReplyDraft {
     const { status = 0 } = failure as { status?: number };
     const unheard = status >= 400 && status < 500 ? null : sent;
     this.unheard = unheard;
+    // Its identity is spent, and with nothing stored here only this side can give the next try another.
+    if ((status === 409 || status === 410) && !sent.revision && !this.server && this.messageId === sent.messageId) this.restart();
     this.release();
     await this.drafts.refresh(true);
     // A save that ran meanwhile finds out the same way.
