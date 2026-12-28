@@ -81,12 +81,13 @@ export class VideoBriefStore {
     return { brief, dismissed: brief === null, signals: { asks: stored.brief.asks, hurts: stored.brief.hurts } };
   }
 
-  /** Writes the brief, replacing the one there. What the coach dismissed stays dismissed, unless that was for other footage. */
+  /** Writes the brief into its reserved place, or over the one there. What the coach dismissed stays dismissed, unless that was for other footage. */
   write(clientEmail: string, messageId: string, streamUid: string, content: Omit<VideoBrief, 'asks' | 'hurts' | 'dismissed' | 'preparedAt'>, options: { dryRun?: boolean } = {}): { brief: VideoBrief | null; dismissed: boolean } {
     const email = validateClientEmail(clientEmail);
     const id = parse(messageIdSchema, messageId);
     return this.db.transaction(() => {
       const before = this.read(email, id);
+      if (!before && !options.dryRun) throw new SessionValidationError('This client was erased while the brief was being written');
       const dismissed = before?.streamUid === streamUid ? before.brief.dismissed : [];
       const next: VideoBrief = { ...content, asks: Boolean(content.question), hurts: content.pain.length > 0, dismissed, preparedAt: Date.now() };
       const brief = withoutDismissed(next);
@@ -109,14 +110,21 @@ export class VideoBriefStore {
     }).immediate();
   }
 
-  /** For a client or video that is gone, or may be. */
-  remove(clientEmail: string, messageId: string) {
-    this.db.prepare('DELETE FROM client_video_briefs WHERE client_email = ? AND message_id = ?').run(validateClientEmail(clientEmail), parse(messageIdSchema, messageId));
+  /**
+   * Holds a place for a brief before the Worker is asked about its client, and
+   * `release` gives an unused one back. `write` only fills a place that is still
+   * there, so erasing the client in between leaves nothing to fill.
+   */
+  reserve(clientEmail: string, messageId: string) {
+    this.db.prepare("INSERT OR IGNORE INTO client_video_briefs (client_email, message_id, stream_uid, content_json, prepared_at) VALUES (?, ?, '', '{}', 0)").run(validateClientEmail(clientEmail), parse(messageIdSchema, messageId));
+  }
+  release(clientEmail: string, messageId: string) {
+    this.db.prepare("DELETE FROM client_video_briefs WHERE client_email = ? AND message_id = ? AND stream_uid = ''").run(validateClientEmail(clientEmail), parse(messageIdSchema, messageId));
   }
 
   private save(email: string, id: string, streamUid: string, brief: VideoBrief) {
     const { preparedAt, ...content } = withoutDismissed(brief) ?? { ...EMPTY, asks: brief.asks, hurts: brief.hurts, dismissed: [briefLine.all], preparedAt: brief.preparedAt };
-    this.db.prepare('INSERT INTO client_video_briefs (client_email, message_id, stream_uid, content_json, prepared_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET stream_uid = excluded.stream_uid, content_json = excluded.content_json, prepared_at = excluded.prepared_at')
-      .run(email, id, streamUid, JSON.stringify(content), preparedAt);
+    this.db.prepare('UPDATE client_video_briefs SET stream_uid = ?, content_json = ?, prepared_at = ? WHERE client_email = ? AND message_id = ?')
+      .run(streamUid, JSON.stringify(content), preparedAt, email, id);
   }
 }

@@ -415,7 +415,8 @@ const REVIEW_LIST_LIMIT = 200;
 
 /**
  * Active clients' playable videos in conversations the coach has not marked
- * addressed, newest first. `messageId` instead looks up that one video,
+ * addressed, those still without an answer first, so the limit never drops one
+ * for an answered one, then newest first. `messageId` instead looks up that one video,
  * whatever its conversation or client's status. Strictly a read: it moves no read receipt, imports no
  * feedback and asks Stream nothing.
  */
@@ -430,7 +431,7 @@ export async function listClientVideosForReview(db: D1Database, options: { email
     JOIN client_conversations c ON c.id = m.conversation_id AND c.client_email = v.client_email
     WHERE v.status = 'ready' AND (v.scheduled_deletion_at > ? OR v.archived_at IS NOT NULL)
       AND ${messageId ? 'v.message_id = ?' : `c.addressed_at IS NULL AND ${activeClientCondition('v.client_email')}`}${email ? ' AND v.client_email = ?' : ''}
-    ORDER BY m.created_at DESC, m.id DESC LIMIT ${REVIEW_LIST_LIMIT + 1}`)
+    ORDER BY answered, m.created_at DESC, m.id DESC LIMIT ${REVIEW_LIST_LIMIT + 1}`)
     .bind(options.now ?? Date.now(), ...(messageId ? [messageId] : []), ...(email ? [email] : []))
     .all<Omit<ReviewVideo, 'unread' | 'answered'> & { unread: number; answered: number }>();
   const videos: ReviewVideo[] = result.results.slice(0, REVIEW_LIST_LIMIT).map(row => ({ ...row, unread: Boolean(row.unread), answered: Boolean(row.answered) }));

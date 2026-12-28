@@ -119,6 +119,10 @@ const inThread = async (conversationId: string, n: number) => {
   const thread = await (await call(`/api/client-communication?email=${encodeURIComponent(CLIENT)}&conversationId=${conversationId}`)).json();
   return thread.messages.find((item: { id: string }) => item.id === id(n)).video.brief as VideoBrief | null;
 };
+function rows() {
+  const local = new DatabaseSync(join(dataDir, 'sessions.sqlite'), { readOnly: true });
+  try { return local.prepare('SELECT COUNT(*) AS n FROM client_video_briefs').get()!.n; } finally { local.close(); }
+}
 const readState = () => JSON.stringify(sql.prepare('SELECT id, coach_read_at, client_read_at, addressed_at FROM client_conversations ORDER BY id').all());
 
 // Last week's squat with the coach's reply, then two sets in one thread today, then a video with nothing attached.
@@ -150,9 +154,7 @@ test('a brief is written by command, moved onto real frames, and written again w
 
   await writeBrief(deps, first, { ...ideas, question: 'How is my depth?' });
   assert.equal((await inThread('today', 3))!.question, 'How is my depth?');
-  const local = new DatabaseSync(join(dataDir, 'sessions.sqlite'), { readOnly: true });
-  assert.equal(local.prepare('SELECT COUNT(*) AS n FROM client_video_briefs').get()!.n, 1);
-  local.close();
+  assert.equal(rows(), 1);
   assert.equal(readState(), before);
 });
 
@@ -184,6 +186,12 @@ test('a dismissed line stays dismissed when an agent runs again, and so does the
   assert.deepEqual((await writeBrief(deps, first, again)).brief, null);
   const { brief: listedBrief, briefDismissed } = await listed(3);
   assert.deepEqual([listedBrief, briefDismissed, await inThread('today', 3)], [null, true, null]);
+  // Nor does a run that fails half-way bring any of it back, or leave a brief where there was none.
+  down = true;
+  for (const video of [first, loose]) await assert.rejects(writeBriefOf(deps, video, 'uid-3', { ...nothing, question: 'Again?' }), /Down/);
+  down = false;
+  assert.deepEqual([(await listed(3)).briefDismissed, (await writeBrief(deps, first, again)).brief], [true, null]);
+  assert.equal(rows(), 1);
 });
 
 test('a second video in one thread has the first as its previous one, and only its own brief', async () => {
@@ -252,7 +260,8 @@ test('waiting videos go by a direct question, reported pain, then the longest wa
   for (const fine of ['I did not feel any knee pain.', 'No lower back pain or numbness', 'It never hurts', 'Pain-free today']) assert.deepEqual(painIn(fine), [], fine);
   for (const hurts of ['I did not sleep and my knee hurts', 'No it hurts', 'Still not pain free', 'No pain but sore', 'It is not my knee, my hip aches']) assert.deepEqual(painIn(hurts), [hurts]);
   assert.ok(deniesPain('Pain-free today.') && deniesPain('I did not feel any knee pain') && !deniesPain('My hip hurts') && !deniesPain('Feels tight'));
-  assert.equal(inTheirWords('Set 2. It does not hurt today. Thanks', 'hurt today'), 'It does not hurt today.');
+  assert.deepEqual(inTheirWords('Set 2. It does not hurt today. Thanks', 'hurt today'), ['It does not hurt today.']);
+  assert.deepEqual(inTheirWords('No knee pain on set one. My knee pain is back.', 'knee pain'), ['No knee pain on set one.', 'My knee pain is back.']);
 });
 
 test('a brief is not shown for footage that replaced what it was written about', async () => {
@@ -287,14 +296,9 @@ test('no brief is in what the client app gets, and erasing the client removes ev
   const erase = (execute: boolean) => eraseLocalClient({ coachDbPath: join(dataDir, 'none.db'), sessionDataDir: dataDir, clientFilesDir: join(dataDir, 'none'), followUpsDir: join(dataDir, 'none'), email: CLIENT, execute })
     .find(({ place }) => place === 'sessions.sqlite client_video_briefs')?.count;
   const gone = () => { for (const table of ['client_message_images', 'client_message_videos', 'client_messages', 'client_conversations']) sql.exec(`DELETE FROM ${table}`); };
-  // A brief is kept only when the Worker says after it that the client is still there.
-  meanwhile = () => { down = true; };
-  await assert.rejects(writeBrief(deps, second, { ...nothing, question: 'Late' }), /Down/);
-  down = false;
-  assert.equal(erase(false), 2);
   // Erased while one is on its way: nothing is left of it.
-  meanwhile = () => { gone(); assert.equal(erase(true), 2); };
-  await assert.rejects(writeBrief(deps, second, { ...nothing, question: 'Late' }), /no such video/);
+  meanwhile = () => { gone(); assert.equal(erase(true), 3); };
+  await assert.rejects(writeBrief(deps, second, { ...nothing, question: 'Late' }), /was erased/);
   assert.equal(erase(false), undefined);
   // Nor does a page left open bring one back.
   assert.equal(await dismissOn('uid-new', 4, 'question'), null);

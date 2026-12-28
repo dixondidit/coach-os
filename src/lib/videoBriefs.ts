@@ -96,18 +96,22 @@ export const painIn = (text: string) => sentences(text).filter(sentence => NOT_P
 /** Whether these words name pain only to say there is none. */
 export const deniesPain = (text: string) => (PAIN_WORD.test(text) || /\bpain[- ]free\b/i.test(text)) && !painIn(text).length;
 
-/** The whole sentences of `text` that hold `quote`, so a few words never lose the "not" before them. Null when the client did not write it. */
-export function inTheirWords(text: string, quote: string): string | null {
+/** The whole sentences of `text` around each place that holds `quote`, so a few words never lose the "not" before them. None when the client did not write it. */
+export function inTheirWords(text: string, quote: string): string[] {
   const wanted = oneLine(quote);
+  if (!wanted) return [];
   const written = sentences(text);
-  const at = written.join(' ').indexOf(wanted);
-  if (!wanted || at < 0) return null;
-  let from = 0;
-  return written.filter(sentence => {
-    const start = from;
-    from += sentence.length + 1;
-    return start < at + wanted.length && start + sentence.length > at;
-  }).join(' ');
+  const whole = written.join(' ');
+  const found = new Set<string>();
+  for (let at = whole.indexOf(wanted); at >= 0; at = whole.indexOf(wanted, at + 1)) {
+    let from = 0;
+    found.add(written.filter(sentence => {
+      const start = from;
+      from += sentence.length + 1;
+      return start < at + wanted.length && start + sentence.length > at;
+    }).join(' '));
+  }
+  return [...found];
 }
 
 const PLACE = `(?:${BODY}|${anyOf(`bar barbell dumbbells? kettlebells? handles? plates? rings? band cable bench box rack floor mat platform

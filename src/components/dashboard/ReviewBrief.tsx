@@ -60,12 +60,17 @@ export default function ReviewBrief({ brief, open, about, busy, loadFacts, loadP
   useEffect(() => {
     if (!shown) return;
     let current = true;
-    setFailure('');
+    // What was looked up before may be about another exercise.
+    setFailure(''); setFacts(null);
     loadFacts().then(loaded => {
       if (!current) return;
       setFacts(loaded);
       if (comparing.current && loaded.previous?.messageId !== comparing.current) compare(null);
-    }, (error: Error) => { if (current) setFailure(error.message || 'The workout and previous video could not load.'); });
+    }, (error: Error) => {
+      if (!current) return;
+      setFailure(error.message || 'The workout and previous video could not load.');
+      if (comparing.current) compare(null);
+    });
     return () => { current = false; };
   }, [shown, about, attempt]);
   useEffect(() => () => onCompare(null), []);

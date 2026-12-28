@@ -405,7 +405,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
       .then(async (response) => {
         if (!response.ok) { libraryRequest.current = null; return []; }
         const payload = await response.json() as { exercises?: LibraryExerciseOption[] };
-        if (!Array.isArray(payload.exercises)) return [];
+        if (!Array.isArray(payload.exercises)) { libraryRequest.current = null; return []; }
         setLibraryExercises(payload.exercises);
         return payload.exercises;
       })

@@ -20,9 +20,8 @@ import { parseBrief, type BriefInput } from '../../../../../lib/videoBriefStore'
  *   { action: 'dismiss', streamUid, lines }   the coach's, on that footage; a line's name, or `all`
  *
  * An agent's two requests are refused unless this coach has turned briefs on.
- * The Worker is asked once more after a brief is stored, so none is kept for a
- * client erased in the meantime, and pain must be quoted from what the client
- * wrote.
+ * None is kept for a client erased while it is being written, and pain must be
+ * quoted from what the client wrote.
  */
 function target({ params, url }: Parameters<APIRoute>[0]) {
   const { messageId } = params;
@@ -59,7 +58,7 @@ function suggestion(given: BriefInput['exercise'], { exercise, workouts }: Brief
 function pain(quotes: string[], { messageId, thread }: BriefSource): string[] {
   const words = thread.filter(({ sameTurn, sender, hasVideo, messageId: id }) => sameTurn && sender === 'client' && (id === messageId || !hasVideo));
   const quoted = quotes.map(quote => {
-    const found = words.flatMap(({ body }) => inTheirWords(body, quote) ?? []);
+    const found = words.flatMap(({ body }) => inTheirWords(body, quote));
     const hurts = found.find(sentence => !deniesPain(sentence));
     if (hurts) return hurts;
     throw new SessionValidationError(found.length ? `The client says there is no pain there: "${found[0]}"` : 'Quote pain in the client\'s own words, exactly as they wrote them with this video');
@@ -91,25 +90,23 @@ export const POST: APIRoute = async (context) => {
       case 'write': {
         requireOptIn();
         const given = parseBrief(body.brief);
-        const times = [...given.repsMs, ...given.checks.map(({ timeMs }) => timeMs)];
-        const archived = times.length ? await archivedSeconds(email, messageId) : null;
-        const source = await briefSource(email, messageId);
-        if (body.streamUid !== source.streamUid) throw new SessionValidationError('This video is not the footage the brief was written from. Run facts again');
-        requireInside(times, archived ?? source.durationSeconds);
         const dryRun = body.dryRun === true;
-        const stored = videoBriefs.write(email, messageId, source.streamUid, {
-          question: given.question,
-          pain: pain(given.pain, source),
-          exercise: suggestion(given.exercise, source),
-          repsMs: [...given.repsMs].sort((a, b) => a - b),
-          checks: [...given.checks].sort((a, b) => a.timeMs - b.timeMs),
-        }, { dryRun });
-        // Erasing clears the Worker first and this machine after, so a client erased while this ran is gone from the Worker by now. Unless it says they are there, nothing is kept.
-        if (!dryRun) {
-          try { await briefSource(email, messageId); }
-          catch (error) { videoBriefs.remove(email, messageId); throw error; }
-        }
-        return sessionResponse(stored);
+        // Before the Worker is asked: a client erased from here on takes this place with them.
+        if (!dryRun) videoBriefs.reserve(email, messageId);
+        try {
+          const times = [...given.repsMs, ...given.checks.map(({ timeMs }) => timeMs)];
+          const archived = times.length ? await archivedSeconds(email, messageId) : null;
+          const source = await briefSource(email, messageId);
+          if (body.streamUid !== source.streamUid) throw new SessionValidationError('This video is not the footage the brief was written from. Run facts again');
+          requireInside(times, archived ?? source.durationSeconds);
+          return sessionResponse(videoBriefs.write(email, messageId, source.streamUid, {
+            question: given.question,
+            pain: pain(given.pain, source),
+            exercise: suggestion(given.exercise, source),
+            repsMs: [...given.repsMs].sort((a, b) => a - b),
+            checks: [...given.checks].sort((a, b) => a.timeMs - b.timeMs),
+          }, { dryRun }));
+        } finally { if (!dryRun) videoBriefs.release(email, messageId); }
       }
       case 'dismiss': return sessionResponse({ brief: videoBriefs.dismiss(email, messageId, body.streamUid, body.lines) });
       default: throw new SessionValidationError('Unknown brief action');
