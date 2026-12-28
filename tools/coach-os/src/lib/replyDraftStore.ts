@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
-import { OVERLAY_TAG_LENGTH, type Shape } from '../../../../src/lib/frameMarkup';
-import { draftIsEmpty, draftPictures, type DraftClosed, type DraftEnd, type ReplyDraftContent, type StoredReplyDraft } from '../../../../src/lib/replyDrafts';
+import { OVERLAY_TAG_LENGTH, PATH_MAX_POINTS, type Shape } from '../../../../src/lib/frameMarkup';
+import { draftIsEmpty, draftPictures, hasPath, type DraftClosed, type DraftEnd, type ReplyDraftContent, type StoredReplyDraft } from '../../../../src/lib/replyDrafts';
 import { SessionConflictError, SessionValidationError, validateClientEmail } from './sessionReview';
 
 type Row = {
@@ -21,6 +21,7 @@ const shape: z.ZodType<Shape> = z.discriminatedUnion('tool', [
   z.strictObject({ ...ownPanel, tool: z.enum(['line', 'arrow', 'ellipse']), colour, from: point, to: point }),
   z.strictObject({ ...ownPanel, tool: z.literal('spotlight'), colour, from: point, to: point }),
   z.strictObject({ ...ownPanel, tool: z.literal('text'), colour, at: point, text: z.string().max(4000), scale: z.number().positive().max(1000).optional() }),
+  z.strictObject({ ...ownPanel, tool: z.literal('path'), colour, points: z.array(z.strictObject({ x: number, y: number, timeMs: z.number().int().nonnegative() })).min(2).max(PATH_MAX_POINTS), drift: z.boolean().optional() }),
 ]);
 const picture = { width: size, height: size };
 const timeMs = z.number().int().nonnegative();
@@ -28,15 +29,16 @@ const panels = z.array(z.strictObject({
   timeMs: timeMs.nullable(), label: z.string().max(500), ...picture, image: uuid, tag: z.string().max(OVERLAY_TAG_LENGTH).optional(), tint: z.boolean().optional(),
   top: z.strictObject({ x: number, y: number, scale: z.number().positive().max(100), flip: z.boolean(), opacity: z.number().min(0).max(1) }).optional(),
 })).length(2);
+const pictures = { image: uuid.nullable(), compare: z.strictObject({ layout: z.enum(['side', 'stacked']), panels }).nullable(), overlay: panels.optional() };
+const kinds = (still: { image: unknown; compare: unknown; overlay?: unknown; traced?: unknown }) => [still.image, still.compare, still.overlay, still.traced].filter(Boolean).length;
 const contentSchema: z.ZodType<ReplyDraftContent> = z.strictObject({
   body: z.string().max(4000),
   notify: z.boolean().nullable(),
   workoutDate: z.string().regex(/^(\d{4}-\d{2}-\d{2})?$/),
   occurrenceId: z.string().max(200),
   frames: z.array(z.strictObject({
-    timeMs, ...picture, shapes: z.array(shape).max(500), image: uuid.nullable(),
-    compare: z.strictObject({ layout: z.enum(['side', 'stacked']), panels }).nullable(), overlay: panels.optional(),
-  }).refine(frame => [frame.image, frame.compare, frame.overlay].filter(Boolean).length === 1)).max(4),
+    timeMs, ...picture, shapes: z.array(shape).max(500), ...pictures, traced: z.strictObject(pictures).refine(still => kinds(still) === 1).optional(),
+  }).refine(frame => kinds(frame) === 1 && hasPath(frame.shapes) === Boolean(frame.traced))).max(4),
 });
 const keySchema = z.string().max(120).regex(/^(new|(conversation|live):.+|video:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i);
 const saveSchema = z.object({

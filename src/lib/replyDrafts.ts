@@ -19,11 +19,19 @@ export type ReplyDraftPanel = { timeMs: number | null; label: string; width: num
  * does not know as stacked, and could send that. This way it says the still
  * could not load, and neither saves over it nor sends it.
  */
-export type ReplyDraftFrame = {
-  timeMs: number; width: number; height: number; shapes: Shape[]; image: string | null;
+type StillPictures = {
+  image: string | null;
   compare: { layout: 'side' | 'stacked'; panels: ReplyDraftPanel[] } | null;
   overlay?: ReplyDraftPanel[];
 };
+/**
+ * With a path among its marks (issue #87), a still's pictures are in `traced`,
+ * for the same reason: a tab opened before there were paths cannot draw one.
+ */
+export type ReplyDraftFrame = { timeMs: number; width: number; height: number; shapes: Shape[] } & StillPictures & { traced?: StillPictures };
+export const hasPath = (shapes: readonly Shape[]) => shapes.some(shape => shape.tool === 'path');
+export const keepStill = (shapes: readonly Shape[], pictures: StillPictures): StillPictures & Pick<ReplyDraftFrame, 'traced'> => hasPath(shapes) ? { image: null, compare: null, traced: pictures } : pictures;
+export const keptStill = (frame: ReplyDraftFrame): StillPictures => frame.traced ?? frame;
 export type ReplyDraftContent = {
   body: string;
   /** Also notify by email; null follows the client's setting. */
@@ -61,7 +69,7 @@ export const conversationDraftKey = (conversationId: string) => `conversation:${
 /** A mark-up's draft: a client video's, or `live:<session>` for frames grabbed in a live call. */
 export const markupDraftKey = (sourceId: string) => sourceId.startsWith('live:') ? sourceId : `video:${sourceId}`;
 export const draftIsEmpty = (content: ReplyDraftContent) => !content.body.trim() && !content.frames.length;
-export const draftPictures = (content: ReplyDraftContent) => content.frames.flatMap(frame => [...(frame.image ? [frame.image] : []), ...(frame.compare?.panels ?? frame.overlay ?? []).map(panel => panel.image)]);
+export const draftPictures = (content: ReplyDraftContent) => content.frames.map(keptStill).flatMap(frame => [...(frame.image ? [frame.image] : []), ...(frame.compare?.panels ?? frame.overlay ?? []).map(panel => panel.image)]);
 /**
  * Adds the draft to a send's URL. The server deletes it as it stores the
  * reply. `keep` leaves it until `confirmSent`: a mark-up's stills go up after
@@ -114,6 +122,8 @@ export class ReplyDraft {
   /** An old browser copy being imported, and what deletes it once it is stored or let go. */
   private brought: ReplyDraftContent | null = null;
   private settled: (() => void) | null = null;
+  /** Whether the coach is drawing or dragging, which nothing from elsewhere may replace. The save after it finds the other one. */
+  inHand: (() => boolean) | null = null;
 
   constructor(readonly key: string, private about: DraftAbout, private drafts: ReplyDrafts) {}
 
@@ -262,7 +272,7 @@ export class ReplyDraft {
   get stamp() { return this.flight ?? this.server; }
   /** Takes what the server has now. Edits not saved yet are never replaced. */
   adopt(draft: StoredReplyDraft | null) {
-    if (this.flight || this.holding) return;
+    if (this.flight || this.holding || this.inHand?.()) return;
     if (draft ? draft.messageId === this.server?.messageId && draft.revision === this.server.revision : !this.server) return;
     if (draft && this.owns(draft)) { this.server = draft; this.messageId = draft.messageId; this.emit(); return; }
     const closed = this.drafts.closed[this.messageId] ?? null;

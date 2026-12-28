@@ -1,16 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, angleDifference, anglePointGap, commitShapes, compareCaution, compareGeometry, defaultCompareLayout, drawStill, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, loopRange, marksLoop, markSize, nextRate, nextStill, NO_LOOP, NO_ZOOM, OVERLAY_TAG_LENGTH, OVERLAY_TINTS, overlayPanels, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, TOP_STILL, undoShapes,
-  type CompareLayout, type MarkupHistory, type MarkupLoop, type MarkupTool, type OverlayPanel, type Point, type Shape, type TopStill, type Zoom,
+  DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, angleDifference, anglePointGap, commitShapes, compareCaution, compareGeometry, defaultCompareLayout, drawStill, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, loopRange, marksLoop, markSize, nextRate, nextStill, NO_LOOP, NO_ZOOM, OVERLAY_TAG_LENGTH, OVERLAY_TINTS, overlayPanels, PATH_MAX_POINTS, pinchZoom, placePath, placeShapes, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, TOP_STILL, tracePoints, undoShapes,
+  type CompareLayout, type MarkupHistory, type MarkupLoop, type MarkupTool, type OverlayPanel, type PathPoint, type Point, type Shape, type TopStill, type Zoom,
 } from '../../lib/frameMarkup';
 import { carryShapes, drawHandles, handleAt, isAdjusted, isMoved, isSeen, markAt, markHandles, moveMark, moveTop, placedByHand, reshapeMark, resizeTop, snapLine, squareCorner, topHandles, type CompareStill } from '../../lib/markupAdjust';
 import { markTime, playbackStart, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
 import { SUGGESTION_STEP_MS, type VideoSuggestion } from '../../lib/videoSuggestions';
-import type { DraftSend, ReplyDraft, ReplyDraftFrame, ReplyDrafts } from '../../lib/replyDrafts';
+import { keepStill, keptStill, type DraftSend, type ReplyDraft, type ReplyDraftFrame, type ReplyDrafts } from '../../lib/replyDrafts';
 import { COACH_IMAGE_MAX_SIZE_BYTES } from '../../lib/coachReplyLimits';
 import type { AnatomyDemoSpec } from '../../lib/anatomyDemo';
 import AnatomyRigPlayer, { type AnatomyRigPlayerHandle } from '../anatomy/AnatomyRigPlayer';
+import PathTracer, { type PathChoice } from './PathTracer';
 import ReplyDraftStatus from './ReplyDraftStatus';
 import SuggestedStills from './SuggestedStills';
 import VoiceOverRecorder, { type VoiceOverState, type VoiceOverTake } from './VoiceOverRecorder';
@@ -194,7 +195,8 @@ const grabbedForDraft = new Map<string, Record<number, number>>();
  * the space the layout leaves, two fingers zoom it, and the tools sit under it.
  * Jumps, a loop and shortcuts (issue #80) move between the ends of a rep. A
  * video with a movement start (issue #78) opens about a second before it, and
- * its marks are the loop until the coach sets another. Stills an agent suggests
+ * its marks are the loop until the coach sets another. Trace path (issue #87)
+ * follows one point through the video, and draws its way on a still. Stills an agent suggests
  * (issue #84) sit in their own strip until the coach grabs or dismisses them;
  * once the mark-up is sent, those on screen are done with.
  */
@@ -322,6 +324,12 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   const anatomyPlayerRef = useRef<AnatomyRigPlayerHandle>(null);
   const [library, setLibrary] = useState<{ state: 'idle' | 'loading' | 'ready' | 'failed'; stills: LibraryStill[] }>({ state: 'idle', stills: [] });
   const [voiceOver, setVoiceOver] = useState<VoiceOverState | null>(null);
+  // The clicks of a path being traced, read synchronously by the next one; null when none is. It is about the video, so it outlasts a look at a still and a draft replaced from elsewhere.
+  const traceRef = useRef<PathPoint[] | null>(null);
+  const [trace, setTraceState] = useState<PathPoint[] | null>(null);
+  const setTrace = (clicks: PathPoint[] | null) => { traceRef.current = clicks; setTraceState(clicks); };
+  const [stride, setStride] = useState<number>(3);
+  const [measuring, setMeasuring] = useState(false);
   const [zoom, setZoom] = useState<Zoom>(NO_ZOOM);
   // The phone layout folds the reply text away until it is wanted.
   const [replyOpen, setReplyOpen] = useState(false);
@@ -344,7 +352,9 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     return () => { current = false; };
   }, []);
   /** Opens the draft's stills. A compare still is put together again from its two pictures. */
-  async function openFrame({ timeMs, width, height, shapes, image, compare, overlay }: ReplyDraftFrame): Promise<{ frame: Frame; bitmap: ImageBitmap; top?: ImageBitmap }> {
+  async function openFrame(kept: ReplyDraftFrame): Promise<{ frame: Frame; bitmap: ImageBitmap; top?: ImageBitmap }> {
+    const { timeMs, width, height, shapes } = kept;
+    const { image, compare, overlay } = keptStill(kept);
     const still = { timeMs, width, height, history: emptyHistory(shapes) };
     const pair = overlay ? { layout: 'overlay' as const, panels: overlay } : compare;
     if (pair) {
@@ -359,6 +369,10 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   const asked = drafts.loaded || drafts.error !== null;
   const [reopen, setReopen] = useState(0);
   const openedBefore = useRef(false);
+  useEffect(() => {
+    draft.inHand = () => pressed.current !== null;
+    return () => { draft.inHand = null; };
+  }, [draft]);
   // As it opens, and again when the draft is replaced from elsewhere: another browser's copy, taken up here in place.
   useEffect(() => {
     if (!asked) return;
@@ -396,17 +410,19 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     const pending: Shape | null = textEntry?.value.trim() ? { tool: 'text', colour, at: textEntry.at, text: textEntry.value.trim() } : null;
     draft.change({ frames: frames.map(({ timeMs, width, height, image, history, compare }): ReplyDraftFrame => {
       const panels = compare?.panels.map(panel => ({ ...panel, image: drafts.keepPicture(panel.image) }));
-      return {
-        timeMs, width, height, shapes: pending && timeMs === view ? [...history.shapes, pending] : history.shapes,
+      const shapes = pending && timeMs === view ? [...history.shapes, pending] : history.shapes;
+      return { timeMs, width, height, shapes, ...keepStill(shapes, {
         image: compare ? null : drafts.keepPicture(image),
         ...(compare?.layout === 'overlay' ? { compare: null, overlay: panels } : { compare: compare ? { layout: compare.layout, panels: panels! } : null }),
-      };
+      }) };
     }) });
   }, [loaded, frames, textEntry]);
 
-  /** A voice-over being recorded, or recorded and not sent, is lost on close; ask first. */
+  /** A voice-over being recorded, or recorded and not sent, is lost on close, and so is a path not yet on a still; ask first. */
   function close(force = false) {
+    if (!force && traceRef.current?.length && !window.confirm('Close the mark-up? The path being traced will be lost.')) return;
     if (!force && voiceOver && voiceOver.phase !== 'setup' && !window.confirm('Close the mark-up? The voice-over will be lost.')) return;
+    if (!force) flushSync(settle);
     finished.current = true;
     pause();
     if (dialog.current?.open) dialog.current.close();
@@ -529,7 +545,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   // Dropped at the end of the video, it stays there: playing on would start again from the beginning.
   resume.current = () => { if (loop.on || position() < duration - frame) play(true); };
   useEffect(() => {
-    if (!playing || !loop.on) return;
+    if (!playing || !loop.on || measuring) return;
     let handle = 0;
     const check = () => {
       const shown = onScreen.current;
@@ -541,7 +557,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     };
     handle = requestAnimationFrame(check);
     return () => cancelAnimationFrame(handle);
-  }, [playing, loop, frame, rate, duration]);
+  }, [playing, loop, frame, rate, duration, measuring]);
 
   /** A suggestion is the middle of its frame already, so the video goes exactly there. */
   function goToSuggestion(timeMs: number) {
@@ -564,31 +580,118 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     catch (failure) { setDismissing({ busy: false, failure: (failure as Error).message || 'The suggestions could not be dismissed.' }); }
   }
 
-  /** Draw the frame on screen into a still at the video's own resolution. */
-  async function grab() {
+  /** Follow one point through the video. */
+  function startTrace() {
+    show('video');
+    pause();
+    setError('');
+    setTrace([]);
+    void measureFrame();
+  }
+  /** Points are a number of frames apart, and a browser learns how long a frame is only by playing some. */
+  async function measureFrame() {
     const element = video.current;
-    if (!element || !loaded || element.seeking || !element.videoWidth || grabbing.current) return;
+    if (!element || measuring || frameSeconds || suggestedFrame.current || !('requestVideoFrameCallback' in element)) return;
+    const from = position(), suggestion = wentTo.current;
+    setMeasuring(true);
+    wanted.current = null;
+    // Near the end there is too little left to play.
+    if (element.duration - from < 0.5) element.currentTime = Math.max(0, element.duration - 0.5);
+    // Slowly, so a screen shows every frame of 120 fps footage.
+    element.playbackRate = 0.5;
+    void element.play().catch(() => undefined);
+    for (const end = performance.now() + 1500; traceRef.current && samples.current.length < 10 && !element.paused && performance.now() < end;) await new Promise(resolve => setTimeout(resolve, 30));
+    element.playbackRate = rate;
+    if (finished.current) return;
+    pause();
+    const measured = frameSecondsFrom(samples.current);
+    // Back to where it was, unless the coach went to a suggestion meanwhile. The middle of a 30 fps frame is where two of 60 fps meet, so to the middle of a real one.
+    if (wentTo.current === suggestion) seekTo(measured ? stepTime(from + measured / 100, 0, measured, element.duration) : from);
+    setMeasuring(false);
+  }
+  function stopTrace() {
+    if (traceRef.current?.length && !window.confirm('Stop tracing? The points will be lost.')) return;
+    setTrace(null);
+  }
+  /** The coach clicked the point on the frame shown, and the video moves on to the next. */
+  function tracePoint(at: Point) {
+    const clicks = traceRef.current;
+    if (!clicks || !duration || sending || grabbing.current) return;
+    // The middle of the frame, which rounding cannot put in the one before.
+    const time = stepTime(seen(), 0, frame, duration);
+    const next = [...clicks, { x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10, timeMs: Math.round(time * 1000) }];
+    if (tracePoints(next, frame).length > PATH_MAX_POINTS) { setError(`A path has up to ${PATH_MAX_POINTS} points. Put this one on a still.`); return; }
+    setTrace(next);
+    goToFrame(stepTime(time, stride, frame, duration));
+  }
+  /** Chrome takes a video sent again to the last frame it already shows for one that ended, and moves its clock on. */
+  function goToFrame(target: number) { if (frameAt(target, frame) !== frameAt(seen(), frame)) seekTo(target); }
+  /** Takes back the last click, on the frame it was made on. */
+  function undoTrace() {
+    const last = traceRef.current?.at(-1);
+    if (!last || grabbing.current) return;
+    pause();
+    setTrace(traceRef.current!.slice(0, -1));
+    goToFrame(last.timeMs / 1000);
+  }
+  const holds = (item: Frame, timeMs: number) => item.compare ? item.compare.panels.some(panel => panel.timeMs === timeMs) : item.timeMs === timeMs;
+  /** Puts the traced path on the still that shows the frame at `chosen`, or on the frame shown, grabbed if it is no still yet. */
+  async function placeTrace(chosen?: number) {
+    const element = video.current;
+    if (!element || !loaded || sending || composing.current || grabbing.current) return;
+    setError('');
+    const timeMs = chosen ?? await grab();
+    const still = framesRef.current.find(item => timeMs !== null && holds(item, timeMs));
+    // Undo and more clicks wait for a grab, so these are the points the coach had when they chose.
+    const points = tracePoints(traceRef.current ?? [], frame);
+    if (timeMs === null || !still || outdated() || points.length < 2) return;
+    const panel = still.compare?.panels.findIndex(item => item.timeMs === timeMs) as 0 | 1 | undefined;
+    const place = still.compare ? compareGeometry(still.compare.panels, still.compare.layout).placements[panel!] : { x: 0, y: 0, width: still.width, height: still.height };
+    const shape: Shape = { tool: 'path', colour, points: placePath(points, { width: element.videoWidth, height: element.videoHeight }, place), ...(panel === undefined ? {} : { panel }) };
+    setFrames(previous => previous.map(item => item.timeMs === still.timeMs ? { ...item, history: commitShapes(item.history, [...item.history.shapes, shape]) } : item));
+    setTrace(null);
+    show(still.timeMs);
+    // Its points and its vertical line are there to adjust.
+    chooseTool('select');
+    setSelection({ timeMs: still.timeMs, index: still.history.shapes.length });
+  }
+  // Leaving the page loses it.
+  const tracing = Boolean(trace?.length);
+  useEffect(() => {
+    if (!tracing) return;
+    const guard = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', guard);
+    return () => window.removeEventListener('beforeunload', guard);
+  }, [tracing]);
+
+  /** Draw the frame on screen into a still at the video's own resolution. Resolves with the time of its frame, or null when there is no such still. */
+  async function grab(): Promise<number | null> {
+    const element = video.current;
+    if (!element || !loaded || element.seeking || !element.videoWidth || grabbing.current) return null;
     pause();
     setError('');
     const timeMs = Math.round(element.currentTime * 1000);
     const existing = frames.find(frame => frame.timeMs === timeMs || frame.compare?.panels.some(panel => panel.timeMs === timeMs));
-    if (!existing && frames.length >= MARKUP_MAX_FRAMES) { setError(`A reply carries up to ${MARKUP_MAX_FRAMES} stills. Remove one to grab another.`); return; }
+    if (!existing && frames.length >= MARKUP_MAX_FRAMES) { setError(`A reply carries up to ${MARKUP_MAX_FRAMES} stills. Remove one to grab another.`); return null; }
     // Before the picture is made, when the coach may already be on the way to another suggestion.
     addedFromSuggestion(timeMs);
-    if (existing) { setView(existing.timeMs); return; }
+    if (existing) { setView(existing.timeMs); return timeMs; }
     const capture = Object.assign(document.createElement('canvas'), { width: element.videoWidth, height: element.videoHeight });
     capture.getContext('2d')!.drawImage(element, 0, 0, capture.width, capture.height);
     grabbing.current = true;
     try {
       const image = await canvasBlob(capture, 'image/png');
       const bitmap = await createImageBitmap(capture);
-      if (outdated()) { bitmap.close(); return; }
+      if (outdated()) { bitmap.close(); return null; }
       bitmaps.current.set(timeMs, bitmap);
       const frame: Frame = { timeMs, width: capture.width, height: capture.height, image, thumb: URL.createObjectURL(image), history: emptyHistory() };
-      setFrames(previous => [...previous, frame].sort((a, b) => a.timeMs - b.timeMs));
-      // Unless the coach went on to another suggestion meanwhile.
-      if (wentTo.current === null) setView(timeMs);
-    } catch (failure) { setError((failure as Error).message); }
+      flushSync(() => {
+        setFrames(previous => [...previous, frame].sort((a, b) => a.timeMs - b.timeMs));
+        // Unless the coach went on to another suggestion meanwhile.
+        if (wentTo.current === null) setView(timeMs);
+      });
+      return timeMs;
+    } catch (failure) { setError((failure as Error).message); return null; }
     finally { grabbing.current = false; }
   }
 
@@ -630,7 +733,8 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     const adjusted = adjusting.current?.index;
     drawStill(context, !mark ? shapes : adjusted === undefined ? [...shapes, mark] : shapes.map((shape, index) => index === adjusted ? mark : shape), still);
     const held = adjusted === undefined ? selected === null ? null : shapes[selected] : mark;
-    if (held) drawHandles(context, markHandles(context, held, active), 6 / screenScale());
+    // A path has a handle on every point, so they are small enough to see it between them.
+    if (held) drawHandles(context, markHandles(context, held, active), (held.tool === 'path' ? 4 : 6) / screenScale());
     if (adjustingTop) drawHandles(context, topHandles(still as CompareStill, TOP_INSET / screenScale()), 6 / screenScale());
   }
   useEffect(redraw, [active, bitmapsReady, selected, placed, zoom, adjustingTop]);
@@ -669,6 +773,17 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     if (selected === null) return;
     letGo();
     updateActive(history => commitShapes(history, history.shapes.filter((_shape, index) => index !== selected)));
+  }
+  /** The colour of the next mark, and with Select that of the one selected. */
+  function pickColour(value: string) {
+    setColour(value);
+    if (tool === 'select' && selected !== null) changeMark(selected, { colour: value });
+  }
+  function changeMark(index: number, change: { colour: string } | { drift: boolean }) {
+    // One in hand would come back as it was.
+    settle();
+    dropGesture();
+    updateActive(history => commitShapes(history, history.shapes.map((shape, at) => at === index ? { ...shape, ...change } as Shape : shape)));
   }
   function inPicture(point: Point): Point {
     const { width, height } = canvas.current!;
@@ -717,7 +832,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       }
     } else if (shape.tool === 'angle') shape.points = [...placedRef.current, inPicture(at)];
     else if (shape.tool === 'spotlight') shape.to = squareCorner(shape.from, at, active);
-    else if (shape.tool !== 'pen' && shape.tool !== 'text') shape.to = shift && (shape.tool === 'line' || shape.tool === 'arrow') ? snapLine(shape.from, at, active) : at;
+    else if ('to' in shape) shape.to = shift && (shape.tool === 'line' || shape.tool === 'arrow') ? snapLine(shape.from, at, active) : at;
     redraw();
   }
   const withTop = <Still extends CompareStill>(still: Still, top: TopStill): Still => ({ ...still, compare: { ...still.compare, panels: still.compare.panels.map((panel, index) => index ? { ...panel, top } : panel) } });
@@ -741,11 +856,11 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   const placeTop = (change: (top: TopStill) => TopStill) => changeOverlay(frame => rearrange(frame, withTop(frame, change(topOf(frame)))));
   const setPanel = (index: number, patch: OverlayPanel) => changeOverlay(frame => ({ ...frame, compare: { ...frame.compare!, panels: frame.compare!.panels.map((panel, at) => at === index ? { ...panel, ...patch } : panel) } }), !('tint' in patch));
   function toggleMovingTop() {
-    commitText();
+    settle();
     letGo();
     setMovingTop(moving => !moving);
   }
-  const flipTop = () => { commitText(); letGo(); placeTop(top => ({ ...top, flip: !top.flip })); };
+  const flipTop = () => { settle(); letGo(); placeTop(top => ({ ...top, flip: !top.flip })); };
   function takeTop(at: Point, touch: boolean) {
     if (!overlaid) return;
     const { reach, slack } = HOLD[touch ? 'touch' : 'mouse'];
@@ -859,18 +974,27 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     const shape = drawing.current;
     const adjustment = adjusting.current;
     const top = holdingTop.current;
+    const kept = event.type === 'pointerup' && keepAdjusted();
     dropGesture();
+    if (kept) return;
     if (top) { if (top.moved && event.type === 'pointerup') placeTop(now => ({ ...now, ...top.place })); else redraw(); return; }
     if (!shape || !active) return;
     if (event.type === 'pointerup') {
       if (adjustment) {
-        if (adjustment.moved && (adjustment.handle ? isAdjusted : isMoved)(adjustment.mark, shape, active)) { updateActive(history => commitShapes(history, history.shapes.map((item, index) => index === adjustment.index ? placedByHand(scratch(), shape, active) : item))); return; }
         // A click on a point of the last angle starts another from the same joint.
         if (!adjustment.moved && adjustment.handle && tool === 'angle') { placePoint(adjustment.handle.at); return; }
       } else if (shape.tool === 'angle') { placePoint(shape.points.at(-1)!); return; }
       else if (isMark(shape, markSize(active))) { addMark(shape); return; }
     }
     redraw();
+  }
+  /** Leaves the mark being adjusted where it is now. False when it is where it was. */
+  function keepAdjusted() {
+    const shape = drawing.current;
+    const adjustment = adjusting.current;
+    if (!shape || !active || !adjustment?.moved || !(adjustment.handle ? isAdjusted : isMoved)(adjustment.mark, shape, active)) return false;
+    updateActive(history => commitShapes(history, history.shapes.map((item, index) => index === adjustment.index ? placedByHand(scratch(), shape, active) : item)));
+    return true;
   }
   function commitText() {
     const entry = textRef.current;
@@ -879,9 +1003,10 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     setTextEntry(null);
     if (text) addMark({ tool: 'text', colour, at: entry.at, text });
   }
-  /** Keeps what the coach can see but has not finished: a label still being typed, and a top still not yet let go of. */
+  /** Keeps what the coach can see but has not finished: a label still being typed, and a mark or a top still not yet let go of. */
   function settle() {
     commitText();
+    if (keepAdjusted()) dropGesture();
     const held = holdingTop.current;
     if (held?.moved) placeTop(top => ({ ...top, ...held.place }));
     holdingTop.current = null;
@@ -946,7 +1071,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   async function compareWith(other: { frame: Frame } | { still: LibraryStill }, first = active) {
     if (!first || first.compare || !loaded || sending || composing.current) return;
     composing.current = 'compare';
-    commitText();
+    settle();
     letGo();
     setError('');
     try {
@@ -991,7 +1116,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     const frame = active;
     if (!frame?.compare || frame.compare.layout === layout || !loaded || sending || composing.current) return;
     composing.current = 'layout';
-    commitText();
+    settle();
     letGo();
     setLayoutNote(null);
     try {
@@ -1044,6 +1169,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   }
   async function send() {
     if (!frames.length || sending || composing.current) return;
+    if (traceRef.current?.length) { show('video'); setError('The path you are tracing is not on a still yet. Put it on one or stop tracing, then send.'); return; }
     // The draft is saved with what is still in hand before it is sent.
     flushSync(settle);
     dropGesture();
@@ -1087,7 +1213,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   }
 
   function show(next: 'video' | number) {
-    commitText();
+    settle();
     setComparing(false);
     // A stroke still being drawn belongs to the still it was started on.
     if (next !== view) { letGo(); setMovingTop(false); setLayoutNote(null); }
@@ -1108,6 +1234,10 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     const hotkey = markupHotkey(event.key, event.shiftKey, event.metaKey || event.ctrlKey || event.altKey);
     if (!hotkey) return null;
     if (hotkey.kind === 'help') return { run: () => setHelpOpen(true) };
+    if (trace && !active) {
+      if (hotkey.kind === 'delete') return trace.length ? { run: undoTrace } : null;
+      if (hotkey.kind === 'grab' || hotkey.kind === 'trace') return null;
+    }
     // A recorded voice-over is being previewed: the client's video is out of sight.
     if (voiceOver?.take) return null;
     if (!voiceOver) {
@@ -1122,7 +1252,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       const item = hotkey.kind === 'tool' ? MARKUP_TOOLS[hotkey.index] : null;
       return item ? { run: () => chooseTool(item.tool) } : null;
     }
-    if (!source.url) return null;
+    if (!source.url || measuring) return null;
     switch (hotkey.kind) {
       case 'play': return { run: togglePlay };
       case 'step': return { run: () => step(hotkey.direction), repeats: true };
@@ -1132,6 +1262,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       case 'loopGo': return { run: () => goToLoop(hotkey.edge) };
       case 'loop': return { run: () => setLoop(previous => ({ ...previous, on: !previous.on })) };
       case 'grab': return voiceOver ? null : { run: () => void grab() };
+      case 'trace': return voiceOver || !loaded || !duration || sending ? null : { run: startTrace };
       default: return null;
     }
   }
@@ -1149,7 +1280,9 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     if (typing(target)) return;
     // Esc lets go of a mark before it closes the mark-up.
     if (event.key === 'Escape' && active && (drawing.current || placed.length || selected !== null || adjustingTop)) { event.preventDefault(); letGo(); setMovingTop(false); return; }
+    if (event.key === 'Escape' && trace && !active) { event.preventDefault(); stopTrace(); return; }
     const mod = event.metaKey || event.ctrlKey;
+    if (trace && !active && mod && !event.shiftKey && event.key.toLowerCase() === 'z') { event.preventDefault(); undoTrace(); return; }
     if (active && !voiceOver?.take) {
       if (mod && event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); return; }
       if (mod && event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); return; }
@@ -1198,6 +1331,17 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   const caution = active?.compare && angles.every(list => list.length) ? compareCaution(active.compare.panels, Boolean(grabbed), Boolean(overlaid)) : null;
   // Moving the top still can take its marks out of the picture. They are kept, and the coach is told.
   const unseen = overlaid ? overlaid.history.shapes.filter(shape => !isSeen(scratch(), shape, overlaid)).length : 0;
+  // The path being traced, and the stills it can go on: each of the client's frames, whether a still or half of a compare still.
+  const traced = trace && tracePoints(trace, frame);
+  const pathChoices = trace ? frames.flatMap((item): PathChoice | PathChoice[] => item.compare
+    ? item.compare.panels.flatMap(panel => panel.timeMs === null ? [] : { timeMs: panel.timeMs, label: `Compare still, ${frameTimeLabel(panel.timeMs / 1000)}`, thumb: item.thumb })
+    : { timeMs: item.timeMs, label: frameLabel(item), thumb: item.thumb }) : [];
+  const shownFrame = frameAt(time, frame), { index: finalFrame } = lastFrame(frame, duration);
+  const atLast = Boolean(traced?.some(point => frameAt(point.timeMs / 1000, frame) >= finalFrame)) && shownFrame >= finalFrame;
+  // The path the vertical line is for: the selected one, or the only one.
+  const paths = active?.history.shapes.flatMap((shape, index) => shape.tool === 'path' ? [{ index, drift: Boolean(shape.drift) }] : []) ?? [];
+  const steered = paths.find(({ index }) => index === selected) ?? (paths.length === 1 ? paths[0] : null);
+  const shownColour = tool === 'select' && selected !== null ? picked!.colour : colour;
   return <dialog
     ref={dialog}
     className="comm-markup"
@@ -1216,7 +1360,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     {helpOpen && <ShortcutList video={Boolean(loadSource)} onClose={() => setHelpOpen(false)} />}
     <div className="comm-markup-body">
       <div className="comm-markup-stage">
-        <div className={`comm-markup-player${voiceOver ? ' comm-markup-voiceover' : ''}`} hidden={view !== 'video'}>
+        <div className={`comm-markup-player${voiceOver ? ' comm-markup-voiceover' : trace ? ' comm-markup-tracing' : ''}`} hidden={view !== 'video'}>
           {source.state === 'loading' && <p role="status">Preparing the video…{source.progress === null ? '' : ` ${source.progress}%`}</p>}
           {source.state === 'failed' && <p role="alert">{source.error || 'The video could not load.'}</p>}
           {source.url && <video
@@ -1238,11 +1382,12 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
             onPause={event => { if (!event.currentTarget.ended) running.current = false; setPlaying(false); }}
             onSeeking={() => { setSeeking(true); samples.current = []; onScreen.current = null; }}
             onSeeked={event => seeked(event.currentTarget)}
-            onEnded={() => { if (loop.on && running.current) { toLoopStart(); play(true); } else running.current = false; }}
+            onEnded={() => { if (loop.on && running.current && !measuring) { toLoopStart(); play(true); } else running.current = false; }}
             onClick={togglePlay}
           />}
           {voiceOver && <VoiceOverRecorder video={video.current} disabled={sending} keysOff={helpOpen} playedOn={playedOn} onChange={setVoiceOver} onExit={leaveVoiceOver} />}
-          {source.url && !voiceOver?.take && <div className="comm-markup-controls">
+          {traced && <PathTracer video={video.current} points={traced} undoable={trace!.length > 0} atLast={atLast} colour={colour} stride={stride} busy={seeking || measuring} locked={!loaded || sending} choices={pathChoices} onPoint={tracePoint} onUndo={undoTrace} onStride={setStride} onPlace={timeMs => void placeTrace(timeMs)} onStop={stopTrace} />}
+          {source.url && !voiceOver?.take && <div className="comm-markup-controls" inert={measuring}>
             <div className="comm-markup-scrub">
               <div className="comm-markup-track" aria-hidden="true">
                 {(loop.on || loop.start !== null || loop.end !== null) && <span className="comm-markup-loop" data-on={loop.on || undefined} style={{ left: `${share(looped.start)}%`, right: `${100 - share(looped.end)}%` }} />}
@@ -1262,21 +1407,22 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
               <button type="button" aria-label="Forward half a second" aria-keyshortcuts="Shift+ArrowRight" title="Forward half a second (⇧→)" onClick={() => jump(0.5)}>+½s</button>
               <button type="button" aria-label="Forward 2 seconds" aria-keyshortcuts="L" title="Forward 2 seconds (L)" onClick={() => jump(2)}>+2s</button>
             </span>
-            <span className="comm-markup-group" role="group" aria-label="Playback speed" title="Slower or faster ([ or ])">{MARKUP_RATES.map(value => <button key={value} type="button" aria-pressed={rate === value} onClick={() => changeRate(value)}>{value}×</button>)}</span>
+            {!trace && <><span className="comm-markup-group" role="group" aria-label="Playback speed" title="Slower or faster ([ or ])">{MARKUP_RATES.map(value => <button key={value} type="button" aria-pressed={rate === value} onClick={() => changeRate(value)}>{value}×</button>)}</span>
             <span className="comm-markup-group" role="group" aria-label="Loop">
               <button type="button" aria-label="Go to loop start" aria-keyshortcuts="Shift+I" title="Go to loop start (⇧I)" onClick={() => goToLoop('start')}>⇤</button>
               <button type="button" aria-label="Set loop start" aria-keyshortcuts="I" title="Set loop start (I)" onClick={() => markLoop('start')}>Set start</button>
               <button type="button" aria-pressed={loop.on} aria-keyshortcuts="P" title="Loop on or off (P)" onClick={() => setLoop(previous => ({ ...previous, on: !previous.on }))}>Loop</button>
               <button type="button" aria-label="Set loop end" aria-keyshortcuts="O" title="Set loop end (O)" onClick={() => markLoop('end')}>Set end</button>
               <button type="button" aria-label="Go to loop end" aria-keyshortcuts="Shift+O" title="Go to loop end (⇧O)" onClick={() => goToLoop('end')}>⇥</button>
-            </span>
-            {onMark && !voiceOver && <span className="comm-markup-group comm-markup-movement" role="group" aria-label="Movement">
+            </span></>}
+            {onMark && !voiceOver && !trace && <span className="comm-markup-group comm-markup-movement" role="group" aria-label="Movement">
               <span className="comm-muted">Movement{marks?.startMs != null && ` ${markTime(marks.startMs)}${marks.endMs === null ? '' : ` to ${markTime(marks.endMs)}`}`}</span>
               <button type="button" disabled={!duration || markSaving || seeking} onClick={() => void markMovement('startMs')}>Set start here</button>
               <button type="button" disabled={!duration || markSaving || seeking || marks?.startMs == null} onClick={() => void markMovement('endMs')}>Set end here</button>
             </span>}
-            {!voiceOver && <button type="button" className="comm-primary comm-markup-grab" aria-keyshortcuts="G" title="Grab frame (G)" disabled={!loaded || seeking || source.state !== 'ready'} onClick={() => void grab()}>Grab frame</button>}
-            {!voiceOver && <button type="button" className="comm-markup-record" disabled={source.state !== 'ready' || !duration} onClick={startVoiceOver}>Record voice-over</button>}
+            {!voiceOver && !trace && <button type="button" className="comm-primary comm-markup-grab" aria-keyshortcuts="G" title="Grab frame (G)" disabled={!loaded || seeking || source.state !== 'ready'} onClick={() => void grab()}>Grab frame</button>}
+            {!voiceOver && !trace && <button type="button" className="comm-markup-trace" aria-keyshortcuts="T" title="Follow one point through the video (T)" disabled={!loaded || source.state !== 'ready' || !duration || sending} onClick={startTrace}>Trace path</button>}
+            {!voiceOver && !trace && <button type="button" className="comm-markup-record" disabled={source.state !== 'ready' || !duration} onClick={startVoiceOver}>Record voice-over</button>}
           </div>}
           {grabbed && <div className="comm-markup-grabbed" role="group" aria-label="Grabbed frames">
             {grabbed.length === 0 && <p className="comm-muted">No frames grabbed yet.</p>}
@@ -1288,18 +1434,19 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
             })}
             <p className="comm-muted">Pick a grabbed frame to mark it up. Up to {MARKUP_MAX_FRAMES} stills.</p>
           </div>}
-          {source.url && !voiceOver && <p className="comm-muted comm-markup-keys">← / → one frame{frameSeconds ? ` (${Math.round(1 / frameSeconds)} fps)` : ''} · Space plays or pauses · ? shows every shortcut · Up to {MARKUP_MAX_FRAMES} stills</p>}
+          {source.url && !voiceOver && !trace && <p className="comm-muted comm-markup-keys">← / → one frame{frameSeconds ? ` (${Math.round(1 / frameSeconds)} fps)` : ''} · Space plays or pauses · ? shows every shortcut · Up to {MARKUP_MAX_FRAMES} stills</p>}
         </div>
         {active && <div className={`comm-markup-editor${adjustingTop ? ' comm-markup-adjusting' : ''}`}>
           <div className="comm-markup-tools">
             <span className="comm-markup-group" role="group" aria-label="Drawing tool">{MARKUP_TOOLS.map((item, index) => <button key={item.tool} type="button" aria-pressed={tool === item.tool} aria-keyshortcuts={String(index + 1)} title={`${item.label} (${index + 1})`} onClick={() => chooseTool(item.tool)}>{item.label}</button>)}</span>
-            <span className="comm-markup-group" role="group" aria-label="Colour">{MARKUP_COLOURS.map(item => <button key={item.value} type="button" className="comm-markup-colour" aria-pressed={colour === item.value} aria-label={item.name} title={item.name} onClick={() => setColour(item.value)}><span style={{ background: item.value }} /></button>)}</span>
+            <span className="comm-markup-group" role="group" aria-label="Colour">{MARKUP_COLOURS.map(item => <button key={item.value} type="button" className="comm-markup-colour" aria-pressed={shownColour === item.value} aria-label={item.name} title={item.name} onClick={() => pickColour(item.value)}><span style={{ background: item.value }} /></button>)}</span>
             <span className="comm-markup-group">
               <button type="button" disabled={!active.history.past.length && !placed.length} onClick={undo} title="Undo (⌘Z)">Undo</button>
               <button type="button" disabled={!active.history.future.length} onClick={redo} title="Redo (⇧⌘Z)">Redo</button>
               <button type="button" aria-keyshortcuts="Delete Backspace" disabled={selected === null} onClick={deleteSelected} title="Delete the selected mark (⌫)">Delete</button>
               <button type="button" disabled={!active.history.shapes.length} onClick={() => { letGo(); updateActive(history => commitShapes(history, [])); }}>Clear</button>
             </span>
+            {paths.length > 0 && <span className="comm-markup-group"><button type="button" aria-pressed={Boolean(steered?.drift)} disabled={!steered} title={steered ? 'A vertical line through the start of the path, to show drift' : 'Select a path first'} onClick={() => changeMark(steered!.index, { drift: !steered!.drift })}>Vertical line</button></span>}
             {active.compare
               ? <span className="comm-markup-group" role="group" aria-label="Layout">{COMPARE_LAYOUTS.map(item => <button key={item.layout} type="button" aria-pressed={active.compare!.layout === item.layout} onClick={() => void changeLayout(item.layout)}>{item.label}</button>)}</span>
               : <span className="comm-markup-group"><button type="button" aria-expanded={comparing} onClick={openCompare}>Compare with…</button></span>}
@@ -1344,7 +1491,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
             <span className="comm-markup-group">
               <button type="button" aria-pressed={adjustingTop} aria-keyshortcuts="M" title="Move or resize the top still (M)" onClick={toggleMovingTop}>Adjust</button>
               <button type="button" aria-pressed={topStill.flip} aria-keyshortcuts="F" title="Flip the top still (F)" onClick={flipTop}>Flip</button>
-              <button type="button" title="Put the top still back where it was" disabled={!topStill.x && !topStill.y && topStill.scale === 1 && !topStill.flip} onClick={() => { commitText(); letGo(); placeTop(({ opacity }) => ({ ...TOP_STILL, opacity })); }}>Reset</button>
+              <button type="button" title="Put the top still back where it was" disabled={!topStill.x && !topStill.y && topStill.scale === 1 && !topStill.flip} onClick={() => { settle(); letGo(); placeTop(({ opacity }) => ({ ...TOP_STILL, opacity })); }}>Reset</button>
             </span>
             {overlaid.compare.panels.map((panel, index) => {
               const which = index ? 'top' : 'bottom';
@@ -1397,6 +1544,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
             {active.compare && difference === null && (overlaid ? ' For the difference, each still needs one angle. One drawn here is the bottom still’s, so measure the top one side by side.' : ' For the difference, keep one angle in each picture.')}
             {caution ? <strong> {caution}</strong> : <span className="comm-markup-hint"> It depends on where the camera was.</span>}
           </p>}
+          {paths.length > 0 && <p className="comm-markup-angles comm-markup-hint">A path is only right if the camera stayed still.</p>}
           <p className="comm-muted">{frameLabel(active)}<span className="comm-markup-hint"> · {adjustingTop ? 'Drag the top still to move it, or a corner to resize it.' : hint(tool, placed.length)}</span> <button type="button" onClick={() => removeFrame(active.timeMs)}>Remove this still</button></p>
         </div>}
       </div>

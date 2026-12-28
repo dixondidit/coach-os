@@ -131,7 +131,7 @@ export type ShownMedia =
  * Clear is an empty set.
  */
 export const TELESTRATION_TYPE = 'telestration';
-export type LiveShape = Exclude<Shape, { tool: 'text' | 'angle' | 'spotlight' }>;
+export type LiveShape = Exclude<Shape, { tool: 'text' | 'angle' | 'spotlight' | 'path' }>;
 export type LiveTool = LiveShape['tool'];
 /** Older marks drop off past this many. */
 export const TELESTRATION_MAX_SHAPES = 12;

@@ -4,7 +4,7 @@
  * a handle makes of it. Everything is in the still's own pixels; the caller
  * turns a finger's reach on screen into them.
  */
-import { anchor, angleLabelAt, angleLabels, areaOf, compareGeometry, mapShape, markLength, markMinimum, markSize, markupFont, markupScale, TOP_STILL, type CompareLayout, type ComparePanel, type MarkedStill, type MarkupContext, type PanelPlacement, type Point, type Shape, type Size, type TopStill } from './frameMarkup';
+import { anchor, angleLabelAt, angleLabels, areaOf, compareGeometry, mapShape, markLength, markMinimum, markSize, markupFont, markupScale, pathParts, TOP_STILL, type CompareLayout, type ComparePanel, type MarkedStill, type MarkupContext, type PanelPlacement, type Point, type Shape, type Size, type TopStill } from './frameMarkup';
 
 type TextShape = Extract<Shape, { tool: 'text' }>;
 type BoxShape = Extract<Shape, { from: Point } | { tool: 'pen' }>;
@@ -54,10 +54,10 @@ function boxOf(shape: BoxShape): { from: Point; to: Point } {
   return { from: { x: low(xs), y: low(ys) }, to: { x: high(xs), y: high(ys) } };
 }
 
-/** What can be dragged to reshape a mark: a line's ends, an angle's points, a label's right edge, or the corners of the box round the rest. */
+/** What can be dragged to reshape a mark: a line's ends, an angle's or a path's points, a label's right edge, or the corners of the box round the rest. */
 export function markHandles(context: MarkupContext, shape: Shape, still: MarkedStill): Point[] {
   switch (shape.tool) {
-    case 'angle': return shape.points;
+    case 'angle': case 'path': return shape.points;
     case 'line': case 'arrow': return [shape.from, shape.to];
     // A label can run past the edge; its handle stays in the picture.
     case 'text': return [{ x: Math.min(still.width, shape.at.x + textWidth(context, shape, still)), y: shape.at.y }];
@@ -84,6 +84,8 @@ export function handleAt(context: MarkupContext, shape: Shape, at: Point, reach:
 export function reshapeMark(context: MarkupContext, shape: Shape, handle: number, to: Point, still: MarkedStill, snap: boolean): Shape {
   switch (shape.tool) {
     case 'angle': return { ...shape, points: shape.points.map((point, index) => index === handle ? to : point) };
+    // The point is moved in the picture. The frame it was at stays.
+    case 'path': return { ...shape, points: shape.points.map((point, index) => index === handle ? { ...point, ...to } : point) };
     case 'line': case 'arrow': {
       const fixed = handle === 0 ? shape.to : shape.from;
       return { ...shape, [handle === 0 ? 'from' : 'to']: snap ? snapLine(fixed, to, still) : to };
@@ -144,12 +146,18 @@ const seenLength = (shape: Shape, still: Size) => shape.tool === 'text' ? Infini
  * One that was already smaller than the usual minimum can lose up to half of what it has left.
  */
 export function isAdjusted(before: Shape, after: Shape, still: MarkedStill) {
+  // Its ends show even where it has no length, and the point in hand stays in the picture.
+  if (after.tool === 'path') return true;
   const minimum = markMinimum(after, markSize(still));
   return markLength(after) >= Math.min(minimum, markLength(before) / 2) && seenLength(after, still) >= Math.min(minimum, seenLength(before, still) / 2);
 }
 
 /** Whether a move leaves some of a mark in the picture. Near an edge, a line can be picked up by a part already outside it. */
-export const isMoved = (before: Shape, after: Shape, still: Size) => seenLength(after, still) > 0 || !seenLength(before, still);
+export function isMoved(before: Shape, after: Shape, still: Size) {
+  // A path whose point never moved has no length, but its ends show.
+  const shows = (shape: Shape) => seenLength(shape, still) > 0 || (shape.tool === 'path' && shape.points.some(({ x, y }) => x >= 0 && x <= still.width && y >= 0 && y <= still.height));
+  return shows(after) || !shows(before);
+}
 
 export const moveMark = (shape: Shape, x: number, y: number) => mapShape(shape, point => ({ x: point.x + x, y: point.y + y }));
 
@@ -158,6 +166,10 @@ function toSegment(at: Point, from: Point, to: Point) {
   const along = Math.max(0, Math.min(1, ((at.x - from.x) * x + (at.y - from.y) * y) / (x * x + y * y || 1)));
   return Math.hypot(at.x - from.x - along * x, at.y - from.y - along * y);
 }
+
+const partsOf = (context: MarkupContext, shape: Extract<Shape, { tool: 'path' }>, still: MarkedStill) => pathParts(context, shape, markupScale(markSize(still)).stroke, angleLabels(still));
+/** The middle and size of each end of a path, and of its name. */
+const pathBoxes = ({ ends, names }: ReturnType<typeof pathParts>) => [...ends.map(({ at, radius }) => ({ ...at, width: radius * 2, height: radius * 2 })), ...names.map(({ x, y, width, font }) => ({ x, y, width, height: font }))];
 
 /** How far a point is from what is drawn of a mark. */
 function distanceTo(context: MarkupContext, shape: Shape, at: Point, still: MarkedStill) {
@@ -176,6 +188,12 @@ function distanceTo(context: MarkupContext, shape: Shape, at: Point, still: Mark
     }
     default: {
       const lines = shape.points.map((point, index) => toSegment(at, shape.points[Math.max(0, index - 1)], point));
+      if (shape.tool === 'path') {
+        const parts = partsOf(context, shape, still);
+        if (parts.guide) lines.push(toSegment(at, ...parts.guide));
+        // With its line carried out of the picture, a name may be all there is to pick it up by.
+        for (const box of pathBoxes(parts)) lines.push(Math.hypot(Math.max(0, Math.abs(at.x - box.x) - box.width / 2), Math.max(0, Math.abs(at.y - box.y) - box.height / 2)));
+      }
       if (shape.tool === 'angle') {
         const labels = angleLabels(still);
         const label = angleLabelAt(shape.points, labels);
@@ -205,12 +223,17 @@ export function markAt(context: MarkupContext, shapes: readonly Shape[], at: Poi
   return found;
 }
 
-/** Whether any of a mark shows in the picture, an angle's degrees included, or in one `area` of it. */
+/** Whether any of a mark shows in the picture, an angle's degrees and all a path draws included, or any of its line in one `area` of it. */
 export function isSeen(context: MarkupContext, shape: Shape, still: MarkedStill, only?: Point & Size) {
   const area = only ?? { x: 0, y: 0, width: still.width, height: still.height };
   if (!only && shape.tool === 'angle' && shape.points.length === 3) {
     const labels = angleLabels(still), { x, y } = angleLabelAt(shape.points, labels);
     if (Math.abs(x - area.width / 2) < area.width / 2 + labels.font && Math.abs(y - area.height / 2) < area.height / 2 + labels.font / 2) return true;
+  }
+  if (!only && shape.tool === 'path') {
+    const parts = partsOf(context, shape, still), { guide } = parts;
+    if (pathBoxes(parts).some(({ x, y, width, height }) => Math.abs(x - area.width / 2) < (area.width + width) / 2 && Math.abs(y - area.height / 2) < (area.height + height) / 2)) return true;
+    if (guide && lengthWithin(...guide, area) > 0) return true;
   }
   const mark = moveMark(shape, -area.x, -area.y);
   if (mark.tool === 'text') {
