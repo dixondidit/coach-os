@@ -17,7 +17,7 @@ import { parseBrief, type BriefInput } from '../../../../../lib/videoBriefStore'
  * written from. POST takes:
  *
  *   { action: 'write', brief, dryRun? }   an agent's; replaces its last one
- *   { action: 'dismiss', lines }          the coach's; a line's name, or `all`
+ *   { action: 'dismiss', streamUid, lines }   the coach's, on that footage; a line's name, or `all`
  *
  * An agent's two requests are refused unless this coach has turned briefs on.
  * The Worker is asked last before a brief is stored, so none is kept for a
@@ -105,7 +105,7 @@ export const POST: APIRoute = async (context) => {
           checks: [...given.checks].sort((a, b) => a.timeMs - b.timeMs),
         }, { dryRun: body.dryRun === true }));
       }
-      case 'dismiss': return sessionResponse({ brief: videoBriefs.dismiss(email, messageId, body.lines) });
+      case 'dismiss': return sessionResponse({ brief: videoBriefs.dismiss(email, messageId, body.streamUid, body.lines) });
       default: throw new SessionValidationError('Unknown brief action');
     }
   } catch (error) { return failed(error); }

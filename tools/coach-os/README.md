@@ -134,8 +134,9 @@ npm run client:videos -- brief --email client@example.com --message <id> \
   own note is added even when it is left out.
 - `--rep` is when each rep starts, up to 30.
 - `--check` is a time and a place to look, up to 3. Say where to look, not what is
-  there: "left knee at the bottom of rep 3", never "left knee caves in". Wording
-  that reads as a finding is refused.
+  there: "left knee at the bottom of rep 3", never "left knee caves in". It takes
+  only parts of the body, equipment and moments of a rep, so anything that reads as
+  a finding is refused.
 - For a video with no exercise attached, suggest one with `--exercise NAME`, or
   from the `workouts` that `facts` lists with `--workout DATE --occurrence ID
   [--set N [--side left|right]]`. It is attached only when the coach confirms it.

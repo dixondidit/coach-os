@@ -9,6 +9,7 @@ const CLIENT_VIDEOS = `SELECT v.*, m.created_at AS sent_at, c.id AS conversation
   FROM client_message_videos v
   JOIN client_messages m ON m.id = v.message_id AND m.sender = 'client'
   JOIN client_conversations c ON c.id = m.conversation_id AND c.client_email = v.client_email`;
+const PLAYABLE = "v.status = 'ready' AND (v.scheduled_deletion_at > ? OR v.archived_at IS NOT NULL)";
 const DAY_MS = 86_400_000;
 const THREAD_LIMIT = 50;
 
@@ -19,7 +20,7 @@ const THREAD_LIMIT = 50;
  * read receipt.
  */
 export async function clientVideoBriefSource(db: D1Database, email: string, messageId: string, now = Date.now()): Promise<BriefSource> {
-  const row = await db.prepare(`${CLIENT_VIDEOS} WHERE v.message_id = ? AND v.client_email = ? AND v.status = 'ready'`).bind(messageId, email).first<Row>();
+  const row = await db.prepare(`${CLIENT_VIDEOS} WHERE v.message_id = ? AND v.client_email = ? AND ${PLAYABLE}`).bind(messageId, email, now).first<Row>();
   if (!row) throw new CommunicationError('This client has no such video ready to play', 404);
   // Untagged, the video is about whatever its conversation is.
   const tagged = videoContextFromRow(row);
@@ -48,19 +49,21 @@ export async function clientVideoBriefSource(db: D1Database, email: string, mess
 async function previousVideo(db: D1Database, current: Row, name: string, stableId: string | null, now: number): Promise<PreviousVideo | null> {
   const row = await db.prepare(`${CLIENT_VIDEOS}
     WHERE v.client_email = ? AND (m.created_at < ? OR (m.created_at = ? AND m.id < ?))
-      AND v.status = 'ready' AND (v.scheduled_deletion_at > ? OR v.archived_at IS NOT NULL)
+      AND ${PLAYABLE}
       AND (lower(trim(COALESCE(NULLIF(v.exercise_name, ''), c.exercise_name))) = lower(trim(?)) OR v.exercise_stable_id = ?)
     ORDER BY m.created_at DESC, m.id DESC LIMIT 1`)
     .bind(current.client_email, current.sent_at, current.sent_at, current.message_id, now, name, stableId).first<Row>();
   if (!row) return null;
-  // A reply with this video's stills is about it. One with another video's is not, and one after the current video answers that.
+  // A reply with this video's stills is about it. Without them, one with another video's is not, nor one after another video was sent there.
   const reply = await db.prepare(`SELECT m.body, m.created_at AS sentAt,
       EXISTS (SELECT 1 FROM client_message_images i WHERE i.message_id = m.id AND i.source_video_message_id = ?1) AS itsStills
     FROM client_messages m
     WHERE m.conversation_id = ?2 AND m.sender = 'coach' AND m.created_at >= ?3
-      AND (itsStills OR (m.created_at < ?4
-        AND NOT EXISTS (SELECT 1 FROM client_message_images i WHERE i.message_id = m.id AND i.source_video_message_id IS NOT NULL)))
+      AND (itsStills OR (
+        NOT EXISTS (SELECT 1 FROM client_message_images i WHERE i.message_id = m.id AND i.source_video_message_id IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM client_messages other JOIN client_message_videos ov ON ov.message_id = other.id
+          WHERE other.conversation_id = ?2 AND other.sender = 'client' AND other.id != ?1 AND other.created_at BETWEEN ?3 AND m.created_at)))
     ORDER BY itsStills DESC, m.created_at, m.id LIMIT 1`)
-    .bind(row.message_id, row.conversation_id, row.sent_at, current.sent_at).first<{ body: string; sentAt: number }>();
+    .bind(row.message_id, row.conversation_id, row.sent_at).first<{ body: string; sentAt: number }>();
   return { messageId: row.message_id, sentAt: row.sent_at, video: coachVideoView(row, now), reply: reply && { body: reply.body, sentAt: reply.sentAt } };
 }

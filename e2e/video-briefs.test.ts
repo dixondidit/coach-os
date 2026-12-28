@@ -98,7 +98,8 @@ function video(n: number, conversationId: string, note: string, sentAt: number) 
 const nothing: BriefIdeas = { question: null, pain: [], exercise: null, reps: [], checks: [] };
 const path = (n: number) => `/api/client-communication/videos/${id(n)}/brief?email=${encodeURIComponent(CLIENT)}`;
 const facts = async (n: number) => (await call(path(n))).json();
-const dismiss = async (n: number, ...lines: string[]) => (await (await call(path(n), { action: 'dismiss', lines })).json()).brief as VideoBrief | null;
+const dismissOn = async (streamUid: string, n: number, ...lines: string[]) => (await (await call(path(n), { action: 'dismiss', streamUid, lines })).json()).brief as VideoBrief | null;
+const dismiss = (n: number, ...lines: string[]) => dismissOn(`uid-${n}`, n, ...lines);
 const listed = async (n: number) => (await listVideos(deps, CLIENT)).videos.find(({ messageId }) => messageId === id(n))!;
 const inThread = async (conversationId: string, n: number) => {
   const thread = await (await call(`/api/client-communication?email=${encodeURIComponent(CLIENT)}&conversationId=${conversationId}`)).json();
@@ -152,8 +153,8 @@ test('it refuses a finding, invented words, a time outside the video and a fourt
   ] as [Partial<BriefIdeas>, RegExp][]) await assert.rejects(writeBrief(deps, first, { ...nothing, ...change }), reason);
   assert.equal((await call(path(3), { action: 'write', brief: { question: null, pain: [], exercise: null, repsMs: [3000], checks: [] } })).status, 400);
   assert.deepEqual(await inThread('today', 3), kept);
-  for (const place of ['left knee at the bottom of rep 3', 'Feet before the first rep', 'bar path from rep 4 to rep 5']) assert.ok(isPlaceToLook(place), place);
-  for (const place of ['knees are uneven', 'depth too shallow', 'does the knee track?', "heel isn't down"]) assert.ok(!isPlaceToLook(place), place);
+  for (const place of ['left knee at the bottom of rep 3', 'Feet before the first rep', 'bar path from rep 4 to rep 5', 'left foot, right foot', 'upper back between the first and last rep', 'back angle during the descent', 'hip height relative to the knees']) assert.ok(isPlaceToLook(place), place);
+  for (const place of ['knees are uneven', 'depth too shallow', 'does the knee track?', "heel isn't down", 'Heels lift off the floor', 'knees in at the bottom', 'hips rise first', 'knees back', 'hips left at the top', 'knee pain', 'butt wink']) assert.ok(!isPlaceToLook(place), place);
 });
 
 test('a dismissed line stays dismissed when an agent runs again, and so does the whole brief', async () => {
@@ -183,6 +184,25 @@ test('a second video in one thread has the first as its previous one, and only i
   assert.equal((await facts(4)).previous.reply.body, 'Both look strong.');
 });
 
+test('the reply shown with a previous video is about that one, and may come after the current video', async () => {
+  conversation('mixed', { exercise: 'Row' });
+  video(10, 'mixed', 'Row', NOW - 90_000);
+  video(11, 'mixed', 'Deadlift', NOW - 80_000);
+  sql.prepare("UPDATE client_message_videos SET exercise_name = 'Deadlift' WHERE message_id = ?").run(id(11));
+  message(12, 'mixed', 'coach', 'For the deadlift, keep the bar close.', NOW - 70_000);
+  conversation('row-again', { exercise: 'Row' });
+  const again = video(13, 'row-again', 'Row again', NOW - 60_000);
+  const { previous } = await facts(13);
+  assert.deepEqual([previous.messageId, previous.reply], [id(10), null]);
+  conversation('deadlift-again', { exercise: 'Deadlift' });
+  video(14, 'deadlift-again', 'Deadlift again', NOW - 75_000);
+  assert.equal((await facts(14)).previous.reply.body, 'For the deadlift, keep the bar close.');
+  // Gone from Stream with no archive copy, there is nothing to write about.
+  sql.prepare('UPDATE client_message_videos SET scheduled_deletion_at = 1 WHERE message_id = ?').run(id(13));
+  await assert.rejects(briefSource(deps, again), /no such video/);
+  for (const n of [10, 11, 12, 13, 14]) for (const [table, key] of [['client_message_videos', 'message_id'], ['client_messages', 'id']]) sql.prepare(`DELETE FROM ${table} WHERE ${key} = ?`).run(id(n));
+});
+
 test('with no exercise attached one is suggested from the workouts, and only the coach attaches it', async () => {
   const source = await briefSource(deps, loose);
   assert.deepEqual([source.exercise, source.previous, source.workouts.map(({ date }) => date)], [null, null, [today, lastWeek]]);
@@ -209,6 +229,8 @@ test('waiting videos go by a direct question, reported pain, then the longest wa
     waiting('asks-in-brief', 'Set 2', 5, { question: 'Is it deep enough?' }), waiting('asks', 'ok?', 6), waiting('both', 'My hip aches. Why?', 7), waiting('no-question', 'ready?! go', 0, { question: null }),
   ]).map(({ messageId }) => messageId), ['both', 'asks-in-brief', 'asks', 'older-pain', 'newer-pain', 'no-question', 'old']);
   assert.deepEqual(painIn('Felt great, no knee pain. It didn’t hurt.\nBut my hip was sore after!'), ['But my hip was sore after!']);
+  for (const fine of ['I did not feel any knee pain.', 'No lower back pain or numbness', 'It never hurts', 'Pain-free today']) assert.deepEqual(painIn(fine), [], fine);
+  for (const hurts of ['I did not sleep and my knee hurts', 'No it hurts', 'Still not pain free', 'No pain but sore', 'It is not my knee, my hip aches']) assert.deepEqual(painIn(hurts), [hurts]);
   assert.equal(inTheirWords('Set 2. It does not hurt today. Thanks', 'hurt today'), 'It does not hurt today.');
 });
 
@@ -216,8 +238,10 @@ test('a brief is not shown for footage that replaced what it was written about',
   await dismiss(4, 'question');
   sql.prepare("UPDATE client_message_videos SET stream_uid = 'uid-new' WHERE message_id = ?").run(id(4));
   assert.deepEqual([await inThread('today', 4), (await listed(4)).brief], [null, null]);
-  // Written again, nothing dismissed on the old footage is missing.
+  // Written again, nothing dismissed on the old footage is missing, nor what a page still showing it dismisses.
   assert.equal((await writeBrief(deps, second, { ...nothing, question: 'And now?' })).brief!.question, 'And now?');
+  assert.equal(await dismiss(4, 'all'), null);
+  assert.equal((await inThread('today', 4))!.question, 'And now?');
 });
 
 test('off by default: an agent gets and writes nothing, and nothing is archived for it', async () => {
@@ -242,7 +266,7 @@ test('no brief is in what the client app gets, and erasing the client removes ev
     .find(({ place }) => place === 'sessions.sqlite client_video_briefs')?.count;
   assert.equal(erase(true), 3);
   // Neither a page left open nor an agent part-way through brings one back.
-  assert.equal(await dismiss(4, 'question'), null);
+  assert.equal(await dismissOn('uid-new', 4, 'question'), null);
   for (const table of ['client_message_images', 'client_message_videos', 'client_messages', 'client_conversations']) sql.exec(`DELETE FROM ${table}`);
   await assert.rejects(writeBrief(deps, second, { ...nothing, question: 'Late' }), /no such video/);
   assert.equal(erase(false), undefined);

@@ -79,7 +79,7 @@ export default function ReviewBrief({ brief, open, about, busy, loadFacts, loadP
   const done = (line: string) => brief.dismissed.includes(line);
   const line = (id: string, label: string, content: ReactNode) => <li key={id}>
     <span className="comm-brief-label">{label}</span>
-    <button type="button" className="comm-brief-dismiss" disabled={off} aria-label={`Dismiss ${label}`} title="Dismiss" onClick={() => void run(onDismiss([id]))}>×</button>
+    <button type="button" className="comm-brief-dismiss" disabled={off} aria-label={`Dismiss ${label}`} title="Dismiss" onClick={() => void run(onDismiss(facts && lines.length === 1 ? [briefLine.all] : [id]))}>×</button>
     <div>{content}</div>
   </li>;
   const { question, pain, exercise, repsMs, checks } = brief;
@@ -95,11 +95,11 @@ export default function ReviewBrief({ brief, open, about, busy, loadFacts, loadP
       <button type="button" key={timeMs} aria-label={`Rep ${index + 1} at ${markTime(timeMs)}`} onClick={() => onShow(timeMs, true)}><b>{index + 1}</b> {markTime(timeMs)}</button>)}</span>),
     facts?.exercise && !done(briefLine.previous) && line(briefLine.previous, 'Previous video', previous
       ? <>{day(previous.sentAt)} <button type="button" onClick={() => { compare(previous); }}>Compare</button>
-        {previous.reply ? previous.reply.body ? <> Your next reply: <q>{previous.reply.body}</q></> : ' You replied without text.' : ' You did not reply to it.'}</>
+        {previous.reply ? previous.reply.body ? <> Your next reply: <q>{previous.reply.body}</q></> : ' You replied without text.' : ' No reply that was clearly about it.'}</>
       : 'No earlier video of this exercise to play.'),
     ...checks.map(({ timeMs, place }) => line(briefLine.check(timeMs), 'Place to look', <><button type="button" onClick={() => onShow(timeMs, false)}>{markTime(timeMs)}</button> {place}</>)),
   ].filter(Boolean);
-  // Every line dismissed one at a time is the whole brief dismissed.
+  // Dismissing the last line left dismisses the whole brief.
   if (facts && !lines.length) return null;
   return <details className="comm-brief" open={open} onToggle={event => setShown(event.currentTarget.open)}>
     <summary>Review brief</summary>

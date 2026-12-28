@@ -73,14 +73,22 @@ export type BriefSource = BriefFacts & {
   workouts: CoachAttachableWorkout[];
 };
 
-const PAIN = "(?:pain(?:s|ful|fully)?|hurt(?:s|ing)?|ach(?:e|es|ed|ing|y)|sore(?:ness)?|pinch(?:es|ed|ing|y)?|twinges?|tweaked|numb(?:ness)?|tingl(?:es|ed|ing|y)|stabbing)";
+/** Alternation of the words of `text`. */
+const anyOf = (text: string) => `(?:${text.trim().split(/\s+/).join('|')})`;
+const BODY = anyOf(`heads? necks? chin gaze eyes? shoulders? scapula scapulae shoulderblades? arms? elbows? forearms? wrists? hands? fingers? thumbs? palms? grip
+  chest ribs? ribcage sternum abs core torso trunk spine back waist pelvis hips? glutes? legs? thighs? quads? hamstrings? knees? kneecaps? shins? calf calves ankles? achilles foot feet heels? arch(?:es)? midfoot toes? body`);
+const PAIN_THING = '(?:pains?|soreness|aches?|numbness|tingling|twinges?|pinching)';
+const PAIN = `(?:${PAIN_THING}|pain(?:ful|fully)|hurt(?:s|ing)?|ach(?:ed|ing|y)|sore|pinch(?:es|ed|y)?|tweaked|numb|tingl(?:es|ed|y)|stabbing)(?![- ]free)`;
 const PAIN_WORD = new RegExp(`\\b${PAIN}\\b`, 'i');
-const NO_PAIN = new RegExp(`(?:\\b(?:no|without|zero)\\s+(?:\\w+\\s+)?|\\bnot\\s+|n['’]t\\s+(?:(?:feel|have|notice|any)\\s+)*)${PAIN}\\b|\\bpain[- ]free\\b`, 'gi');
+// Only these may stand between "no" or "not" and the pain. Anything else might be pain after all, which is worse to miss.
+const BETWEEN = `(?:(?:any|more|real|actual|feel(?:ing)?|felt|have|having|had|notic(?:e|ed|ing)|get(?:ting)?|got|left|right|upper|lower|joint|muscle|${BODY})\\s+)*`;
+const NO_PAIN = new RegExp(`\\b(?:(?:no|without|zero)\\s+${BETWEEN}${PAIN_THING}|(?:not|never|\\w+n['’]t)\\s+${BETWEEN}${PAIN})(?:\\s+or\\s+${BETWEEN}${PAIN})*\\b(?![- ]free)`, 'gi');
+const NOT_PAIN_FREE = /(?:\b(?:not|never|no longer)|n['’]t)\s+(?:\w+\s+)?pain[- ]free\b/i;
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 const sentences = (text: string) => text.split(/(?<=[.!?…])\s+|\n+/).map(oneLine).filter(Boolean);
 
 /** The sentences in which a client says something hurts, as they wrote them. */
-export const painIn = (text: string) => sentences(text).filter(sentence => PAIN_WORD.test(sentence.replace(NO_PAIN, ' ')));
+export const painIn = (text: string) => sentences(text).filter(sentence => NOT_PAIN_FREE.test(sentence) || PAIN_WORD.test(sentence.replace(NO_PAIN, ' ')));
 
 /** The whole sentences of `text` that hold `quote`, so a few words never lose the "not" before them. Null when the client did not write it. */
 export function inTheirWords(text: string, quote: string): string | null {
@@ -96,10 +104,19 @@ export function inTheirWords(text: string, quote: string): string | null {
   }).join(' ');
 }
 
-/** Words that say what is happening instead of where to look. */
-const FINDING = /\b(?:is|are|was|were|be|been|has|have|not|too|should|needs?|because|lack\w*|los(?:es|ing|t)|cav(?:es?|ing|ed)|collaps\w*|round(?:s|ing|ed)|shift(?:s|ing|ed)|tilt(?:s|ing|ed)|drift(?:s|ing|ed)|ris(?:es|ing)|wobbl\w*|uneven|weak\w*|poor\w*|bad\w*|good|great|wrong\w*|incorrect\w*|fault\w*|excess\w*|insufficient\w*|asymmetr\w*)\b|n['’]t\b|\?/i;
-/** Whether a point to check says where to look, like "left knee at the bottom of rep 3", and nothing about what is there. */
-export const isPlaceToLook = (place: string) => !FINDING.test(place);
+const PLACE = `(?:${BODY}|${anyOf(`bar barbell dumbbells? kettlebells? handles? plates? rings? band cable bench box rack floor mat platform
+  path position angle height width depth stance rotation speed tempo
+  setup start finish end bottom top middle midpoint descent ascent lowering lockout landing takeoff catch pause transition turnaround rep reps set sets side sides frame`)})`;
+// "back" and "front" name a place only at its start: "back angle", never "knees back".
+const NAMED = `(?:(?:the|a|an|each|every|both|this|first|second|third|last|next|left|right|front|rear|back|upper|lower|inner|outer|inside|outside|whole|full)\\s+(?:and\\s+)?)*(?:(?!back\\b)${PLACE}|back)(?:\\s+(?!back\\b)${PLACE})*(?:\\s+\\d+)?`;
+const PLACE_TO_LOOK = new RegExp(`^${NAMED}(?:(?:\\s*,\\s*|\\s+(?:at|of|in|on|during|through|throughout|between|before|after|from|to|until|and|relative to)\\s+)(?:${NAMED}|\\d+))*$`, 'i');
+/**
+ * Whether a point to check only says where and when to look, like "left knee
+ * at the bottom of rep 3". It is built from the parts of a body, the equipment
+ * and the moments of a rep, so there is no word in it for what an agent thinks
+ * it saw.
+ */
+export const isPlaceToLook = (place: string) => PLACE_TO_LOOK.test(place.trim());
 
 type Waiting = { messageId: string; note: string; sentAt: number; brief: VideoBrief | null };
 /** Reported pain on a waiting video: from its brief, or from the note sent with it. */

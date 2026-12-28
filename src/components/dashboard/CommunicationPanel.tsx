@@ -474,10 +474,11 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
   // As for suggestions: a thread asked for before a dismissal does not bring the line back.
   const dismissedBriefLines = useRef(new Map<string, string[]>());
   /** Coach OS only (issue #85): the coach is done with these lines of a video's review brief. */
-  async function dismissBrief(messageId: string, lines: string[]) {
-    const { brief } = await attachmentRequest(attachmentUrl('videos', messageId, '/brief'), { action: 'dismiss', lines }, 'This could not be dismissed. Try again.');
-    dismissedBriefLines.current.set(messageId, [...dismissedBriefLines.current.get(messageId) ?? [], ...lines]);
-    setMessages(previous => previous.map(item => item.id === messageId && item.video ? { ...item, video: { ...item.video, brief } } : item));
+  async function dismissBrief(messageId: string, streamUid: string | undefined, lines: string[]) {
+    const { brief } = await attachmentRequest(attachmentUrl('videos', messageId, '/brief'), { action: 'dismiss', streamUid, lines }, 'This could not be dismissed. Try again.');
+    const footage = `${messageId} ${streamUid}`;
+    dismissedBriefLines.current.set(footage, [...dismissedBriefLines.current.get(footage) ?? [], ...lines]);
+    setMessages(previous => previous.map(item => item.id === messageId && item.video?.stream_uid === streamUid ? { ...item, video: { ...item.video!, brief } } : item));
   }
   /** Attaches what a brief suggests, as if the coach had picked it. Only a click on Confirm gets here. */
   async function confirmExercise(messageId: string, exercise: SuggestedExercise) {
@@ -1438,7 +1439,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
           {coach ? messages.map((message, index) => {
             const fromClient = message.sender === 'client';
             const draft = videoDrafts.find(item => item.sourceMessageId === message.id);
-            const brief = fromClient && !readOnly && message.video?.brief && videoPlayable(message.video) ? withoutDismissed(message.video.brief, dismissedBriefLines.current.get(message.id)) : null;
+            const brief = fromClient && !readOnly && message.video?.brief && videoPlayable(message.video) ? withoutDismissed(message.video.brief, dismissedBriefLines.current.get(`${message.id} ${message.video.stream_uid}`)) : null;
             const written = <>
               <div className="comm-message-byline"><strong>{fromClient ? clientName : coachName}</strong><time dateTime={new Date(message.created_at).toISOString()}>{dateLabel(message.created_at)}</time></div>
               {message.body && <p>{message.body}</p>}
@@ -1472,7 +1473,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
                     loadFacts={() => attachmentRequest(attachmentUrl('videos', message.id, '/brief'), undefined, 'The workout and previous video could not load.') as Promise<BriefFacts>}
                     loadPlayback={loadPlayback} archiveUrl={messageId => String(attachmentUrl('videos', messageId, '/archive'))}
                     onShow={player.show} onCompare={player.compare}
-                    onConfirm={exercise => confirmExercise(message.id, exercise)} onDismiss={lines => dismissBrief(message.id, lines)}
+                    onConfirm={exercise => confirmExercise(message.id, exercise)} onDismiss={lines => dismissBrief(message.id, message.video?.stream_uid, lines)}
                   /></Suspense>)}
                 /> : <>{written}{later}</>}
                 {message.images?.length ? <MessageImages images={message.images} own={!fromClient} loadDelivery={() => loadImages(message.id)} sourceOf={sourceOf} /> : null}

@@ -132,11 +132,13 @@ async function main() {
     if (values.exercise !== undefined && values.workout !== undefined) throw new Error('Give either --exercise or --workout');
     if (Boolean(values.workout) !== Boolean(values.occurrence) || (values.set !== undefined && !values.workout) || (values.side !== undefined && values.set === undefined)) throw new Error('--workout goes with --occurrence, then --set, then --side');
     if (values.side !== undefined && values.side !== 'left' && values.side !== 'right') throw new Error('--side is left or right');
+    const round = values.set === undefined ? null : Number(values.set);
+    if (round !== null && !(Number.isInteger(round) && round >= 1)) throw new Error('--set is a whole number from 1');
     result = await writeBrief(deps, ref(), {
       question: values.question ?? null,
       pain: values.pain ?? [],
       exercise: values.exercise !== undefined ? { mode: 'exercise', name: values.exercise }
-        : values.workout ? { mode: 'set', workoutDate: values.workout, occurrenceId: values.occurrence!, round: values.set === undefined ? null : Number(values.set), side: values.side ?? null } : null,
+        : values.workout ? { mode: 'set', workoutDate: values.workout, occurrenceId: values.occurrence!, round, side: values.side ?? null } : null,
       reps: (values.rep ?? []).map(time => seconds(time, 'rep')),
       checks: (values.check ?? []).map(check),
     }, { saveTo: values['save-to'], dryRun });

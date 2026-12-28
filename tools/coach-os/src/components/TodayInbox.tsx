@@ -41,18 +41,19 @@ export default function TodayInbox({ clients, queue }: { clients: Client[]; queu
     return () => controller.abort();
   }, [clients]);
 
-  const byClient = clients.map(({ email, name }) => (results[email] ?? []).map(thread => {
-    const rank = thread.video ? waiting.findIndex(video => video.conversationId === thread.id) : -1;
-    const video = waiting[rank]?.messageId ?? thread.video;
-    const item: QueueItem & { pain?: string } = {
+  // Each waiting video has its own place in the order, also when a conversation holds several.
+  const byClient = clients.map(({ email, name }) => (results[email] ?? []).flatMap(thread => {
+    const videos = thread.video ? waiting.map((video, rank) => ({ video, rank })).filter(({ video }) => video.conversationId === thread.id) : [];
+    const row = (messageId: string | null, rank: number, first: boolean, words: string) => ({ rank, item: {
       kind: thread.video ? 'video-review' : 'feedback-unread',
       who: name,
-      what: thread.title + (thread.unread ? ` · ${thread.unread} unread` : ''),
+      what: thread.title + (first && thread.unread ? ` · ${thread.unread} unread` : ''),
       href: workspaceHref(email, 'messages') + '&conversation=' + encodeURIComponent(thread.id)
-        + (video ? '&message=' + encodeURIComponent(video) : ''),
-      pain: rank < 0 ? undefined : waiting.filter(other => other.conversationId === thread.id).flatMap(reportedPain).join(' '),
-    };
-    return { item, rank: rank < 0 ? Infinity : rank };
+        + (messageId ? '&message=' + encodeURIComponent(messageId) : ''),
+      words,
+    } satisfies QueueItem & { words: string } });
+    if (!videos.length) return [row(thread.video, Infinity, true, '')];
+    return videos.map(({ video, rank }, index) => row(video.messageId, rank, index === 0, reportedPain(video).join(' ') || (videos.length > 1 ? video.note : '')));
   }));
   const ranked = byClient.flat();
   const videos = ranked.filter(({ item }) => item.kind === 'video-review').sort((a, b) => a.rank === b.rank ? 0 : a.rank - b.rank);
@@ -66,7 +67,7 @@ export default function TodayInbox({ clients, queue }: { clients: Client[]; queu
       {first.kind === 'video-review' ? 'Review video' : `${count} unread ${count === 1 ? 'message' : 'messages'}`}
     </a>, slot, email);
   });
-  const items: (QueueItem & { pain?: string })[] = [...queue.filter(item => item.kind === 'session-failed'), ...messages, ...queue.filter(item => item.kind !== 'session-failed')];
+  const items: (QueueItem & { words?: string })[] = [...queue.filter(item => item.kind === 'session-failed'), ...messages, ...queue.filter(item => item.kind !== 'session-failed')];
   const pending = Object.keys(results).length < clients.length;
   const unavailable = Object.values(results).includes(null);
   const kinds = [...new Set(items.map(item => item.kind))];
@@ -84,7 +85,7 @@ export default function TodayInbox({ clients, queue }: { clients: Client[]; queu
     </div>
     <ul className="today-queue" hidden={!open}>
       {items.filter(item => !filter || item.kind === filter).map((item, index) => <li key={item.href + index}>
-        <a href={item.href}><strong>{item.who}</strong><span>{item.what}{item.pain && <> · <q>{item.pain}</q></>}</span><b>{actions[item.kind]} ↗</b></a>
+        <a href={item.href}><strong>{item.who}</strong><span>{item.what}{item.words && <> · <q>{item.words}</q></>}</span><b>{actions[item.kind]} ↗</b></a>
       </li>)}
     </ul>
   </section>;

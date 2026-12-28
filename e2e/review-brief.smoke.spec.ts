@@ -151,6 +151,7 @@ test('on a phone the brief sits under the video, and Today puts a question befor
   try {
     const hurts = await client.video('My hip aches on these.');
     const asks = await client.video('Deep enough?');
+    const plain = await client.video('Set 3', { conversationId: asks.conversationId });
     // Today lists the clients in Coach OS's own mirror.
     const local = new DatabaseSync(process.env.COACH_OS_DB_PATH!);
     local.exec('PRAGMA busy_timeout = 5000');
@@ -160,9 +161,11 @@ test('on a phone the brief sits under the video, and Today puts a question befor
     const queue = page.getByRole('region', { name: 'Waiting on you' });
     await queue.getByRole('button', { name: 'Waiting on you' }).click();
     const mine = queue.locator(`a[href*="${encodeURIComponent(client.email)}"][href*="conversation="]`);
-    await expect(mine).toHaveCount(2);
+    await expect(mine).toHaveCount(3);
     await expect(mine.nth(0)).toHaveAttribute('href', new RegExp(asks.messageId));
     await expect(mine.nth(1).locator('q')).toHaveText('My hip aches on these.');
+    // Two videos in one conversation are two rows, each in its own place.
+    await expect(mine.nth(2)).toHaveAttribute('href', new RegExp(plain.messageId));
     await page.screenshot({ path: `${shots}/today.png` });
 
     await client.command('brief', hurts.messageId, '--no-question', '--rep', '1');

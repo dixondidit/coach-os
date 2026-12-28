@@ -34,7 +34,7 @@ const briefSchema = z.object({
   repsMs: z.array(timeMs).max(MAX_BRIEF_REPS, `Give up to ${MAX_BRIEF_REPS} reps`).refine(distinct, 'Two reps are at the same frame'),
   checks: z.array(z.object({
     timeMs,
-    place: text('A point to check', MAX_BRIEF_PLACE).refine(isPlaceToLook, 'Word a point to check as a place to look, like "left knee at the bottom of rep 3", not as a finding or a question'),
+    place: text('A point to check', MAX_BRIEF_PLACE).refine(isPlaceToLook, 'Word a point to check as a place to look, like "left knee at the bottom of rep 3": only parts of the body, equipment and moments of a rep, never what is seen there'),
   }).strict()).max(MAX_BRIEF_CHECKS, `Give up to ${MAX_BRIEF_CHECKS} points to check`)
     .refine(checks => distinct(checks.map(check => check.timeMs)), 'Two points to check are at the same frame'),
 }).strict();
@@ -95,14 +95,14 @@ export class VideoBriefStore {
     }).immediate();
   }
 
-  /** The coach is done with these lines, or with `all` of it. Only ever changes a brief that is there, so an open page brings nothing back. */
-  dismiss(clientEmail: string, messageId: string, input: unknown): VideoBrief | null {
+  /** The coach is done with these lines, or with `all` of it. Only ever changes a brief that is there and about the footage the coach was looking at, so an open page brings nothing back. */
+  dismiss(clientEmail: string, messageId: string, streamUid: unknown, input: unknown): VideoBrief | null {
     const email = validateClientEmail(clientEmail);
     const id = parse(messageIdSchema, messageId);
     const lines = parse(linesSchema, input);
     return this.db.transaction(() => {
       const stored = this.read(email, id);
-      if (!stored) return null;
+      if (!stored || stored.streamUid !== streamUid) return null;
       const next = { ...stored.brief, dismissed: [...new Set([...stored.brief.dismissed, ...lines])] };
       this.save(email, id, stored.streamUid, next);
       return withoutDismissed(next);

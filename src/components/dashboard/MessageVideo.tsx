@@ -11,7 +11,7 @@ import MessageMenu from './MessageMenu';
 const MovementMarks = lazy(() => import('./MovementMarks'));
 
 /** What a message carries about its video; Coach OS also sees archive state, coach-assigned exercise/set context, movement marks, the stills an agent suggests and its review brief. */
-export type MessageVideoView = ClientVideoView & { archived_at?: number | null; context?: VideoExerciseContext | null; marks?: VideoMarks | null; suggestions?: VideoSuggestion[]; brief?: VideoBrief | null };
+export type MessageVideoView = ClientVideoView & { stream_uid?: string; archived_at?: number | null; context?: VideoExerciseContext | null; marks?: VideoMarks | null; suggestions?: VideoSuggestion[]; brief?: VideoBrief | null };
 
 /**
  * Coach OS can save the original MP4 (issue #288): `name` is the file name it
