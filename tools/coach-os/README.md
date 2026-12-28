@@ -71,6 +71,38 @@ ffmpeg -hide_banner -nostats -i <path> -an -vf freezedetect=n=-50dB:d=1 -f null 
 
 A wrong mark costs the coach one click.
 
+### Suggested stills
+
+An agent can find the useful frames of a video ahead of time. It looks at a
+contact sheet, then at full-size frames, and suggests up to 8 stills, each with
+a time and a short reason. A pair to compare counts as two.
+
+```bash
+npm run client:videos -- sheet --email client@example.com --message <id> --out <dir>
+npm run client:videos -- frames --email client@example.com --message <id> --out <dir> --at 12.383 --at 14.05
+npm run client:videos -- suggest --email client@example.com --message <id> \
+  --still "12.383 bottom of rep 3" --pair "2.117,14.05 bottom of the first and last rep"
+npm run client:videos -- withdraw --email client@example.com --message <id>
+```
+
+These need FFmpeg, and archive the video first when needed. `sheet` spaces its
+frames evenly between the movement marks, or across the whole video without
+them; `--start`, `--end` and `--count` change that. Each tile shows its time, and
+`times` lists them. Any time means the frame on screen then, and comes back as
+the middle of that frame. `suggest` refuses a time outside the video and replaces
+what an agent suggested before. `list` shows what is waiting. Take what `sheet`
+and `frames` write as private footage: the privacy note above applies, and delete
+it when you are done, since `client:erase` cannot reach it.
+
+The message says how many are waiting. In Mark up they sit in a strip of their
+own. A time moves the video there, and the coach can step either way before
+**Grab frame** adds a still, up to the reply's 4. Once both frames of a pair are
+grabbed, **Compare** puts them side by side. The coach can dismiss one or all,
+and an agent that suggests the same frame again does not bring it back. Sending
+the stills dismisses the rest; sending a voice-over leaves them. The reasons never enter the reply or reach the
+client. Only times and reasons are kept, in `sessions.sqlite` on this machine,
+and `client:erase` removes them.
+
 ## Reply drafts
 
 What the coach writes in Messages or draws in Mark up saves by itself in

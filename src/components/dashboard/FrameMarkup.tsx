@@ -6,11 +6,13 @@ import {
 } from '../../lib/frameMarkup';
 import { drawHandles, handleAt, isAdjusted, isMoved, markAt, markHandles, moveMark, reshapeMark, snapLine, squareCorner } from '../../lib/markupAdjust';
 import { markTime, playbackStart, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
+import { SUGGESTION_STEP_MS, type VideoSuggestion } from '../../lib/videoSuggestions';
 import type { DraftSend, ReplyDraft, ReplyDraftFrame, ReplyDrafts } from '../../lib/replyDrafts';
 import { COACH_IMAGE_MAX_SIZE_BYTES } from '../../lib/coachReplyLimits';
 import type { AnatomyDemoSpec } from '../../lib/anatomyDemo';
 import AnatomyRigPlayer, { type AnatomyRigPlayerHandle } from '../anatomy/AnatomyRigPlayer';
 import ReplyDraftStatus from './ReplyDraftStatus';
+import SuggestedStills from './SuggestedStills';
 import VoiceOverRecorder, { type VoiceOverState, type VoiceOverTake } from './VoiceOverRecorder';
 
 /** A flattened still on its way to the reply, with the moment of the client's video it shows. */
@@ -109,6 +111,9 @@ function ShortcutList({ video, onClose }: { video: boolean; onClose: () => void 
   </dialog>;
 }
 
+/** Which still came from which suggested time, by draft, for when the coach closes this and resumes. Apart from the draft, so it lasts as long as the page. */
+const grabbedForDraft = new Map<string, Record<number, number>>();
+
 /**
  * Coach OS frame markup (issue #289, map #286). The coach opens a client's video
  * from its message, slows it down, steps it frame by frame, grabs up to four
@@ -123,9 +128,11 @@ function ShortcutList({ video, onClose }: { video: boolean; onClose: () => void 
  * the space the layout leaves, two fingers zoom it, and the tools sit under it.
  * Jumps, a loop and shortcuts (issue #80) move between the ends of a rep. A
  * video with a movement start (issue #78) opens about a second before it, and
- * its marks are the loop until the coach sets another.
+ * its marks are the loop until the coach sets another. Stills an agent suggests
+ * (issue #84) sit in their own strip until the coach grabs or dismisses them;
+ * once the mark-up is sent, those on screen are done with.
  */
-export default function FrameMarkup({ drafts, draft, title, clientName, notifyByDefault = false, loadSource, grabbed, openWith, loadLibraryStills, marks: givenMarks, onMark, onLateMarkFailure, onSend, onSendVoiceOver, onClose }: {
+export default function FrameMarkup({ drafts, draft, title, clientName, notifyByDefault = false, loadSource, grabbed, openWith, loadLibraryStills, marks: givenMarks, onMark, onLateMarkFailure, suggestions = [], onDismissSuggestions, onSend, onSendVoiceOver, onClose }: {
   drafts: ReplyDrafts;
   /** The unsent reply this edits: its stills, text and email choice. */
   draft: ReplyDraft;
@@ -147,6 +154,9 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   onMark?: (change: VideoMarkChange) => Promise<VideoMarks | null>;
   /** A save failed once this had closed, where it can no longer say so itself. */
   onLateMarkFailure?: (reason: string) => void;
+  /** Stills an agent suggests, waiting for the coach (issue #84). */
+  suggestions?: VideoSuggestion[];
+  onDismissSuggestions?: (ids: string[]) => Promise<void>;
   /** Resolves once the reply is stored and `draft` deleted; the uploads carry on in the composer. */
   onSend: (stills: MarkupStill[], body: string, notify: boolean, draft: DraftSend) => Promise<void>;
   /** Resolves once the reply is stored; the video uploads in the composer. Only with `loadSource`. `rest` says stills stay behind in `draft`. */
@@ -225,6 +235,13 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   // The loop follows the marks until the coach sets an edge of their own.
   const ownLoop = useRef(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [dismissing, setDismissing] = useState<{ busy: boolean; failure: string }>({ busy: false, failure: '' });
+  // The suggestions carry the video's frame length. It still holds once they are dismissed.
+  const suggestedFrame = useRef<number | null>(null);
+  suggestedFrame.current = suggestions[0]?.frameSeconds ?? suggestedFrame.current;
+  // The suggested time the coach went to and has yet to grab from, and the still grabbed there or a few steps away.
+  const wentTo = useRef<number | null>(null);
+  const [grabbedFor, setGrabbedFor] = useState<Record<number, number>>(() => grabbedForDraft.get(draft.key) ?? {});
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -332,7 +349,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     handle = element.requestVideoFrameCallback(onFrame);
     return () => element.cancelVideoFrameCallback(handle);
   }, [playing]);
-  const frame = frameSeconds ?? DEFAULT_FRAME_SECONDS;
+  const frame = frameSeconds ?? suggestedFrame.current ?? DEFAULT_FRAME_SECONDS;
   /** Where the video is, or is on its way to. */
   function position() { return wanted.current ?? video.current?.currentTime ?? 0; }
   /** The frame the coach sees. While the video plays, and once it pauses, the clock can read a frame behind it. */
@@ -444,6 +461,27 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     return () => cancelAnimationFrame(handle);
   }, [playing, loop, frame, rate, duration]);
 
+  /** A suggestion is the middle of its frame already, so the video goes exactly there. */
+  function goToSuggestion(timeMs: number) {
+    show('video');
+    pause();
+    seekTo(timeMs / 1000);
+    wentTo.current = timeMs;
+  }
+  function addedFromSuggestion(timeMs: number) {
+    const suggested = wentTo.current;
+    wentTo.current = null;
+    if (suggested === null || Math.abs(timeMs - suggested) > SUGGESTION_STEP_MS) return;
+    const next = { ...grabbedFor, [suggested]: timeMs };
+    grabbedForDraft.set(draft.key, next);
+    setGrabbedFor(next);
+  }
+  async function dismissSuggestions(ids: string[]) {
+    setDismissing({ busy: true, failure: '' });
+    try { await onDismissSuggestions?.(ids); setDismissing({ busy: false, failure: '' }); }
+    catch (failure) { setDismissing({ busy: false, failure: (failure as Error).message || 'The suggestions could not be dismissed.' }); }
+  }
+
   /** Draw the frame on screen into a still at the video's own resolution. */
   async function grab() {
     const element = video.current;
@@ -452,8 +490,10 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     setError('');
     const timeMs = Math.round(element.currentTime * 1000);
     const existing = frames.find(frame => frame.timeMs === timeMs || frame.compare?.panels.some(panel => panel.timeMs === timeMs));
+    if (!existing && frames.length >= MARKUP_MAX_FRAMES) { setError(`A reply carries up to ${MARKUP_MAX_FRAMES} stills. Remove one to grab another.`); return; }
+    // Before the picture is made, when the coach may already be on the way to another suggestion.
+    addedFromSuggestion(timeMs);
     if (existing) { setView(existing.timeMs); return; }
-    if (frames.length >= MARKUP_MAX_FRAMES) { setError(`A reply carries up to ${MARKUP_MAX_FRAMES} stills. Remove one to grab another.`); return; }
     const capture = Object.assign(document.createElement('canvas'), { width: element.videoWidth, height: element.videoHeight });
     capture.getContext('2d')!.drawImage(element, 0, 0, capture.width, capture.height);
     grabbing.current = true;
@@ -462,7 +502,8 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       bitmaps.current.set(timeMs, await createImageBitmap(capture));
       const frame: Frame = { timeMs, width: capture.width, height: capture.height, image, thumb: URL.createObjectURL(image), history: emptyHistory() };
       setFrames(previous => [...previous, frame].sort((a, b) => a.timeMs - b.timeMs));
-      setView(timeMs);
+      // Unless the coach went on to another suggestion meanwhile.
+      if (wentTo.current === null) setView(timeMs);
     } catch (failure) { setError((failure as Error).message); }
     finally { grabbing.current = false; }
   }
@@ -751,8 +792,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
    * the pair once; each keeps its marks. Grabbed frames go in time order, a
    * library still last.
    */
-  async function compareWith(other: { frame: Frame } | { still: LibraryStill }) {
-    const first = active;
+  async function compareWith(other: { frame: Frame } | { still: LibraryStill }, first = active) {
     if (!first || first.compare || sending || composing.current) return;
     composing.current = true;
     commitText();
@@ -829,7 +869,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       let left: 'rest' | void;
       try { left = await deliver(sent); } catch (failure) { await draft.failSend(sent, failure); throw failure; }
       finished.current = true;
-      if (left) await draft.finishPart(sent); else draft.finishSend(sent);
+      if (left) await draft.finishPart(sent); else { draft.finishSend(sent); grabbedForDraft.delete(draft.key); }
       close(true);
     } catch (failure) {
       if ([409, 410].includes((failure as { status?: number }).status ?? 0)) tried.current = null;
@@ -843,6 +883,8 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     await sendDraft(async sent => {
       const stills = await Promise.all(framesRef.current.map(async frame => ({ file: await flatten(frame, bitmaps.current.get(frame.timeMs)!), width: frame.width, height: frame.height, sourceTimeMs: frame.timeMs })));
       await onSend(stills, sent.content.body.trim(), sent.content.notify ?? notifyByDefault, sent);
+      // The reply is stored either way. Any left behind show on the message, to dismiss there.
+      if (suggestions.length) void onDismissSuggestions?.(suggestions.map(({ id }) => id)).catch(() => undefined);
     }, 'The stills could not be sent. Try again.');
   }
   async function discard() {
@@ -850,7 +892,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     setSending(true); setError('');
     const failure = await draft.discard();
     setSending(false);
-    if (failure) setError(failure); else close(true);
+    if (failure) setError(failure); else { grabbedForDraft.delete(draft.key); close(true); }
   }
 
   function startVoiceOver() {
@@ -1176,6 +1218,15 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
           </button></li>)}
         </ol>
         <p className="comm-muted">{frames.length} of {MARKUP_MAX_FRAMES} stills</p>
+        {suggestions.length > 0 && !voiceOver && <SuggestedStills suggestions={suggestions} duration={source.url ? duration : 0} shownMs={active || seeking ? null : Math.round(time * 1000)}
+          stillsMs={{ free: frames.flatMap(item => item.compare ? [] : item.timeMs), compared: frames.flatMap(item => item.compare?.panels.flatMap(panel => panel.timeMs ?? []) ?? []) }}
+          grabbedFor={grabbedFor} busy={dismissing.busy || sending} failure={dismissing.failure} onGo={goToSuggestion} onDismiss={ids => void dismissSuggestions(ids)}
+          onCompare={(firstMs, secondMs) => {
+            const [first, second] = [firstMs, secondMs].map(timeMs => frames.find(item => item.timeMs === timeMs && !item.compare));
+            if (!first || !second) return;
+            pause();
+            void compareWith({ frame: second }, first);
+          }} />}
         <label>Reply (optional)<textarea rows={4} maxLength={4000} value={body} disabled={!loaded || sending} onChange={event => draft.change({ body: event.target.value })} placeholder="What to look for…" /></label>
         <label className="comm-email"><input type="checkbox" checked={notify} disabled={!loaded || sending} onChange={event => draft.change({ notify: event.target.checked })} /> Also notify by email</label>
         {error && <p role="alert" className="comm-error">{error}</p>}

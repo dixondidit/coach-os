@@ -42,6 +42,7 @@ test('the core stays on code PRs and only affected extended groups join it', () 
   const core = names(['src/worker.ts']);
   assert.ok(core.includes('logging') && core.includes('sessions'));
   assert.deepEqual(names(['src/lib/mediaUploads.ts']), [...core, 'media']);
+  assert.deepEqual(names(['src/components/dashboard/SuggestedStills.tsx']), [...core, 'dashboard', 'media']);
   assert.deepEqual(names(['src/components/dashboard/Nav.tsx']), [...core, 'dashboard']);
   assert.deepEqual(names(['e2e/always-notify-email.smoke.spec.ts']), [...core, 'messaging']);
   assert.deepEqual(names(['src/lib/workoutHistory.ts']), [...core, 'planning', 'reuse', 'dashboard']);
