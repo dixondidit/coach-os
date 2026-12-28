@@ -568,6 +568,10 @@ test('the names of both ends stay readable and in the picture, and any part of a
   const seen = (shape: Shape) => isSeen(ruler, { ...shape, panel: 1 }, still);
   // Its line is off to the left, but its start, its name or its vertical line reaches into the picture.
   assert.equal(seen(path([[-15, 500, 0], [-90, 900, 50]])), true);
+  // A click on that name picks it up.
+  const [name] = pathParts(ruler, path([[-15, 500, 0], [-90, 900, 50]]), 7, angleLabels(still)).names;
+  assert.ok(name.x > 0);
+  assert.equal(markAt(ruler, [{ ...path([[-15, 500, 0], [-90, 900, 50]]), panel: 1 }], name, 10, still), 0);
   assert.equal(seen(path([[-400, 500, 0], [-300, 900, 50]])), false);
   assert.equal(seen(path([[300, 1960, 0], [500, 2100, 50]])), false);
   assert.equal(seen(path([[300, 1960, 0], [500, 2100, 50]], { drift: true })), true);

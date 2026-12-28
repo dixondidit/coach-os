@@ -418,6 +418,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   function close(force = false) {
     if (!force && traceRef.current?.length && !window.confirm('Close the mark-up? The path being traced will be lost.')) return;
     if (!force && voiceOver && voiceOver.phase !== 'setup' && !window.confirm('Close the mark-up? The voice-over will be lost.')) return;
+    if (!force) flushSync(settle);
     finished.current = true;
     pause();
     if (dialog.current?.open) dialog.current.close();
@@ -587,20 +588,21 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   async function measureFrame() {
     const element = video.current;
     if (!element || measuring || frameSeconds || suggestedFrame.current || !('requestVideoFrameCallback' in element)) return;
-    const from = position();
+    const from = position(), suggestion = wentTo.current;
     setMeasuring(true);
+    wanted.current = null;
     // Near the end there is too little left to play.
     if (element.duration - from < 0.5) element.currentTime = Math.max(0, element.duration - 0.5);
     // Slowly, so a screen shows every frame of 120 fps footage.
     element.playbackRate = 0.5;
-    await element.play().catch(() => undefined);
-    for (const end = performance.now() + 1500; samples.current.length < 10 && !element.paused && performance.now() < end;) await new Promise(resolve => setTimeout(resolve, 30));
+    void element.play().catch(() => undefined);
+    for (const end = performance.now() + 1500; traceRef.current && samples.current.length < 10 && !element.paused && performance.now() < end;) await new Promise(resolve => setTimeout(resolve, 30));
     element.playbackRate = rate;
     if (finished.current) return;
     pause();
     const measured = frameSecondsFrom(samples.current);
     // Back to where it was, unless the coach went to a suggestion meanwhile. The middle of a 30 fps frame is where two of 60 fps meet, so to the middle of a real one.
-    if (!element.seeking) seekTo(measured ? stepTime(from + measured / 100, 0, measured, element.duration) : from);
+    if (wentTo.current === suggestion) seekTo(measured ? stepTime(from + measured / 100, 0, measured, element.duration) : from);
     setMeasuring(false);
   }
   function stopTrace() {
@@ -775,6 +777,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   }
   function changeMark(index: number, change: { colour: string } | { drift: boolean }) {
     // One in hand would come back as it was.
+    keepAdjusted();
     dropGesture();
     updateActive(history => commitShapes(history, history.shapes.map((shape, at) => at === index ? { ...shape, ...change } as Shape : shape)));
   }
@@ -849,11 +852,11 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   const placeTop = (change: (top: TopStill) => TopStill) => changeOverlay(frame => rearrange(frame, withTop(frame, change(topOf(frame)))));
   const setPanel = (index: number, patch: OverlayPanel) => changeOverlay(frame => ({ ...frame, compare: { ...frame.compare!, panels: frame.compare!.panels.map((panel, at) => at === index ? { ...panel, ...patch } : panel) } }), !('tint' in patch));
   function toggleMovingTop() {
-    commitText();
+    settle();
     letGo();
     setMovingTop(moving => !moving);
   }
-  const flipTop = () => { commitText(); letGo(); placeTop(top => ({ ...top, flip: !top.flip })); };
+  const flipTop = () => { settle(); letGo(); placeTop(top => ({ ...top, flip: !top.flip })); };
   function takeTop(at: Point, touch: boolean) {
     if (!overlaid) return;
     const { reach, slack } = HOLD[touch ? 'touch' : 'mouse'];
@@ -1484,7 +1487,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
             <span className="comm-markup-group">
               <button type="button" aria-pressed={adjustingTop} aria-keyshortcuts="M" title="Move or resize the top still (M)" onClick={toggleMovingTop}>Adjust</button>
               <button type="button" aria-pressed={topStill.flip} aria-keyshortcuts="F" title="Flip the top still (F)" onClick={flipTop}>Flip</button>
-              <button type="button" title="Put the top still back where it was" disabled={!topStill.x && !topStill.y && topStill.scale === 1 && !topStill.flip} onClick={() => { commitText(); letGo(); placeTop(({ opacity }) => ({ ...TOP_STILL, opacity })); }}>Reset</button>
+              <button type="button" title="Put the top still back where it was" disabled={!topStill.x && !topStill.y && topStill.scale === 1 && !topStill.flip} onClick={() => { settle(); letGo(); placeTop(({ opacity }) => ({ ...TOP_STILL, opacity })); }}>Reset</button>
             </span>
             {overlaid.compare.panels.map((panel, index) => {
               const which = index ? 'top' : 'bottom';

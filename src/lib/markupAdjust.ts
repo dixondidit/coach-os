@@ -164,6 +164,8 @@ function toSegment(at: Point, from: Point, to: Point) {
 }
 
 const partsOf = (context: MarkupContext, shape: Extract<Shape, { tool: 'path' }>, still: MarkedStill) => pathParts(context, shape, markupScale(markSize(still)).stroke, angleLabels(still));
+/** The middle and size of each end of a path, and of its name. */
+const pathBoxes = ({ ends, names }: ReturnType<typeof pathParts>) => [...ends.map(({ at, radius }) => ({ ...at, width: radius * 2, height: radius * 2 })), ...names.map(({ x, y, width, font }) => ({ x, y, width, height: font }))];
 
 /** How far a point is from what is drawn of a mark. */
 function distanceTo(context: MarkupContext, shape: Shape, at: Point, still: MarkedStill) {
@@ -183,8 +185,10 @@ function distanceTo(context: MarkupContext, shape: Shape, at: Point, still: Mark
     default: {
       const lines = shape.points.map((point, index) => toSegment(at, shape.points[Math.max(0, index - 1)], point));
       if (shape.tool === 'path') {
-        const { guide } = partsOf(context, shape, still);
-        if (guide) lines.push(toSegment(at, ...guide));
+        const parts = partsOf(context, shape, still);
+        if (parts.guide) lines.push(toSegment(at, ...parts.guide));
+        // With its line carried out of the picture, a name may be all there is to pick it up by.
+        for (const box of pathBoxes(parts)) lines.push(Math.hypot(Math.max(0, Math.abs(at.x - box.x) - box.width / 2), Math.max(0, Math.abs(at.y - box.y) - box.height / 2)));
       }
       if (shape.tool === 'angle') {
         const labels = angleLabels(still);
@@ -223,9 +227,8 @@ export function isSeen(context: MarkupContext, shape: Shape, still: MarkedStill,
     if (Math.abs(x - area.width / 2) < area.width / 2 + labels.font && Math.abs(y - area.height / 2) < area.height / 2 + labels.font / 2) return true;
   }
   if (!only && shape.tool === 'path') {
-    const { ends, names, guide } = partsOf(context, shape, still);
-    const boxes = [...ends.map(({ at, radius }) => ({ ...at, width: radius * 2, height: radius * 2 })), ...names.map(({ x, y, width, font }) => ({ x, y, width, height: font }))];
-    if (boxes.some(({ x, y, width, height }) => Math.abs(x - area.width / 2) < (area.width + width) / 2 && Math.abs(y - area.height / 2) < (area.height + height) / 2)) return true;
+    const parts = partsOf(context, shape, still), { guide } = parts;
+    if (pathBoxes(parts).some(({ x, y, width, height }) => Math.abs(x - area.width / 2) < (area.width + width) / 2 && Math.abs(y - area.height / 2) < (area.height + height) / 2)) return true;
     if (guide && lengthWithin(...guide, area) > 0) return true;
   }
   const mark = moveMark(shape, -area.x, -area.y);

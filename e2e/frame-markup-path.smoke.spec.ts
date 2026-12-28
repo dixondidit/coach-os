@@ -166,17 +166,21 @@ test('Coach traces a dot to the end of the video, corrects it, and finishes and 
 
     // Recoloured, with its vertical line, and one point moved. Each can be undone.
     await button('Yellow').click();
-    await button('Vertical line').click();
-    await expect(button('Vertical line')).toHaveAttribute('aria-pressed', 'true');
     const at = await onScreen(canvas);
     const [from, to] = [at(dotAt(15)), at({ x: dotAt(15).x + 20, y: dotAt(15).y })];
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     await page.mouse.move(to.x, to.y, { steps: 4 });
+    // The point in hand is kept.
+    await button('Vertical line').dispatchEvent('click');
     await page.mouse.up();
+    await expect(button('Vertical line')).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(async () => { const [path] = (await savedStill(page, video))!.shapes; return [path.colour, path.drift, Math.round(path.points[3].x - dotAt(15).x), path.points[3].timeMs]; }).toEqual(['#ffd60a', true, 20, 517]);
     await button('Undo').click();
+    await button('Undo').click();
     await expect.poll(async () => Math.round((await savedStill(page, video))!.shapes[0].points[3].x)).toBe(dotAt(15).x);
+    await page.mouse.click(from.x, from.y);
+    await button('Vertical line').click();
     await page.mouse.click(from.x + 60, from.y + 60);
     const finished = await canvasPicture(canvas);
     await page.screenshot({ path: `${shots}/still.png` });
