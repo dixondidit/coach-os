@@ -555,12 +555,12 @@ test('a path is carried, flipped, moved and reshaped with its frame times, and i
 test('the names of both ends stay readable and in the picture, and any part of a path that shows counts as seen', () => {
   const labels = angleLabels(phone);
   const names = (points: [number, number, number][]) => pathParts(ruler, path(points), 7, labels).names.map(({ text, x, y, width, font }) => ({ text, left: x - width / 2, right: x + width / 2, top: y - font / 2, bottom: y + font / 2 }));
-  // A rep that ends where it began, in the middle and against either edge.
-  for (const x of [540, 4, 1076]) for (const y of [2, 900, 1700]) {
+  // A rep that ends where it began, in the middle and against either edge, or on the floor at the very bottom.
+  for (const x of [540, 4, 1076]) for (const y of [2, 900, 1700, 1918]) {
     const [start, end] = names([[x, y, 0], [x, 600, 50], [x, y, 100]]);
     assert.deepEqual([start.text, end.text], ['Start', 'End']);
     assert.ok(start.right <= end.left || end.right <= start.left || start.bottom <= end.top || end.bottom <= start.top, `${x},${y} overlap`);
-    for (const name of [start, end]) assert.ok(name.left >= 0 && name.right <= 1080 && name.top >= 0, `${x},${y} leaves the picture`);
+    for (const name of [start, end]) assert.ok(name.left >= 0 && name.right <= 1080 && name.top >= 0 && name.bottom <= 1920, `${x},${y} leaves the picture`);
   }
   const still = over([phone, phone], {});
   const seen = (shape: Shape) => isSeen(ruler, { ...shape, panel: 1 }, still);

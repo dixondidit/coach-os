@@ -329,6 +329,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   const [trace, setTraceState] = useState<PathPoint[] | null>(null);
   const setTrace = (clicks: PathPoint[] | null) => { traceRef.current = clicks; setTraceState(clicks); };
   const [stride, setStride] = useState<number>(3);
+  const [measuring, setMeasuring] = useState(false);
   const [zoom, setZoom] = useState<Zoom>(NO_ZOOM);
   // The phone layout folds the reply text away until it is wanted.
   const [replyOpen, setReplyOpen] = useState(false);
@@ -580,6 +581,23 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     pause();
     setError('');
     setTrace([]);
+    void measureFrame();
+  }
+  /** Points are a number of frames apart, and a browser learns how long a frame is only by playing some. */
+  async function measureFrame() {
+    const element = video.current;
+    if (!element || measuring || frameSeconds || suggestedFrame.current || !('requestVideoFrameCallback' in element)) return;
+    const from = position();
+    setMeasuring(true);
+    // Slowly, so a screen shows every frame of 120 fps footage.
+    element.playbackRate = 0.5;
+    await element.play().catch(() => undefined);
+    for (const end = performance.now() + 1500; samples.current.length < 10 && !element.paused && performance.now() < end;) await new Promise(resolve => setTimeout(resolve, 30));
+    element.playbackRate = rate;
+    if (finished.current) return;
+    pause();
+    seekTo(from);
+    setMeasuring(false);
   }
   function stopTrace() {
     if (traceRef.current?.length && !window.confirm('Stop tracing? The points will be lost.')) return;
@@ -589,7 +607,8 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   function tracePoint(at: Point) {
     const clicks = traceRef.current;
     if (!clicks || !duration || sending || grabbing.current) return;
-    const time = Math.min(seen(), lastFrame(frame, duration).time);
+    // The middle of the frame, which rounding cannot put in the one before.
+    const time = stepTime(seen(), 0, frame, duration);
     const next = [...clicks, { x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10, timeMs: Math.round(time * 1000) }];
     if (tracePoints(next, frame).length > PATH_MAX_POINTS) { setError(`A path has up to ${PATH_MAX_POINTS} points. Put this one on a still.`); return; }
     setTrace(next);
@@ -944,18 +963,27 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     const shape = drawing.current;
     const adjustment = adjusting.current;
     const top = holdingTop.current;
+    const kept = event.type === 'pointerup' && keepAdjusted();
     dropGesture();
+    if (kept) return;
     if (top) { if (top.moved && event.type === 'pointerup') placeTop(now => ({ ...now, ...top.place })); else redraw(); return; }
     if (!shape || !active) return;
     if (event.type === 'pointerup') {
       if (adjustment) {
-        if (adjustment.moved && (adjustment.handle ? isAdjusted : isMoved)(adjustment.mark, shape, active)) { updateActive(history => commitShapes(history, history.shapes.map((item, index) => index === adjustment.index ? placedByHand(scratch(), shape, active) : item))); return; }
         // A click on a point of the last angle starts another from the same joint.
         if (!adjustment.moved && adjustment.handle && tool === 'angle') { placePoint(adjustment.handle.at); return; }
       } else if (shape.tool === 'angle') { placePoint(shape.points.at(-1)!); return; }
       else if (isMark(shape, markSize(active))) { addMark(shape); return; }
     }
     redraw();
+  }
+  /** Leaves the mark being adjusted where it is now. False when it is where it was. */
+  function keepAdjusted() {
+    const shape = drawing.current;
+    const adjustment = adjusting.current;
+    if (!shape || !active || !adjustment?.moved || !(adjustment.handle ? isAdjusted : isMoved)(adjustment.mark, shape, active)) return false;
+    updateActive(history => commitShapes(history, history.shapes.map((item, index) => index === adjustment.index ? placedByHand(scratch(), shape, active) : item)));
+    return true;
   }
   function commitText() {
     const entry = textRef.current;
@@ -964,9 +992,10 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     setTextEntry(null);
     if (text) addMark({ tool: 'text', colour, at: entry.at, text });
   }
-  /** Keeps what the coach can see but has not finished: a label still being typed, and a top still not yet let go of. */
+  /** Keeps what the coach can see but has not finished: a label still being typed, and a mark or a top still not yet let go of. */
   function settle() {
     commitText();
+    if (keepAdjusted()) dropGesture();
     const held = holdingTop.current;
     if (held?.moved) placeTop(top => ({ ...top, ...held.place }));
     holdingTop.current = null;
@@ -1212,7 +1241,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       const item = hotkey.kind === 'tool' ? MARKUP_TOOLS[hotkey.index] : null;
       return item ? { run: () => chooseTool(item.tool) } : null;
     }
-    if (!source.url) return null;
+    if (!source.url || measuring) return null;
     switch (hotkey.kind) {
       case 'play': return { run: togglePlay };
       case 'step': return { run: () => step(hotkey.direction), repeats: true };
@@ -1222,7 +1251,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       case 'loopGo': return { run: () => goToLoop(hotkey.edge) };
       case 'loop': return { run: () => setLoop(previous => ({ ...previous, on: !previous.on })) };
       case 'grab': return voiceOver ? null : { run: () => void grab() };
-      case 'trace': return voiceOver || !duration || sending ? null : { run: startTrace };
+      case 'trace': return voiceOver || !loaded || !duration || sending ? null : { run: startTrace };
       default: return null;
     }
   }
@@ -1346,7 +1375,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
             onClick={togglePlay}
           />}
           {voiceOver && <VoiceOverRecorder video={video.current} disabled={sending} keysOff={helpOpen} playedOn={playedOn} onChange={setVoiceOver} onExit={leaveVoiceOver} />}
-          {traced && <PathTracer video={video.current} points={traced} undoable={trace!.length > 0} atLast={atLast} colour={colour} stride={stride} busy={seeking} choices={pathChoices} onPoint={tracePoint} onUndo={undoTrace} onStride={setStride} onPlace={timeMs => void placeTrace(timeMs)} onStop={stopTrace} />}
+          {traced && <PathTracer video={video.current} points={traced} undoable={trace!.length > 0} atLast={atLast} colour={colour} stride={stride} busy={seeking || measuring} locked={!loaded || sending} choices={pathChoices} onPoint={tracePoint} onUndo={undoTrace} onStride={setStride} onPlace={timeMs => void placeTrace(timeMs)} onStop={stopTrace} />}
           {source.url && !voiceOver?.take && <div className="comm-markup-controls">
             <div className="comm-markup-scrub">
               <div className="comm-markup-track" aria-hidden="true">
@@ -1381,7 +1410,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
               <button type="button" disabled={!duration || markSaving || seeking || marks?.startMs == null} onClick={() => void markMovement('endMs')}>Set end here</button>
             </span>}
             {!voiceOver && !trace && <button type="button" className="comm-primary comm-markup-grab" aria-keyshortcuts="G" title="Grab frame (G)" disabled={!loaded || seeking || source.state !== 'ready'} onClick={() => void grab()}>Grab frame</button>}
-            {!voiceOver && !trace && <button type="button" className="comm-markup-trace" aria-keyshortcuts="T" title="Follow one point through the video (T)" disabled={source.state !== 'ready' || !duration || sending} onClick={startTrace}>Trace path</button>}
+            {!voiceOver && !trace && <button type="button" className="comm-markup-trace" aria-keyshortcuts="T" title="Follow one point through the video (T)" disabled={!loaded || source.state !== 'ready' || !duration || sending} onClick={startTrace}>Trace path</button>}
             {!voiceOver && !trace && <button type="button" className="comm-markup-record" disabled={source.state !== 'ready' || !duration} onClick={startVoiceOver}>Record voice-over</button>}
           </div>}
           {grabbed && <div className="comm-markup-grabbed" role="group" aria-label="Grabbed frames">

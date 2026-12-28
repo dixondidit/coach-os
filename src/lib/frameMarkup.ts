@@ -95,7 +95,7 @@ export function angleDegrees([first, middle, last]: readonly Point[]) {
 }
 
 /** How an angle's degrees are written: their size, and the areas they stay inside. With `loose`, those of an angle carried out of the picture go with it. */
-export type AngleLabels = { font: number; areas: readonly Area[]; loose?: boolean };
+export type AngleLabels = { font: number; areas: readonly (Area & { foot?: number })[]; loose?: boolean };
 
 /** The centre of an angle's degrees: outside the angle, clear of the limbs it measures, and inside its picture. */
 export function angleLabelAt([first, middle, last]: readonly Point[], { font, areas, loose }: AngleLabels): Point {
@@ -202,8 +202,9 @@ export function pathParts(context: Pick<MarkupContext, 'font' | 'measureText'>, 
     const across = (way: number) => point.x + way * (ring + font * 0.4 + width / 2);
     const fits = (way: number) => !area || (across(way) - width / 2 >= area.x && across(way) + width / 2 <= area.x + area.width);
     const way = fits(side) || !fits(-side) ? side : -side;
-    // A point outside the picture takes its name with it.
-    const within = (y: number, margin: number) => !area || areaDistance(point, area) ? y : Math.max(area.y + margin, Math.min(area.y + area.height - margin, y));
+    // A point outside the picture takes its name with it. One on the strip for the note, such as a foot on the floor, is inside.
+    const outside = !area || areaDistance(point, { ...area, height: area.height + (area.foot ?? 0) }) > 0;
+    const within = (y: number, margin: number) => outside ? y : Math.max(area.y + margin, Math.min(area.y + area.height - margin, y));
     return { text, way, width, font, x: across(way), y: within(point.y, font * 0.6), within };
   };
   const side = first.x <= last.x ? -1 : 1;
@@ -441,10 +442,11 @@ const stillAreas = (still: MarkedStill): Area[] => still.compare && still.compar
  * An angle's degrees go in its own picture, clear of the note `drawStill` puts
  * along the bottom. They are a thirtieth of the still's width at least, about
  * 12 pixels on a phone, where two landscape pictures side by side shrink a lot.
+ * `foot` is the strip kept for the note.
  */
 export function angleLabels(still: MarkedStill): AngleLabels {
   const font = Math.max(markupScale(markSize(still)).font, Math.round(still.width / 30));
-  return { font, areas: stillAreas(still).map(area => ({ ...area, height: Math.min(area.height, still.height - font * 1.4 - area.y) })), loose: still.compare?.layout === 'overlay' };
+  return { font, areas: stillAreas(still).map(area => { const height = Math.min(area.height, still.height - font * 1.4 - area.y); return { ...area, height, foot: area.height - height }; }), loose: still.compare?.layout === 'overlay' };
 }
 
 /** The whole degrees of every angle, listed by the picture it is in. In an overlay that is the still it belongs to, however that one is moved, resized or flipped. */

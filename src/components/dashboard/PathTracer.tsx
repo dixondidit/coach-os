@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { PATH_STRIDES, drawShapes, stillPoint, type PathPoint, type Point } from '../../lib/frameMarkup';
+import { PATH_STRIDES, drawStill, stillInBox, stillPoint, type PathPoint, type Point } from '../../lib/frameMarkup';
 import { drawHandles } from '../../lib/markupAdjust';
 import { recordingSize } from '../../lib/voiceOverRecording';
 
@@ -13,7 +13,7 @@ export type PathChoice = { timeMs: number; label: string; thumb: string };
  * markup moves the video on, and the finished path goes on the still they
  * choose. Points are in the video's own pixels.
  */
-export default function PathTracer({ video, points, undoable, atLast, colour, stride, busy, choices, onPoint, onUndo, onStride, onPlace, onStop }: {
+export default function PathTracer({ video, points, undoable, atLast, colour, stride, busy, locked, choices, onPoint, onUndo, onStride, onPlace, onStop }: {
   video: HTMLVideoElement | null;
   points: readonly PathPoint[];
   undoable: boolean;
@@ -23,6 +23,8 @@ export default function PathTracer({ video, points, undoable, atLast, colour, st
   stride: number;
   /** The video is on its way to another frame. */
   busy: boolean;
+  /** The stills cannot change now. */
+  locked: boolean;
   choices: PathChoice[];
   onPoint: (at: Point) => void;
   onUndo: () => void;
@@ -33,7 +35,7 @@ export default function PathTracer({ video, points, undoable, atLast, colour, st
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   // The pointer that is down, and where it is. A second finger drops it until all have lifted.
-  const aim = useRef<{ id: number; at: Point; touch: boolean } | null>(null);
+  const aim = useRef<{ id: number; at: Point; time: number; touch: boolean } | null>(null);
   const fingers = useRef(new Set<number>());
   const [size] = useState(() => recordingSize({ width: video?.videoWidth ?? 0, height: video?.videoHeight ?? 0 }));
   /** The video's pixels to one of the canvas's. */
@@ -48,12 +50,12 @@ export default function PathTracer({ video, points, undoable, atLast, colour, st
       handle = requestAnimationFrame(paint);
       const element = canvas.current;
       // Not while a still is shown instead.
-      if (!element?.offsetParent || !video) return;
+      if (!element?.offsetParent || !video || video.readyState < 2) return;
       const context = element.getContext('2d')!;
-      if (video.readyState >= 2) context.drawImage(video, 0, 0, element.width, element.height);
-      const screen = element.width / element.getBoundingClientRect().width;
+      context.drawImage(video, 0, 0, element.width, element.height);
+      const screen = 1 / (stillInBox(element.getBoundingClientRect(), element).scaleX || 1);
       const path = drawn.current.points.map(point => ({ ...point, x: point.x / share.x, y: point.y / share.y }));
-      if (path.length) drawShapes(context, [{ tool: 'path', colour: drawn.current.colour, points: path }], element);
+      if (path.length) drawStill(context, [{ tool: 'path', colour: drawn.current.colour, points: path }], element);
       drawHandles(context, path, 3 * screen);
       const held = aim.current;
       if (!held) return;
@@ -83,22 +85,24 @@ export default function PathTracer({ video, points, undoable, atLast, colour, st
     if (fingers.current.size > 1) { aim.current = null; return; }
     if (aim.current || !video) return;
     // Aimed at a frame that is already on its way out.
-    if (video.seeking) return;
+    if (busy || video.seeking) return;
     if (!video.paused) { video.pause(); return; }
-    aim.current = { id: event.pointerId, at: pointAt(event), touch };
+    aim.current = { id: event.pointerId, at: pointAt(event), time: video.currentTime, touch };
   }
   function pointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
     if (aim.current?.id === event.pointerId) aim.current.at = pointAt(event);
   }
   function pointerUp(event: React.PointerEvent<HTMLCanvasElement>) {
     fingers.current.delete(event.pointerId);
-    if (aim.current?.id !== event.pointerId) return;
+    const held = aim.current;
+    if (held?.id !== event.pointerId) return;
     aim.current = null;
     const { x, y } = pointAt(event);
-    if (event.type === 'pointerup') onPoint({ x: x * share.x, y: y * share.y });
+    // Not if a key moved the video on while it was down.
+    if (event.type === 'pointerup' && video?.paused && !video.seeking && video.currentTime === held.time) onPoint({ x: x * share.x, y: y * share.y });
   }
 
-  const ready = points.length > 1 && !busy;
+  const ready = points.length > 1 && !locked;
   return <div className="comm-tracer">
     <div className="comm-markup-canvas">
       <canvas
@@ -125,8 +129,8 @@ export default function PathTracer({ video, points, undoable, atLast, colour, st
       <button type="button" aria-label="Stop tracing" onClick={onStop}>Stop<span className="comm-markup-word"> tracing</span></button>
     </div>
     <div className="comm-tracer-bar comm-tracer-stills" role="group" aria-label="Put the path on">
-      <button type="button" className="comm-primary" disabled={!ready} onClick={() => onPlace()}>Put it on this frame</button>
-      {choices.map(choice => <button key={choice.timeMs} type="button" disabled={points.length < 2} aria-label={`Put it on ${choice.label}`} title={choice.label} onClick={() => onPlace(choice.timeMs)}><img src={choice.thumb} alt="" /><span>{choice.label}</span></button>)}
+      <button type="button" className="comm-primary" disabled={!ready || busy} onClick={() => onPlace()}>Put it on this frame</button>
+      {choices.map(choice => <button key={choice.timeMs} type="button" disabled={!ready} aria-label={`Put it on ${choice.label}`} title={choice.label} onClick={() => onPlace(choice.timeMs)}><img src={choice.thumb} alt="" /><span>{choice.label}</span></button>)}
     </div>
   </div>;
 }

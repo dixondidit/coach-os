@@ -21,7 +21,7 @@ const shots = 'test-results/frame-markup-path';
 const question = 'Is my bar path straight?';
 
 /** A client whose processed video is archived on disk. */
-async function seed(request: APIRequestContext) {
+async function seed(request: APIRequestContext, fps?: number) {
   const email = `e2e-path-${randomUUID().slice(0, 8)}@example.com`;
   await registerClientFixture(request, email);
   const sent = await request.post(`${app}/api/communication?impersonate=${encodeURIComponent(email)}`, { headers: { Origin: app }, data: { action: 'send', messageId: randomUUID(), body: question } });
@@ -35,7 +35,7 @@ async function seed(request: APIRequestContext) {
   db.close();
   const archiveDir = path.join('tools', 'coach-os', '.session-data', 'client-videos', email);
   await mkdir(archiveDir, { recursive: true });
-  await movingDotFootage(path.join(archiveDir, `${messageId}.mp4`));
+  await movingDotFootage(path.join(archiveDir, `${messageId}.mp4`), fps);
   return { email, messageId, conversationId, archiveDir };
 }
 type Seeded = Awaited<ReturnType<typeof seed>>;
@@ -56,10 +56,10 @@ async function savedStill(page: Page, { email, messageId }: Seeded, index = 0) {
 }
 
 /** The frame the video shows, once it has arrived there. */
-const frameShown = (dialog: Locator) => dialog.locator('video[aria-label="Client video"]').evaluate((element, fps) => {
+const frameShown = (dialog: Locator, rate: number = DOT.fps) => dialog.locator('video[aria-label="Client video"]').evaluate((element, fps) => {
   const video = element as HTMLVideoElement;
   return video.seeking || !video.paused ? null : Math.floor(video.currentTime * fps + 1e-6);
-}, DOT.fps);
+}, rate);
 /** Where the dot's middle is in the frame shown, by looking at the picture. */
 const findDot = (dialog: Locator) => dialog.locator('video[aria-label="Client video"]').evaluate(async element => {
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -234,11 +234,35 @@ test('Coach traces a dot to the end of the video, corrects it, and finishes and 
     await press('Arrow');
     await other.screenshot({ path: `${shots}/overlay.png` });
     const preview = await canvasPicture(still);
-    await press('Send still');
+    // Sent with a point still in hand, which goes as it is seen.
+    const point = (await onScreen(still))(pair.shapes[1].points[1]);
+    await other.mouse.move(point.x, point.y);
+    await other.mouse.down();
+    await other.mouse.move(point.x + 12, point.y, { steps: 3 });
+    const saved = other.waitForRequest(item => item.method() === 'POST' && new URL(item.url()).pathname === '/api/client-communication/drafts');
+    await there.getByRole('button', { name: 'Send still', exact: true }).dispatchEvent('click');
+    await saved;
     await expect(other.getByText('Reply sent.', { exact: true })).toBeVisible({ timeout: 20_000 });
     expect(await sentAgainst(other, uploads[0], preview)).toBeLessThan(6);
   } finally {
     await elsewhere.close();
+    await rm(video.archiveDir, { recursive: true, force: true });
+  }
+});
+
+test('One frame at a time is one frame of 60 fps footage that has not been played', async ({ page, request }) => {
+  const video = await seed(request, 60);
+  try {
+    const dialog = await openMarkup(page, video);
+    await dialog.getByRole('button', { name: 'Trace path', exact: true }).click();
+    await dialog.getByRole('button', { name: '1 frame', exact: true }).click();
+    for (const frame of [0, 1, 2]) {
+      await expect.poll(() => frameShown(dialog, 60)).toBe(frame);
+      const at = (await onScreen(dialog.getByLabel('Client video. Click the point to follow.')))(await findDot(dialog));
+      await page.mouse.click(at.x, at.y);
+    }
+    await expect.poll(() => frameShown(dialog, 60)).toBe(3);
+  } finally {
     await rm(video.archiveDir, { recursive: true, force: true });
   }
 });
