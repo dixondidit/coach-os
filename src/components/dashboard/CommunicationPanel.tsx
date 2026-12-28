@@ -1469,7 +1469,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
                   later={later}
                   brief={brief && (player => <Suspense fallback={null}><ReviewBrief
                     brief={brief} open={!currentThread?.addressed_at && index > answeredThrough} busy={busy}
-                    about={JSON.stringify([message.video?.context, brief.preparedAt])}
+                    about={JSON.stringify([messages.map(({ video }) => video?.context), brief.preparedAt])}
                     loadFacts={() => attachmentRequest(attachmentUrl('videos', message.id, '/brief'), undefined, 'The workout and previous video could not load.') as Promise<BriefFacts>}
                     loadPlayback={loadPlayback} archiveUrl={messageId => String(attachmentUrl('videos', messageId, '/archive'))}
                     onShow={player.show} onCompare={player.compare}

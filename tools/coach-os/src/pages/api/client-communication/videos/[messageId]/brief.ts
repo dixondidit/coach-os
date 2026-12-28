@@ -90,9 +90,8 @@ export const POST: APIRoute = async (context) => {
       case 'write': {
         requireOptIn();
         const given = parseBrief(body.brief);
-        const dryRun = body.dryRun === true;
-        // Before the Worker is asked: a client erased from here on takes this place with them.
-        if (!dryRun) videoBriefs.reserve(email, messageId);
+        // Before the Worker is asked: erasing the client from here on takes this away.
+        const reserved = body.dryRun === true ? null : videoBriefs.reserve(email);
         try {
           const times = [...given.repsMs, ...given.checks.map(({ timeMs }) => timeMs)];
           const archived = times.length ? await archivedSeconds(email, messageId) : null;
@@ -105,8 +104,8 @@ export const POST: APIRoute = async (context) => {
             exercise: suggestion(given.exercise, source),
             repsMs: [...given.repsMs].sort((a, b) => a - b),
             checks: [...given.checks].sort((a, b) => a.timeMs - b.timeMs),
-          }, { dryRun }));
-        } finally { if (!dryRun) videoBriefs.release(email, messageId); }
+          }, reserved ? { reserved } : { dryRun: true }));
+        } finally { if (reserved) videoBriefs.release(reserved); }
       }
       case 'dismiss': return sessionResponse({ brief: videoBriefs.dismiss(email, messageId, body.streamUid, body.lines) });
       default: throw new SessionValidationError('Unknown brief action');

@@ -28,7 +28,7 @@ function Work({ exercise }: { exercise: BriefExercise }) {
  * Coach OS only (issue #85): what an agent gathered about this video, for the
  * coach alone. The times move the video, and nothing here enters a reply. What
  * was prescribed, logged and said before is looked up as it opens, and again
- * when the coach changes the exercise (`about`).
+ * when the coach changes the exercise of a video in the thread (`about`).
  */
 export default function ReviewBrief({ brief, open, about, busy, loadFacts, loadPlayback, archiveUrl, onShow, onCompare, onConfirm, onDismiss }: {
   brief: VideoBrief;

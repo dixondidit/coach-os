@@ -297,8 +297,11 @@ test('no brief is in what the client app gets, and erasing the client removes ev
     .find(({ place }) => place === 'sessions.sqlite client_video_briefs')?.count;
   const gone = () => { for (const table of ['client_message_images', 'client_message_videos', 'client_messages', 'client_conversations']) sql.exec(`DELETE FROM ${table}`); };
   // Erased while one is on its way: nothing is left of it.
-  meanwhile = () => { gone(); assert.equal(erase(true), 3); };
+  // Another one starting right after does not let the first one through.
+  let other: Promise<unknown> = Promise.resolve();
+  meanwhile = () => { gone(); assert.equal(erase(true), 3); other = assert.rejects(writeBriefOf(deps, second, 'uid-new', { ...nothing, question: 'Later' }), /no such video/); };
   await assert.rejects(writeBrief(deps, second, { ...nothing, question: 'Late' }), /was erased/);
+  await other;
   assert.equal(erase(false), undefined);
   // Nor does a page left open bring one back.
   assert.equal(await dismissOn('uid-new', 4, 'question'), null);
