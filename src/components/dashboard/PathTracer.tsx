@@ -71,10 +71,10 @@ export default function PathTracer({ video, points, undoable, atLast, colour, st
     return () => cancelAnimationFrame(handle);
   }, [video]);
 
-  function pointAt(event: React.PointerEvent<HTMLCanvasElement>): Point {
+  function pointAt(event: React.PointerEvent<HTMLCanvasElement>) {
     const element = canvas.current!;
     const { x, y } = stillPoint({ x: event.clientX, y: event.clientY }, element.getBoundingClientRect(), element);
-    return { x: Math.min(element.width, Math.max(0, x)), y: Math.min(element.height, Math.max(0, y)) };
+    return { inside: x >= 0 && y >= 0 && x <= element.width && y <= element.height, x: Math.min(element.width, Math.max(0, x)), y: Math.min(element.height, Math.max(0, y)) };
   }
   function pointerDown(event: React.PointerEvent<HTMLCanvasElement>) {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
@@ -87,7 +87,10 @@ export default function PathTracer({ video, points, undoable, atLast, colour, st
     // Aimed at a frame that is already on its way out.
     if (busy || video.seeking) return;
     if (!video.paused) { video.pause(); return; }
-    aim.current = { id: event.pointerId, at: pointAt(event), time: video.currentTime, touch };
+    const at = pointAt(event);
+    // The bars beside the video on a phone are no part of it.
+    if (!at.inside) return;
+    aim.current = { id: event.pointerId, at, time: video.currentTime, touch };
   }
   function pointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
     if (aim.current?.id === event.pointerId) aim.current.at = pointAt(event);

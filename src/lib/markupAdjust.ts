@@ -146,6 +146,8 @@ const seenLength = (shape: Shape, still: Size) => shape.tool === 'text' ? Infini
  * One that was already smaller than the usual minimum can lose up to half of what it has left.
  */
 export function isAdjusted(before: Shape, after: Shape, still: MarkedStill) {
+  // Its ends show even where it has no length, and the point in hand stays in the picture.
+  if (after.tool === 'path') return true;
   const minimum = markMinimum(after, markSize(still));
   return markLength(after) >= Math.min(minimum, markLength(before) / 2) && seenLength(after, still) >= Math.min(minimum, seenLength(before, still) / 2);
 }

@@ -540,7 +540,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   // Dropped at the end of the video, it stays there: playing on would start again from the beginning.
   resume.current = () => { if (loop.on || position() < duration - frame) play(true); };
   useEffect(() => {
-    if (!playing || !loop.on) return;
+    if (!playing || !loop.on || measuring) return;
     let handle = 0;
     const check = () => {
       const shown = onScreen.current;
@@ -552,7 +552,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     };
     handle = requestAnimationFrame(check);
     return () => cancelAnimationFrame(handle);
-  }, [playing, loop, frame, rate, duration]);
+  }, [playing, loop, frame, rate, duration, measuring]);
 
   /** A suggestion is the middle of its frame already, so the video goes exactly there. */
   function goToSuggestion(timeMs: number) {
@@ -589,6 +589,8 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     if (!element || measuring || frameSeconds || suggestedFrame.current || !('requestVideoFrameCallback' in element)) return;
     const from = position();
     setMeasuring(true);
+    // Near the end there is too little left to play.
+    if (element.duration - from < 0.5) element.currentTime = Math.max(0, element.duration - 0.5);
     // Slowly, so a screen shows every frame of 120 fps footage.
     element.playbackRate = 0.5;
     await element.play().catch(() => undefined);
@@ -596,7 +598,9 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     element.playbackRate = rate;
     if (finished.current) return;
     pause();
-    seekTo(from);
+    const measured = frameSecondsFrom(samples.current);
+    // Back to where it was, unless the coach went to a suggestion meanwhile. The middle of a 30 fps frame is where two of 60 fps meet, so to the middle of a real one.
+    if (!element.seeking) seekTo(measured ? stepTime(from + measured / 100, 0, measured, element.duration) : from);
     setMeasuring(false);
   }
   function stopTrace() {
@@ -1060,7 +1064,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   async function compareWith(other: { frame: Frame } | { still: LibraryStill }, first = active) {
     if (!first || first.compare || !loaded || sending || composing.current) return;
     composing.current = 'compare';
-    commitText();
+    settle();
     letGo();
     setError('');
     try {
@@ -1105,7 +1109,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     const frame = active;
     if (!frame?.compare || frame.compare.layout === layout || !loaded || sending || composing.current) return;
     composing.current = 'layout';
-    commitText();
+    settle();
     letGo();
     setLayoutNote(null);
     try {
@@ -1202,7 +1206,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   }
 
   function show(next: 'video' | number) {
-    commitText();
+    settle();
     setComparing(false);
     // A stroke still being drawn belongs to the still it was started on.
     if (next !== view) { letGo(); setMovingTop(false); setLayoutNote(null); }
@@ -1371,12 +1375,12 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
             onPause={event => { if (!event.currentTarget.ended) running.current = false; setPlaying(false); }}
             onSeeking={() => { setSeeking(true); samples.current = []; onScreen.current = null; }}
             onSeeked={event => seeked(event.currentTarget)}
-            onEnded={() => { if (loop.on && running.current) { toLoopStart(); play(true); } else running.current = false; }}
+            onEnded={() => { if (loop.on && running.current && !measuring) { toLoopStart(); play(true); } else running.current = false; }}
             onClick={togglePlay}
           />}
           {voiceOver && <VoiceOverRecorder video={video.current} disabled={sending} keysOff={helpOpen} playedOn={playedOn} onChange={setVoiceOver} onExit={leaveVoiceOver} />}
           {traced && <PathTracer video={video.current} points={traced} undoable={trace!.length > 0} atLast={atLast} colour={colour} stride={stride} busy={seeking || measuring} locked={!loaded || sending} choices={pathChoices} onPoint={tracePoint} onUndo={undoTrace} onStride={setStride} onPlace={timeMs => void placeTrace(timeMs)} onStop={stopTrace} />}
-          {source.url && !voiceOver?.take && <div className="comm-markup-controls">
+          {source.url && !voiceOver?.take && <div className="comm-markup-controls" inert={measuring}>
             <div className="comm-markup-scrub">
               <div className="comm-markup-track" aria-hidden="true">
                 {(loop.on || loop.start !== null || loop.end !== null) && <span className="comm-markup-loop" data-on={loop.on || undefined} style={{ left: `${share(looped.start)}%`, right: `${100 - share(looped.end)}%` }} />}

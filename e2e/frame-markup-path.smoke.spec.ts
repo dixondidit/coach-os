@@ -231,18 +231,24 @@ test('Coach traces a dot to the end of the video, corrects it, and finishes and 
       expect(pair.shapes[index].panel).toBe(1);
       expectDotPath(pair.shapes[index].points.map(point => ({ ...point, x: DOT.width - point.x })), [...frames]);
     }
-    await press('Arrow');
     await other.screenshot({ path: `${shots}/overlay.png` });
-    const preview = await canvasPicture(still);
-    // Sent with a point still in hand, which goes as it is seen.
-    const point = (await onScreen(still))(pair.shapes[1].points[1]);
-    await other.mouse.move(point.x, point.y);
+    // Sent with a point still in hand, it goes as it is seen, and no draft of it stays behind.
+    const place = await onScreen(still);
+    const [held, target] = [place(pair.shapes[1].points[1]), place({ x: pair.shapes[1].points[1].x + 30, y: pair.shapes[1].points[1].y })];
+    await other.mouse.move(held.x, held.y);
     await other.mouse.down();
-    await other.mouse.move(point.x + 12, point.y, { steps: 3 });
-    const saved = other.waitForRequest(item => item.method() === 'POST' && new URL(item.url()).pathname === '/api/client-communication/drafts');
+    await other.mouse.move(target.x, target.y, { steps: 3 });
+    const preview = await canvasPicture(still);
+    const saves: { action: string; content?: { frames: Saved[] } }[] = [];
+    other.on('request', item => { if (item.method() === 'POST' && new URL(item.url()).pathname === '/api/client-communication/drafts' && !item.headers()['content-type']?.startsWith('multipart')) saves.push(item.postDataJSON()); });
     await there.getByRole('button', { name: 'Send still', exact: true }).dispatchEvent('click');
-    await saved;
     await expect(other.getByText('Reply sent.', { exact: true })).toBeVisible({ timeout: 20_000 });
+    const [save] = saves.filter(item => item.action === 'save');
+    expect(save.content!.frames[0].shapes[1].points[1].x - pair.shapes[1].points[1].x).toBeCloseTo(30, 0);
+    // Longer than an autosave waits.
+    await other.waitForTimeout(1_000);
+    expect(saves.filter(item => item.action === 'save')).toHaveLength(1);
+    expect(await savedStill(other, video)).toBeUndefined();
     expect(await sentAgainst(other, uploads[0], preview)).toBeLessThan(6);
   } finally {
     await elsewhere.close();
@@ -254,8 +260,14 @@ test('One frame at a time is one frame of 60 fps footage that has not been playe
   const video = await seed(request, 60);
   try {
     const dialog = await openMarkup(page, video);
-    await dialog.getByRole('button', { name: 'Trace path', exact: true }).click();
-    await dialog.getByRole('button', { name: '1 frame', exact: true }).click();
+    const press = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
+    // Started where nothing is left to play, it still knows the frame before the last.
+    await press('Forward 2 seconds');
+    await press('Trace path');
+    await press('1 frame');
+    await press('Previous frame');
+    await expect.poll(() => frameShown(dialog, 60)).toBe(28);
+    await press('Back 2 seconds');
     for (const frame of [0, 1, 2]) {
       await expect.poll(() => frameShown(dialog, 60)).toBe(frame);
       const at = (await onScreen(dialog.getByLabel('Client video. Click the point to follow.')))(await findDot(dialog));
@@ -281,6 +293,10 @@ test.describe('on a phone', () => {
       await tap('Trace path');
       await tap('10 frames');
       const box = (await picture.boundingBox())!;
+      // The bar beside the video is no part of it.
+      await expect.poll(() => frameShown(dialog)).toBe(0);
+      await page.touchscreen.tap(box.x + 6, box.y + box.height / 2);
+      await expect(dialog.getByText('Click one point')).toBeVisible();
       for (const frame of [0, 10, 20, 29]) {
         await expect.poll(() => frameShown(dialog)).toBe(frame);
         const at = (await onScreen(picture))(await findDot(dialog));

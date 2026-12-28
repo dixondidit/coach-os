@@ -547,6 +547,8 @@ test('a path is carried, flipped, moved and reshaped with its frame times, and i
   assert.deepEqual(reshapeMark(ruler, travelled, 1, { x: 280, y: 910 }, phone, false), { ...travelled, points: [travelled.points[0], { x: 280, y: 910, timeMs: 200 }, travelled.points[2]] });
   assert.deepEqual((moveMark(travelled, 5, -5) as typeof travelled).points[0], { x: 205, y: 1495, timeMs: 100 });
   assert.equal(isMark(path([[1, 1, 0]]), phone), false);
+  // A point that never moved can be put back on the one before.
+  assert.equal(isAdjusted(path([[50, 50, 0], [90, 50, 33]]), path([[50, 50, 0], [50, 50, 33]]), phone), true);
   // Its vertical line picks it up too, and nothing beside it does.
   assert.equal(markAt(ruler, [travelled], { x: 200, y: 400 }, 10, phone), 0);
   assert.equal(markAt(ruler, [{ ...travelled, drift: false }], { x: 200, y: 400 }, 10, phone), null);
