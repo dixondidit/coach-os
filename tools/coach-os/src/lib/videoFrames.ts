@@ -39,7 +39,7 @@ export async function readVideoFrames(path: string): Promise<VideoFrames> {
   if (!shown.length) throw new Error('This file has no video frames');
   const starts = shown.map(({ at }) => at);
   const last = shown.at(-1)!;
-  const frameSeconds = steadyFrame(starts) ?? DEFAULT_FRAME_SECONDS;
+  const frameSeconds = steadyFrame(starts) || DEFAULT_FRAME_SECONDS;
   return { starts, end: last.at + (last.lasts || frameSeconds), frameSeconds, offset };
 }
 

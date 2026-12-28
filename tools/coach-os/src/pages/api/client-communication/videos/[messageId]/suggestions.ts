@@ -47,10 +47,9 @@ export const POST: APIRoute = async (context) => {
         const [video] = (await reviewVideos({ email, messageId })).videos;
         if (!video) throw new SessionNotFoundError('This client has no such video ready to play');
         const latest = Math.max(...suggestions.flatMap(({ timesMs }) => timesMs)) / 1000;
-        let seconds = video.durationSeconds ?? 0;
-        // Stream may round the length down or not give one. The archive copy, which the coach's browser plays, then says.
-        if (latest >= seconds) seconds = await readVideoFrames(clientVideoArchivePath(clientVideosDir(), email, messageId)!).then(({ end }) => end, () => seconds);
-        if (latest >= seconds) throw new SessionValidationError(seconds ? `The video is ${seconds} seconds long; suggest a still inside it` : 'The length of this video is not known yet. Archive it first');
+        // The archive copy, which the coach's browser plays, says how long it is. Stream rounds, and stands in when there is no copy or no FFmpeg here.
+        const seconds = await readVideoFrames(clientVideoArchivePath(clientVideosDir(), email, messageId)!).then(({ end }) => end, () => video.durationSeconds ?? 0);
+        if (latest >= seconds) throw new SessionValidationError(seconds ? `The video is ${Number(seconds.toFixed(2))} seconds long; suggest a still inside it` : 'The length of this video is not known yet. Archive it first');
         return sessionResponse(videoSuggestions.suggest(email, messageId, suggestions, { dryRun }));
       }
       case 'withdraw':

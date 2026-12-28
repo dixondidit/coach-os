@@ -111,6 +111,9 @@ function ShortcutList({ video, onClose }: { video: boolean; onClose: () => void 
   </dialog>;
 }
 
+/** Which still came from which suggested time, by draft, for when the coach closes this and resumes. Apart from the draft, so it lasts as long as the page. */
+const grabbedForDraft = new Map<string, Record<number, number>>();
+
 /**
  * Coach OS frame markup (issue #289, map #286). The coach opens a client's video
  * from its message, slows it down, steps it frame by frame, grabs up to four
@@ -238,7 +241,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   suggestedFrame.current = suggestions[0]?.frameSeconds ?? suggestedFrame.current;
   // The suggested time the coach went to and has yet to grab from, and the still grabbed there or a few steps away.
   const wentTo = useRef<number | null>(null);
-  const [grabbedFor, setGrabbedFor] = useState<Record<number, number>>({});
+  const [grabbedFor, setGrabbedFor] = useState<Record<number, number>>(() => grabbedForDraft.get(draft.key) ?? {});
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -468,7 +471,10 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   function addedFromSuggestion(timeMs: number) {
     const suggested = wentTo.current;
     wentTo.current = null;
-    if (suggested !== null && Math.abs(timeMs - suggested) <= SUGGESTION_STEP_MS) setGrabbedFor(previous => ({ ...previous, [suggested]: timeMs }));
+    if (suggested === null || Math.abs(timeMs - suggested) > SUGGESTION_STEP_MS) return;
+    const next = { ...grabbedFor, [suggested]: timeMs };
+    grabbedForDraft.set(draft.key, next);
+    setGrabbedFor(next);
   }
   async function dismissSuggestions(ids: string[]) {
     setDismissing({ busy: true, failure: '' });
@@ -484,8 +490,10 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     setError('');
     const timeMs = Math.round(element.currentTime * 1000);
     const existing = frames.find(frame => frame.timeMs === timeMs || frame.compare?.panels.some(panel => panel.timeMs === timeMs));
-    if (existing) { addedFromSuggestion(timeMs); setView(existing.timeMs); return; }
-    if (frames.length >= MARKUP_MAX_FRAMES) { setError(`A reply carries up to ${MARKUP_MAX_FRAMES} stills. Remove one to grab another.`); return; }
+    if (!existing && frames.length >= MARKUP_MAX_FRAMES) { setError(`A reply carries up to ${MARKUP_MAX_FRAMES} stills. Remove one to grab another.`); return; }
+    // Before the picture is made, when the coach may already be on the way to another suggestion.
+    addedFromSuggestion(timeMs);
+    if (existing) { setView(existing.timeMs); return; }
     const capture = Object.assign(document.createElement('canvas'), { width: element.videoWidth, height: element.videoHeight });
     capture.getContext('2d')!.drawImage(element, 0, 0, capture.width, capture.height);
     grabbing.current = true;
@@ -494,7 +502,6 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       bitmaps.current.set(timeMs, await createImageBitmap(capture));
       const frame: Frame = { timeMs, width: capture.width, height: capture.height, image, thumb: URL.createObjectURL(image), history: emptyHistory() };
       setFrames(previous => [...previous, frame].sort((a, b) => a.timeMs - b.timeMs));
-      addedFromSuggestion(timeMs);
       setView(timeMs);
     } catch (failure) { setError((failure as Error).message); }
     finally { grabbing.current = false; }

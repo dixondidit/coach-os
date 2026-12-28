@@ -100,6 +100,10 @@ for (const fps of [30, 60]) test(`stills suggested by command show the intended 
       await expect(go(index)).toHaveAccessibleName(/, added:/);
     }
     if (fps === 60) await page.screenshot({ path: `${shots}/four-stills.png` });
+    // Closed and resumed, a still grabbed a step away is still the suggestion's.
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await message.getByRole('button', { name: 'Resume mark-up' }).click();
+    await expect(go(1)).toHaveAccessibleName(/, added:/);
   } finally { await rm(video.archiveDir, { recursive: true, force: true }); }
 });
 

@@ -140,7 +140,9 @@ test('an agent suggests up to 8 stills inside the video, and suggesting again re
   // The route holds the same lines for a caller that skips the command.
   const direct = (timesMs: number[]) => coachOs(new URL(`${origin}/api/client-communication/videos/${SIXTY}/suggestions?email=${encodeURIComponent(CLIENT)}`) as never, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'suggest', suggestions: timesMs.map(time => ({ timesMs: [time], reason: 'x', frameSeconds: 1 / 60 })) }) });
   for (const times of [[3000], [3050], [1, 2, 3, 4, 5, 6, 7, 8, 9], []]) assert.equal((await direct(times)).status, 400);
-  // Stream may round the length down or give none. The archive copy then says.
+  // The archive copy says how long the video is; Stream may round either way or give nothing.
+  videos[1].seconds = 3.05;
+  assert.equal((await direct([3025])).status, 400);
   for (const seconds of [2.95, null]) {
     videos[1].seconds = seconds;
     assert.equal((await direct([3050])).status, 400);

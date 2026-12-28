@@ -1458,10 +1458,7 @@
   }
   .comm-markup-suggested-reason {
     order: -1;
-    max-width: 180px;
-    overflow: hidden;
     white-space: nowrap;
-    text-overflow: ellipsis;
   }
   .comm-markup-suggested > .comm-muted {
     display: none;
