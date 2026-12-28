@@ -3,7 +3,9 @@ import { isClientVideoMessageId } from './clientVideoArchive';
 import { TriageError } from './followUpTriage';
 import { callWorker } from './messageLater';
 import { ReplyDraftConflict, type ReplyAttempt } from './replyDraftStore';
+import { SessionConflictError } from './sessionReview';
 import { getSessionStore, sessionResponse } from './sessionRoute';
+import type { StoredReplyDraft } from '../../../../src/lib/replyDrafts';
 
 const IDENTITY_USED = 'Message identity already used for different content';
 const EARLIER = 'An earlier version of this reply was already sent. Check the conversation. What you have here is kept, and sending it now adds a second reply.';
@@ -27,6 +29,22 @@ async function stored(email: string, messageId: string, { conversationId }: Repl
 }
 
 /**
+ * Gives a draft the identity its attachment was first tried under. A draft
+ * whose own reply went unheard is let go first, so its words are not sent again.
+ */
+export async function identifyDraft(email: string, input: Record<string, unknown>): Promise<StoredReplyDraft> {
+  const drafts = getSessionStore().replyDrafts;
+  const id = typeof input.messageId === 'string' ? input.messageId.toLowerCase() : '';
+  const tried = drafts.tried(email, id);
+  if (tried && drafts.has(email, id) && await stored(email, id, tried)) {
+    drafts.sent(email, id, null);
+    throw new SessionConflictError(EARLIER);
+  }
+  if (typeof input.as === 'string' && drafts.outcomes(email)[input.as.toLowerCase()]?.outcome === 'sent') throw new SessionConflictError(EARLIER);
+  return drafts.identify(email, input);
+}
+
+/**
  * Forwards a reply to the Worker and, once it is stored, deletes the draft it
  * was written in (issue #79). A send names its draft in `?draft=&draftRevision=`.
  * One from a stale tab is refused before anything is sent. With `draftKeep`
@@ -42,13 +60,14 @@ export async function sendFromDraft(url: URL, email: string | null, body: string
   const messageId = typeof request?.messageId === 'string' && isClientVideoMessageId(request.messageId) ? request.messageId.toLowerCase() : null;
   if (!email || !request || !messageId) return send();
   const draft = url.searchParams.get('draft')?.toLowerCase() ?? null;
+  if (draft && draft !== messageId) return sessionResponse({ error: 'A reply goes under its draft\'s identity' }, 400);
   const revision = Number(url.searchParams.get('draftRevision'));
   const keep = url.searchParams.has('draftKeep');
   const drafts = getSessionStore().replyDrafts;
   const attempt: ReplyAttempt = { conversationId: typeof request.conversationId === 'string' ? request.conversationId : null, hash: hashOf(request, keep) };
   let earlier = false;
   try {
-    if (draft) earlier = drafts.assertCurrent(email, draft, revision, messageId);
+    if (draft) earlier = drafts.assertCurrent(email, draft, revision);
     const tried = drafts.tried(email, messageId);
     earlier ||= tried !== null && tried.hash !== attempt.hash && await stored(email, messageId, tried);
   } catch (error) {
@@ -66,9 +85,8 @@ export async function sendFromDraft(url: URL, email: string | null, body: string
   const expired = response?.status === 410;
   // What the Worker has is stored, whatever happens to the draft here. When that is an earlier version, or can no longer be finished, what the draft says now is another reply.
   try {
-    // A clip or image first tried without text has an identity of its own, so its draft's is still unused.
-    if (!response || earlier || expired) { if (draft === messageId) drafts.sent(email, draft, null); }
-    else if (draft && response.ok) keep ? drafts.kept(email, draft, revision) : drafts.sent(email, draft, revision, messageId);
+    if (draft && (!response || earlier || expired)) drafts.sent(email, draft, null);
+    else if (draft && response?.ok) keep ? drafts.kept(email, draft, revision) : drafts.sent(email, draft, revision);
     // No such client or conversation, so nothing went.
     if (response?.status === 404) drafts.attempt(email, messageId, null);
   } catch (error) { console.error(`reply draft not updated: ${error instanceof Error ? error.message : String(error)}`); }

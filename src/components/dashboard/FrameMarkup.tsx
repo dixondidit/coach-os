@@ -818,18 +818,23 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     finally { composing.current = false; }
   }
 
-  /** Sends from the saved draft. `deliver` resolves once the reply is stored and the draft deleted, or with `rest` when stills stay behind in it. */
-  async function sendDraft(deliver: (sent: DraftSend) => Promise<'rest' | void>, fallback: string) {
+  /** The voice-over last tried, and the identity it went under. */
+  const tried = useRef<{ take: VoiceOverTake; messageId: string } | null>(null);
+  /** Sends from the saved draft, `first` naming the identity of an earlier try. `deliver` resolves once the reply is stored and the draft deleted, or with `rest` when stills stay behind in it. */
+  async function sendDraft(deliver: (sent: DraftSend) => Promise<'rest' | void>, fallback: string, first?: string) {
     setSending(true); setError('');
     try {
-      const sent = await draft.beginSend();
+      let sent = await draft.beginSend();
+      if (first) sent = await draft.sendAs(sent, first);
       let left: 'rest' | void;
       try { left = await deliver(sent); } catch (failure) { await draft.failSend(sent, failure); throw failure; }
       finished.current = true;
       if (left) await draft.finishPart(sent); else draft.finishSend(sent);
       close(true);
-    } catch (failure) { setError((failure as Error).message || fallback); }
-    finally { setSending(false); }
+    } catch (failure) {
+      if ([409, 410].includes((failure as { status?: number }).status ?? 0)) tried.current = null;
+      setError((failure as Error).message || fallback);
+    } finally { setSending(false); }
   }
   async function send() {
     if (!frames.length || sending || composing.current) return;
@@ -863,10 +868,13 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   async function sendVoiceOver() {
     const take = voiceOver?.take;
     if (!take || sending || !onSendVoiceOver) return;
+    // A take keeps the identity it was first tried with, until Coach OS refuses it.
+    const first = tried.current?.take === take ? tried.current.messageId : undefined;
     await sendDraft(async sent => {
+      tried.current = { take, messageId: sent.messageId };
       await onSendVoiceOver(take, sent.content.body.trim(), sent.content.notify ?? notifyByDefault, sent, frames.length > 0);
       if (frames.length) return 'rest';
-    }, 'The voice-over could not be sent. Try again.');
+    }, 'The voice-over could not be sent. Try again.', first);
   }
 
   function show(next: 'video' | number) {

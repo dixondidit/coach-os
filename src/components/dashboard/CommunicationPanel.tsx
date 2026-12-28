@@ -494,13 +494,14 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     // The coach's note comes from its draft, the one it was first sent from on Resume. Held from the click on, so what another browser writes meanwhile never goes unseen.
     let from = saved || reply ? null : resume ? resume.from ?? null : composer;
     let held: DraftSend | null = null;
-    if (from) {
-      try { held = await from.beginSend(); } catch (failure) {
-        setError((failure as Error).message);
-        setUpload(previous => resume && previous?.kind === 'video' ? { ...previous, messageId: resume.messageId, intent: resume.intent, from, phase: 'failed' } : null);
-        return;
-      }
-    }
+    /** Nothing was sent, and the draft says why. */
+    const stopped = (failure: unknown, triedAs?: string) => {
+      setError((failure as Error).message);
+      const again = resume && !refused(failure);
+      if (triedAs && refused(failure)) forgetUpload(triedAs);
+      setUpload(previous => again && previous?.kind === 'video' ? { ...previous, messageId: resume.messageId, intent: resume.intent, from, phase: 'failed' } : null);
+    };
+    if (from) try { held = await from.beginSend(); } catch (failure) { stopped(failure); return; }
     const durationSeconds = checkedDuration === undefined ? await readVideoDuration(file) : checkedDuration;
     const problem = videoProblem({ sizeBytes: file.size, durationSeconds }, coach ? COACH_VIDEO_LIMITS : CLIENT_VIDEO_LIMITS);
     if (problem) { from?.release(); setUpload(null); if (stored) stored.reject(new Error(problem)); else setError(problem); return; }
@@ -510,10 +511,10 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     // Coach OS names the client in its endpoint, so the same clip sent to two of them is two messages.
     const uploader = `${endpoint} ${owner}`;
     const fingerprint = fileFingerprint(file);
-    const pending = resume ?? pendingUpload(uploader, fingerprint, current);
+    // A voice-over's mark-up knows its identity and what it says now.
+    const pending = resume ?? (reply ? null : pendingUpload(uploader, fingerprint, current));
     let messageId = pending?.messageId ?? reply?.sent.messageId ?? crypto.randomUUID();
-    // A voice-over goes with what its mark-up says now.
-    let intent = reply ? current : pending?.intent ?? current;
+    let intent = pending?.intent ?? current;
     // A pending entry that knows its conversation was stored before the page reloaded.
     if (pending && 'threadId' in pending && pending.threadId) saved = true;
     // Coach OS knows a reply it stored even when its answer never came: that one is finished as it was sent.
@@ -521,9 +522,10 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     if (saved && from) { from.release(); from = null; held = null; }
     // Resume keeps a draft written since the failure for elsewhere or with another note, and the composer stays where it is.
     const ownsComposer = !reply && (!resume || (from !== null && from === composer) || continuesUpload(resume, current));
-    if (held) {
-      // What the draft says now is what goes. A clip tried before keeps its identity, so Coach OS can tell whether that try was stored.
-      if (held.revision && !pending) messageId = held.messageId;
+    if (from && held) {
+      // What the draft says now is what goes, under the identity this clip was first tried with.
+      if (pending) try { held = await from.sendAs(held, pending.messageId); } catch (failure) { stopped(failure, pending.messageId); return; }
+      messageId = held.messageId;
       intent = written(held, notifyDefault, intent.conversationId);
     }
     rememberUpload({ owner: uploader, fingerprint, messageId, intent });
@@ -664,9 +666,10 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
       if (!job.uploads) {
         if (job.draft) {
           // Taken from the draft at each try, so a retry sends what the composer says now.
-          held = await job.draft.beginSend();
-          // The first try settles the identity, so Coach OS can tell whether it was stored. Without text there is no draft to share one with.
-          if (held.revision && !job.tried) job.messageId = held.messageId;
+          const taken = await job.draft.beginSend();
+          // The first try settles the identity, so Coach OS can tell whether it was stored.
+          held = job.tried ? await job.draft.sendAs(taken, job.messageId) : taken;
+          job.messageId = held.messageId;
           job.tried = true;
           job.request = { ...written(held, notifyDefault, job.request.conversationId as string | undefined), images: job.request.images };
           setUpload(previous => previous?.kind === 'images' ? { ...previous, messageId: job.messageId } : previous);

@@ -36,6 +36,7 @@ for (const file of migrationFiles('db/migrations')) sqlite.exec(readFileSync(`db
 const db = d1(sqlite);
 const uuid = () => crypto.randomUUID();
 
+const EARLIER = 'An earlier version of this reply was already sent. Check the conversation. What you have here is kept, and sending it now adds a second reply.';
 /** While `deaf`, Coach OS never hears the Worker's answer to a send. */
 const worker = { deaf: false };
 mock.method(globalThis, 'fetch', async (input: URL | string, init: RequestInit = {}) => {
@@ -354,15 +355,17 @@ test('images or a video whose first try was stored unheard never go again as som
   const c = await client();
   const [one, two] = [await browser(c.email), await browser(c.email)];
   const draft = one.drafts.draft(c.key, { conversationId: c.conversationId, title: '' });
-  /** As the composer tries: the first try settles the identity. */
-  const start = async (messageId: string | null, extra: Record<string, unknown> = {}) => {
-    const sent = await draft.beginSend();
-    const id = messageId ?? (sent.revision ? sent.messageId : uuid());
+  /** As the composer tries: the first try settles the identity. `lost` loses the answer on its way to the browser. */
+  const start = async (messageId: string | null, extra: Record<string, unknown> = {}, lost = false) => {
+    let sent = await draft.beginSend();
+    if (messageId) sent = await draft.sendAs(sent, messageId);
+    const id = sent.messageId;
     const response = await one.send(`/api/client-communication/${extra.durationSeconds ? 'videos' : 'images'}?${new URLSearchParams({ email: c.email, ...draftQuery(sent) })}`, {
       method: 'POST', body: JSON.stringify({ messageId: id, conversationId: c.conversationId, body: sent.content.body, notify: false, ...(extra.durationSeconds ? { sizeBytes: 1000 } : { images: [{ contentType: 'image/jpeg', sizeBytes: 10, width: 9, height: 16 }] }), ...extra }),
     });
-    if (response.ok) draft.finishSend(sent); else await draft.failSend(sent, response);
-    return { id, status: response.status, error: (await response.json()).error as string | undefined };
+    let went = false;
+    if (response.ok && !lost) draft.finishSend(sent); else went = await draft.failSend(sent, lost ? new TypeError('connection lost') : response);
+    return { id, went, status: response.status, error: (await response.json()).error as string | undefined };
   };
   const unheard = async (extra?: Record<string, unknown>) => { worker.deaf = true; const { id } = await start(null, extra); worker.deaf = false; return id; };
 
@@ -396,12 +399,42 @@ test('images or a video whose first try was stored unheard never go again as som
   assert.equal(c.replies().length, 4);
 
   // An image tried without text never arrived. Its note, written since, is sent by another browser, so the retry does not send it again.
-  const alone = uuid();
+  const alone = (await draft.beginSend()).messageId; draft.release();
   draft.change({ body: 'Goes once' }); await draft.flush();
   await two.drafts.refresh();
   assert.equal(await two.reply(other, c.conversationId), 'sent');
-  assert.equal((await start(alone)).status, 409);
-  assert.deepEqual([c.replies().slice(4), draft.content.body], [['Goes once'], '']);
+  // That answer is lost too, and all this browser learns is that the draft went. Its next try still adds nothing.
+  assert.deepEqual([(await start(alone, {}, true)), c.replies().slice(4), draft.content.body].flat(), [{ id: alone, went: true, status: 409, error: EARLIER }, 'Goes once', '']);
+  assert.equal((await start(alone)).error, EARLIER);
+  assert.equal(c.replies().length, 5);
+
+  // The image arrives with its note, but Coach OS never hears. Another browser cannot send the note again by itself.
+  const both = (await draft.beginSend()).messageId; draft.release();
+  draft.change({ body: 'With the image' }); await draft.flush();
+  worker.deaf = true; await start(both); worker.deaf = false;
+  await two.drafts.refresh();
+  assert.equal(await two.reply(other, c.conversationId), EARLIER);
+  assert.equal(await other.discard(), null);
+
+  // The same when the note was deleted and written again, which gives the draft another identity until the next try.
+  await one.drafts.refresh();
+  draft.change({ body: 'First' }); await draft.flush();
+  draft.change({ body: 'First words' }); await draft.flush();
+  await two.drafts.refresh();
+  const first = c.stored()[0]!.messageId;
+  draft.change({ body: '' }); await draft.flush();
+  draft.change({ body: 'Other words' }); await draft.flush();
+  assert.notEqual(c.stored()[0]!.messageId, first);
+  worker.deaf = true; assert.equal((await start(first)).id, first); worker.deaf = false;
+  assert.equal(c.stored()[0]!.messageId, first);
+  // A tab from before that knows the identity, but not this revision of it.
+  other.change({ body: 'First words, edited' }); await other.flush();
+  assert.equal(other.view().other?.draft?.content.body, 'Other words');
+  other.resolve('theirs');
+  assert.equal(await two.reply(other, c.conversationId), EARLIER);
+  assert.equal(await other.discard(), null);
+  await one.drafts.refresh();
+  assert.deepEqual(c.replies().slice(5), ['With the image', 'Other words']);
 
   // Two photos of one size and shape are still two photos.
   draft.change({ body: 'A photo' }); await draft.flush();

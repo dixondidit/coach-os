@@ -6,6 +6,7 @@ import { NEW_MESSAGE_DRAFT } from '../../../../../../src/lib/replyDrafts';
 import { TriageError } from '../../../lib/followUpTriage';
 import { LibraryApiError } from '../../../lib/libraryApi';
 import { callWorker } from '../../../lib/messageLater';
+import { identifyDraft } from '../../../lib/replyDraftSend';
 import { parseDraftSave, ReplyDraftConflict } from '../../../lib/replyDraftStore';
 import { reviewVideos } from '../../../lib/reviewVideos';
 import { SessionNotFoundError, SessionValidationError } from '../../../lib/sessionReview';
@@ -102,6 +103,7 @@ export const POST: APIRoute = async ({ request, url }) => {
       replyDrafts.sent(email, body.messageId, body.revision);
       return sessionResponse({ draft: null });
     }
+    if (body.action === 'identify') return sessionResponse({ draft: await identifyDraft(email, body) });
     if (body.action !== 'save') throw new SessionValidationError('Unknown draft action');
     let save = parseDraftSave(body);
     if (save.revision === 0 && !replyDrafts.get(email, save.key)) {

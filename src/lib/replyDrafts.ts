@@ -328,6 +328,24 @@ export class ReplyDraft {
     this.holding = true;
     return { messageId: this.messageId, revision: this.server?.revision ?? 0, content: this.content };
   }
+  /**
+   * Keeps an attachment's first identity when its draft has another by now,
+   * such as after its note was deleted and written again. The draft takes the
+   * attachment's, so a note and what goes with it are always one message.
+   */
+  async sendAs(sent: DraftSend, messageId: string): Promise<DraftSend> {
+    if (sent.messageId === messageId) return sent;
+    if (!sent.revision) return { ...sent, messageId };
+    const { status, draft, error } = await this.drafts.post({ action: 'identify', key: this.key, messageId: sent.messageId, revision: sent.revision, saveId: this.server!.saveId, as: messageId });
+    if (status === 200 && draft) {
+      this.server = draft;
+      this.messageId = messageId;
+      return { ...sent, messageId, revision: draft.revision };
+    }
+    this.release();
+    if (status) await this.drafts.refresh(true);
+    throw Object.assign(new Error(error || UNREACHABLE), status ? { status } : {});
+  }
   /** The reply is stored and its draft deleted. Anything written since stays, as the next reply. */
   finishSend(sent: DraftSend) {
     this.holding = false;

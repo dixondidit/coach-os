@@ -38,6 +38,7 @@ const saveSchema = z.object({
   key: keySchema, messageId: uuid, saveId: uuid, revision: z.number().int().nonnegative(),
   conversationId: z.string().min(1).max(100).nullable(), title: z.string().max(500), content: contentSchema,
 });
+const identifySchema = z.object({ key: keySchema, messageId: uuid, saveId: uuid, revision: z.number().int().positive(), as: uuid });
 export type ReplyDraftSave = z.infer<typeof saveSchema>;
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -78,7 +79,7 @@ const SCHEMA = `
     message_id TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK(outcome IN ('sent', 'discarded')),
     sent_revision INTEGER,
-    reply_id TEXT,
+    last_revision INTEGER NOT NULL,
     closed_at INTEGER NOT NULL,
     PRIMARY KEY (client_email, message_id)
   );
@@ -126,11 +127,11 @@ export class ReplyDraftStore {
   private closed(email: string, messageId: string): DraftEnd | null {
     return this.db.prepare('SELECT outcome, sent_revision AS revision FROM reply_drafts_closed WHERE client_email = ? AND message_id = ?').get(email, messageId) as DraftEnd | undefined ?? null;
   }
-  /** `reply` is the stored message, which has another identity when its attachment was first tried without text. */
-  private close(email: string, messageId: string, outcome: DraftClosed, sentRevision: number | null = null, reply: string | null = null) {
+  /** `lastRevision` is the highest this identity had, so a draft that takes it again never repeats one. */
+  private close(email: string, messageId: string, outcome: DraftClosed, lastRevision: number, sentRevision: number | null = null) {
     const now = Date.now();
     this.db.prepare('DELETE FROM reply_drafts_closed WHERE closed_at < ?').run(now - CLOSED_FOR_MS);
-    this.db.prepare('INSERT OR IGNORE INTO reply_drafts_closed (client_email, message_id, outcome, sent_revision, reply_id, closed_at) VALUES (?, ?, ?, ?, ?, ?)').run(email, messageId, outcome, sentRevision, reply, now);
+    this.db.prepare('INSERT OR IGNORE INTO reply_drafts_closed (client_email, message_id, outcome, sent_revision, last_revision, closed_at) VALUES (?, ?, ?, ?, ?, ?)').run(email, messageId, outcome, sentRevision, lastRevision, now);
   }
   private delete(row: Row) {
     for (const table of ['reply_drafts', 'reply_draft_pictures']) this.db.prepare(`DELETE FROM ${table} WHERE client_email = ? AND draft_key = ?`).run(row.client_email, row.draft_key);
@@ -198,7 +199,7 @@ export class ReplyDraftStore {
         if (current.revision !== revision) throw this.conflict(email, messageId, current);
         if (!options.dryRun) this.delete(current);
       } else if (current && revision > 0 && !this.closed(email, messageId)) throw this.conflict(email, messageId, current);
-      if (!options.dryRun) this.close(email, messageId, 'discarded');
+      if (!options.dryRun) this.close(email, messageId, 'discarded', Math.max(revision, current?.message_id === messageId ? current.revision : 0));
     }).immediate();
   }
 
@@ -209,13 +210,29 @@ export class ReplyDraftStore {
    * Before a send: refuses one made from a draft that has since changed or been
    * discarded. True when another revision is already the stored reply.
    */
-  assertCurrent(clientEmail: string, messageId: string, revision: number, reply: string): boolean {
+  assertCurrent(clientEmail: string, messageId: string, revision: number): boolean {
     const email = validateClientEmail(clientEmail);
     const current = this.rowOf(email, messageId);
     // Repeating the very send that was stored is fine: only its answer was lost.
-    const closed = this.db.prepare('SELECT sent_revision, reply_id FROM reply_drafts_closed WHERE client_email = ? AND message_id = ?').get(email, messageId) as { sent_revision: number | null; reply_id: string | null } | undefined;
-    if (current ? current.revision !== revision : closed && (closed.sent_revision !== revision || closed.reply_id !== reply)) throw this.conflict(email, messageId, current);
+    const closed = this.closed(email, messageId);
+    if (current ? current.revision !== revision : closed && closed.revision !== revision) throw this.conflict(email, messageId, current);
     return typeof current?.sent_revision === 'number' && current.sent_revision !== revision;
+  }
+  /** Gives a draft the identity its attachment was first tried under, unless that reply already went. */
+  identify(clientEmail: string, input: unknown): StoredReplyDraft {
+    const email = validateClientEmail(clientEmail);
+    const { key, messageId, revision, saveId, as } = parse(identifySchema, input);
+    return this.db.transaction(() => {
+      const current = this.row(email, key);
+      // Asked before, and only the answer was lost.
+      if (current?.message_id === as && current.save_id === saveId) return view(current);
+      const taken = this.closed(email, as);
+      if (current?.message_id !== messageId || current.revision !== revision || taken?.outcome === 'sent' || this.rowOf(email, as)) throw this.conflict(email, messageId, current);
+      const { last = 0 } = this.db.prepare('SELECT last_revision AS last FROM reply_drafts_closed WHERE client_email = ? AND message_id = ?').get(email, as) as { last: number } | undefined ?? {};
+      this.db.prepare('DELETE FROM reply_drafts_closed WHERE client_email = ? AND message_id = ?').run(email, as);
+      this.db.prepare('UPDATE reply_drafts SET message_id = ?, revision = ?, sent_revision = NULL WHERE client_email = ? AND draft_key = ?').run(as, Math.max(last, revision) + 1, email, key);
+      return view(this.row(email, key)!);
+    }).immediate();
   }
   /** The last request that went to the Worker under this identity, with or without a draft. */
   tried(clientEmail: string, messageId: string): ReplyAttempt | null {
@@ -237,7 +254,7 @@ export class ReplyDraftStore {
    * reply was on its way (`revision` differs) stays, as another reply. A null
    * `revision` keeps it so whatever it is.
    */
-  sent(clientEmail: string, id: unknown, revision: unknown, reply?: string) {
+  sent(clientEmail: string, id: unknown, revision: unknown) {
     const email = validateClientEmail(clientEmail);
     const messageId = parse(uuid, id);
     this.db.transaction(() => {
@@ -245,7 +262,7 @@ export class ReplyDraftStore {
       // Closed already, or erased while the reply was on its way: nothing about it is written again.
       if (!current) return;
       const whole = current.revision === revision;
-      this.close(email, messageId, 'sent', whole ? current.revision : null, reply ?? messageId);
+      this.close(email, messageId, 'sent', current.revision, whole ? current.revision : null);
       if (whole) this.delete(current);
       else this.db.prepare('UPDATE reply_drafts SET message_id = ?, revision = revision + 1, sent_revision = NULL WHERE client_email = ? AND message_id = ?').run(crypto.randomUUID(), email, messageId);
     }).immediate();
