@@ -182,7 +182,13 @@ test('suggestions wait apart from the draft; the coach compares a pair, meets th
     await dialog.getByRole('button', { name: 'Send 4 stills' }).click();
     await expect(dialog).toHaveCount(0, { timeout: 20_000 });
     await expect(message.locator('.comm-video-suggested')).toHaveCount(0);
-    const client = await (await request.get(`${app}/api/communication?impersonate=${encodeURIComponent(video.email)}&conversationId=${encodeURIComponent(video.conversationId)}`)).text();
+    // The stills are still landing, and the local database answers one writer at a time.
+    let client = '';
+    await expect.poll(async () => {
+      const response = await request.get(`${app}/api/communication?impersonate=${encodeURIComponent(video.email)}&conversationId=${encodeURIComponent(video.conversationId)}`);
+      client = await response.text();
+      return response.status();
+    }).toBe(200);
     expect(client).toContain(question);
     expect(client).not.toMatch(/Private|suggest/i);
   } finally {
