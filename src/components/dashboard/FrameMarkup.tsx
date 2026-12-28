@@ -581,7 +581,9 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     grabbing.current = true;
     try {
       const image = await canvasBlob(capture, 'image/png');
-      bitmaps.current.set(timeMs, await createImageBitmap(capture));
+      const bitmap = await createImageBitmap(capture);
+      if (outdated()) { bitmap.close(); return; }
+      bitmaps.current.set(timeMs, bitmap);
       const frame: Frame = { timeMs, width: capture.width, height: capture.height, image, thumb: URL.createObjectURL(image), history: emptyHistory() };
       setFrames(previous => [...previous, frame].sort((a, b) => a.timeMs - b.timeMs));
       // Unless the coach went on to another suggestion meanwhile.
@@ -800,7 +802,6 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     // Another pointer has a mark in hand.
     if (pressed.current !== null && pressed.current !== event.pointerId) return;
     const at = pointAt(event);
-    setLayoutNote(null);
     if (tool === 'text' && !adjustingTop) {
       // iOS opens the keyboard only for a focus made as the finger lifts, so a finger places the label then.
       if (event.pointerType !== 'mouse') { pendingText.current = { id: event.pointerId, at }; return; }
@@ -838,6 +839,8 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     } else follow(pointAt(event), event.shiftKey);
   }
   function pointerUp(event: React.PointerEvent<HTMLCanvasElement>) {
+    // Not as it goes down: on a phone the picture takes the room this leaves, and would grow under the finger.
+    setLayoutNote(null);
     if (event.pointerType === 'touch') {
       touches.current.delete(event.pointerId);
       // Fingers left over from a pinch draw nothing until they have all lifted.
@@ -876,9 +879,16 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     setTextEntry(null);
     if (text) addMark({ tool: 'text', colour, at: entry.at, text });
   }
-  // For work that outlives a render: a label still being typed goes on the still it was started on.
-  const commitOpenText = useRef(commitText);
-  commitOpenText.current = commitText;
+  /** Keeps what the coach can see but has not finished: a label still being typed, and a top still not yet let go of. */
+  function settle() {
+    commitText();
+    const held = holdingTop.current;
+    if (held?.moved) placeTop(top => ({ ...top, ...held.place }));
+    holdingTop.current = null;
+  }
+  // For work that outlives a render: each goes on the still it was started on.
+  const settleOpen = useRef(settle);
+  settleOpen.current = settle;
   function removeFrame(timeMs: number) {
     bitmaps.current.get(timeMs)?.close();
     bitmaps.current.delete(timeMs);
@@ -960,7 +970,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       const now = (frame: Frame) => framesRef.current.find(item => item.timeMs === frame.timeMs && !item.compare);
       if (outdated() || !own.every(now)) { bitmap.close(); URL.revokeObjectURL(thumb); return; }
       // The marks as they are now: a demo can take a while to load, and Coach may have kept drawing.
-      flushSync(() => commitOpenText.current());
+      flushSync(() => settleOpen.current());
       letGo();
       const shapes = own.flatMap((frame, index) => placeShapes(now(frame)!.history.shapes, geometry.placements[index]).map(shape => ({ ...shape, panel: index as 0 | 1 })));
       const compare: Frame = { timeMs: own[0].timeMs, width: geometry.width, height: geometry.height, image, thumb, history: emptyHistory(shapes), compare: { layout, panels } };
@@ -994,7 +1004,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
         return;
       }
       // A label being typed and a mark in hand are still where the old layout had them.
-      flushSync(() => commitOpenText.current());
+      flushSync(() => settleOpen.current());
       letGo();
       setMovingTop(false);
       bitmaps.current.get(frame.timeMs)?.close();
@@ -1034,10 +1044,8 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   }
   async function send() {
     if (!frames.length || sending || composing.current) return;
-    // The draft is saved with a label still being typed before it is sent.
-    // So is a top still let go of only by sending.
-    const held = holdingTop.current;
-    flushSync(() => { commitText(); if (held?.moved) placeTop(top => ({ ...top, ...held.place })); });
+    // The draft is saved with what is still in hand before it is sent.
+    flushSync(settle);
     dropGesture();
     await sendDraft(async sent => {
       const stills = await Promise.all(framesRef.current.map(async frame => ({ file: await flatten(frame, bitmaps.current.get(frame.timeMs)!, tops.current.get(frame.timeMs)), width: frame.width, height: frame.height, sourceTimeMs: frame.timeMs })));

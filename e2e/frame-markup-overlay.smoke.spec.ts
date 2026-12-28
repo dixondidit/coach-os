@@ -325,6 +325,8 @@ test.describe('on a phone', () => {
         await tap('Grab frame');
         await expect(canvas).toBeVisible();
       }
+      await tap('Line');
+      await finger([60, 200], [200, 260]);
       await tap('Compare with…');
       await dialog.getByRole('group', { name: 'Compare with' }).getByRole('button', { name: /^Still at/ }).tap();
       await tap('Overlay');
@@ -349,7 +351,11 @@ test.describe('on a phone', () => {
       const drawing = await shows(tools);
       await tap('Adjust');
       expect(await shows(names)).toBeGreaterThan(drawing);
+      // The note about marks goes only as the finger lifts, so the picture does not grow under it.
+      const note = dialog.getByRole('status').filter({ hasText: 'Each mark stays on its own still.' });
+      await expect(note).toBeVisible();
       await finger([135, 240], [155, 220]);
+      await expect(note).toHaveCount(0);
       await expect.poll(async () => { const now = await top(); return now && [Math.round(now.x), Math.round(now.y)]; }).toEqual([20, -20]);
       await finger([24, 10], [56, 66]);
       await expect.poll(async () => (await top())?.scale).toBeLessThan(0.9);
@@ -363,7 +369,7 @@ test.describe('on a phone', () => {
       await page.setViewportSize({ width: 390, height: 664 });
       await tap('Arrow');
       await finger([60, 400], [200, 300]);
-      await expect.poll(async () => (await saved(page, email, messageId))?.shapes.map(mark => mark.tool)).toEqual(['arrow']);
+      await expect.poll(async () => (await saved(page, email, messageId))?.shapes.map(mark => mark.tool)).toEqual(['line', 'arrow']);
       await page.screenshot({ path: `${shots}/phone.png` });
       const preview = await canvasPicture(canvas);
       await tap('Send still');

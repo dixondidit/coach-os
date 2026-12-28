@@ -471,6 +471,9 @@ test('a mark keeps its still from layout to layout until it is moved by hand, an
   // An angle just past the edge still shows its degrees; far past it, nothing.
   const angle = (x: number): Shape => ({ tool: 'angle', colour: red, points: [{ x: x - 200, y: 600 }, { x, y: 800 }, { x: x - 200, y: 1000 }], panel: 1 });
   assert.deepEqual([-10, -400].map(x => isSeen(ruler, angle(x), away)), [true, false]);
+  // A line just past the edge still shows some of its width.
+  const upright = (x: number): Shape => ({ tool: 'line', colour: red, from: { x, y: 100 }, to: { x, y: 900 } });
+  assert.deepEqual([-1, -20].map(x => isSeen(ruler, upright(x), away)), [true, false]);
 });
 
 test('the top still can be moved and resized, and never out of reach', () => {

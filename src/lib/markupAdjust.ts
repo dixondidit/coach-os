@@ -217,7 +217,10 @@ export function isSeen(context: MarkupContext, shape: Shape, still: MarkedStill,
     const half = markupScale(markSize(still)).font * (mark.scale ?? 1) / 2;
     return mark.at.x < area.width && mark.at.x + textWidth(context, mark, still) > 0 && mark.at.y + half > 0 && mark.at.y - half < area.height;
   }
-  return seenLength(mark, area) > 0 || outline(mark).some(({ x, y }) => x >= 0 && x <= area.width && y >= 0 && y <= area.height);
+  // A line just past the edge still shows some of its width. A spotlight has no line.
+  const edge = only || mark.tool === 'spotlight' ? 0 : markupScale(markSize(still)).stroke / 2;
+  const box = { width: area.width + edge * 2, height: area.height + edge * 2 }, inBox = moveMark(mark, edge, edge) as typeof mark;
+  return seenLength(inBox, box) > 0 || outline(inBox).some(({ x, y }) => x >= 0 && x <= box.width && y >= 0 && y <= box.height);
 }
 
 export type CompareStill = Size & { compare: { layout: CompareLayout; panels: readonly ComparePanel[] } };
