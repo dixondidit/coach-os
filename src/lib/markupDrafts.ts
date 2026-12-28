@@ -1,4 +1,4 @@
-import type { CompareLayout, Shape } from './frameMarkup';
+import type { Shape } from './frameMarkup';
 
 /**
  * Mark-up drafts as each browser kept them, in IndexedDB, before they moved to
@@ -14,7 +14,7 @@ export type BrowserDraft = {
   title: string;
   messageId: string;
   /** In a compare still, `image` is the panels put together. */
-  frames: { timeMs: number; width: number; height: number; image: Blob; shapes: Shape[]; compare?: { layout: CompareLayout; panels: BrowserPanel[] } }[];
+  frames: { timeMs: number; width: number; height: number; image: Blob; shapes: Shape[]; compare?: { layout: 'side' | 'stacked'; panels: BrowserPanel[] } }[];
   body: string;
   notify: boolean;
   updatedAt: number;

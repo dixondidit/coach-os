@@ -142,6 +142,34 @@ test('a reply started in one browser is finished in another, stills and marks in
   assert.deepEqual(first.drafts.list(), []);
 });
 
+test('an overlay is the same in another browser, and a tab from before overlays cannot open it wrongly', async () => {
+  const c = await client();
+  const first = await browser(c.email);
+  const [bottom, top] = [picture(), picture()];
+  const panels = [
+    { timeMs: 83, label: 'Still at 0:00.08', width: 90, height: 160, image: first.drafts.keepPicture(bottom), tag: 'Rep 1', tint: true },
+    { timeMs: 1016, label: 'Still at 0:01.01', width: 160, height: 90, image: first.drafts.keepPicture(top), tag: '', tint: false, top: { x: -4.5, y: 3, scale: 1.25, flip: true, opacity: 0.35 } },
+  ];
+  const mark = { tool: 'line' as const, colour: '#ff3b30', from: { x: 1, y: 2 }, to: { x: 30, y: 40 } };
+  const overlaid = { timeMs: 83, width: 90, height: 160, shapes: [mark, { ...mark, panel: 1 as const }, { ...mark, panel: 0 as const }], image: null, compare: null, overlay: panels };
+  // Another layout keeps what was set for the next overlay.
+  const apart = { timeMs: 83, width: 90, height: 160, shapes: [], image: null, compare: { layout: 'side' as const, panels } };
+  const draft = first.drafts.draft(c.key, { conversationId: c.conversationId, title: 'Squat' });
+  draft.change({ frames: [overlaid, apart] });
+  await draft.flush();
+  assert.equal(draft.view().save, 'saved');
+
+  const second = await browser(c.email);
+  assert.deepEqual(second.drafts.list()[0]!.content.frames, [overlaid, apart]);
+  assert.deepEqual(await (await second.drafts.picture(c.key, panels[1]!.image)).bytes(), await top.bytes());
+  // The older tab asks for the still's one picture, is told there is none, and so leaves the draft alone.
+  assert.equal((await coachOs(`/api/client-communication/drafts?${new URLSearchParams({ email: c.email, key: c.key, picture: 'null' })}`)).status, 404);
+  // A still is one thing: never an overlay and a pair at once.
+  draft.change({ frames: [{ ...overlaid, compare: apart.compare }] });
+  await draft.flush();
+  assert.match(draft.view().error!, /Invalid draft/);
+});
+
 test('two tabs editing at once: the later save is refused, and both texts survive until the coach picks', async () => {
   const c = await client();
   const [one, two] = [await browser(c.email), await browser(c.email)];

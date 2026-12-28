@@ -1108,6 +1108,27 @@
 .comm-markup-frames img.comm-markup-pair {
   object-fit: contain;
 }
+.comm-markup-overlay {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px 12px;
+  max-width: 100%;
+}
+.comm-markup-overlay label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.comm-markup-overlay input[type="text"] {
+  width: 110px;
+  font: inherit;
+  padding: 4px 8px;
+  border: 1px solid var(--comm-border);
+  border-radius: 6px;
+}
 
 /* Stills an agent suggests (issue #84), apart from the reply's own. */
 .comm-markup-suggested {
@@ -1290,6 +1311,32 @@
   }
   .comm-markup-word {
     display: none;
+  }
+  .comm-markup-overlay {
+    gap: 4px;
+    width: 100%;
+  }
+  .comm-markup-overlay > * {
+    flex: 1 1 40%;
+    min-width: 0;
+  }
+  .comm-markup-overlay input {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .comm-markup-overlay input[type="text"] {
+    font-size: 16px;
+  }
+  .comm-markup-overlay input[type="range"] {
+    height: 40px;
+  }
+  /* The picture needs the room, so the drawing tools give way to the names and tints while the top still is adjusted. */
+  .comm-markup-adjusting .comm-markup-tools,
+  .comm-markup-editor:not(.comm-markup-adjusting) .comm-markup-name {
+    display: none;
+  }
+  .comm-markup-editor:has(.comm-markup-overlay) .comm-markup-canvas {
+    min-height: 96px;
   }
   /* The video needs the room; on a phone the marks are set from the message (issue #78). */
   .comm-markup-movement {

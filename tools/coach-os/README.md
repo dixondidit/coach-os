@@ -107,7 +107,9 @@ and `client:erase` removes them.
 
 What the coach writes in Messages or draws in Mark up saves by itself in
 `sessions.sqlite` on this machine: the text, the email choice, and the stills
-with their marks and compare layout. Another browser shows the same draft.
+with their marks, compare layout and overlay settings. Another browser shows the
+same draft. A tab left open from before overlays says a still laid over another
+could not load. Reload that tab.
 Drafts show in the conversation list, on the video, and in **Waiting on you**.
 Sending or **Discard draft** deletes one, and so does `client:erase`. Nothing
 reaches the client before it is sent. Attached files and voice-overs are not

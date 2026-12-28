@@ -4,7 +4,7 @@
  * a handle makes of it. Everything is in the still's own pixels; the caller
  * turns a finger's reach on screen into them.
  */
-import { angleLabelAt, angleLabels, mapShape, markLength, markMinimum, markSize, markupFont, markupScale, type MarkedStill, type MarkupContext, type Point, type Shape, type Size } from './frameMarkup';
+import { anchor, angleLabelAt, angleLabels, areaOf, compareGeometry, mapShape, markLength, markMinimum, markSize, markupFont, markupScale, TOP_STILL, type CompareLayout, type ComparePanel, type MarkedStill, type MarkupContext, type PanelPlacement, type Point, type Shape, type Size, type TopStill } from './frameMarkup';
 
 type TextShape = Extract<Shape, { tool: 'text' }>;
 type BoxShape = Extract<Shape, { from: Point } | { tool: 'pen' }>;
@@ -203,6 +203,89 @@ export function markAt(context: MarkupContext, shapes: readonly Shape[], at: Poi
     if (inside && across * down <= best) { best = across * down; found = index; }
   }
   return found;
+}
+
+/** Whether any of a mark shows in the picture, an angle's degrees included, or in one `area` of it. */
+export function isSeen(context: MarkupContext, shape: Shape, still: MarkedStill, only?: Point & Size) {
+  const area = only ?? { x: 0, y: 0, width: still.width, height: still.height };
+  if (!only && shape.tool === 'angle' && shape.points.length === 3) {
+    const labels = angleLabels(still), { x, y } = angleLabelAt(shape.points, labels);
+    if (Math.abs(x - area.width / 2) < area.width / 2 + labels.font && Math.abs(y - area.height / 2) < area.height / 2 + labels.font / 2) return true;
+  }
+  const mark = moveMark(shape, -area.x, -area.y);
+  if (mark.tool === 'text') {
+    const half = markupScale(markSize(still)).font * (mark.scale ?? 1) / 2;
+    return mark.at.x < area.width && mark.at.x + textWidth(context, mark, still) > 0 && mark.at.y + half > 0 && mark.at.y - half < area.height;
+  }
+  // A line just past the edge still shows some of its width. A spotlight has no line.
+  const edge = only || mark.tool === 'spotlight' ? 0 : markupScale(markSize(still)).stroke / 2;
+  const box = { width: area.width + edge * 2, height: area.height + edge * 2 }, inBox = moveMark(mark, edge, edge) as typeof mark;
+  return seenLength(inBox, box) > 0 || outline(inBox).some(({ x, y }) => x >= 0 && x <= box.width && y >= 0 && y <= box.height);
+}
+
+export type CompareStill = Size & { compare: { layout: CompareLayout; panels: readonly ComparePanel[] } };
+const placementsOf = ({ compare }: CompareStill) => compareGeometry(compare.panels, compare.layout).placements;
+
+/**
+ * A compare still's marks after its layout changes or the top still of an
+ * overlay is adjusted (issue #86). Each mark stays on its own picture, so a
+ * circle round a knee stays round that knee, moved, resized or flipped with it.
+ * With the pictures apart, a mark none of which is on its own one goes by its
+ * place: a tab opened before overlays moves a mark and leaves its old owner.
+ */
+export function carryShapes(context: MarkupContext, shapes: readonly Shape[], before: CompareStill, after: CompareStill): Shape[] {
+  const [from, to] = [placementsOf(before), placementsOf(after)];
+  const [wasOver, isOver] = [before, after].map(still => still.compare.layout === 'overlay');
+  const carry = (shape: Shape, index: number): Shape => {
+    const start = from[index], end = to[index];
+    const place = ({ x, y }: Point): Point => {
+      const across = (start.flip ? start.x + start.width - x : x - start.x) / start.scale;
+      return { x: end.flip ? end.x + end.width - across * end.scale : end.x + across * end.scale, y: end.y + (y - start.y) / start.scale * end.scale };
+    };
+    // Mirrored writing still runs to the right, so a label on the second still keeps its middle where it was.
+    if (shape.tool !== 'text' || !index || !(wasOver || isOver)) return mapShape(shape, place);
+    const middle = place({ x: shape.at.x + textWidth(context, shape, before) / 2, y: shape.at.y });
+    return { ...shape, at: { x: middle.x - textWidth(context, shape, after) / 2, y: middle.y } };
+  };
+  return shapes.map(({ panel, ...mark }) => {
+    const own = panel !== undefined && (wasOver || isSeen(context, mark, before, from[panel])) ? panel : null;
+    const index = own ?? (wasOver ? 0 : areaOf(anchor(mark), from) as 0 | 1);
+    return { ...carry(mark, index), panel: index };
+  });
+}
+
+/**
+ * A mark the coach has just moved or reshaped by hand. With the pictures apart,
+ * its new place says whose it is. In an overlay it stays with its still, unless
+ * none of it is on the second still any more. Then it is the first still's: it
+ * could otherwise be carried out of sight with a picture it is not on.
+ */
+export function placedByHand(context: MarkupContext, { panel, ...mark }: Shape, still: MarkedStill): Shape {
+  if (still.compare?.layout !== 'overlay') return mark;
+  return { ...mark, panel: panel && isSeen(context, mark, still, placementsOf(still as CompareStill)[1]) ? 1 : 0 };
+}
+
+const MIN_TOP_SCALE = 0.2;
+const MAX_TOP_SCALE = 5;
+/** The top still moved. Its middle stays in the picture, so there is always some of it to take hold of. */
+export function moveTop(top: TopStill, x: number, y: number, { width, height }: Size): TopStill {
+  const within = (value: number, length: number) => Math.max(-length / 2, Math.min(length / 2, value));
+  return { ...top, x: within(top.x + x, width), y: within(top.y + y, height) };
+}
+const corners = ({ x, y, width, height }: PanelPlacement): Point[] => [{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }];
+/** The top still's corners, brought `inset` inside the picture where they are outside it. */
+export function topHandles(still: CompareStill, inset: number): Point[] {
+  const within = (value: number, length: number) => Math.max(inset, Math.min(length - inset, value));
+  return corners(placementsOf(still)[1]).map(({ x, y }) => ({ x: within(x, still.width), y: within(y, still.height) }));
+}
+/** The top still resized about its middle, by a drag of one corner. */
+export function resizeTop(still: CompareStill, corner: number, x: number, y: number): TopStill {
+  const top = still.compare.panels[1].top ?? TOP_STILL;
+  const placed = placementsOf(still)[1];
+  const at = corners(placed)[corner];
+  const arm = { x: at.x - placed.x - placed.width / 2, y: at.y - placed.y - placed.height / 2 };
+  const grown = 1 + (x * arm.x + y * arm.y) / (arm.x ** 2 + arm.y ** 2);
+  return { ...top, scale: Math.max(MIN_TOP_SCALE, Math.min(MAX_TOP_SCALE, top.scale * grown)) };
 }
 
 /** The handles of the selected mark, on the coach's screen only. */
