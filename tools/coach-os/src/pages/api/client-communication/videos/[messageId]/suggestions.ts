@@ -46,7 +46,9 @@ export const POST: APIRoute = async (context) => {
         const [video] = (await reviewVideos({ email, messageId })).videos;
         if (!video) throw new SessionNotFoundError('This client has no such video ready to play');
         const seconds = video.durationSeconds;
-        if (seconds !== null && suggestions.some(({ timesMs }) => timesMs.some(time => time >= seconds * 1000))) {
+        if (seconds === null) throw new SessionValidationError('The length of this video is not known yet, so nothing can be suggested for it');
+        // `client:videos` has checked the archive copy to the frame. Stream rounds the length it gives, which must not refuse the last one.
+        if (suggestions.some(({ timesMs }) => timesMs.some(time => time >= seconds * 1000 + 100))) {
           throw new SessionValidationError(`The video is ${seconds} seconds long; suggest a still inside it`);
         }
         return sessionResponse(videoSuggestions.suggest(email, messageId, suggestions, { dryRun }));

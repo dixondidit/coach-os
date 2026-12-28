@@ -23,15 +23,13 @@ export const suggestionId = (timesMs: readonly number[]) => timesMs.join('-');
 export const suggestedStillCount = (suggestions: readonly Pick<VideoSuggestion, 'timesMs'>[]) => suggestions.reduce((sum, { timesMs }) => sum + timesMs.length, 0);
 
 /** How far the coach may step from a suggestion and still be adding it. */
-const STEPPED_MS = 250;
+export const SUGGESTION_STEP_MS = 250;
 
 /**
- * The still that came from the suggestion at `timeMs`, or null. The coach may
- * step a few frames first, so it is the nearest one within a quarter of a second,
- * unless that still is nearer to another suggestion. Read from the stills
- * themselves, so it holds after a reload and in another browser.
+ * The still that came from the suggestion at `timeMs`, or null: the one
+ * `grabbedFor` says the coach grabbed after going there, or one of that very
+ * frame. A still that is only near it is the coach's own.
  */
-export function stillFromSuggestion(timeMs: number, suggestedMs: readonly number[], stillsMs: readonly number[]): number | null {
-  const nearest = (to: number, times: readonly number[]) => times.reduce<number | null>((best, time) => best === null || Math.abs(time - to) < Math.abs(best - to) ? time : best, null);
-  return nearest(timeMs, stillsMs.filter(still => Math.abs(still - timeMs) <= STEPPED_MS && nearest(still, suggestedMs) === timeMs));
+export function stillFromSuggestion(timeMs: number, stillsMs: readonly number[], grabbedFor: Readonly<Record<number, number>>): number | null {
+  return [grabbedFor[timeMs], timeMs].find(still => stillsMs.includes(still)) ?? null;
 }

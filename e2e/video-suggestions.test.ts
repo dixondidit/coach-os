@@ -38,7 +38,7 @@ process.env.COACH_OS_LIBRARY_API_URL = WORKER;
 await mkdir(join(videosDir, CLIENT), { recursive: true });
 // H.264 with B-frames, as Stream's downloads are.
 const mp4 = ['-c:v', 'libx264', '-bf', '2', '-f', 'mp4'];
-const videos = [{ messageId: THIRTY, fps: 30 }, { messageId: SIXTY, fps: 60 }].map(video => ({ ...video, path: join(videosDir, CLIENT, `${video.messageId}.mp4`) }));
+const videos = [{ messageId: THIRTY, fps: 30 }, { messageId: SIXTY, fps: 60 }].map(video => ({ ...video, seconds: 3 as number | null, path: join(videosDir, CLIENT, `${video.messageId}.mp4`) }));
 await Promise.all(videos.map(({ path, fps }) => numberedFootage(path, { fps, seconds: 3, codec: mp4 })));
 
 const realFetch = globalThis.fetch;
@@ -46,7 +46,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   const url = new URL(String(input));
   assert.equal(`${url.origin}${url.pathname}`, `${WORKER}/api/admin/communication/videos`);
   const { email, messageId } = Object.fromEntries(url.searchParams);
-  return Response.json({ hasMore: false, videos: videos.filter(video => email === CLIENT && (!messageId || video.messageId === messageId)).map(video => ({ messageId: video.messageId, clientEmail: CLIENT, durationSeconds: 3 })) });
+  return Response.json({ hasMore: false, videos: videos.filter(video => email === CLIENT && (!messageId || video.messageId === messageId)).map(video => ({ messageId: video.messageId, clientEmail: CLIENT, durationSeconds: video.seconds })) });
 }) as typeof fetch;
 test.after(async () => {
   globalThis.fetch = realFetch;
@@ -94,6 +94,9 @@ test('a time means the frame on screen then, given back as its middle, and one o
     assert.deepEqual(evenlySpaced(frames, 1, 2, 3).map(({ index }) => index), [fps, fps * 1.5, fps * 2]);
     assert.equal(evenlySpaced(frames, 0, 0.1, 50).length, fps / 10 + 1);
   }
+  // A phone that drops to 30 fps halfway still gives a sheet spaced by the clock.
+  const changing = { starts: [...Array.from({ length: 60 }, (_, index) => index / 60), ...Array.from({ length: 30 }, (_, index) => 1 + index / 30)], end: 2, frameSeconds: 2 / 90, offset: 0 };
+  assert.deepEqual(evenlySpaced(changing, 0, 1.5, 4).map(({ index }) => index), [0, 30, 60, 75]);
 });
 
 test('full-size frames and the contact sheet show the frames their times say, across the movement marks', async () => {
@@ -133,7 +136,13 @@ test('an agent suggests up to 8 stills inside the video, and suggesting again re
   await assert.rejects(suggestStills(deps, ref, [still(1, 'x'.repeat(201))]), /at most 200/);
   // The route holds the same lines for a caller that skips the command.
   const direct = (timesMs: number[]) => coachOs(new URL(`${origin}/api/client-communication/videos/${SIXTY}/suggestions?email=${encodeURIComponent(CLIENT)}`) as never, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'suggest', suggestions: timesMs.map(time => ({ timesMs: [time], reason: 'x', frameSeconds: 1 / 60 })) }) });
-  for (const times of [[3000], [1, 2, 3, 4, 5, 6, 7, 8, 9], []]) assert.equal((await direct(times)).status, 400);
+  for (const times of [[3100], [1, 2, 3, 4, 5, 6, 7, 8, 9], []]) assert.equal((await direct(times)).status, 400);
+  // Stream rounds the length it gives, and may give none.
+  videos[1].seconds = null;
+  assert.equal((await direct([1000])).status, 400);
+  videos[1].seconds = 2.95;
+  assert.deepEqual((await suggestStills(deps, ref, [still(2.99)], { dryRun: true })).suggestions.map(({ id }) => id), ['2992']);
+  videos[1].seconds = 3;
   assert.deepEqual(waiting(), before);
 
   await suggestStills(deps, ref, [still(1)]);
@@ -150,6 +159,11 @@ test('what the coach dismisses stays dismissed when an agent suggests it again',
   const again = await suggestStills(deps, ref, [still(1), still(2)]);
   assert.deepEqual([again.suggestions.map(({ id }) => id), again.skipped], [['2008'], ['1008']]);
   assert.equal((await dismiss([])).status, 400);
+  // The coach still had this one open when the agent replaced it.
+  await suggestStills(deps, ref, [still(2.5)]);
+  assert.deepEqual(waiting().map(({ id }) => id), ['2508']);
+  await dismiss(['2008']);
+  assert.deepEqual((await suggestStills(deps, ref, [still(2), still(2.5)])).skipped, ['2008']);
 });
 
 test('suggestions need the client\'s own video, and erasing the client removes them', async () => {
@@ -158,16 +172,19 @@ test('suggestions need the client\'s own video, and erasing the client removes t
   await numberedFootage(join(videosDir, OTHER, `${SIXTY}.mp4`), { fps: 30, seconds: 1, codec: mp4 });
   await assert.rejects(suggestStills(deps, theirs, [still(0.5)]), /no such video/);
   const locations = { coachDbPath: join(dataDir, 'none.db'), sessionDataDir: dataDir, clientFilesDir: join(dataDir, 'none'), followUpsDir: join(dataDir, 'none') };
-  // One waiting, and one dismissed.
-  assert.ok(eraseLocalClient({ ...locations, email: CLIENT, execute: false }).some(item => item.place === 'sessions.sqlite client_video_suggestions' && item.count === 2));
+  // Waiting, withdrawn and dismissed alike.
+  const left = () => eraseLocalClient({ ...locations, email: CLIENT, execute: false }).filter(item => item.place === 'sessions.sqlite client_video_suggestions' && item.count > 0);
+  assert.equal(waiting().length, 1);
+  assert.ok(left()[0].count > 1);
   eraseLocalClient({ ...locations, email: CLIENT, execute: true });
-  assert.deepEqual(waiting(), []);
+  // A page still open on the client puts nothing back.
+  await dismiss(['2508']);
+  assert.deepEqual([waiting(), left()], [[], []]);
 });
 
-test('a still belongs to the nearest suggestion within a quarter of a second', () => {
-  const suggested = [1000, 1200, 5000];
-  assert.equal(stillFromSuggestion(1000, suggested, [1033]), 1033);
-  assert.equal(stillFromSuggestion(1200, suggested, [1033]), null);
-  assert.equal(stillFromSuggestion(1200, suggested, [1033, 1167]), 1167);
-  assert.equal(stillFromSuggestion(5000, suggested, [4700, 5300]), null);
+test('a still comes from a suggestion when it is that frame or was grabbed after going there, not by being near', () => {
+  assert.equal(stillFromSuggestion(1000, [800, 1000], {}), 1000);
+  assert.equal(stillFromSuggestion(1000, [1000, 1067], { 1000: 1067 }), 1067);
+  assert.equal(stillFromSuggestion(1000, [1000], { 1000: 1067 }), 1000);
+  assert.equal(stillFromSuggestion(1000, [800, 1800], {}), null);
 });

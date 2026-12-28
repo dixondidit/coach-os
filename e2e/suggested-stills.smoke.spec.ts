@@ -137,7 +137,11 @@ test('suggestions wait apart from the draft; the coach compares a pair, meets th
     await take('0:00.51');
     await expect(compare).toBeDisabled();
     await take('0:02.51');
+    // From a playing video, which waits where it was like for any other still.
+    await dialog.getByRole('button', { name: 'Video', exact: true }).click();
+    await dialog.locator('video').evaluate(element => { (element as HTMLVideoElement).currentTime = 0; return (element as HTMLVideoElement).play(); });
     await compare.click();
+    await expect(dialog.locator('video')).toHaveJSProperty('paused', true);
     await expect(dialog.locator('canvas')).toHaveAttribute('aria-label', 'Compare: Still at 0:00.51 and Still at 0:02.51. Draw on it.');
     await expect(compare).toHaveCount(0);
     await expect(stills(dialog)).toHaveCount(2);
@@ -179,6 +183,7 @@ test('suggestions wait apart from the draft; the coach compares a pair, meets th
     const [draft] = await drafts();
     expect([draft.content.body, draft.content.frames.length]).toEqual(['', 4]);
     expect(JSON.stringify(draft)).not.toContain('Private');
+    await dialog.getByLabel('Reply (optional)').fill('Knees out at the bottom');
     await dialog.getByRole('button', { name: 'Send 4 stills' }).click();
     await expect(dialog).toHaveCount(0, { timeout: 20_000 });
     await expect(message.locator('.comm-video-suggested')).toHaveCount(0);
@@ -190,6 +195,7 @@ test('suggestions wait apart from the draft; the coach compares a pair, meets th
       return response.status();
     }).toBe(200);
     expect(client).toContain(question);
+    expect(client).toContain('Knees out at the bottom');
     expect(client).not.toMatch(/Private|suggest/i);
   } finally {
     await elsewhere.close();

@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { chmod, mkdir, rename, rm } from 'node:fs/promises';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -49,17 +49,13 @@ export function frameOnScreen({ starts, end }: VideoFrames, seconds: number): Vi
   return { index, seconds: Math.round((starts[index] + (starts[index + 1] ?? end)) / 2 * 1000) / 1000 };
 }
 
-/** `count` frames evenly spaced from `start` to `end`, both included; fewer when the stretch has fewer. */
+/** `count` frames evenly spaced in time from `start` to `end`, both included; fewer when the stretch has fewer. */
 export function evenlySpaced(frames: VideoFrames, start: number, end: number, count: number): VideoFrame[] {
-  const first = frameOnScreen(frames, start).index;
+  if (end < start) throw new Error('The end must come after the start');
   // An end read from a copy of slightly different length still means the last frame.
-  const last = end >= frames.end ? frames.starts.length - 1 : frameOnScreen(frames, end).index;
-  if (last < first) throw new Error('The end must come after the start');
-  const picked = Math.min(count, last - first + 1);
-  return Array.from({ length: picked }, (_, position) => {
-    const index = first + (picked === 1 ? 0 : Math.round(position * (last - first) / (picked - 1)));
-    return frameOnScreen(frames, frames.starts[index]);
-  });
+  const last = end >= frames.end ? Math.max(start, frames.starts.at(-1)!) : end;
+  const picked = Array.from({ length: count }, (_, position) => frameOnScreen(frames, count === 1 ? start : start + position * (last - start) / (count - 1)));
+  return picked.filter(({ index }, position) => index !== picked[position - 1]?.index);
 }
 
 async function run(args: string[], input?: Buffer): Promise<Buffer> {
@@ -82,13 +78,13 @@ function frameInput(path: string, { starts, offset }: VideoFrames, { index }: Vi
   return [...seek, '-i', path, '-map', '0:v:0', '-frames:v', '1'];
 }
 
-/** Written beside its final name first, and private like the archive. */
+/** Written beside its final name first, and private like the archive before any footage is in it. */
 async function writeImage(path: string, write: (partial: string) => Promise<unknown>) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const partial = `${path}.${process.pid}.part`;
   try {
+    await writeFile(partial, '', { mode: 0o600 });
     await write(partial);
-    await chmod(partial, 0o600);
     await rename(partial, path);
   } finally { await rm(partial, { force: true }); }
 }

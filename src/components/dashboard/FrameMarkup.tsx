@@ -6,7 +6,7 @@ import {
 } from '../../lib/frameMarkup';
 import { drawHandles, handleAt, isAdjusted, isMoved, markAt, markHandles, moveMark, reshapeMark, snapLine, squareCorner } from '../../lib/markupAdjust';
 import { markTime, playbackStart, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
-import type { VideoSuggestion } from '../../lib/videoSuggestions';
+import { SUGGESTION_STEP_MS, type VideoSuggestion } from '../../lib/videoSuggestions';
 import type { DraftSend, ReplyDraft, ReplyDraftFrame, ReplyDrafts } from '../../lib/replyDrafts';
 import { COACH_IMAGE_MAX_SIZE_BYTES } from '../../lib/coachReplyLimits';
 import type { AnatomyDemoSpec } from '../../lib/anatomyDemo';
@@ -236,6 +236,9 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   // The suggestions carry the video's frame length. It still holds once they are dismissed.
   const suggestedFrame = useRef<number | null>(null);
   suggestedFrame.current = suggestions[0]?.frameSeconds ?? suggestedFrame.current;
+  // The suggested time the coach last went to, and the still grabbed there or a few steps away.
+  const wentTo = useRef<number | null>(null);
+  const [grabbedFor, setGrabbedFor] = useState<Record<number, number>>({});
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -460,6 +463,11 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     show('video');
     pause();
     seekTo(timeMs / 1000);
+    wentTo.current = timeMs;
+  }
+  function addedFromSuggestion(timeMs: number) {
+    const suggested = wentTo.current;
+    if (suggested !== null && Math.abs(timeMs - suggested) <= SUGGESTION_STEP_MS) setGrabbedFor(previous => ({ ...previous, [suggested]: timeMs }));
   }
   async function dismissSuggestions(ids: string[]) {
     setDismissing({ busy: true, failure: '' });
@@ -475,7 +483,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     setError('');
     const timeMs = Math.round(element.currentTime * 1000);
     const existing = frames.find(frame => frame.timeMs === timeMs || frame.compare?.panels.some(panel => panel.timeMs === timeMs));
-    if (existing) { setView(existing.timeMs); return; }
+    if (existing) { addedFromSuggestion(timeMs); setView(existing.timeMs); return; }
     if (frames.length >= MARKUP_MAX_FRAMES) { setError(`A reply carries up to ${MARKUP_MAX_FRAMES} stills. Remove one to grab another.`); return; }
     const capture = Object.assign(document.createElement('canvas'), { width: element.videoWidth, height: element.videoHeight });
     capture.getContext('2d')!.drawImage(element, 0, 0, capture.width, capture.height);
@@ -485,6 +493,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       bitmaps.current.set(timeMs, await createImageBitmap(capture));
       const frame: Frame = { timeMs, width: capture.width, height: capture.height, image, thumb: URL.createObjectURL(image), history: emptyHistory() };
       setFrames(previous => [...previous, frame].sort((a, b) => a.timeMs - b.timeMs));
+      addedFromSuggestion(timeMs);
       setView(timeMs);
     } catch (failure) { setError((failure as Error).message); }
     finally { grabbing.current = false; }
@@ -851,11 +860,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       let left: 'rest' | void;
       try { left = await deliver(sent); } catch (failure) { await draft.failSend(sent, failure); throw failure; }
       finished.current = true;
-      if (left) await draft.finishPart(sent); else {
-        draft.finishSend(sent);
-        // The reply is stored either way. Any left behind show on the message, to dismiss there.
-        if (suggestions.length) void onDismissSuggestions?.(suggestions.map(({ id }) => id)).catch(() => undefined);
-      }
+      if (left) await draft.finishPart(sent); else draft.finishSend(sent);
       close(true);
     } catch (failure) {
       if ([409, 410].includes((failure as { status?: number }).status ?? 0)) tried.current = null;
@@ -869,6 +874,8 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     await sendDraft(async sent => {
       const stills = await Promise.all(framesRef.current.map(async frame => ({ file: await flatten(frame, bitmaps.current.get(frame.timeMs)!), width: frame.width, height: frame.height, sourceTimeMs: frame.timeMs })));
       await onSend(stills, sent.content.body.trim(), sent.content.notify ?? notifyByDefault, sent);
+      // The reply is stored either way. Any left behind show on the message, to dismiss there.
+      if (suggestions.length) void onDismissSuggestions?.(suggestions.map(({ id }) => id)).catch(() => undefined);
     }, 'The stills could not be sent. Try again.');
   }
   async function discard() {
@@ -1204,10 +1211,12 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
         <p className="comm-muted">{frames.length} of {MARKUP_MAX_FRAMES} stills</p>
         {suggestions.length > 0 && !voiceOver && <SuggestedStills suggestions={suggestions} duration={source.url ? duration : 0} shownMs={active || seeking ? null : Math.round(time * 1000)}
           stillsMs={{ free: frames.flatMap(item => item.compare ? [] : item.timeMs), compared: frames.flatMap(item => item.compare?.panels.flatMap(panel => panel.timeMs ?? []) ?? []) }}
-          busy={dismissing.busy || sending} failure={dismissing.failure} onGo={goToSuggestion} onDismiss={ids => void dismissSuggestions(ids)}
+          grabbedFor={grabbedFor} busy={dismissing.busy || sending} failure={dismissing.failure} onGo={goToSuggestion} onDismiss={ids => void dismissSuggestions(ids)}
           onCompare={(firstMs, secondMs) => {
             const [first, second] = [firstMs, secondMs].map(timeMs => frames.find(item => item.timeMs === timeMs && !item.compare));
-            if (first && second) void compareWith({ frame: second }, first);
+            if (!first || !second) return;
+            pause();
+            void compareWith({ frame: second }, first);
           }} />}
         <label>Reply (optional)<textarea rows={4} maxLength={4000} value={body} disabled={!loaded || sending} onChange={event => draft.change({ body: event.target.value })} placeholder="What to look for…" /></label>
         <label className="comm-email"><input type="checkbox" checked={notify} disabled={!loaded || sending} onChange={event => draft.change({ notify: event.target.checked })} /> Also notify by email</label>

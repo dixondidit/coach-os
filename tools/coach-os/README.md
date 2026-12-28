@@ -99,7 +99,7 @@ own. A time moves the video there, and the coach can step either way before
 **Grab frame** adds a still, up to the reply's 4. Once both frames of a pair are
 grabbed, **Compare** puts them side by side. The coach can dismiss one or all,
 and an agent that suggests the same frame again does not bring it back. Sending
-the mark-up dismisses the rest. The reasons never enter the reply or reach the
+the stills dismisses the rest; sending a voice-over leaves them. The reasons never enter the reply or reach the
 client. Only times and reasons are kept, in `sessions.sqlite` on this machine,
 and `client:erase` removes them.
 
