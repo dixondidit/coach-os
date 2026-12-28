@@ -205,7 +205,7 @@ test('dashboard conversation round trip keeps private notes private and review d
   await page.reload();
   await page.getByRole('button', { name: /Adductor hold/ }).click();
   await expect(page.locator('.comm-messages').getByText('Should the stretch stay on the same side?', { exact: true })).toBeVisible();
-  await expect(page.getByText(/Workout · 2026-09-09/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Open workout: .*Sep 9/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /workout →/ })).toHaveCount(0);
   await expect(page.locator('.comm-conversation')).toHaveAttribute('aria-busy', 'false');
   await page.screenshot({ path: 'test-results/playwright/client-communication.png', fullPage: true });
@@ -215,7 +215,7 @@ test('dashboard conversation round trip keeps private notes private and review d
   await expect(client.locator('.comm-inbox')).toHaveCount(0);
   expect(await client.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await client.screenshot({ path: 'test-results/playwright/client-messages-mobile.png', fullPage: true, style: 'astro-dev-toolbar { display: none; }' });
-  await page.getByRole('button', { name: 'Open workout', exact: true }).click();
+  await page.getByRole('button', { name: /^Open workout: / }).click();
   await expect(page.getByRole('button', { name: 'Build', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText('Feedback · 2026-09-09', { exact: true })).toBeVisible();
   await expect(page.locator('aside').filter({ hasText: 'Feedback · 2026-09-09' }).getByText('Should the stretch stay on the same side?', { exact: true })).toBeVisible();

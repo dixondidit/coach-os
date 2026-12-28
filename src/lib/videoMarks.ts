@@ -30,6 +30,12 @@ export function playbackStart(marks: VideoMarks | null | undefined, durationSeco
   return from < LEAST_SKIP_MS ? 0 : from;
 }
 
+/** The frame a resting video shows, in milliseconds: the movement start the coach set, never an agent's suggestion. */
+export function posterTime(marks: VideoMarks | null | undefined, durationSeconds: number | null): number {
+  if (marks?.setBy !== 'coach' || marks.startMs === null) return 0;
+  return durationSeconds !== null && Number.isFinite(durationSeconds) && marks.startMs >= durationSeconds * 1000 ? 0 : marks.startMs;
+}
+
 /** `m:ss.t`, precise enough to tell two corrections apart. */
 export function markTime(ms: number): string {
   const tenths = Math.round(ms / 100);

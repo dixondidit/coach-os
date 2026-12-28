@@ -2,7 +2,7 @@ import { useId, useMemo, useState } from 'react';
 import type { CoachAttachableExercise, CoachAttachableSet, CoachAttachableWorkout } from '../../lib/clientCommunication';
 import { formatVideoSetLabel, type VideoExerciseContext } from '../../lib/clientVideoViews';
 import type { MarkSide } from '../../lib/completionMarks';
-import { formatDateKey } from '../../utils/date';
+import { formatDateKey, shortIsoDate } from '../../utils/date';
 
 export type LibraryExerciseOption = {
   stableId: string;
@@ -405,30 +405,31 @@ export default function VideoContextControl({
     );
   }
 
-  if (context) {
-    const setLabel = formatVideoSetLabel(context.round, context.side);
-    const loggedSuffix = matchedSetDetail?.done ? ` (${matchedSetDetail.done})` : matchedSetDetail?.ticked ? ' (✓)' : '';
+  // Untagged, the video is about whatever its conversation is.
+  const about = context ?? (conversationExerciseName ? { exerciseName: conversationExerciseName, exerciseStableId: null, workoutDate: conversationWorkoutDate ?? null, round: null, side: null } : null);
+  if (!about) {
     return (
-      <div className="comm-video-context" role="note">
-        <span className="comm-video-context-badge">
-          <strong>{context.exerciseName}</strong>
-          {context.workoutDate && <span> · {context.workoutDate}</span>}
-          {setLabel && <span> · {setLabel}{loggedSuffix}</span>}
-          {!context.workoutDate && context.exerciseStableId && <span className="comm-video-context-lib">Library</span>}
-        </span>
-        <button type="button" disabled={busy} onClick={() => open()}>Edit</button>
-        {context.workoutDate && onOpenWorkout && (
-          <button type="button" disabled={busy} onClick={() => onOpenWorkout(context.workoutDate!)}>Open workout</button>
-        )}
+      <div className="comm-video-context">
+        <button type="button" className="comm-quiet" disabled={busy} onClick={() => open()}>Name exercise or attach to set</button>
       </div>
     );
   }
-
-  const unattached = !conversationExerciseName && !conversationOccurrenceId;
+  const { workoutDate: date } = about;
+  const logged = matchedSetDetail?.done ? ` (${matchedSetDetail.done})` : matchedSetDetail?.ticked ? ' (✓)' : '';
+  const setLabel = formatVideoSetLabel(about.round, about.side);
+  const text = [
+    about.exerciseName,
+    date && [workouts.find((workout) => workout.date === date)?.title, shortIsoDate(date, new Date().getFullYear())].filter(Boolean).join(', '),
+    setLabel && `${setLabel}${logged}`,
+    !date && about.exerciseStableId && 'Library',
+  ].filter(Boolean).join(' · ');
   return (
     <div className="comm-video-context">
-      <button type="button" disabled={busy} onClick={() => open()}>
-        {unattached ? 'Name exercise or attach to set' : 'Attach to set / re-tag'}
+      {date && onOpenWorkout
+        ? <button type="button" className="comm-text-link" disabled={busy} aria-label={`Open workout: ${text}`} onClick={() => onOpenWorkout(date)}>{text}</button>
+        : <span>{text}</span>}
+      <button type="button" className="comm-video-context-edit" disabled={busy} aria-label="Edit exercise and set" title="Edit exercise and set" onClick={() => open()}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z" /></svg>
       </button>
     </div>
   );
