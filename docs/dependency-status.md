@@ -12,4 +12,6 @@ The [PR workflow](../.github/workflows/pr-checks.yml) always scans proposed chan
 
 Nightly and manual runs cover every group, including the large library performance test. To see the selection, run `node scripts/ci-browser-scope.mjs --full </dev/null` or pipe `git diff --name-only --no-renames -z origin/main...HEAD` into the script. Each group uses its own database. Reproduce one file with `node e2e/run.mjs --skip-node-checks e2e/workout-reuse.smoke.spec.ts`. Run session publication separately with `npm run test:session-publication:browser`. Failed groups retain traces and logs for seven days.
 
+Use explicit `e2e/*.smoke.spec.ts` paths to let Playwright skip unused servers. Workout reuse and library performance can run without the client app on port 4323. Media changes and full CI runs include a separate `media-contract` group that exercises disabled media features on port 4325. Run it locally with `node e2e/run.mjs --skip-node-checks e2e/media-contract.smoke.spec.ts`. Unfiltered runs, regular expressions and unrecognized options keep all five servers.
+
 A push that merges an up-to-date, already tested PR reuses the passing build and browser checks. Stale merges recheck affected groups. Direct pushes run the full selection.
