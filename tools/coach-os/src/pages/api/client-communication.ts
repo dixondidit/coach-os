@@ -5,6 +5,7 @@ import { communicationProxyEmail } from '../../lib/communicationProxy';
 import { TriageError } from '../../lib/followUpTriage';
 import { libraryApiErrorResponse, libraryServiceHeaders } from '../../lib/libraryApi';
 import { closeConversation, decorate, laterDeps, replySent, saveLater, sessionsChanged, undoLater } from '../../lib/messageLater';
+import { sendFromDraft } from '../../lib/replyDraftSend';
 import { withVideoMarks } from '../../lib/reviewVideos';
 import { SessionConflictError, SessionValidationError } from '../../lib/sessionReview';
 
@@ -62,7 +63,7 @@ async function proxy(request: Request) {
   try {
     // The list also catches up with sessions that moved or were cancelled since.
     const lists = email && request.method === 'GET' && !target.searchParams.has('conversationId') && ['', 'inbox'].includes(target.searchParams.get('view') ?? '');
-    const [response] = await Promise.all([send(), lists ? sessionsChanged(laterDeps(), email) : undefined]);
+    const [response] = await Promise.all([input?.action === 'send' ? sendFromDraft(incoming, email, text, send) : send(), lists ? sessionsChanged(laterDeps(), email) : undefined]);
     if (email && response.ok && response.headers.get('Content-Type')?.includes('application/json')) {
       let payload = await response.json() as Payload;
       const deps = laterDeps();

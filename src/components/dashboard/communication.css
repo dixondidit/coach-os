@@ -557,6 +557,13 @@
   border-radius: 6px;
   margin: 0 0 12px;
 }
+.comm-draft-conflict blockquote {
+  margin: 6px 0;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .comm-markup {
   border: 0;
   padding: 0;

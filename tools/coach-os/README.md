@@ -71,6 +71,37 @@ ffmpeg -hide_banner -nostats -i <path> -an -vf freezedetect=n=-50dB:d=1 -f null 
 
 A wrong mark costs the coach one click.
 
+## Reply drafts
+
+What the coach writes in Messages or draws in Mark up saves by itself in
+`sessions.sqlite` on this machine: the text, the email choice, and the stills
+with their marks and compare layout. Another browser shows the same draft.
+Drafts show in the conversation list, on the video, and in **Waiting on you**.
+Sending or **Discard draft** deletes one, and so does `client:erase`. Nothing
+reaches the client before it is sent. Attached files and voice-overs are not
+saved.
+
+A save made over a newer draft is refused, and the page asks which one to keep.
+Mark-up drafts an older version kept in one browser are imported when that
+browser next opens the client's Messages or live call.
+
+`client:drafts` lets an agent write a reply for the coach to finish. It cannot
+send. The draft is labelled as written by an agent until the coach edits it, and
+after that an agent cannot change it. Every command prints JSON.
+
+```bash
+npm run client:drafts -- list --email client@example.com
+npm run client:drafts -- write --email client@example.com --conversation <id> --text "Nice depth." --notify no
+npm run client:drafts -- write --email client@example.com --video <message id> --text "Watch the knee."
+npm run client:drafts -- clear --email client@example.com --conversation <id>
+```
+
+A `--video` draft waits in that video's Mark up and is sent with a still. To
+replace an agent's own draft, pass the `saveId` that `list` shows as
+`--replaces`. Add
+`--dry-run` to `write` or `clear` to change nothing. The server is the one
+`client:agenda` uses, or `--url`.
+
 ## Live transcript timing
 
 Session Review seeks in seconds from the beginning of the local recording. The

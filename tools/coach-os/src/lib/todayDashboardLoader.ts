@@ -150,6 +150,8 @@ export async function loadTodayDashboard(now = new Date()): Promise<TodayDashboa
   // Open follow-ups to triage (issue #431), counted as the page would show them after silence settles; reading here writes nothing.
   const followUps = await attempt('follow-ups', [], () => settle(readQueue(resolveFollowUpsDir(process.env, process.cwd())), todayKey).queue.items.filter(item => item.state === 'open'));
 
+  const replies = await attempt('unsent replies', [], () => getSessionStore().replyDrafts.list());
+
   return {
     todayKey,
     weekStart,
@@ -158,7 +160,7 @@ export async function loadTodayDashboard(now = new Date()): Promise<TodayDashboa
     recordedWorkKnown: checks !== null && logged !== null,
     records,
     intakes,
-    queue: buildQueue(todayClients, intakes, nowMs, followUps, todayKey),
+    queue: buildQueue(todayClients, intakes, nowMs, followUps, todayKey, replies),
     library: { exerciseCount, attention },
   };
 }

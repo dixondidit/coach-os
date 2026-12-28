@@ -21,6 +21,7 @@ import {
 import { demoPlayerUrl } from '../src/components/dashboard/LiveShownMedia';
 import { demoMedia, demoNames, type LedgerNode } from '../tools/coach-os/src/lib/dayLedger';
 import { addToTray, LIVE_TRAY_MAX, trayIsLive, startLiveStills, uploadLiveStills, type LiveFrame } from '../tools/coach-os/src/lib/liveStills';
+import { EMPTY_DRAFT } from '../src/lib/replyDrafts';
 import { callImageProblem, drawSurface, searchShowable, showableExercises, signedDemoUrl, uploadCallImage, withAnatomyMotions } from '../tools/coach-os/src/lib/liveShow';
 import {
   anchorInClip,
@@ -320,7 +321,7 @@ test('a retry after a failed upload skips the stills that already landed', async
 
   const still = (name: string) => ({ file: new File(['x'], name, { type: 'image/jpeg' }), width: 1280, height: 720, sourceTimeMs: 0 });
   const stills = [still('a.jpg'), still('b.jpg')];
-  const job = await startLiveStills('client@example.com', stills, 'Knees out', false, 'm1');
+  const job = await startLiveStills('client@example.com', stills, 'Knees out', false, { messageId: 'm1', revision: 1, content: EMPTY_DRAFT });
   await assert.rejects(uploadLiveStills(job));
   await uploadLiveStills(job);
   assert.deepEqual(uploaded, ['https://upload/0', 'https://upload/1'], 'each one-time URL is used once');

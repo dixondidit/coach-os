@@ -1,8 +1,7 @@
 /**
  * IndexedDB chunk durability for local dual-channel live session audio (#581).
  *
- * Mirrors the durability pattern of `src/lib/markupDrafts.ts`: every 10-second
- * `MediaRecorder` chunk is flushed to IndexedDB so a browser refresh or tab
+ * Every 10-second `MediaRecorder` chunk is flushed to IndexedDB so a browser refresh or tab
  * crash never loses audio. On normal call end (or recovery on reload), chunks
  * are stitched into one `.webm` and uploaded to `POST /api/session-jobs`, then
  * deleted. Mid-call consent revocation deletes metadata and every chunk in a

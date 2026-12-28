@@ -3,13 +3,14 @@ import '../../../../src/components/dashboard/communication.css';
 import type { LibraryStill } from '../../../../src/components/dashboard/FrameMarkup';
 import type { AnatomyDemoSpec } from '../../../../src/lib/anatomyDemo';
 import { frameTimeLabel } from '../../../../src/lib/frameMarkup';
-import { deleteMarkupDraft, listMarkupDrafts } from '../../../../src/lib/markupDrafts';
+import { markupDraftKey } from '../../../../src/lib/replyDrafts';
+import { UnsavedDrafts, useReplyDrafts } from '../../../../src/components/dashboard/ReplyDraftStatus';
 import { forgetStillUpload, insertStillUpload, loadStillUpload, newStillUpload, recordStillLanded } from '../../../../src/lib/stillUploads';
 import { startLiveStills, stillsRefused, uploadLiveStills, type LiveFrame, type LiveStillsJob } from '../lib/liveStills';
 
 const FrameMarkup = lazy(() => import('../../../../src/components/dashboard/FrameMarkup'));
 
-/** The markup draft's scope: live drafts are kept apart from Messages' drafts, which are keyed by a message video. */
+/** Keeps the tray's unfinished uploads apart from Messages'. */
 export const liveMarkupScope = (email: string) => `live-session:${email.trim().toLowerCase()}`;
 export const liveMarkupKey = (sessionId: string) => `live:${sessionId}`;
 
@@ -39,7 +40,6 @@ function ShowFrameButton({ frame, onShow }: { frame: LiveFrame; onShow: ShowFram
     </button>
   );
 }
-type Waiting = { key: string; stills: number; title: string };
 
 /** "the still" or "2 stills", or capitalised to open a sentence. */
 const stillsLabel = (count: number, capital = false) => (count === 1 ? `${capital ? 'The' : 'the'} still` : `${count} stills`);
@@ -50,7 +50,7 @@ const stillsLabel = (count: number, capital = false) => (count === 1 ? `${capita
  * running; from there the coach draws, compares it with a library demo still of
  * the day's Exercises, and sends the stills to the client's messages. The
  * strip lasts while the Cockpit is open, after the call ends too. A markup
- * left unsent is kept as a draft and offered again on the next visit. Given
+ * left unsent is kept as a draft in Coach OS (issue #79) and offered again on the next visit. Given
  * `onShowFrame` (while joined with the client), each frame also has Show on
  * call, which puts it on the client's screen for the coach to draw on (#602).
  */
@@ -64,7 +64,6 @@ export default function LiveFrameTray({ email, clientName, sessionId, frames, li
   onShowFrame?: ShowFrame | null;
 }) {
   const [open, setOpen] = useState<Open | null>(null);
-  const [waiting, setWaiting] = useState<Waiting[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   // The client's Always notify by email (#337), read as the markup opens so a new draft starts with it.
   const [notifyByDefault, setNotifyByDefault] = useState<boolean | null>(null);
@@ -102,13 +101,12 @@ export default function LiveFrameTray({ email, clientName, sessionId, frames, li
     );
   };
 
-  const refreshWaiting = () => {
-    void listMarkupDrafts(scope).then(
-      (drafts) => setWaiting(drafts.filter((draft) => draft.sourceMessageId !== currentKey).map((draft) => ({ key: draft.sourceMessageId, stills: draft.frames.length, title: draft.title }))),
-      () => setWaiting([]),
-    );
+  const drafts = useReplyDrafts(email)!;
+  const waiting = drafts.list().filter(({ key }) => key.startsWith('live:') && key !== currentKey && key !== open?.key);
+  const discard = async (key: string) => {
+    if (!window.confirm('Discard this mark-up? The stills and drawings will be lost.')) return;
+    setNotice(await drafts.draft(key).discard());
   };
-  useEffect(refreshWaiting, [scope, currentKey]);
 
   const loadLibraryStills = libraryDay && libraryDay.names.length > 0 ? async (): Promise<LibraryStill[]> => libraryDay.names.flatMap((name): LibraryStill[] => {
     const anatomyDemo = libraryDay.anatomyDemos?.[name];
@@ -144,7 +142,7 @@ export default function LiveFrameTray({ email, clientName, sessionId, frames, li
       .then((data: { emailRepliesByDefault?: boolean }) => setNotifyByDefault(data.emailRepliesByDefault === true), () => setNotifyByDefault(false));
   };
 
-  if (!frames.length && !waiting.length && !notice && !open && !upload) return null;
+  if (!frames.length && !waiting.length && !notice && !open && !upload && !drafts.unsaved) return null;
   const date = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
   return (
@@ -167,11 +165,12 @@ export default function LiveFrameTray({ email, clientName, sessionId, frames, li
       )}
       {waiting.map((draft) => (
         <p key={draft.key} className="live-note">
-          Unsent mark-up from {draft.title} ({draft.stills} {draft.stills === 1 ? 'still' : 'stills'}){' '}
+          Unsent mark-up from {draft.title} ({draft.content.frames.length} {draft.content.frames.length === 1 ? 'still' : 'stills'}){' '}
           <button type="button" className="ledger-button" data-small onClick={() => openMarkup({ key: draft.key })}>Open</button>{' '}
-          <button type="button" className="ledger-button" data-small data-danger onClick={() => void deleteMarkupDraft(draft.key).finally(refreshWaiting)}>Discard</button>
+          <button type="button" className="ledger-button" data-small data-danger onClick={() => void discard(draft.key)}>Discard</button>
         </p>
       ))}
+      <UnsavedDrafts drafts={drafts} shown={[open?.key]} />
       {notice && <p className="live-note" role="status">{notice}</p>}
       {upload?.running && <p className="live-note" role="status">Sending {stillsLabel(upload.job.files.length)}…</p>}
       {upload && !upload.running && (
@@ -187,23 +186,23 @@ export default function LiveFrameTray({ email, clientName, sessionId, frames, li
         <div className="communication">
           <Suspense fallback={<p className="live-note" role="status">Opening the mark-up…</p>}>
             <FrameMarkup
-              sourceMessageId={open.key}
-              scope={scope}
-              conversationId=""
-              title={`live session ${date}`}
+              drafts={drafts}
+              draft={drafts.draft(markupDraftKey(open.key), open.key === currentKey ? { conversationId: null, title: `live session ${date}` } : undefined)}
+              title={open.key === currentKey ? `live session ${date}` : drafts.draft(open.key).view().title}
               clientName={clientName}
               notifyByDefault={notifyByDefault}
               grabbed={open.key === currentKey ? frames : []}
               openWith={open.openWith}
               loadLibraryStills={open.key === currentKey ? loadLibraryStills : undefined}
-              onSend={async (stills, body, notify, messageId) => {
+              onSend={async (stills, body, notify, sent) => {
                 if (upload) throw new Error('The last stills are still uploading. Send these when they finish.');
-                const job = await startLiveStills(email, stills, body, notify, messageId);
+                const job = await startLiveStills(email, stills, body, notify, sent);
                 // Stored before any bytes go and before the draft is deleted, so a reload loses neither.
                 await insertStillUpload(newStillUpload({ messageId: job.messageId, scope, conversationId: null, files: job.files, uploads: job.uploads, landed: [] }));
+                await drafts.confirmSent(sent);
                 runUpload(job);
               }}
-              onClose={() => { setOpen(null); refreshWaiting(); }}
+              onClose={() => setOpen(null)}
             />
           </Suspense>
         </div>

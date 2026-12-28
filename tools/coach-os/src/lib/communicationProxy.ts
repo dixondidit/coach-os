@@ -1,6 +1,7 @@
 import { clientVideoEmail, isClientVideoMessageId } from './clientVideoArchive';
 import { libraryApiErrorResponse, libraryServiceHeaders } from './libraryApi';
 import { laterDeps, replySent } from './messageLater';
+import { sendFromDraft } from './replyDraftSend';
 
 /**
  * Coach OS has no message store of its own: every Communication request is
@@ -36,13 +37,15 @@ export async function proxyCommunicationAttachment(request: Request, options: { 
   const target = new URL(path, configured);
   target.searchParams.set('email', email);
   try {
-    const response = await fetch(target, {
+    const body = request.method === 'GET' ? undefined : await request.text();
+    const send = () => fetch(target, {
       method: request.method,
       headers: { ...libraryServiceHeaders(), ...(request.method === 'GET' ? {} : { 'Content-Type': 'application/json' }) },
-      ...(request.method === 'GET' ? {} : { body: await request.text() }),
+      body,
       signal: AbortSignal.timeout(30_000),
       redirect: 'error',
     });
+    const response = options.messageId === undefined && request.method !== 'GET' ? await sendFromDraft(incoming, email, body, send) : await send();
     // The client hears of a reply once its images or video have landed, so that is when it closes a Reply later (issue #82).
     if (response.ok && options.action === 'uploaded') {
       const payload = await response.json() as { message?: Parameters<typeof replySent>[2] };

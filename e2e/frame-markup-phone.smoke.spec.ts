@@ -145,7 +145,7 @@ async function openMarkup(page: Page, request: APIRequestContext, client: { name
 
 test('On an iPhone, Coach steps a client video with on-screen buttons, grabs frames, draws with every tool by finger, pinch-zooms, compares, and sends', async ({ page, request }) => {
   test.setTimeout(150_000);
-  const client = { name: 'Phone Client', email: 'e2e-frame-phone@example.com', occurrenceId: 'occurrence:phone-squat', exercise: 'Phone Squat', question: 'Is my knee caving?' };
+  const client = { name: 'Phone Client', email: `e2e-frame-phone-${randomUUID().slice(0, 8)}@example.com`, occurrenceId: 'occurrence:phone-squat', exercise: 'Phone Squat', question: 'Is my knee caving?' };
   const { dialog, videoMessageId, archiveDir } = await openMarkup(page, request, client);
   try {
     const imageUploads: Request[] = [];
@@ -324,7 +324,7 @@ test('On an iPhone, Coach steps a client video with on-screen buttons, grabs fra
 
 test('On an iPhone, Coach records a voice-over, drawing by finger, and sends it', async ({ page, request }) => {
   test.setTimeout(150_000);
-  const client = { name: 'Phone Voice Client', email: 'e2e-voice-phone@example.com', occurrenceId: 'occurrence:phone-voice-squat', exercise: 'Phone Voice Squat', question: 'Too deep?' };
+  const client = { name: 'Phone Voice Client', email: `e2e-voice-phone-${randomUUID().slice(0, 8)}@example.com`, occurrenceId: 'occurrence:phone-voice-squat', exercise: 'Phone Voice Squat', question: 'Too deep?' };
   const { dialog, archiveDir } = await openMarkup(page, request, client);
   try {
     const cdp = await page.context().newCDPSession(page);

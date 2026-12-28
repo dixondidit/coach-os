@@ -13,7 +13,8 @@ import { UploadCancelledError, UploadWindowClosedError, continuesUpload, fileFin
 import { clipLength, readImageDimensions, stageAttachment, stageClientVideo, uploadImage, type StagedAttachment, type StagedImage } from '../../lib/coachReplyUpload';
 import type { LibraryStill, MarkupStill } from './FrameMarkup';
 import type { VoiceOverTake } from './VoiceOverRecorder';
-import { listMarkupDrafts } from '../../lib/markupDrafts';
+import { conversationDraftKey, draftQuery, EMPTY_DRAFT, markupDraftKey, NEW_MESSAGE_DRAFT, type DraftSend, type ReplyDraft } from '../../lib/replyDrafts';
+import ReplyDraftStatus, { draftText, unsentMarkup, UnsavedDrafts, useReplyDrafts } from './ReplyDraftStatus';
 import type { VideoMarkChange, VideoMarks } from '../../lib/videoMarks';
 import { forgetStillUpload, insertStillUpload, loadStillUpload, newStillUpload, recordStillLanded } from '../../lib/stillUploads';
 import type { FileNoteView } from '../../lib/clientFileNotes';
@@ -29,14 +30,14 @@ const FrameMarkup = lazy(() => import('./FrameMarkup'));
 
 type Message = { id: string; sender: 'coach' | 'client'; body: string; created_at: number; notification_status?: string; video?: MessageVideoView; images?: MessageImageView[]; file_note?: FileNoteView };
 /** A reply video sent from frame markup (issue #291) rather than the composer: where it goes, with what, and its measured length. */
-type VideoReply = { conversationId: string; body: string; notify: boolean; durationSeconds: number };
+type VideoReply = { conversationId: string; body: string; notify: boolean; durationSeconds: number; sent: DraftSend; rest: boolean };
 /**
  * `intent` is what the message was first sent with, so Resume replays that message and nothing else.
  * `transfer` is set while the bytes are on their way to Stream; aborting it pauses the upload (issue #519).
  * `saved` once the message is stored. A saved upload that stops, by Pause or a failure, is `paused`: it waits
  * for Resume or Cancel without locking the panel. `failed` is a message that was never stored.
  */
-type VideoUpload = { kind: 'video'; file: File; messageId: string | null; intent?: VideoIntent; sent: number; total: number; waiting: boolean; phase: 'checking' | 'uploading' | 'paused' | 'failed'; error?: string; reply?: VideoReply; transfer?: AbortController; saved?: boolean };
+type VideoUpload = { kind: 'video'; file: File; messageId: string | null; intent?: VideoIntent; sent: number; total: number; waiting: boolean; phase: 'checking' | 'uploading' | 'paused' | 'failed'; error?: string; reply?: VideoReply; from?: ReplyDraft | null; transfer?: AbortController; saved?: boolean };
 /** A coach reply's images on their way: `done` of `count` are in, and `sent` counts bytes across all of them. */
 type ImagesUpload = { kind: 'images'; messageId: string; done: number; count: number; sent: number; total: number; phase: 'uploading' | 'failed'; error?: string };
 /** What a retry needs: the reply is stored once, and each one-time upload URL takes its image once. */
@@ -44,11 +45,19 @@ type ImagesJob = {
   messageId: string; request: Record<string, unknown>; items: StagedImage[]; uploads: { position: number; url: string; expiresAt?: number }[] | null; landed: Set<number>; conversationId: string | null;
   /** Staged in the composer, which empties once the reply is stored; frame markup (issue #289) keeps its own draft. */
   fromComposer: boolean;
+  /** The composer's draft (issue #79), until the reply is known to be stored; or the markup's, as it was sent. */
+  draft?: ReplyDraft | null;
+  sent?: DraftSend | null;
   /** Frame markup waits for the reply to be stored, or for the reason it was not. */
   stored?: { resolve: () => void; reject: (failure: unknown) => void };
 };
-/** A frame markup open on a client's video, or a draft of one waiting after a reload. */
+/** A frame markup open on a client's video, or an unsent one to resume. */
 type MarkupTarget = { sourceMessageId: string; conversationId: string; title: string; videoContext?: VideoExerciseContext | null; marks?: VideoMarks | null };
+/** What a send from a draft says. `conversationId` is the conversation it goes to; without one it starts its own. */
+const written = ({ content }: DraftSend, notifyByDefault: boolean, conversationId?: string) => ({
+  body: content.body.trim(), notify: content.notify ?? notifyByDefault,
+  ...(conversationId ? { conversationId } : { ...(content.workoutDate ? { workoutDate: content.workoutDate } : {}), ...(content.occurrenceId ? { occurrenceId: content.occurrenceId } : {}) }),
+});
 const imageRequest = (item: StagedImage) => ({ contentType: item.file.type, sizeBytes: item.file.size, width: item.width, height: item.height, ...(item.source ? { sourceVideoMessageId: item.source.videoMessageId, sourceTimeMs: item.source.timeMs } : {}) });
 const waitingVideo = (message: Message) => Boolean(message.video && !message.video.abandoned && (message.video.status === 'uploading' || message.video.status === 'processing'));
 const waitingAttachment = (message: Message) => waitingVideo(message) || Boolean(message.images?.some(image => image.status === 'uploading' && !image.abandoned));
@@ -156,13 +165,18 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
   const [error, setError] = useState('');
   const [signedOut, setSignedOut] = useState(false);
   const [notice, setNotice] = useState('');
-  const [body, setBody] = useState('');
-  const [workoutDate, setWorkoutDate] = useState('');
-  const [occurrenceId, setOccurrenceId] = useState('');
+  // What the client is writing. The coach's composer shows its Coach OS draft instead (issue #79).
+  const [typed, setTyped] = useState({ body: '', workoutDate: '', occurrenceId: '' });
+  const drafts = useReplyDrafts(coach && !readOnly ? new URLSearchParams(endpoint.split('?')[1]).get('email') : null);
+  const composer = drafts?.draft(selected ? conversationDraftKey(selected.id) : NEW_MESSAGE_DRAFT, { conversationId: selected?.id ?? null, title: selected ? threadDisplayTitle(selected) : '' }) ?? null;
+  const { body, workoutDate, occurrenceId } = composer?.content ?? typed;
+  const write = (change: Partial<typeof typed>) => { if (composer) composer.change(change); else setTyped(previous => ({ ...previous, ...change })); };
+  // Typing waits until Coach OS has said what it holds, so it never starts a second draft.
+  const draftLoading = Boolean(drafts && !drafts.loaded && !drafts.error);
   const [contextOpen, setContextOpen] = useState(false);
-  const [notify, setNotify] = useState(false);
   // This client's Always notify by email setting (issue #337): where every composer's Also notify by email starts.
-  const notifyDefault = useRef(false);
+  const [notifyDefault, setNotifyDefault] = useState(false);
+  const notify = composer ? composer.content.notify ?? notifyDefault : false;
   const [summary, setSummary] = useState('');
   const [privateNote, setPrivateNote] = useState('');
   const [savedBrief, setSavedBrief] = useState({ summary: '', privateNote: '' });
@@ -224,15 +238,9 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
   const imagesJob = useRef<ImagesJob | null>(null);
   const [markup, setMarkup] = useState<MarkupTarget | null>(null);
   const markupRequest = useRef(0);
-  const [markupDrafts, setMarkupDrafts] = useState<(MarkupTarget & { stills: number })[]>([]);
-  function refreshMarkupDrafts() {
-    if (!coach) return;
-    void listMarkupDrafts(endpoint).then(
-      drafts => setMarkupDrafts(drafts.map(draft => ({ sourceMessageId: draft.sourceMessageId, conversationId: draft.conversationId, title: draft.title, stills: draft.frames.length }))),
-      () => setMarkupDrafts([]),
-    );
-  }
-  useEffect(refreshMarkupDrafts, [endpoint, coach]);
+  // Unsent replies (issue #79). A video's is written in its mark-up; `live:` ones wait beside the live call.
+  const unsent = drafts?.list() ?? [];
+  const videoDrafts = unsent.flatMap(({ key, conversationId, title, content, writtenBy }) => key.startsWith('video:') ? [{ sourceMessageId: key.slice('video:'.length), conversationId: conversationId ?? '', title, content, writtenBy }] : []);
   /**
    * A stored reply's images job is kept in IndexedDB until it finishes or is
    * let go (issue #604), so after a reload this client's unfinished one comes
@@ -278,7 +286,8 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
   // Coach OS finishes or cancels one attachment before staging the next, so a retry never loses its files.
   const attachLocked = upload !== null || staging || busy || readOnly;
   const hasTypedBody = Boolean(body.trim()) && body.trim() !== prefillBody.current.trim();
-  const hasDraft = hasTypedBody || staged !== null || (!coach && staging) || hasFailedComposerUpload;
+  // The coach's text is kept as a draft; only what is attached can be lost.
+  const hasDraft = (!coach && hasTypedBody) || staged !== null || (!coach && staging) || hasFailedComposerUpload;
   const dirty = hasDraft || summary !== savedBrief.summary || privateNote !== savedBrief.privateNote;
   useEffect(() => {
     onFormState?.(uploading || busy ? 'busy' : dirty || upload ? 'draft' : 'idle');
@@ -304,11 +313,12 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     return result;
   }
   /** `<endpoint>/<kind>[/<messageId>]<suffix>`, keeping the endpoint's query (Coach OS passes the client's email). */
-  function attachmentUrl(kind: 'images' | 'videos', messageId: string | null, suffix = '') {
+  function attachmentUrl(kind: 'images' | 'videos', messageId: string | null, suffix = '', query: Record<string, string> = {}) {
     const url = new URL(endpoint, window.location.origin);
     url.pathname = `${url.pathname.replace(/\/$/, '')}/${kind}${messageId ? `/${encodeURIComponent(messageId)}` : ''}${suffix}`;
     const impersonate = new URL(window.location.href).searchParams.get('impersonate');
     if (impersonate && !coach) url.searchParams.set('impersonate', impersonate);
+    Object.entries(query).forEach(([key, value]) => url.searchParams.set(key, value));
     return url;
   }
   async function attachmentRequest(url: URL, input?: unknown, fallback = 'The video could not be sent. Try again.') {
@@ -396,14 +406,14 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
       })
       .catch(() => { libraryRequested.current = false; });
   }
-  const threadDisplayTitle = (thread: Thread) => {
+  function threadDisplayTitle(thread: Thread) {
     if (thread.exercise_name) return thread.exercise_name;
     if (coach && thread.video_context?.exercise_name) {
       const count = thread.video_context.tagged_exercises.length;
       return count > 1 ? `${thread.video_context.exercise_name} (+${count - 1})` : thread.video_context.exercise_name;
     }
     return thread.title;
-  };
+  }
   const threadDisplayWorkoutDate = (thread: Thread | null) =>
     thread ? (thread.workout_date || (coach ? thread.video_context?.workout_date : null) || null) : null;
   const threadDisplaySetLabel = (thread: Thread | null) =>
@@ -472,7 +482,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
    * its own `reply` and leaves the composer alone; `stored` settles once the
    * reply is stored, or with the reason it was not.
    */
-  async function sendVideo(file: File, checkedDuration?: number | null, reply?: VideoReply, stored?: { resolve: () => void; reject: (failure: unknown) => void }, resume?: { messageId: string; intent: VideoIntent; saved?: boolean }) {
+  async function sendVideo(file: File, checkedDuration?: number | null, reply?: VideoReply, stored?: { resolve: () => void; reject: (failure: unknown) => void }, resume?: { messageId: string; intent: VideoIntent; saved?: boolean; from?: ReplyDraft | null }) {
     if (readOnly || uploading) return;
     const generation = requestGeneration.current;
     let saved = Boolean(resume?.saved);
@@ -490,20 +500,40 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     const uploader = `${endpoint} ${owner}`;
     const fingerprint = fileFingerprint(file);
     const pending = resume ?? pendingUpload(uploader, fingerprint, current);
-    const messageId = pending?.messageId ?? crypto.randomUUID();
-    const intent = pending?.intent ?? current;
+    let messageId = pending?.messageId ?? reply?.sent.messageId ?? crypto.randomUUID();
+    let intent = pending?.intent ?? current;
     // A pending entry that knows its conversation was stored before the page reloaded.
     if (pending && 'threadId' in pending && pending.threadId) saved = true;
+    // Coach OS knows a reply it stored even when its answer never came: that one is finished as it was sent.
+    if (pending && !saved && !reply && drafts) {
+      await drafts.refresh(true);
+      saved = drafts.closed[pending.messageId]?.outcome === 'sent';
+    }
+    // The coach's note comes from its draft, the one it was first sent from on Resume, until the reply is known to be stored.
+    const from = saved || reply ? null : resume ? resume.from ?? null : composer;
     // Resume keeps a draft written since the failure for elsewhere or with another note, and the composer stays where it is.
-    const ownsComposer = !reply && (!resume || continuesUpload(resume, current));
+    const ownsComposer = !reply && (!resume || (from !== null && from === composer) || continuesUpload(resume, current));
+    let held: DraftSend | null = null;
+    if (from) {
+      try { held = await from.beginSend(); } catch (failure) {
+        setError((failure as Error).message);
+        setUpload(previous => resume && previous?.kind === 'video' ? { ...previous, messageId, intent, from, phase: 'failed' } : null);
+        return;
+      }
+      // What the draft says now is what goes, under its identity. A clip first sent without a note keeps its own.
+      if (held.revision && (!pending || pending.intent.body)) messageId = held.messageId;
+      intent = written(held, notifyDefault, intent.conversationId);
+    }
     rememberUpload({ owner: uploader, fingerprint, messageId, intent });
-    setUpload(previous => previous?.kind === 'video' ? { ...previous, messageId, intent, phase: 'uploading', saved } : previous);
+    setUpload(previous => previous?.kind === 'video' ? { ...previous, messageId, intent, from, phase: 'uploading', saved } : previous);
     try {
-      const data = await attachmentRequest(attachmentUrl('videos', null), { messageId, ...intent, sizeBytes: file.size, durationSeconds });
+      const data = await attachmentRequest(attachmentUrl('videos', null, '', saved ? {} : reply ? draftQuery(reply.sent, true) : draftQuery(held)), { messageId, ...intent, sizeBytes: file.size, durationSeconds });
       const delivered: Message & { conversation_id: string } = data.message;
       rememberUpload({ owner: uploader, fingerprint, messageId, intent, threadId: delivered.conversation_id });
       saved = true; started = true;
       setUpload(previous => previous?.kind === 'video' ? { ...previous, saved } : previous);
+      if (from && held) { from.finishSend(held); held = null; }
+      if (stored && reply) await drafts?.confirmSent(reply.sent, reply.rest);
       stored?.resolve(); stored = undefined;
       // Opening another conversation meanwhile leaves that view and its draft alone.
       const sameView = generation === requestGeneration.current;
@@ -512,10 +542,9 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
         // Attaching is locked while a video upload is pending, so a staged clip is this one.
         setFormCheck(false); setStaged(null);
         if (!coach) pendingScrollToBottom.current = true;
-        if (ownsComposer) {
+        if (ownsComposer && !coach) {
           prefillBody.current = '';
-          setBody('');
-          if (coach) setNotify(notifyDefault.current);
+          write({ body: '' });
         }
       }
       // Shown only where it belongs: the composer it came from, or the thread it went to (a voice-over resumed from another conversation is neither).
@@ -549,22 +578,29 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
       if (here) await refreshThread(delivered.conversation_id, generation).catch(() => undefined);
       void loadList().catch(() => undefined);
     } catch (failure) {
+      // Stored after all, and only the answer lost: Resume carries on with it.
+      if (from && held && await from.failSend(held, failure)) saved = true;
       setSignedOut(isSignedOut(failure));
       // Paused, or stopped after the message was stored: it and its pending entry stay for Resume, or for picking the same file again.
       if (failure instanceof UploadCancelledError || (saved && !refused(failure))) {
         const error = failure instanceof UploadCancelledError ? undefined : (failure as Error).message;
-        setUpload(previous => previous?.kind === 'video' ? { ...previous, phase: 'paused', waiting: false, transfer: undefined, error } : previous);
+        setUpload(previous => previous?.kind === 'video' ? { ...previous, saved, phase: 'paused', waiting: false, transfer: undefined, error } : previous);
         // Recovered after a reload but never started: the composer's clip, and its note when it was the saved one, leave it to Resume.
         if (!started && !reply && generation === requestGeneration.current) {
           setStaged(null);
-          // Only while it still holds that note: Coach OS can type a new draft during the request.
-          if (ownsComposer) setBody(current => current.trim() === intent.body ? '' : current);
+          // The coach's note went with its draft.
+          if (ownsComposer && !composer) setTyped(current => current.body.trim() === intent.body ? { ...current, body: '' } : current);
         }
         return;
       }
       // Not stored yet: the markup shows why and keeps the recording for another try.
       if (stored) { stored.reject(failure); setUpload(null); if (refused(failure)) forgetUpload(messageId); return; }
-      if (refused(failure)) { forgetUpload(messageId); setUpload(null); setError((failure as Error).message); return; }
+      if (refused(failure)) {
+        forgetUpload(messageId); setUpload(null);
+        // Its note had gone from another tab as a reply of its own.
+        setError(composer && saved && (failure as { status?: number }).status === 409 ? 'This video was not sent, because its note already went as its own reply. Send it again.' : (failure as Error).message);
+        return;
+      }
       setUpload(previous => previous?.kind === 'video' ? { ...previous, phase: 'failed', error: (failure as Error).message } : previous);
     }
   }
@@ -574,12 +610,12 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
    * stored; the bytes then upload here, with the composer's progress and
    * Resume. Its file fingerprint keeps a retry on the same message.
    */
-  function sendVoiceOver(target: MarkupTarget, take: VoiceOverTake, text: string, wantsEmail: boolean) {
+  function sendVoiceOver(target: MarkupTarget, take: VoiceOverTake, text: string, wantsEmail: boolean, sent: DraftSend, rest: boolean) {
     return new Promise<void>((resolve, reject) => {
       if (readOnly) { reject(new Error('This is a read-only preview. Messaging is disabled.')); return; }
       if (uploading) { reject(new Error('Another reply is still uploading. Send this voice-over when it finishes.')); return; }
       if (videoPaused) { reject(new Error('A paused video is waiting. Resume or cancel it, then send this voice-over.')); return; }
-      void sendVideo(take.file, take.durationSeconds, { conversationId: target.conversationId, body: text, notify: wantsEmail, durationSeconds: take.durationSeconds }, { resolve, reject });
+      void sendVideo(take.file, take.durationSeconds, { conversationId: target.conversationId, body: text, notify: wantsEmail, durationSeconds: take.durationSeconds, sent, rest }, { resolve, reject });
     });
   }
   /**
@@ -589,7 +625,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
    */
   function sendImages(items: StagedImage[]) {
     const context = selected ? { conversationId: selected.id } : { ...(workoutDate ? { workoutDate } : {}), ...(occurrenceId ? { occurrenceId } : {}) };
-    imagesJob.current = { messageId: crypto.randomUUID(), request: { body: body.trim(), ...context, notify, images: items.map(imageRequest) }, items, uploads: null, landed: new Set(), conversationId: null, fromComposer: true };
+    imagesJob.current = { messageId: crypto.randomUUID(), request: { ...context, images: items.map(imageRequest) }, items, uploads: null, landed: new Set(), conversationId: null, fromComposer: true, draft: composer };
     return runImages();
   }
   /**
@@ -599,13 +635,13 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
    * with the composer's progress and Retry. `messageId` comes from the draft,
    * so sending again after a lost answer never stores the reply twice.
    */
-  function sendStills(target: MarkupTarget, stills: MarkupStill[], text: string, wantsEmail: boolean, messageId: string) {
+  function sendStills(target: MarkupTarget, stills: MarkupStill[], text: string, wantsEmail: boolean, sent: DraftSend) {
     return new Promise<void>((resolve, reject) => {
       if (readOnly) { reject(new Error('This is a read-only preview. Messaging is disabled.')); return; }
       if (uploading) { reject(new Error('Another reply is still uploading. Send these stills when it finishes.')); return; }
       if (videoPaused) { reject(new Error('A paused video is waiting. Resume or cancel it, then send these stills.')); return; }
       const items: StagedImage[] = stills.map(still => ({ file: still.file, previewUrl: '', width: still.width, height: still.height, source: { videoMessageId: target.sourceMessageId, timeMs: still.sourceTimeMs } }));
-      imagesJob.current = { messageId, request: { body: text, conversationId: target.conversationId, notify: wantsEmail, images: items.map(imageRequest) }, items, uploads: null, landed: new Set(), conversationId: null, fromComposer: false, stored: { resolve, reject } };
+      imagesJob.current = { messageId: sent.messageId, sent, request: { body: text, conversationId: target.conversationId, notify: wantsEmail, images: items.map(imageRequest) }, items, uploads: null, landed: new Set(), conversationId: null, fromComposer: false, stored: { resolve, reject } };
       void runImages();
     });
   }
@@ -620,16 +656,26 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     const fallback = 'The images could not be sent. Try again.';
     setError(''); setNotice('');
     setUpload({ kind: 'images', messageId: job.messageId, done: job.landed.size, count: files.length, sent: landedBytes(), total, phase: 'uploading' });
+    let held: DraftSend | null = null;
     try {
       if (!job.uploads) {
-        const data = await attachmentRequest(attachmentUrl('images', null), { messageId: job.messageId, ...job.request }, fallback);
+        if (job.draft) {
+          // Taken from the draft at each try, so a retry sends what the composer says now.
+          held = await job.draft.beginSend();
+          // Without text there is no draft to share an identity with.
+          if (held.revision) job.messageId = held.messageId;
+          job.request = { ...written(held, notifyDefault, job.request.conversationId as string | undefined), images: job.request.images };
+          setUpload(previous => previous?.kind === 'images' ? { ...previous, messageId: job.messageId } : previous);
+        }
+        const data = await attachmentRequest(attachmentUrl('images', null, '', held ? draftQuery(held) : draftQuery(job.sent, true)), { messageId: job.messageId, ...job.request }, fallback);
         const delivered: Message & { conversation_id: string } = data.message;
         job.uploads = data.uploads || [];
         job.conversationId = delivered.conversation_id;
         // Stored before any bytes go and before frame markup deletes its draft, so a reload loses neither.
         await rememberImages(job);
+        if (job.draft && held) { job.draft.finishSend(held); held = null; job.draft = null; }
+        await drafts?.confirmSent(job.sent);
         if (job.fromComposer) {
-          setBody(''); setNotify(notifyDefault.current);
           job.items.forEach(item => URL.revokeObjectURL(item.previewUrl)); setStaged(null);
         }
         job.stored?.resolve(); job.stored = undefined;
@@ -656,6 +702,8 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
       if (job.conversationId && selectedRef.current?.id === job.conversationId) await refreshThread(job.conversationId, generation).catch(() => undefined);
       void loadList().catch(() => undefined);
     } catch (failure) {
+      // Stored after all, and only the answer lost: Retry repeats this same reply.
+      if (job.draft && held && await job.draft.failSend(held, failure)) job.draft = null;
       setSignedOut(isSignedOut(failure));
       job.stored?.reject(failure); job.stored = undefined;
       if (refused(failure)) { dropImagesJob(); setError((failure as Error).message); return; }
@@ -713,7 +761,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
   async function initialize() {
     setLoading(true); setError('');
     // Another client's setting never carries over, even if this load fails.
-    notifyDefault.current = false; setNotify(false);
+    setNotifyDefault(false);
     pendingScrollToBottom.current = false;
     earlierScrollAnchor.current = null;
     prefillBody.current = '';
@@ -723,7 +771,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
       const requestedEndpoint = endpoint;
       const data = await loadList();
       if (requestedEndpoint !== endpointRef.current) return;
-      if (coach) { notifyDefault.current = data.emailRepliesByDefault === true; setNotify(notifyDefault.current); }
+      if (coach) setNotifyDefault(data.emailRepliesByDefault === true);
       const brief = { summary: data.brief?.summary || '', privateNote: data.brief?.private_note || '' };
       setSummary(brief.summary); setPrivateNote(brief.privateNote); setSavedBrief(brief);
       const params = new URL(formCheckHref || window.location.href, window.location.origin).searchParams;
@@ -743,7 +791,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
         const existing = await api(formOccurrence ? { occurrenceId: formOccurrence } : { workoutDate: formWorkout ?? '' });
         if (requestedEndpoint !== endpointRef.current) return;
         if (existing.conversation) detail = existing;
-        else { setWorkoutDate(params.get('workoutDate') || ''); setOccurrenceId(formOccurrence || ''); setMobileView('detail'); }
+        else { write({ workoutDate: params.get('workoutDate') || '', occurrenceId: formOccurrence || '' }); setMobileView('detail'); }
         setFormCheck(params.get('formCheck') === '1');
         openedDeepLink = true;
       } else if (deepConversationId) {
@@ -775,7 +823,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
         setMobileView('detail');
         if (recapPrefix) {
           prefillBody.current = recapPrefix;
-          setBody(recapPrefix);
+          write({ body: recapPrefix });
         }
       }
       // Drop query params once read (skip in read-only Coach OS preview so its iframe URL stays intact),
@@ -790,9 +838,10 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     finally { setLoading(false); }
   }
   useEffect(() => { void initialize(); return () => { requestGeneration.current++; stagingGeneration.current++; }; }, [endpoint]);
+  const leaveQuestion = coach ? 'Leave without the attached files? Your text stays as a draft.' : 'Discard this unsent message?';
   async function openThread(thread: Thread | null, fromInbox = false) {
     if (!coach && uploading) return false;
-    if (hasDraft && !window.confirm('Discard this unsent message?')) return false;
+    if (hasDraft && !window.confirm(leaveQuestion)) return false;
     const generation = ++requestGeneration.current;
     const detailGen = ++detailGeneration.current;
     stagingGeneration.current++;
@@ -801,10 +850,10 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     pendingScrollToBottom.current = false;
     prefillBody.current = '';
     setReadBefore(null);
-    setSelected(thread); setMessages([]); setOlderCursor(null); setBody(''); discardStaged(); setError(''); setNotice('');
+    setSelected(thread); setMessages([]); setOlderCursor(null); if (!coach) setTyped({ body: '', workoutDate: '', occurrenceId: '' }); discardStaged(); setError(''); setNotice('');
     if (hasFailedComposerUpload) dropImagesJob();
     setFormCheck(false); setComposeOnOpen(false);
-    setWorkoutDate(''); setOccurrenceId(''); setContextOpen(false); setNotify(notifyDefault.current); pendingSend.current = null;
+    setContextOpen(false); pendingSend.current = null;
     if (!coach) setMobileView('detail');
     if (fromInbox && masterDetail) {
       focusView.current = 'detail';
@@ -830,7 +879,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
   }
   function backToList() {
     if (sending.current || uploading) return;
-    if (hasDraft && !window.confirm('Discard this unsent message?')) return;
+    if (hasDraft && !window.confirm(leaveQuestion)) return;
     requestGeneration.current++;
     detailGeneration.current++;
     stagingGeneration.current++;
@@ -840,10 +889,11 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     prefillBody.current = '';
     setBusy(false);
     setSelected(null); setMessages([]); setOlderCursor(null);
-    setBody(''); discardStaged(); setError(''); setNotice('');
+    if (!coach) setTyped({ body: '', workoutDate: '', occurrenceId: '' });
+    discardStaged(); setError(''); setNotice('');
     if (hasFailedComposerUpload) dropImagesJob();
     setFormCheck(false); setComposeOnOpen(false);
-    setWorkoutDate(''); setOccurrenceId(''); setContextOpen(false); pendingSend.current = null;
+    setContextOpen(false); pendingSend.current = null;
     setMobileView('list');
     focusView.current = 'list';
     inboxOrigin.current ??= selected?.id ?? 'new';
@@ -851,6 +901,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
   }
   async function refreshConversations() {
     if (busy || uploading) return;
+    void drafts?.refresh();
     const generation = requestGeneration.current;
     const targetId = selected?.id ?? null;
     setBusy(true);
@@ -956,14 +1007,21 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     }
     if (sending.current || !hasTypedBody) return;
     sending.current = true; setBusy(true); setError(''); setNotice('');
-    const intent = { body: body.trim(), ...(selected ? { conversationId: selected.id } : { ...(workoutDate ? { workoutDate } : {}), ...(occurrenceId ? { occurrenceId } : {}) }), notify: coach && notify };
+    let held: DraftSend | null = null;
+    if (composer) {
+      try { held = await composer.beginSend(); } catch (failure) { setError((failure as Error).message); sending.current = false; setBusy(false); return; }
+    }
+    // What was saved is what goes.
+    const intent = written(held ?? { messageId: '', revision: 0, content: { ...EMPTY_DRAFT, ...typed } }, held ? notifyDefault : false, selected?.id);
     const signature = JSON.stringify(intent);
     if (pendingSend.current?.signature !== signature) pendingSend.current = { signature, messageId: crypto.randomUUID() };
     try {
-      const data = await api({}, { action: 'send', ...intent, messageId: pendingSend.current.messageId });
+      const data = await api(draftQuery(held), { action: 'send', ...intent, messageId: held?.messageId ?? pendingSend.current.messageId });
+      if (composer && held) { composer.finishSend(held); held = null; }
       const delivered: Message & { conversation_id: string } = data.message;
       prefillBody.current = '';
-      setBody(''); setContextOpen(false); pendingSend.current = null; setNotify(notifyDefault.current);
+      if (!coach) setTyped({ body: '', workoutDate, occurrenceId });
+      setContextOpen(false); pendingSend.current = null;
       const confirmation = delivered.notification_status === 'failed' ? 'Message saved to the dashboard. Email notification failed; you can retry it below.' : delivered.notification_status === 'sent' ? 'Message sent. Email notification sent.' : 'Message sent to the dashboard.';
       setNotice(confirmation);
       if (!coach) pendingScrollToBottom.current = true;
@@ -978,8 +1036,20 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
         await loadList();
       } catch { setError('Your message was sent, but this view could not refresh. Reload to see the latest conversation.'); }
 
-    } catch (failure) { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); }
+    } catch (failure) {
+      if (composer && held && await composer.failSend(held, failure)) {
+        setNotice('Reply sent. The connection dropped before Coach OS could say so.');
+        await (selected ? refreshThread(selected.id) : loadList()).catch(() => undefined);
+      } else { setError((failure as Error).message); setSignedOut(isSignedOut(failure)); }
+    }
     finally { sending.current = false; setBusy(false); }
+  }
+  async function discardDraft() {
+    if (!composer || !window.confirm('Discard this draft?')) return;
+    setError(''); setNotice(''); setBusy(true);
+    const failure = await composer.discard();
+    setBusy(false);
+    if (failure) setError(failure);
   }
   /** Tags a client video with an exercise name or attaches it to a workout set, or clears the tag. */
   async function saveVideoContext(messageId: string, input: VideoContextSaveInput) {
@@ -1116,11 +1186,12 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     return () => { stopped = true; clearTimeout(timer); };
   }, [threadWaiting, selected?.id, endpoint]);
   const visible = threads;
-  /** Coach OS only (issue #83): what a conversation still asks of the coach, most pressing first. Drafts are this browser's own. */
+  /** Coach OS only (issue #83): what a conversation still asks of the coach, most pressing first. */
   function threadStates(thread: Thread) {
     const states: { state: 'unread' | 'draft' | 'later' | 'missed' | 'done'; label: string }[] = [];
     if (thread.unread) states.push({ state: 'unread', label: 'New' });
-    if (markupDrafts.some(draft => draft.conversationId === thread.id)) states.push({ state: 'draft', label: 'Draft' });
+    const drafted = unsent.filter(draft => draft.conversationId === thread.id);
+    if (drafted.length) states.push({ state: 'draft', label: draftText(drafted.some(draft => draft.writtenBy === 'agent') ? 'agent' : 'coach') });
     // `later` is only ever waiting; what passed undone is listed by message.
     const missed = thread.addressed_at ? undefined : Object.values(thread.laters ?? {}).filter(later => later.state === 'missed').sort((a, b) => a.date.localeCompare(b.date))[0];
     if (missed) states.push({ state: 'missed', label: laterLabel(missed) });
@@ -1197,26 +1268,27 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     {choiceError && <div role="alert" className="comm-error">Workout choices could not load. <button type="button" onClick={() => setChoiceRetry(n => n + 1)}>Retry</button></div>}
     {notice && <p role="status" className="comm-notice">{notice}</p>}
     {Object.entries(markFailures).map(([messageId, text]) => <div key={messageId} role="alert" className="comm-error">{text} <button type="button" onClick={() => dismissMarkFailure(messageId)}>Dismiss</button></div>)}
-    {coach && !readOnly && markupDrafts.filter(draft => draft.sourceMessageId !== markup?.sourceMessageId && !messages.some(message => message.id === draft.sourceMessageId)).map(draft => <p key={draft.sourceMessageId} role="note" className="comm-markup-draft">
-      Unsent mark-up on {draft.title}: {draft.stills} {draft.stills === 1 ? 'still' : 'stills'}. <button type="button" disabled={busy} onClick={() => void openMarkup(draft, true)}>Resume mark-up</button>
+    {drafts?.error && <div role="alert" className="comm-error">Drafts could not load. {drafts.error} <button type="button" onClick={() => void drafts.refresh()}>Try again</button></div>}
+    {videoDrafts.filter(draft => draft.sourceMessageId !== markup?.sourceMessageId && !messages.some(message => message.id === draft.sourceMessageId && message.video && videoPlayable(message.video))).map(({ content, writtenBy, ...target }) => <p key={target.sourceMessageId} role="note" className="comm-markup-draft">
+      {unsentMarkup(target.title, content)}{writtenBy === 'agent' && ' Written by an agent.'} <button type="button" disabled={busy} onClick={() => void openMarkup(target, true)}>Resume mark-up</button>
     </p>)}
-    {coach && markup && <Suspense fallback={<p role="status">Opening mark-up…</p>}>
+    {drafts && <UnsavedDrafts drafts={drafts} shown={[composer?.key, markup && markupDraftKey(markup.sourceMessageId)]} />}
+    {drafts && markup && <Suspense fallback={<p role="status">Opening mark-up…</p>}>
       <FrameMarkup
         key={markup.sourceMessageId}
-        sourceMessageId={markup.sourceMessageId}
-        scope={endpoint}
-        conversationId={markup.conversationId}
+        drafts={drafts}
+        draft={drafts.draft(markupDraftKey(markup.sourceMessageId), { conversationId: markup.conversationId, title: markup.title })}
         title={markup.title}
         clientName={clientName}
-        notifyByDefault={notifyDefault.current}
+        notifyByDefault={notifyDefault}
         loadSource={onProgress => ensureArchive(markup.sourceMessageId, onProgress)}
         loadLibraryStills={selected?.id === markup.conversationId && (markup.videoContext?.exerciseName || markup.videoContext?.exerciseStableId || selected.occurrence_id || selected.exercise_name) ? () => loadDemoStills(selected, markup.videoContext) : undefined}
         marks={messages.find(message => message.id === markup.sourceMessageId)?.video?.marks ?? markup.marks}
         onMark={change => saveVideoMarks(markup.sourceMessageId, change)}
         onLateMarkFailure={reason => setMarkFailures(previous => ({ ...previous, [markup.sourceMessageId]: `The movement marks on ${markup.title} were not saved. ${reason}` }))}
-        onSend={(stills, text, wantsEmail, messageId) => sendStills(markup, stills, text, wantsEmail, messageId)}
-        onSendVoiceOver={(take, text, wantsEmail) => sendVoiceOver(markup, take, text, wantsEmail)}
-        onClose={() => { setMarkup(null); refreshMarkupDrafts(); }}
+        onSend={(stills, text, wantsEmail, sent) => sendStills(markup, stills, text, wantsEmail, sent)}
+        onSendVoiceOver={(take, text, wantsEmail, sent, rest) => sendVoiceOver(markup, take, text, wantsEmail, sent, rest)}
+        onClose={() => setMarkup(null)}
       />
     </Suspense>}
     {loading ? <p role="status">Loading conversations…</p> : <div className="comm-workspace">
@@ -1226,7 +1298,10 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
           <button disabled={busy || uploading} onClick={() => void refreshConversations()}>Refresh conversations</button>
           <div className="comm-filters">{[['all', 'All'], ['unread', 'Unread'], ['review', 'To review']].map(([value, label]) => <button key={value} disabled={busy} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
           {visible.length === 0 && <p className="comm-muted">{filter === 'all' ? 'No conversations yet.' : 'No conversations in this view.'}</p>}
-          <ul>{visible.map(thread => {
+          <ul>{selected && unsent.some(item => item.key === NEW_MESSAGE_DRAFT) && <li><button className="comm-coach-row" data-state="draft" disabled={busy} onClick={() => openThread(null, true)}>
+            <span className="comm-coach-mark" aria-hidden="true" />
+            <span className="comm-coach-row-main"><span className="comm-thread-title">Unsent message</span><span className="comm-thread-meta"><span className="comm-state" data-state="draft">{draftText('coach')}</span></span></span>
+          </button></li>}{visible.map(thread => {
             const workoutDateLabel = threadDisplayWorkoutDate(thread);
             const setLabel = threadDisplaySetLabel(thread);
             const states = threadStates(thread);
@@ -1315,7 +1390,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
         <ol ref={messagesListRef} className={`comm-messages${!coach ? ' comm-chat-stream' : ''}`}>
           {coach ? messages.map(message => {
             const fromClient = message.sender === 'client';
-            const draft = markupDrafts.find(item => item.sourceMessageId === message.id);
+            const draft = videoDrafts.find(item => item.sourceMessageId === message.id);
             const written = <>
               <div className="comm-message-byline"><strong>{fromClient ? clientName : coachName}</strong><time dateTime={new Date(message.created_at).toISOString()}>{dateLabel(message.created_at)}</time></div>
               {message.body && <p>{message.body}</p>}
@@ -1332,7 +1407,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
                   archiveUrl={String(attachmentUrl('videos', message.id, '/archive'))}
                   download={{ name: downloadName(message), ensure: onProgress => ensureArchive(message.id, onProgress) }}
                   markup={fromClient && selected && !readOnly ? {
-                    draft: draft ? { stills: draft.stills } : null,
+                    draft: draft ? { stills: draft.content.frames.length, writtenBy: draft.writtenBy } : null,
                     next: message.id === nextVideo,
                     open: () => void openMarkup({ sourceMessageId: message.id, conversationId: selected.id, title: message.video?.context?.exerciseName || threadDisplayTitle(selected), videoContext: message.video?.context ?? null }),
                   } : null}
@@ -1378,19 +1453,19 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
         <div ref={messagesEndRef} className="comm-messages-end" aria-hidden="true" />
         <form onSubmit={sendMessage} className={!coach ? 'comm-client-form' : undefined}>
           {!selected && !formCheckHref && (coach ? (
-            <div className="comm-context-select"><label>About<select disabled={readOnly} aria-label="About" value={workoutDate} onChange={event => { setWorkoutDate(event.target.value); setOccurrenceId(''); }}><option value="">General message</option>{workouts.map(workout => <option key={workout.date} value={workout.date}>{workout.date} · {workout.title}</option>)}</select></label>{workoutDate && <label>Exercise (optional)<select disabled={readOnly || needExercises} aria-label="Exercise (optional)" value={occurrenceId} onChange={event => setOccurrenceId(event.target.value)}><option value="">{needExercises ? (choiceError ? 'Exercises unavailable' : 'Loading exercises…') : 'Whole workout'}</option>{linkedWorkout?.exercises?.map(exercise => <option key={exercise.occurrenceId} value={exercise.occurrenceId}>{exercise.name}</option>)}</select></label>}</div>
+            <div className="comm-context-select"><label>About<select disabled={readOnly} aria-label="About" value={workoutDate} onChange={event => write({ workoutDate: event.target.value, occurrenceId: '' })}><option value="">General message</option>{workouts.map(workout => <option key={workout.date} value={workout.date}>{workout.date} · {workout.title}</option>)}</select></label>{workoutDate && <label>Exercise (optional)<select disabled={readOnly || needExercises} aria-label="Exercise (optional)" value={occurrenceId} onChange={event => write({ occurrenceId: event.target.value })}><option value="">{needExercises ? (choiceError ? 'Exercises unavailable' : 'Loading exercises…') : 'Whole workout'}</option>{linkedWorkout?.exercises?.map(exercise => <option key={exercise.occurrenceId} value={exercise.occurrenceId}>{exercise.name}</option>)}</select></label>}</div>
           ) : contextOpen ? (
             <div className="comm-context-panel">
               <div className="comm-context-select">
-                <label>About<select disabled={readOnly} aria-label="About" value={workoutDate} onChange={event => { setWorkoutDate(event.target.value); setOccurrenceId(''); }}><option value="">General message</option>{workouts.map(workout => <option key={workout.date} value={workout.date}>{shortIsoDate(workout.date, nowYear)} · {workout.title}</option>)}</select></label>
-                {workoutDate && <label>Exercise (optional)<select disabled={readOnly} aria-label="Exercise (optional)" value={occurrenceId} onChange={event => setOccurrenceId(event.target.value)}><option value="">Whole workout</option>{workouts.find(workout => workout.date === workoutDate)?.exercises?.map(exercise => <option key={exercise.occurrenceId} value={exercise.occurrenceId}>{exercise.name}</option>)}</select></label>}
+                <label>About<select disabled={readOnly} aria-label="About" value={workoutDate} onChange={event => write({ workoutDate: event.target.value, occurrenceId: '' })}><option value="">General message</option>{workouts.map(workout => <option key={workout.date} value={workout.date}>{shortIsoDate(workout.date, nowYear)} · {workout.title}</option>)}</select></label>
+                {workoutDate && <label>Exercise (optional)<select disabled={readOnly} aria-label="Exercise (optional)" value={occurrenceId} onChange={event => write({ occurrenceId: event.target.value })}><option value="">Whole workout</option>{workouts.find(workout => workout.date === workoutDate)?.exercises?.map(exercise => <option key={exercise.occurrenceId} value={exercise.occurrenceId}>{exercise.name}</option>)}</select></label>}
               </div>
               <button type="button" className="comm-ctx-done" onClick={() => setContextOpen(false)}>Done</button>
             </div>
           ) : workoutDate ? (
             <div className="comm-ctx-chip-row">
               <button type="button" className="comm-ctx-chip" disabled={readOnly} onClick={() => setContextOpen(true)}>{contextChipLabel}</button>
-              {!readOnly && <button type="button" className="comm-ctx-clear" aria-label="Remove workout link" onClick={() => { setWorkoutDate(''); setOccurrenceId(''); }}>×</button>}
+              {!readOnly && <button type="button" className="comm-ctx-clear" aria-label="Remove workout link" onClick={() => write({ workoutDate: '', occurrenceId: '' })}>×</button>}
             </div>
           ) : workouts.length > 0 && !readOnly ? (
             <button type="button" className="comm-ctx-toggle" onClick={() => setContextOpen(true)}>+ Link a workout or exercise</button>
@@ -1414,7 +1489,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
             </>}
             {upload.phase === 'failed' && <p role="alert">{upload.error || 'The upload stopped.'}</p>}
             {(upload.phase === 'failed' || upload.phase === 'paused') && <>
-              <button type="button" onClick={() => { const { file, reply, messageId, intent, saved } = upload; setUpload(null); void sendVideo(file, reply?.durationSeconds, reply, undefined, messageId && intent ? { messageId, intent, saved } : undefined); }}>Resume upload</button> <button type="button" onClick={() => { if (upload.messageId) forgetUpload(upload.messageId); setUpload(null); }}>Cancel</button>
+              <button type="button" onClick={() => { const { file, reply, messageId, intent, saved, from } = upload; setUpload(null); void sendVideo(file, reply?.durationSeconds, reply, undefined, messageId && intent ? { messageId, intent, saved, from } : undefined); }}>Resume upload</button> <button type="button" onClick={() => { if (upload.messageId) forgetUpload(upload.messageId); setUpload(null); }}>Cancel</button>
             </>}
           </div>}
           {upload?.kind === 'images' && <div className="comm-upload" role="status" aria-live="polite">
@@ -1429,8 +1504,9 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
             </>}
           </div>}
           {coach ? <>
-            <label>{selected ? 'Reply' : `Message ${clientName}`}<textarea ref={composerRef} required={!staged} maxLength={4000} rows={4} value={body} disabled={busy || readOnly} onChange={event => setBody(event.target.value)} placeholder="Write your message…" /></label>
-            <div className="comm-send"><label className={`comm-attach${attachLocked ? ' comm-attach-disabled' : ''}`}><input type="file" multiple accept={ATTACH_ACCEPT} aria-label="Attach images or a video" disabled={attachLocked} onChange={event => { const files = Array.from(event.target.files || []); event.target.value = ''; if (files.length) void stage(files); }} />Attach images or a video</label><label className="comm-email"><input type="checkbox" checked={notify} disabled={busy} onChange={event => setNotify(event.target.checked)} /> Also notify by email</label><button className="comm-primary" disabled={busy || readOnly || (staged ? attachLocked : !hasTypedBody)} type="submit">{busy ? 'Working…' : selected ? 'Send reply' : 'Send message'}</button></div>
+            <label>{selected ? 'Reply' : `Message ${clientName}`}<textarea ref={composerRef} required={!staged} maxLength={4000} rows={4} value={body} disabled={busy || readOnly || draftLoading} onChange={event => write({ body: event.target.value })} placeholder="Write your message…" /></label>
+            {composer && <ReplyDraftStatus draft={composer} />}
+            <div className="comm-send"><label className={`comm-attach${attachLocked ? ' comm-attach-disabled' : ''}`}><input type="file" multiple accept={ATTACH_ACCEPT} aria-label="Attach images or a video" disabled={attachLocked} onChange={event => { const files = Array.from(event.target.files || []); event.target.value = ''; if (files.length) void stage(files); }} />Attach images or a video</label><label className="comm-email"><input type="checkbox" checked={notify} disabled={busy || draftLoading} onChange={event => composer?.change({ notify: event.target.checked })} /> Also notify by email</label>{composer && hasTypedBody && <button type="button" disabled={busy} onClick={() => void discardDraft()}>Discard draft</button>}<button className="comm-primary" disabled={busy || readOnly || (staged ? attachLocked : !hasTypedBody)} type="submit">{busy ? 'Working…' : selected ? 'Send reply' : 'Send message'}</button></div>
           </> : (
             <div className="comm-composer-bar">
               <label className={`comm-attach comm-attach-icon${formCheck && !staged ? ' comm-attach-prominent' : ''}${attachLocked ? ' comm-attach-disabled' : ''}`} title={staged?.kind === 'video' ? 'Change video' : 'Attach video'}>
@@ -1446,7 +1522,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
                 rows={1}
                 value={body}
                 disabled={busy || readOnly || uploading || (hasFailedComposerUpload && staged === null)}
-                onChange={event => setBody(event.target.value)}
+                onChange={event => write({ body: event.target.value })}
                 placeholder={formCheck ? 'Add a note (optional)…' : selected ? 'Reply…' : `Message ${coachName}…`}
               />
               <button

@@ -6,10 +6,11 @@ import {
 } from '../../lib/frameMarkup';
 import { drawHandles, handleAt, isAdjusted, isMoved, markAt, markHandles, moveMark, reshapeMark, snapLine, squareCorner } from '../../lib/markupAdjust';
 import { markTime, playbackStart, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
-import { deleteMarkupDraft, loadMarkupDraft, saveMarkupDraft, type MarkupDraft, type MarkupDraftPanel } from '../../lib/markupDrafts';
+import type { DraftSend, ReplyDraft, ReplyDraftFrame, ReplyDrafts } from '../../lib/replyDrafts';
 import { COACH_IMAGE_MAX_SIZE_BYTES } from '../../lib/coachReplyLimits';
 import type { AnatomyDemoSpec } from '../../lib/anatomyDemo';
 import AnatomyRigPlayer, { type AnatomyRigPlayerHandle } from '../anatomy/AnatomyRigPlayer';
+import ReplyDraftStatus from './ReplyDraftStatus';
 import VoiceOverRecorder, { type VoiceOverState, type VoiceOverTake } from './VoiceOverRecorder';
 
 /** A flattened still on its way to the reply, with the moment of the client's video it shows. */
@@ -29,7 +30,8 @@ export type LibraryStill = { id: string; name: string; thumb?: string; anatomyDe
  * keyed by its earliest grabbed frame; `image` is the panels put together, so
  * drawing, drafts and sending treat it like any other still.
  */
-type Frame = { timeMs: number; width: number; height: number; image: Blob; thumb: string; history: MarkupHistory; compare?: { layout: CompareLayout; panels: MarkupDraftPanel[] } };
+type Panel = { timeMs: number | null; label: string; width: number; height: number; image: Blob };
+type Frame = { timeMs: number; width: number; height: number; image: Blob; thumb: string; history: MarkupHistory; compare?: { layout: CompareLayout; panels: Panel[] } };
 type TextEntry = { at: Point; value: string };
 /** A mark being moved, or reshaped by one of its handles, from where the pointer went down. It stays put until the pointer has moved past `slack`, so a click only selects. */
 type Adjustment = { index: number; mark: Shape; handle: { index: number; at: Point } | null; from: Point; reach: number; slack: number; moved: boolean };
@@ -54,7 +56,7 @@ async function flatten(frame: Frame, bitmap: ImageBitmap) {
 }
 
 /** The panels put together as one picture, on a dark ground that shows as the gap between them. */
-async function composeCompare(panels: readonly MarkupDraftPanel[], layout: CompareLayout) {
+async function composeCompare(panels: readonly Panel[], layout: CompareLayout) {
   const geometry = compareGeometry(panels, layout);
   const canvas = Object.assign(document.createElement('canvas'), { width: geometry.width, height: geometry.height });
   const context = canvas.getContext('2d')!;
@@ -113,8 +115,9 @@ function ShortcutList({ video, onClose }: { video: boolean; onClose: () => void 
  * frames, draws on them, and sends them as one reply. The video is the
  * same-origin archive copy (#288): Stream's player is cross-origin, so its
  * frames cannot be read. Marks stay vectors until Send flattens each still at
- * the video's own resolution. Everything unsent is kept in IndexedDB, so a
- * reload loses nothing; sending or discarding deletes it. Record voice-over
+ * the video's own resolution. Everything unsent is saved in Coach OS as it is
+ * made (issue #79), so it can be finished in another browser; sending or
+ * discarding deletes it. Record voice-over
  * (issue #291) records the player with live drawings and the coach's voice, and
  * sends it as a reply video instead. On a phone (issue #294) the still fills
  * the space the layout leaves, two fingers zoom it, and the tools sit under it.
@@ -122,14 +125,13 @@ function ShortcutList({ video, onClose }: { video: boolean; onClose: () => void 
  * video with a movement start (issue #78) opens about a second before it, and
  * its marks are the loop until the coach sets another.
  */
-export default function FrameMarkup({ sourceMessageId, scope, conversationId, title, clientName, notifyByDefault = false, loadSource, grabbed, openWith, loadLibraryStills, marks: givenMarks, onMark, onLateMarkFailure, onSend, onSendVoiceOver, onClose }: {
-  /** The draft's key: the client's video message, or any id unique to the stills' source, such as a live session. */
-  sourceMessageId: string;
-  scope: string;
-  conversationId: string;
+export default function FrameMarkup({ drafts, draft, title, clientName, notifyByDefault = false, loadSource, grabbed, openWith, loadLibraryStills, marks: givenMarks, onMark, onLateMarkFailure, onSend, onSendVoiceOver, onClose }: {
+  drafts: ReplyDrafts;
+  /** The unsent reply this edits: its stills, text and email choice. */
+  draft: ReplyDraft;
   title: string;
   clientName: string;
-  /** The client's Always notify by email setting (issue #337); a saved draft keeps its own choice. */
+  /** The client's Always notify by email setting (issue #337); a draft can carry its own choice. */
   notifyByDefault?: boolean;
   /** The client's video to grab frames from. Without it, the stills come from `grabbed`. */
   loadSource?: (onProgress: (percent: number | null) => void) => Promise<string>;
@@ -145,10 +147,10 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   onMark?: (change: VideoMarkChange) => Promise<VideoMarks | null>;
   /** A save failed once this had closed, where it can no longer say so itself. */
   onLateMarkFailure?: (reason: string) => void;
-  /** Resolves once the reply is stored; the uploads carry on in the composer. */
-  onSend: (stills: MarkupStill[], body: string, notify: boolean, messageId: string) => Promise<void>;
-  /** Resolves once the reply is stored; the video uploads in the composer. Only with `loadSource`. */
-  onSendVoiceOver?: (take: VoiceOverTake, body: string, notify: boolean) => Promise<void>;
+  /** Resolves once the reply is stored and `draft` deleted; the uploads carry on in the composer. */
+  onSend: (stills: MarkupStill[], body: string, notify: boolean, draft: DraftSend) => Promise<void>;
+  /** Resolves once the reply is stored; the video uploads in the composer. Only with `loadSource`. `rest` says stills stay behind in `draft`. */
+  onSendVoiceOver?: (take: VoiceOverTake, body: string, notify: boolean, draft: DraftSend, rest: boolean) => Promise<void>;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -163,7 +165,6 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   // The pointer that is down on the still. An angle being placed also follows the mouse between clicks.
   const pressed = useRef<number | null>(null);
   const samples = useRef<{ mediaTime: number; presentedFrames: number }[]>([]);
-  const saving = useRef<Promise<unknown>>(Promise.resolve());
   const finished = useRef(false);
   // One compare still is put together at a time, so a double click cannot build two.
   const composing = useRef(false);
@@ -188,8 +189,9 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   const pendingText = useRef<{ id: number; at: Point } | null>(null);
 
   const [source, setSource] = useState<{ state: 'loading' | 'ready' | 'failed'; url?: string; progress: number | null; error?: string }>({ state: loadSource ? 'loading' : 'ready', progress: null });
+  // False while the draft's stills are being opened, and once that failed: nothing is saved over a draft that is not on screen.
   const [loaded, setLoaded] = useState(false);
-  const [messageId, setMessageId] = useState('');
+  const [loadFailure, setLoadFailure] = useState('');
   const [frames, setFrames] = useState<Frame[]>([]);
   const [bitmapsReady, setBitmapsReady] = useState(0);
   const [view, setView] = useState<'video' | number>('video');
@@ -206,8 +208,9 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   // The mark last drawn or picked. Select shows its handles, and the angle tool those of an angle.
   const [selection, setSelection] = useState<{ timeMs: number; index: number } | null>(null);
   const framesRef = useRef<Frame[]>([]);
-  const [body, setBody] = useState('');
-  const [notify, setNotify] = useState(notifyByDefault);
+  const { version, content } = draft.view();
+  const body = content.body;
+  const notify = content.notify ?? notifyByDefault;
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState<number>(1);
   const [time, setTime] = useState(0);
@@ -241,24 +244,49 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   useEffect(() => {
     if (dialog.current && !dialog.current.open) dialog.current.showModal();
     let current = true;
-    void loadMarkupDraft(sourceMessageId).catch(() => undefined).then(async (draft) => {
-      if (!current) return;
-      if (draft) {
-        for (const frame of draft.frames) bitmaps.current.set(frame.timeMs, await createImageBitmap(frame.image));
-        if (!current) return;
-        setFrames(draft.frames.map(frame => ({ timeMs: frame.timeMs, width: frame.width, height: frame.height, image: frame.image, thumb: URL.createObjectURL(frame.image), history: emptyHistory(frame.shapes), ...(frame.compare ? { compare: frame.compare } : {}) })));
-        setBody(draft.body); setNotify(draft.notify); setMessageId(draft.messageId);
-        if (draft.frames.length) setView(draft.frames[0].timeMs);
-        setBitmapsReady(count => count + 1);
-      } else setMessageId(crypto.randomUUID());
-      setLoaded(true);
-    });
     void loadSource?.(progress => { if (current) setSource({ state: 'loading', progress }); }).then(
       url => { if (current) setSource({ state: 'ready', url, progress: null }); },
       failure => { if (current) setSource({ state: 'failed', progress: null, error: (failure as Error).message }); },
     );
     return () => { current = false; };
-  }, [sourceMessageId]);
+  }, []);
+  /** Opens the draft's stills. A compare still is put together again from its two pictures. */
+  async function openFrame({ timeMs, width, height, shapes, image, compare }: ReplyDraftFrame): Promise<{ frame: Frame; bitmap: ImageBitmap }> {
+    const still = { timeMs, width, height, history: emptyHistory(shapes) };
+    if (compare) {
+      const panels = await Promise.all(compare.panels.map(async panel => ({ ...panel, image: await drafts.picture(draft.key, panel.image) })));
+      const composed = await composeCompare(panels, compare.layout);
+      return { frame: { ...still, image: composed.image, thumb: URL.createObjectURL(composed.image), compare: { layout: compare.layout, panels } }, bitmap: composed.bitmap };
+    }
+    const picture = await drafts.picture(draft.key, image!);
+    return { frame: { ...still, image: picture, thumb: URL.createObjectURL(picture) }, bitmap: await createImageBitmap(picture) };
+  }
+  // Whether Coach OS has been asked what it holds. A draft that could not be read can still be worked on; a save then finds any other one.
+  const asked = drafts.loaded || drafts.error !== null;
+  const [reopen, setReopen] = useState(0);
+  const openedBefore = useRef(false);
+  // As it opens, and again when the draft is replaced from elsewhere: another browser's copy, taken up here in place.
+  useEffect(() => {
+    if (!asked) return;
+    let current = true;
+    setLoaded(false); setLoadFailure('');
+    void Promise.all(draft.content.frames.map(openFrame)).then(opened => {
+      if (!current) { opened.forEach(({ frame, bitmap }) => { URL.revokeObjectURL(frame.thumb); bitmap.close(); }); return; }
+      framesRef.current.forEach(frame => URL.revokeObjectURL(frame.thumb));
+      bitmaps.current.forEach(bitmap => bitmap.close());
+      bitmaps.current = new Map(opened.map(({ frame, bitmap }) => [frame.timeMs, bitmap]));
+      const stills = opened.map(({ frame }) => frame);
+      setTextEntry(null); setSelection(null); setComparing(false); letGo();
+      setFrames(stills);
+      // It opens on its first still. Replaced later, it stays on the video when that is what is shown.
+      const first = !openedBefore.current;
+      openedBefore.current = true;
+      setView(shown => stills.some(frame => frame.timeMs === shown) || (!first && shown === 'video') ? shown : stills[0]?.timeMs ?? 'video');
+      setBitmapsReady(count => count + 1);
+      setLoaded(true);
+    }, failure => { if (current) setLoadFailure((failure as Error).message || 'The stills in this draft could not open.'); });
+    return () => { current = false; };
+  }, [draft, asked, version, reopen]);
   const libraryRef = useRef<LibraryStill[]>([]);
   libraryRef.current = library.stills;
   useEffect(() => () => {
@@ -266,20 +294,16 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     libraryRef.current.forEach(still => { if (still.thumb) URL.revokeObjectURL(still.thumb); });
   }, []);
 
-  // Keep the draft in step with every change; an empty draft is no draft. A label still being typed is saved as placed.
-  function draftOf(reply: { body: string; notify: boolean }, pending: Shape | null = null): MarkupDraft {
-    return {
-      sourceMessageId, scope, conversationId, title, messageId, ...reply, updatedAt: Date.now(),
-      frames: frames.map(frame => ({ timeMs: frame.timeMs, width: frame.width, height: frame.height, image: frame.image, shapes: pending && frame.timeMs === view ? [...frame.history.shapes, pending] : frame.history.shapes, ...(frame.compare ? { compare: frame.compare } : {}) })),
-    };
-  }
+  // Keep the draft in step with every change. A label still being typed is saved as placed.
   useEffect(() => {
     if (!loaded || finished.current) return;
-    const empty = frames.length === 0 && !body.trim();
     const pending: Shape | null = textEntry?.value.trim() ? { tool: 'text', colour, at: textEntry.at, text: textEntry.value.trim() } : null;
-    const draft = draftOf({ body, notify }, pending);
-    saving.current = saving.current.then(() => empty ? deleteMarkupDraft(sourceMessageId) : saveMarkupDraft(draft)).catch(() => undefined);
-  }, [loaded, frames, body, notify, textEntry]);
+    draft.change({ frames: frames.map(({ timeMs, width, height, image, history, compare }) => ({
+      timeMs, width, height, shapes: pending && timeMs === view ? [...history.shapes, pending] : history.shapes,
+      image: compare ? null : drafts.keepPicture(image),
+      compare: compare ? { layout: compare.layout, panels: compare.panels.map(panel => ({ ...panel, image: drafts.keepPicture(panel.image) })) } : null,
+    })) });
+  }, [loaded, frames, textEntry]);
 
   /** A voice-over being recorded, or recorded and not sent, is lost on close; ask first. */
   function close(force = false) {
@@ -287,7 +311,8 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     finished.current = true;
     pause();
     if (dialog.current?.open) dialog.current.close();
-    void saving.current.then(onClose);
+    void draft.flush();
+    onClose();
   }
 
   // The player.
@@ -422,7 +447,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   /** Draw the frame on screen into a still at the video's own resolution. */
   async function grab() {
     const element = video.current;
-    if (!element || element.seeking || !element.videoWidth || grabbing.current) return;
+    if (!element || !loaded || element.seeking || !element.videoWidth || grabbing.current) return;
     pause();
     setError('');
     const timeMs = Math.round(element.currentTime * 1000);
@@ -457,9 +482,12 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     } catch (failure) { setError((failure as Error).message || 'The frame could not be opened.'); }
   }
   // Opened from a grabbed frame: it joins the stills once any saved draft is back.
+  const joined = useRef(false);
   useEffect(() => {
     const still = grabbed?.find(item => item.timeMs === openWith);
-    if (loaded && still) void addGrabbed(still);
+    if (!loaded || !still || joined.current) return;
+    joined.current = true;
+    void addGrabbed(still);
   }, [loaded]);
 
   // The drawing view.
@@ -733,7 +761,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     try {
       const otherFrame = 'frame' in other ? other.frame : null;
       const own = [first, ...(otherFrame ? [otherFrame] : [])].sort((a, b) => a.timeMs - b.timeMs);
-      const panels: MarkupDraftPanel[] = own.map(frame => ({ timeMs: frame.timeMs, label: frameLabel(frame), width: frame.width, height: frame.height, image: frame.image }));
+      const panels: Panel[] = own.map(frame => ({ timeMs: frame.timeMs, label: frameLabel(frame), width: frame.width, height: frame.height, image: frame.image }));
       if ('still' in other) {
         let image = await other.still.load();
         const bitmap = await createImageBitmap(image);
@@ -790,24 +818,34 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
     finally { composing.current = false; }
   }
 
-  async function send() {
-    if (!frames.length || sending || composing.current) return;
-    commitText();
+  /** Sends from the saved draft. `deliver` resolves once the reply is stored and the draft deleted, or with `rest` when stills stay behind in it. */
+  async function sendDraft(deliver: (sent: DraftSend) => Promise<'rest' | void>, fallback: string) {
     setSending(true); setError('');
     try {
-      const stills = await Promise.all(frames.map(async frame => ({ file: await flatten(frame, bitmaps.current.get(frame.timeMs)!), width: frame.width, height: frame.height, sourceTimeMs: frame.timeMs })));
-      await onSend(stills, body.trim(), notify, messageId);
+      const sent = await draft.beginSend();
+      let left: 'rest' | void;
+      try { left = await deliver(sent); } catch (failure) { await draft.failSend(sent, failure); throw failure; }
       finished.current = true;
-      saving.current = saving.current.then(() => deleteMarkupDraft(sourceMessageId)).catch(() => undefined);
+      if (left) await draft.finishPart(sent); else draft.finishSend(sent);
       close(true);
-    } catch (failure) { setError((failure as Error).message || 'The stills could not be sent. Try again.'); }
+    } catch (failure) { setError((failure as Error).message || fallback); }
     finally { setSending(false); }
   }
-  function discard() {
+  async function send() {
+    if (!frames.length || sending || composing.current) return;
+    // The draft is saved with a label still being typed before it is sent.
+    flushSync(commitText);
+    await sendDraft(async sent => {
+      const stills = await Promise.all(framesRef.current.map(async frame => ({ file: await flatten(frame, bitmaps.current.get(frame.timeMs)!), width: frame.width, height: frame.height, sourceTimeMs: frame.timeMs })));
+      await onSend(stills, sent.content.body.trim(), sent.content.notify ?? notifyByDefault, sent);
+    }, 'The stills could not be sent. Try again.');
+  }
+  async function discard() {
     if (!window.confirm(voiceOver?.take ? 'Discard this mark-up? The voice-over, stills and drawings will be lost.' : 'Discard this mark-up? The stills and drawings will be lost.')) return;
-    finished.current = true;
-    saving.current = saving.current.then(() => deleteMarkupDraft(sourceMessageId)).catch(() => undefined);
-    close(true);
+    setSending(true); setError('');
+    const failure = await draft.discard();
+    setSending(false);
+    if (failure) setError(failure); else close(true);
   }
 
   function startVoiceOver() {
@@ -824,17 +862,11 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
   /** Send the voice-over as a reply video with the reply text. Stills still waiting keep their draft, without the text that went. */
   async function sendVoiceOver() {
     const take = voiceOver?.take;
-    if (!take || sending) return;
-    setSending(true); setError('');
-    try {
-      if (!onSendVoiceOver) return;
-      await onSendVoiceOver(take, body.trim(), notify);
-      finished.current = true;
-      const rest = frames.length ? draftOf({ body: '', notify: notifyByDefault }) : null;
-      saving.current = saving.current.then(() => rest ? saveMarkupDraft(rest) : deleteMarkupDraft(sourceMessageId)).catch(() => undefined);
-      close(true);
-    } catch (failure) { setError((failure as Error).message || 'The voice-over could not be sent. Try again.'); }
-    finally { setSending(false); }
+    if (!take || sending || !onSendVoiceOver) return;
+    await sendDraft(async sent => {
+      await onSendVoiceOver(take, sent.content.body.trim(), sent.content.notify ?? notifyByDefault, sent, frames.length > 0);
+      if (frames.length) return 'rest';
+    }, 'The voice-over could not be sent. Try again.');
   }
 
   function show(next: 'video' | number) {
@@ -1021,7 +1053,7 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
               <button type="button" disabled={!duration || markSaving || seeking} onClick={() => void markMovement('startMs')}>Set start here</button>
               <button type="button" disabled={!duration || markSaving || seeking || marks?.startMs == null} onClick={() => void markMovement('endMs')}>Set end here</button>
             </span>}
-            {!voiceOver && <button type="button" className="comm-primary comm-markup-grab" aria-keyshortcuts="G" title="Grab frame (G)" disabled={seeking || source.state !== 'ready'} onClick={() => void grab()}>Grab frame</button>}
+            {!voiceOver && <button type="button" className="comm-primary comm-markup-grab" aria-keyshortcuts="G" title="Grab frame (G)" disabled={!loaded || seeking || source.state !== 'ready'} onClick={() => void grab()}>Grab frame</button>}
             {!voiceOver && <button type="button" className="comm-markup-record" disabled={source.state !== 'ready' || !duration} onClick={startVoiceOver}>Record voice-over</button>}
           </div>}
           {grabbed && <div className="comm-markup-grabbed" role="group" aria-label="Grabbed frames">
@@ -1136,15 +1168,17 @@ export default function FrameMarkup({ sourceMessageId, scope, conversationId, ti
           </button></li>)}
         </ol>
         <p className="comm-muted">{frames.length} of {MARKUP_MAX_FRAMES} stills</p>
-        <label>Reply (optional)<textarea rows={4} maxLength={4000} value={body} onChange={event => setBody(event.target.value)} placeholder="What to look for…" /></label>
-        <label className="comm-email"><input type="checkbox" checked={notify} onChange={event => setNotify(event.target.checked)} /> Also notify by email</label>
+        <label>Reply (optional)<textarea rows={4} maxLength={4000} value={body} disabled={!loaded || sending} onChange={event => draft.change({ body: event.target.value })} placeholder="What to look for…" /></label>
+        <label className="comm-email"><input type="checkbox" checked={notify} disabled={!loaded || sending} onChange={event => draft.change({ notify: event.target.checked })} /> Also notify by email</label>
         {error && <p role="alert" className="comm-error">{error}</p>}
+        {loadFailure && <p role="alert" className="comm-error">{loadFailure} <button type="button" onClick={() => setReopen(count => count + 1)}>Try again</button></p>}
+        <ReplyDraftStatus draft={draft} />
         <button type="button" className="comm-markup-reply-toggle" aria-expanded={replyOpen} onClick={() => setReplyOpen(open => !open)}>{body.trim() ? 'Edit reply' : 'Add reply'}</button>
         {voiceOver
           ? <button type="button" className="comm-primary" disabled={!voiceOver.take || sending || !loaded} onClick={() => void sendVoiceOver()}>{sending ? 'Sending…' : 'Send voice-over'}</button>
           : <button type="button" className="comm-primary" disabled={!frames.length || sending || !loaded} onClick={() => void send()}>{sending ? 'Sending…' : frames.length > 1 ? `Send ${frames.length} stills` : 'Send still'}</button>}
-        <button type="button" className="comm-markup-discard" disabled={sending} onClick={discard}>Discard mark-up</button>
-        <p className="comm-muted comm-markup-note">{voiceOver ? 'A voice-over goes as its own reply video; stills wait here for their own reply.' : 'Unsent stills are kept on this Mac until you send or discard them.'}</p>
+        <button type="button" className="comm-markup-discard" disabled={sending} onClick={() => void discard()}>Discard mark-up</button>
+        <p className="comm-muted comm-markup-note">{voiceOver ? 'A voice-over goes as its own reply video; stills wait here for their own reply.' : 'Unsent stills stay in Coach OS until you send or discard them.'}</p>
       </aside>
     </div>
   </dialog>;

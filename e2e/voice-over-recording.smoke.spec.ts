@@ -20,7 +20,7 @@ test.use({
 
 const coachOs = 'http://127.0.0.1:4322';
 const app = 'http://127.0.0.1:4323';
-const email = 'e2e-voice-over@example.com';
+const email = `e2e-voice-over-${randomUUID().slice(0, 8)}@example.com`;
 const occurrenceId = 'occurrence:voice-over-squat';
 const exercise = 'Voice-over Squat';
 const serviceHeaders = { 'CF-Access-Client-Id': serviceIdentity.id, 'CF-Access-Client-Secret': serviceIdentity.secret };

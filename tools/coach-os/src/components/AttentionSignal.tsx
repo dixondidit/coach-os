@@ -1,4 +1,4 @@
-import { Video, AlertTriangle, ArchiveX, CalendarClock, CircleAlert, ListChecks, MessageSquare, NotebookPen, PencilLine, UserPlus } from 'lucide-react';
+import { Reply, Video, AlertTriangle, ArchiveX, CalendarClock, CircleAlert, ListChecks, MessageSquare, NotebookPen, PencilLine, UserPlus } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 /**
@@ -9,7 +9,7 @@ import type { LucideIcon } from 'lucide-react';
  * this map rather than being coined per surface. This component is the single
  * place that identity lives; every surface renders a signal through it.
  */
-export type SignalKind = 'video-review' | 'plan-ending' | 'media-gap' | 'feedback-unread' | 'plan-stale' | 'intake-new' | 'draft-unpublished' | 'session-review' | 'session-failed' | 'video-unarchived' | 'follow-ups';
+export type SignalKind = 'video-review' | 'plan-ending' | 'media-gap' | 'feedback-unread' | 'plan-stale' | 'intake-new' | 'draft-unpublished' | 'reply-draft' | 'session-review' | 'session-failed' | 'video-unarchived' | 'follow-ups';
 
 type SignalDef = {
     label: string;
@@ -26,6 +26,7 @@ const SIGNALS: Record<SignalKind, SignalDef> = {
     'plan-stale': { label: 'stale', Icon: CalendarClock, tone: 'text-orange-700 bg-orange-50 border-orange-200' },
     'intake-new': { label: 'new intake', Icon: UserPlus, tone: 'text-green-700 bg-green-50 border-green-200' },
     'draft-unpublished': { label: 'draft', Icon: PencilLine, tone: 'text-violet-700 bg-violet-50 border-violet-200' },
+    'reply-draft': { label: 'unsent reply', Icon: Reply, tone: 'text-violet-700 bg-violet-50 border-violet-200' },
     'session-review': { label: 'to review', Icon: NotebookPen, tone: 'text-teal-700 bg-teal-50 border-teal-200' },
     'session-failed': { label: 'processing failed', Icon: CircleAlert, tone: 'text-rose-700 bg-rose-50 border-rose-200' },
     'video-unarchived': { label: 'video not archived', Icon: ArchiveX, tone: 'text-red-700 bg-red-50 border-red-200' },

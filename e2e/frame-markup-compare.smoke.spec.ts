@@ -17,7 +17,7 @@ test.use({ viewport: { width: 1280, height: 900 } });
 
 const coachOs = 'http://127.0.0.1:4322';
 const app = 'http://127.0.0.1:4323';
-const email = 'e2e-frame-compare@example.com';
+const email = `e2e-frame-compare-${randomUUID().slice(0, 8)}@example.com`;
 const occurrenceId = 'occurrence:compare-squat';
 const exercise = 'Compare Squat';
 const serviceHeaders = { 'CF-Access-Client-Id': serviceIdentity.id, 'CF-Access-Client-Secret': serviceIdentity.secret };
