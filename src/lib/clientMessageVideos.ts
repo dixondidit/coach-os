@@ -395,6 +395,8 @@ export async function listClientVideosForArchive(db: D1Database, filter: Archive
 /** One client video as `client:videos` lists it (issue #78). */
 export type ReviewVideo = {
   messageId: string;
+  /** Names the footage itself, so what was written about it is not shown for another. */
+  streamUid: string;
   clientEmail: string;
   conversationId: string;
   conversationTitle: string;
@@ -417,7 +419,7 @@ const REVIEW_LIST_LIMIT = 200;
  */
 export async function listClientVideosForReview(db: D1Database, options: { email?: string | null; messageId?: string | null; now?: number } = {}) {
   const { email, messageId } = options;
-  const result = await db.prepare(`SELECT v.message_id AS messageId, v.client_email AS clientEmail, c.id AS conversationId, c.title AS conversationTitle,
+  const result = await db.prepare(`SELECT v.message_id AS messageId, v.stream_uid AS streamUid, v.client_email AS clientEmail, c.id AS conversationId, c.title AS conversationTitle,
       COALESCE(NULLIF(v.exercise_name, ''), c.exercise_name) AS exerciseName, m.body AS note, m.created_at AS sentAt,
       v.duration_seconds AS durationSeconds, v.archived_at AS archivedAt, m.created_at > c.coach_read_at AS unread
     FROM client_message_videos v

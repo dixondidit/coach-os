@@ -28,6 +28,10 @@ All tenant-specific behavior is configured via Worker environment variables (`[v
 | `EXTRA_RETENTION_TABLES` | `""` | Strict `table:column` CSV for extra tables pruned by `/api/admin/retention` |
 | `ANATOMY_RIG_ASSET_BASE_URL` | `""` | Base URL for external compiled `anatomy-rig` 3D motion assets (e.g. `https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.2.0`) |
 
+## Coach OS review briefs
+
+`COACH_OS_REVIEW_BRIEFS` is unset, which is off. Set it to `true` in the Coach OS `.env` to let an agent prepare private review briefs for client videos. Read what they share with a hosted model first, under "Review briefs" in `tools/coach-os/README.md`.
+
 ## Anatomy Rig in live sessions
 
 Set `ANATOMY_RIG_ASSET_BASE_URL` to the same versioned asset root in both apps.

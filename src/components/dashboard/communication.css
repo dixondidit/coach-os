@@ -2634,3 +2634,121 @@
 .communication .comm-message-foot > .comm-file-note > .comm-quiet:not(:hover) {
   padding-left: 0;
 }
+
+/* Coach OS only: an agent's private review brief beside a client's video (issue #85). */
+.comm-video-lead[data-brief] > .comm-video-media {
+  grid-row: span 2;
+  scroll-margin-top: calc(var(--client-strip-height, 0px) + 8px);
+}
+.comm-video-lead[data-brief] {
+  grid-template-rows: auto 1fr;
+}
+.comm-video-lead[data-brief][data-open] {
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 40%);
+}
+.comm-video-lead[data-brief][data-compare] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.comm-video-lead[data-brief][data-compare] > .comm-video-media {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-row: auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: end;
+}
+.comm-brief {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--comm-border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.comm-brief > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.comm-brief > summary:focus-visible {
+  outline: 2px solid var(--comm-focus);
+  outline-offset: 2px;
+}
+.comm-brief ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.comm-messages .comm-brief li {
+  padding: 0;
+  border: 0;
+}
+.comm-messages .comm-brief > ul > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 6px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--comm-divider-message);
+  overflow-wrap: anywhere;
+}
+.comm-brief-label {
+  align-self: center;
+  color: var(--comm-muted);
+  font-size: 12px;
+}
+.comm-brief > ul > li > div {
+  grid-column: 1 / -1;
+}
+.communication .comm-brief button:not(.comm-text-link) {
+  min-width: 28px;
+  padding: 2px 7px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.communication .comm-brief-times button {
+  font-weight: 400;
+}
+.communication .comm-brief .comm-brief-dismiss {
+  border-color: transparent;
+  background: transparent;
+  color: var(--comm-muted);
+}
+.comm-brief-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.comm-messages .comm-brief > p {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.comm-brief-previous {
+  min-width: 0;
+  margin: 0;
+}
+.comm-brief-previous figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+}
+.comm-brief-previous video {
+  display: block;
+  width: 100%;
+  border-radius: 8px;
+  background: #000;
+}
+@media (max-width: 720px) {
+  .comm-video-lead[data-brief] > .comm-video-media {
+    grid-row: auto;
+  }
+  .comm-video-lead[data-brief] > .comm-brief {
+    grid-column: 1 / -1;
+  }
+  .comm-video-lead[data-brief][data-open]:not([data-compare]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .comm-video-lead[data-brief][data-compare] > .comm-video-details {
+    grid-column: 1 / -1;
+  }
+}

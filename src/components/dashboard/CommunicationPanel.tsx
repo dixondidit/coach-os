@@ -15,6 +15,7 @@ import type { LibraryStill, MarkupStill } from './FrameMarkup';
 import type { VoiceOverTake } from './VoiceOverRecorder';
 import { conversationDraftKey, draftQuery, EMPTY_DRAFT, markupDraftKey, NEW_MESSAGE_DRAFT, type DraftSend, type ReplyDraft } from '../../lib/replyDrafts';
 import ReplyDraftStatus, { draftText, unsentMarkup, UnsavedDrafts, useReplyDrafts } from './ReplyDraftStatus';
+import { withoutDismissed, type BriefFacts, type SuggestedExercise } from '../../lib/videoBriefs';
 import type { VideoMarkChange, VideoMarks } from '../../lib/videoMarks';
 import type { VideoSuggestion } from '../../lib/videoSuggestions';
 import { forgetStillUpload, insertStillUpload, loadStillUpload, newStillUpload, recordStillLanded } from '../../lib/stillUploads';
@@ -28,6 +29,7 @@ import VideoContextControl, { type LibraryExerciseOption, type VideoContextSaveI
 
 // Coach OS only, so the client dashboard never downloads the drawing code.
 const FrameMarkup = lazy(() => import('./FrameMarkup'));
+const ReviewBrief = lazy(() => import('./ReviewBrief'));
 
 type Message = { id: string; sender: 'coach' | 'client'; body: string; created_at: number; notification_status?: string; video?: MessageVideoView; images?: MessageImageView[]; file_note?: FileNoteView };
 /** A reply video sent from frame markup (issue #291) rather than the composer: where it goes, with what, and its measured length. */
@@ -145,7 +147,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
   const [choiceError, setChoiceError] = useState(false);
   const [choiceRetry, setChoiceRetry] = useState(0);
   const [libraryExercises, setLibraryExercises] = useState<LibraryExerciseOption[]>([]);
-  const libraryRequested = useRef(false);
+  const libraryRequest = useRef<Promise<LibraryExerciseOption[]> | null>(null);
   const [focusedMessageId, setFocusedMessageId] = useState<string | null>(null);
   const handledFocusRevision = useRef<number>(0);
   const pendingFocusMessageId = useRef<string | null>(null);
@@ -396,17 +398,19 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     }
     return stills;
   }
-  /** Coach OS only: lazily load the Exercise Library index for unscheduled exercise autocomplete. */
-  function loadLibraryExercises() {
-    if (!coach || libraryRequested.current) return;
-    libraryRequested.current = true;
-    void fetch('/api/library-exercise-index', { signal: AbortSignal.timeout(15_000), headers: { Accept: 'application/json' } })
+  /** Coach OS only: lazily load the Exercise Library index for unscheduled exercise autocomplete. None when it cannot load. */
+  function loadLibraryExercises(): Promise<LibraryExerciseOption[]> {
+    if (!coach) return Promise.resolve([]);
+    libraryRequest.current ??= fetch('/api/library-exercise-index', { signal: AbortSignal.timeout(15_000), headers: { Accept: 'application/json' } })
       .then(async (response) => {
-        if (!response.ok) return;
+        if (!response.ok) return [];
         const payload = await response.json() as { exercises?: LibraryExerciseOption[] };
-        if (Array.isArray(payload.exercises)) setLibraryExercises(payload.exercises);
+        if (!Array.isArray(payload.exercises)) return [];
+        setLibraryExercises(payload.exercises);
+        return payload.exercises;
       })
-      .catch(() => { libraryRequested.current = false; });
+      .catch(() => { libraryRequest.current = null; return []; });
+    return libraryRequest.current;
   }
   function threadDisplayTitle(thread: Thread) {
     if (thread.exercise_name) return thread.exercise_name;
@@ -466,6 +470,24 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     ids?.forEach(id => dismissedSuggestions.current.add(`${messageId} ${id}`));
     setMessages(previous => previous.map(item => item.id === messageId && item.video ? { ...item, video: { ...item.video, suggestions } } : item));
     setMarkup(previous => previous?.sourceMessageId === messageId ? { ...previous, suggestions } : previous);
+  }
+  // As for suggestions: a thread asked for before a dismissal does not bring the line back.
+  const dismissedBriefLines = useRef(new Map<string, string[]>());
+  /** Coach OS only (issue #85): the coach is done with these lines of a video's review brief. */
+  async function dismissBrief(messageId: string, lines: string[]) {
+    const { brief } = await attachmentRequest(attachmentUrl('videos', messageId, '/brief'), { action: 'dismiss', lines }, 'This could not be dismissed. Try again.');
+    dismissedBriefLines.current.set(messageId, [...dismissedBriefLines.current.get(messageId) ?? [], ...lines]);
+    setMessages(previous => previous.map(item => item.id === messageId && item.video ? { ...item, video: { ...item.video, brief } } : item));
+  }
+  /** Attaches what a brief suggests, as if the coach had picked it. Only a click on Confirm gets here. */
+  async function confirmExercise(messageId: string, exercise: SuggestedExercise) {
+    if (exercise.mode === 'set') {
+      const { workoutDate: date, occurrenceId: occurrence, round, side } = exercise;
+      return saveVideoContext(messageId, { mode: 'set', workoutDate: date, occurrenceId: occurrence, round, side });
+    }
+    const named = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
+    const match = (await loadLibraryExercises()).find(({ canonicalName }) => named(canonicalName) === named(exercise.name));
+    return saveVideoContext(messageId, { mode: 'exercise', exerciseName: match?.canonicalName ?? exercise.name, exerciseStableId: match?.stableId ?? null });
   }
   /** `<client>-<yyyy-mm-dd>-<exercise-or-title>`: what a downloaded video is saved as. */
   function downloadName(message: Message) {
@@ -1079,7 +1101,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     try {
       const result = await api({}, { action: 'video-context', messageId, ...input });
       if (result.video) {
-        setMessages(previous => previous.map(item => item.id === messageId ? { ...item, video: { ...result.video, marks: item.video?.marks, suggestions: item.video?.suggestions } } : item));
+        setMessages(previous => previous.map(item => item.id === messageId ? { ...item, video: { ...result.video, marks: item.video?.marks, suggestions: item.video?.suggestions, brief: item.video?.brief } } : item));
       }
       if (result.conversation) {
         if (result.conversation.id === selectedRef.current?.id) setSelected(result.conversation);
@@ -1229,9 +1251,11 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
   const unreadCount = filter === 'unread' ? threads.length : threads.filter(thread => Boolean(thread.unread)).length;
   const showClientFilters = !coach && (unreadCount > 0 || filter === 'unread');
   const firstNew = coach && readBefore !== null ? messages.find(message => message.sender === 'client' && message.created_at > readBefore)?.id : undefined;
+  // Where the coach's answers end: a video after that is still waiting.
+  const answeredThrough = messages.findLastIndex(message => message.sender === 'coach');
   // The newest video still waiting for the coach: the one whose Mark up stands out.
   const nextVideo = coach && selected && !currentThread?.addressed_at
-    ? messages.slice(messages.findLastIndex(message => message.sender === 'coach') + 1).findLast(message => message.video && videoPlayable(message.video) && !['waiting', 'done'].includes(selected.laters?.[message.id]?.state ?? ''))?.id
+    ? messages.slice(answeredThrough + 1).findLast(message => message.video && videoPlayable(message.video) && !['waiting', 'done'].includes(selected.laters?.[message.id]?.state ?? ''))?.id
     : undefined;
   const linkedWorkout = workoutDate ? workouts.find(workout => workout.date === workoutDate) ?? null : null;
   // A coach inbox carries just the workout headings. Fetch one day's exercises
@@ -1411,9 +1435,10 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
         )}
         {olderCursor && selected && <button type="button" className="comm-earlier" disabled={busy} onClick={() => void loadEarlierMessages()}>Earlier messages</button>}
         <ol ref={messagesListRef} className={`comm-messages${!coach ? ' comm-chat-stream' : ''}`}>
-          {coach ? messages.map(message => {
+          {coach ? messages.map((message, index) => {
             const fromClient = message.sender === 'client';
             const draft = videoDrafts.find(item => item.sourceMessageId === message.id);
+            const brief = fromClient && !readOnly && message.video?.brief && videoPlayable(message.video) ? withoutDismissed(message.video.brief, dismissedBriefLines.current.get(message.id)) : null;
             const written = <>
               <div className="comm-message-byline"><strong>{fromClient ? clientName : coachName}</strong><time dateTime={new Date(message.created_at).toISOString()}>{dateLabel(message.created_at)}</time></div>
               {message.body && <p>{message.body}</p>}
@@ -1438,9 +1463,17 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
                   seek={seek?.messageId === message.id ? seek : null}
                   details={<>
                     {written}
-                    {fromClient && !readOnly && <VideoContextControl context={message.video.context} conversationWorkoutDate={selected?.workout_date} conversationOccurrenceId={selected?.occurrence_id} conversationExerciseName={selected?.exercise_name} messageCreatedAt={message.created_at} workouts={videoWorkouts ?? []} libraryExercises={libraryExercises} onLoadLibrary={loadLibraryExercises} disabled={busy || needSets} onSave={input => saveVideoContext(message.id, input)} onOpenWorkout={onOpenWorkout ? (date) => onOpenWorkout(date, message.body || message.video?.context?.exerciseName || selected?.title || '') : undefined} />}
+                    {fromClient && !readOnly && <VideoContextControl context={message.video.context} conversationWorkoutDate={selected?.workout_date} conversationOccurrenceId={selected?.occurrence_id} conversationExerciseName={selected?.exercise_name} messageCreatedAt={message.created_at} workouts={videoWorkouts ?? []} libraryExercises={libraryExercises} onLoadLibrary={() => void loadLibraryExercises()} disabled={busy || needSets} onSave={input => saveVideoContext(message.id, input)} onOpenWorkout={onOpenWorkout ? (date) => onOpenWorkout(date, message.body || message.video?.context?.exerciseName || selected?.title || '') : undefined} />}
                   </>}
                   later={later}
+                  brief={brief && (player => <Suspense fallback={null}><ReviewBrief
+                    brief={brief} open={!currentThread?.addressed_at && index > answeredThrough} busy={busy}
+                    about={JSON.stringify([message.video?.context, brief.preparedAt])}
+                    loadFacts={() => attachmentRequest(attachmentUrl('videos', message.id, '/brief'), undefined, 'The workout and previous video could not load.') as Promise<BriefFacts>}
+                    loadPlayback={loadPlayback} archiveUrl={messageId => String(attachmentUrl('videos', messageId, '/archive'))}
+                    onShow={player.show} onCompare={player.compare}
+                    onConfirm={exercise => confirmExercise(message.id, exercise)} onDismiss={lines => dismissBrief(message.id, lines)}
+                  /></Suspense>)}
                 /> : <>{written}{later}</>}
                 {message.images?.length ? <MessageImages images={message.images} own={!fromClient} loadDelivery={() => loadImages(message.id)} sourceOf={sourceOf} /> : null}
                 {!fromClient && <div className="comm-message-foot">

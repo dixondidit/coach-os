@@ -4,13 +4,14 @@ import type { ClientVideoView, VideoExerciseContext } from '../../lib/clientVide
 import { draftText } from './ReplyDraftStatus';
 import { playbackStart, posterTime, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
 import { suggestedStillCount, type VideoSuggestion } from '../../lib/videoSuggestions';
+import type { VideoBrief } from '../../lib/videoBriefs';
 import MessageMenu from './MessageMenu';
 
 // Coach OS only, so the client's Messages never loads it.
 const MovementMarks = lazy(() => import('./MovementMarks'));
 
-/** What a message carries about its video; Coach OS also sees archive state, coach-assigned exercise/set context, movement marks and the stills an agent suggests. */
-export type MessageVideoView = ClientVideoView & { archived_at?: number | null; context?: VideoExerciseContext | null; marks?: VideoMarks | null; suggestions?: VideoSuggestion[] };
+/** What a message carries about its video; Coach OS also sees archive state, coach-assigned exercise/set context, movement marks, the stills an agent suggests and its review brief. */
+export type MessageVideoView = ClientVideoView & { archived_at?: number | null; context?: VideoExerciseContext | null; marks?: VideoMarks | null; suggestions?: VideoSuggestion[]; brief?: VideoBrief | null };
 
 /**
  * Coach OS can save the original MP4 (issue #288): `name` is the file name it
@@ -32,6 +33,9 @@ export type MessageVideoMarkup = { draft: { stills: number; writtenBy: 'coach' |
  * seeks twice.
  */
 export type MessageVideoSeek = { timeMs: number; nonce: number };
+
+/** What a review brief (issue #85) does to its video: move it, or put another beside it. */
+export type BriefPlayer = { show: (timeMs: number, play: boolean) => void; compare: (beside: ReactNode) => void };
 
 /** Stream's player starts where `startTime` says, in whole seconds. */
 function startingAt(iframeUrl: string, timeMs: number) {
@@ -74,9 +78,11 @@ export const videoPlayable = (video: MessageVideoView) => video.status === 'read
  * up, `later` and a More menu beside it. Playing it or setting its marks gives
  * it the full width. A video with a movement start (issue #78) begins about a
  * second before it, and says so beside From the beginning. `onMark` lets the
- * coach set the marks. A frame that cannot load leaves the play control.
+ * coach set the marks. A frame that cannot load leaves the play control. A
+ * review `brief` (issue #85) sits beside the video, open or not. Its times play
+ * the archive copy when there is one, which can stop on an exact frame.
  */
-export default function MessageVideo({ video, coach, sender, loadPlayback, archiveUrl, download = null, markup = null, onMark = null, suggestions = [], seek = null, loadPoster, details, later }: {
+export default function MessageVideo({ video, coach, sender, loadPlayback, archiveUrl, download = null, markup = null, onMark = null, suggestions = [], seek = null, loadPoster, details, later, brief }: {
   video: MessageVideoView;
   coach: boolean;
   sender: 'coach' | 'client';
@@ -92,6 +98,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   loadPoster?: (timeSeconds: number) => Promise<string>;
   details?: ReactNode;
   later?: ReactNode;
+  brief?: ((player: BriefPlayer) => ReactNode) | null;
 }) {
   const [iframeUrl, setIframeUrl] = useState<string | null>(null);
   // Every new player is a new iframe, so a seek on an open player reloads it at the new time.
@@ -123,6 +130,12 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   const [skippedMs, setSkippedMs] = useState(0);
   // The archive copy rests on its poster frame until it has been played.
   const [archiveOpen, setArchiveOpen] = useState(false);
+  // A brief's time plays the archive copy even while Stream still has the video.
+  const [preferArchive, setPreferArchive] = useState(false);
+  const local = video.status === 'expired' || preferArchive;
+  const pendingShow = useRef<{ timeMs: number; play: boolean } | null>(null);
+  const [shows, setShows] = useState(0);
+  const [beside, setBeside] = useState<ReactNode>(null);
   const media = useRef<HTMLDivElement>(null);
   const own = coach ? sender === 'coach' : sender === 'client';
 
@@ -177,6 +190,38 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
     copy.currentTime = fromMs / 1000;
     void copy.play().catch(() => undefined);
   }
+  /** Moves the open player, or opens one there. Stream starts on the whole second before. */
+  function show(timeMs: number, playing: boolean) {
+    if (marking) closeMarks();
+    if (!archived || !archiveUrl) { scrollOnPlayer.current = true; void play(timeMs); return; }
+    // A Stream player still on its way must not take over.
+    playRequest.current++;
+    setState('idle');
+    pendingShow.current = { timeMs, play: playing };
+    setIframeUrl(null); setPreferArchive(true); setArchiveOpen(true);
+    setShows(count => count + 1);
+  }
+  function showPending() {
+    const copy = archivePlayer.current;
+    const next = pendingShow.current;
+    if (!copy || copy.readyState < 1 || !next) return;
+    pendingShow.current = null;
+    copy.currentTime = next.timeMs / 1000;
+    if (next.play) void copy.play().catch(() => undefined); else copy.pause();
+  }
+  useEffect(() => {
+    if (!shows) return;
+    showPending();
+    media.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [shows]);
+  /** The archive copy would not play. Stream still has the video. */
+  function archiveFailed() {
+    if (video.status === 'expired' || !preferArchive) return;
+    const timeMs = pendingShow.current?.timeMs ?? Math.round((archivePlayer.current?.currentTime ?? 0) * 1000);
+    pendingShow.current = null;
+    setPreferArchive(false); setArchiveOpen(false);
+    void play(timeMs);
+  }
   async function saveMarks(change: VideoMarkChange | null) {
     setMarkSaving(true); setMarkFailure('');
     try { await onMark?.(change); }
@@ -184,7 +229,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
     finally { setMarkSaving(false); }
   }
   function openMarks() { setMarkFailure(''); setMarking(true); }
-  function closeMarks() { setMarking(false); setIframeUrl(null); setArchiveOpen(false); }
+  function closeMarks() { setMarking(false); setIframeUrl(null); setArchiveOpen(false); setPreferArchive(false); }
   useEffect(() => { if (marking) media.current?.focus(); }, [marking]);
   useEffect(() => {
     if (!seek || seek.nonce === handledSeek.current) return;
@@ -192,7 +237,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
     if (marking) { closeMarks(); return; }
     handledSeek.current = seek.nonce;
     root.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    if (video.status === 'expired') {
+    if (local) {
       playArchive(seek.timeMs);
       return;
     }
@@ -240,10 +285,10 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
         <MovementMarks marks={video.marks ?? null} frame={frame} loadSource={download.ensure} saving={markSaving} saveFailure={markFailure} onSave={change => void saveMarks(change)}
           onClose={() => { closeMarks(); root.current?.querySelector<HTMLElement>('.comm-video-more > summary')?.focus(); }} />
       </Suspense>
-      : video.status === 'expired' ? (playable && archiveUrl
+      : local ? (playable && archiveUrl
         ? <div className="comm-video-poster" style={archiveOpen ? undefined : inline}>
           <video ref={archivePlayer} controls={archiveOpen} playsInline preload="metadata" src={archiveUrl} style={archiveOpen ? frame : undefined} aria-label="Video message" aria-hidden={!archiveOpen || undefined}
-            onLoadedMetadata={event => { const { duration } = event.currentTarget; setMeasuredSeconds(Number.isFinite(duration) ? duration : null); cueArchive(); }} />
+            onLoadedMetadata={event => { const { duration } = event.currentTarget; setMeasuredSeconds(Number.isFinite(duration) ? duration : null); cueArchive(); showPending(); }} onError={archiveFailed} />
           {!archiveOpen && cover(() => playArchive(startMs))}
         </div>
         : stateBox('note', 'This video expired before it was archived.', true))
@@ -260,12 +305,12 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
     const begins = marking ? 0 : iframeUrl ? skippedMs : startMs;
     const canSave = playable && download && archiveUrl;
     const suggested = suggestedStillCount(suggestions);
-    return <div ref={setRoot} className="comm-video comm-video-lead" data-wide={(video.aspect ?? 0) >= 1 || !playable || undefined} data-open={open || undefined}>
-      <div ref={media} className="comm-video-media" tabIndex={-1}>{shown}</div>
+    return <div ref={setRoot} className="comm-video comm-video-lead" data-wide={(video.aspect ?? 0) >= 1 || !playable || undefined} data-open={open || undefined} data-brief={(brief && !marking) || undefined} data-compare={(beside && !marking) || undefined}>
+      <div ref={media} className="comm-video-media" tabIndex={-1}>{shown}{!marking && beside}</div>
       <div className="comm-video-details">
         {details}
         {playable && begins > 0 && <p className="comm-muted comm-video-skip">
-          Starts at {videoDuration(begins / 1000)}{video.marks?.setBy === 'agent' && ', suggested'} · <button type="button" className="comm-text-link" disabled={state === 'loading'} onClick={() => { if (video.status === 'expired') playArchive(0); else void play(null); }}>From the beginning</button>
+          Starts at {videoDuration(begins / 1000)}{video.marks?.setBy === 'agent' && ', suggested'} · <button type="button" className="comm-text-link" disabled={state === 'loading'} onClick={() => { if (local) playArchive(0); else void play(null); }}>From the beginning</button>
         </p>}
         {playable && markup && suggested > 0 && <p className="comm-muted comm-video-suggested">{suggested} suggested {suggested === 1 ? 'still' : 'stills'} waiting in Mark up</p>}
         {(later || (playable && markup) || canSave) && <div className="comm-video-actions">
@@ -282,6 +327,7 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
         {state === 'failed' && <p className="comm-video-state" role="alert">{failure || 'The video could not load.'} {iframeUrl ? 'Try again.' : 'Press play to try again.'}</p>}
         {open && archived && <p className="comm-muted">{video.status === 'expired' ? 'Played from the Coach OS archive. Stream deleted this video after 90 days.' : 'Archived in Coach OS'}</p>}
       </div>
+      {brief?.({ show, compare: next => { setBeside(next); if (next) show(startMs, true); } })}
     </div>;
   }
 

@@ -98,6 +98,7 @@ export default defineConfig({
         COACH_OS_LIBRARY_API_URL: 'http://127.0.0.1:4321',
         COACH_OS_SERVICE_ID: serviceIdentity.id,
         COACH_OS_SERVICE_SECRET: serviceIdentity.secret,
+        COACH_OS_REVIEW_BRIEFS: 'true',
       },
     },
     {

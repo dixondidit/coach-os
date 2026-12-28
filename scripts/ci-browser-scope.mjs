@@ -34,8 +34,8 @@ const extended = {
     'client-progress client-progress-dashboard client-runs client-workspace-navigation dashboard-plan-weeks feedback-dialog print-session rest-timer rounds-written-out touch-targets week-strip-midnight workout-side-order'],
   messaging: [/communication|message|notif|push|reminder|habit|session/i,
     'always-notify-email coach-reply-attachments habit-prompts message-hierarchy message-later push-subscriptions push-toggle reply-drafts session-agenda-cockpit session-closeout workout-reminders'],
-  media: [/media|video|recording|markup|attachment|suggested|footage/i,
-    'client-message-video client-video-marks frame-markup frame-markup-compare frame-markup-overlay frame-markup-phone media-composition media-image-upload media-reconciliation media-remote-import still-timestamp-chip suggested-stills voice-over-recording'],
+  media: [/media|video|recording|markup|attachment|suggested|footage|brief/i,
+    'client-message-video client-video-marks frame-markup frame-markup-compare frame-markup-overlay frame-markup-phone media-composition media-image-upload media-reconciliation media-remote-import review-brief still-timestamp-chip suggested-stills voice-over-recording'],
   performance: [/exercise-library-performance/, 'exercise-library-performance'],
 };
 

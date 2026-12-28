@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { reportedPain, type VideoBrief } from '../../../../src/lib/videoBriefs';
 import { workspaceHref, type QueueItem, type QueueKind } from '../lib/todayDashboard';
 import AttentionSignal from './AttentionSignal';
 
 type Thread = { id: string; title: string; video: string | null; unread: number };
+type WaitingVideo = { messageId: string; conversationId: string; note: string; brief: VideoBrief | null };
 type Client = { email: string; name: string };
 const actions: Record<QueueKind, string> = {
   'session-failed': 'Open failure', 'session-review': 'Review recap', 'follow-ups': 'Follow up',
@@ -16,6 +18,16 @@ export default function TodayInbox({ clients, queue }: { clients: Client[]; queu
   const [results, setResults] = useState<Record<string, Thread[] | null>>({});
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<QueueKind>();
+  // Every waiting video, in the order to answer them (issue #85). Without it they stay in the clients' order.
+  const [waiting, setWaiting] = useState<WaitingVideo[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/client-videos?filter=review', { signal: controller.signal })
+      .then(async response => response.ok ? (await response.json()).videos : null)
+      .then(videos => { if (Array.isArray(videos)) setWaiting(videos); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     for (const { email } of clients) {
@@ -29,16 +41,24 @@ export default function TodayInbox({ clients, queue }: { clients: Client[]; queu
     return () => controller.abort();
   }, [clients]);
 
-  const byClient = clients.map(({ email, name }) => (results[email] ?? []).map((thread): QueueItem => ({
-    kind: thread.video ? 'video-review' : 'feedback-unread',
-    who: name,
-    what: thread.title + (thread.unread ? ` · ${thread.unread} unread` : ''),
-    href: workspaceHref(email, 'messages') + '&conversation=' + encodeURIComponent(thread.id)
-      + (thread.video ? '&message=' + encodeURIComponent(thread.video) : ''),
-  })));
-  const messages = byClient.flat();
+  const byClient = clients.map(({ email, name }) => (results[email] ?? []).map(thread => {
+    const rank = thread.video ? waiting.findIndex(video => video.conversationId === thread.id) : -1;
+    const video = waiting[rank]?.messageId ?? thread.video;
+    const item: QueueItem & { pain?: string } = {
+      kind: thread.video ? 'video-review' : 'feedback-unread',
+      who: name,
+      what: thread.title + (thread.unread ? ` · ${thread.unread} unread` : ''),
+      href: workspaceHref(email, 'messages') + '&conversation=' + encodeURIComponent(thread.id)
+        + (video ? '&message=' + encodeURIComponent(video) : ''),
+      pain: rank < 0 ? undefined : waiting.filter(other => other.conversationId === thread.id).flatMap(reportedPain).join(' '),
+    };
+    return { item, rank: rank < 0 ? Infinity : rank };
+  }));
+  const ranked = byClient.flat();
+  const videos = ranked.filter(({ item }) => item.kind === 'video-review').sort((a, b) => a.rank === b.rank ? 0 : a.rank - b.rank);
+  const messages = [...videos, ...ranked.filter(({ item }) => item.kind !== 'video-review')].map(({ item }) => item);
   const badges = clients.map(({ email }, index) => {
-    const first = byClient[index]?.[0];
+    const first = byClient[index]?.[0]?.item;
     if (!first) return null;
     const slot = document.getElementById('next-' + index);
     const count = results[email]?.reduce((sum, t) => sum + t.unread, 0) ?? 0;
@@ -46,7 +66,7 @@ export default function TodayInbox({ clients, queue }: { clients: Client[]; queu
       {first.kind === 'video-review' ? 'Review video' : `${count} unread ${count === 1 ? 'message' : 'messages'}`}
     </a>, slot, email);
   });
-  const items = [...queue.filter(item => item.kind === 'session-failed'), ...messages, ...queue.filter(item => item.kind !== 'session-failed')];
+  const items: (QueueItem & { pain?: string })[] = [...queue.filter(item => item.kind === 'session-failed'), ...messages, ...queue.filter(item => item.kind !== 'session-failed')];
   const pending = Object.keys(results).length < clients.length;
   const unavailable = Object.values(results).includes(null);
   const kinds = [...new Set(items.map(item => item.kind))];
@@ -64,7 +84,7 @@ export default function TodayInbox({ clients, queue }: { clients: Client[]; queu
     </div>
     <ul className="today-queue" hidden={!open}>
       {items.filter(item => !filter || item.kind === filter).map((item, index) => <li key={item.href + index}>
-        <a href={item.href}><strong>{item.who}</strong><span>{item.what}</span><b>{actions[item.kind]} ↗</b></a>
+        <a href={item.href}><strong>{item.who}</strong><span>{item.what}{item.pain && <> · <q>{item.pain}</q></>}</span><b>{actions[item.kind]} ↗</b></a>
       </li>)}
     </ul>
   </section>;

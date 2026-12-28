@@ -130,15 +130,15 @@ test('a full client:videos run lists, archives and marks a video, and leaves eve
   const before = readState();
   const ref = { email: CLIENT, messageId };
 
-  assert.deepEqual((await listVideos(deps)).videos.map(video => video.messageId), [id(7), id(6), id(1)]);
+  assert.deepEqual((await listVideos(deps)).videos.map(video => video.messageId), [id(1), id(6), id(7)]);
   const listed = await listVideos(deps, CLIENT);
   assert.equal(listed.hasMore, false);
-  const { sentAt, ...video } = listed.videos[1];
+  const { sentAt, ...video } = listed.videos[0];
   assert.equal(typeof sentAt, 'number');
-  assert.deepEqual(video, { messageId, clientEmail: CLIENT, conversationId: 'conversation-1', conversationTitle: 'Goblet squat', exerciseName: 'Goblet squat', note: 'How is my depth?', durationSeconds: 10, archivedAt: null, unread: true, marks: null, suggestions: [], path: null });
+  assert.deepEqual(video, { messageId, streamUid: 'uid-1', clientEmail: CLIENT, conversationId: 'conversation-1', conversationTitle: 'Goblet squat', exerciseName: 'Goblet squat', note: 'How is my depth?', durationSeconds: 10, archivedAt: null, unread: true, marks: null, suggestions: [], brief: null, briefDismissed: false, path: null });
 
   assert.deepEqual(await archiveVideo(deps, ref, { dryRun: true }), { action: 'archive', path: null, dryRun: true });
-  assert.equal((await listVideos(deps, CLIENT)).videos[1].archivedAt, null);
+  assert.equal((await listVideos(deps, CLIENT)).videos[0].archivedAt, null);
   building = 2; // Stream is still building the MP4 for the first two asks
   const archived = await archiveVideo(deps, ref);
   assert.equal(archived.action, 'archived');
@@ -148,19 +148,19 @@ test('a full client:videos run lists, archives and marks a video, and leaves eve
   const dry = await markVideo(deps, ref, { startMs: 6200, endMs: 9500 }, true);
   assert.equal(dry.dryRun, true);
   assert.deepEqual(who(dry.marks!), { startMs: 6200, endMs: 9500, setBy: 'agent' });
-  assert.equal((await listVideos(deps, CLIENT)).videos[1].marks, null);
+  assert.equal((await listVideos(deps, CLIENT)).videos[0].marks, null);
 
   await markVideo(deps, ref, { startMs: 5000, endMs: 9500 });
   await markVideo(deps, ref, { startMs: 6200, endMs: null }); // an agent may correct an agent
-  const after = (await listVideos(deps, CLIENT)).videos[1];
+  const after = (await listVideos(deps, CLIENT)).videos[0];
   assert.deepEqual(who(after.marks!), { startMs: 6200, endMs: null, setBy: 'agent' });
   assert.equal(after.path, archived.path);
   assert.equal(after.unread, true);
 
   assert.equal((await markVideo(deps, ref, null, true)).marks, null);
-  assert.ok((await listVideos(deps, CLIENT)).videos[1].marks);
+  assert.ok((await listVideos(deps, CLIENT)).videos[0].marks);
   await markVideo(deps, ref, null);
-  assert.equal((await listVideos(deps, CLIENT)).videos[1].marks, null);
+  assert.equal((await listVideos(deps, CLIENT)).videos[0].marks, null);
   assert.equal(readState(), before);
 });
 
