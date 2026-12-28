@@ -147,6 +147,7 @@ test('Coach lays one rep over another, moves and flips it, keeps every mark on i
     await dialog.getByRole('group', { name: 'Compare with' }).getByRole('button', { name: /^Still at/ }).click();
     await expect.poll(async () => (await still())?.compare?.layout).toBe('stacked');
     const stacked = round((await still())!.shapes);
+    expect((await still())!.shapes.map(mark => mark.panel)).toEqual([0, 1]);
 
     // Laid over each other, both circles are where they were drawn, and the coach is told where new marks go.
     await button('Overlay').click();
@@ -203,13 +204,40 @@ test('Coach lays one rep over another, moves and flips it, keeps every mark on i
     await expect.poll(async () => round((await still())?.shapes)).toEqual(round(overlaid.shapes));
     expect((await still())!.overlay).toEqual(overlaid.overlay);
 
+    // A layout change still being made when the other browser's edit comes in gives way to that edit.
+    await openMarkup(page, email);
+    await expect(button('Overlay')).toHaveAttribute('aria-pressed', 'true');
+    await page.evaluate(() => {
+      const real = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+        if (type !== 'image/png') { real.call(this, done, type, quality); return; }
+        HTMLCanvasElement.prototype.toBlob = real;
+        Object.assign(window, { finishLayout: () => real.call(this, blob => { done(blob); setTimeout(() => Object.assign(window, { layoutFinished: true }), 200); }, type, quality) });
+      };
+    });
+    await button('Side by side').click();
+    await page.waitForFunction(() => 'finishLayout' in window);
+    await press('Flip');
+    await expect.poll(async () => (await still())?.overlay?.[1].top?.flip).toBe(false);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(button('Flip')).toHaveAttribute('aria-pressed', 'false');
+    await page.evaluate(() => (window as unknown as { finishLayout: () => void }).finishLayout());
+    await page.waitForFunction(() => 'layoutFinished' in window);
+    await expect(button('Overlay')).toHaveAttribute('aria-pressed', 'true');
+    await button('Close').click();
+    await press('Flip');
+    await expect.poll(async () => (await still())?.overlay).toEqual(overlaid.overlay);
+
     // Moved far enough, its circle leaves the picture: the coach is told, and Reset brings it back.
     const at = await onScreen(otherCanvas);
     await press('Adjust');
     await other.mouse.move(at(200, 120).x, at(200, 120).y);
     await other.mouse.down();
     await other.mouse.move(at(20, 120).x, at(20, 120).y, { steps: 4 });
+    // The opacity changed with the still in hand stays changed.
+    await there.getByRole('slider', { name: 'Opacity of the top still' }).fill('70');
     await other.mouse.up();
+    await expect(there.getByRole('slider', { name: 'Opacity of the top still' })).toHaveValue('70');
     const gone = there.getByRole('status').filter({ hasText: '1 mark is outside the picture and will not be seen.' });
     await expect(gone).toBeVisible();
     await other.screenshot({ path: `${shots}/mark-outside.png` });

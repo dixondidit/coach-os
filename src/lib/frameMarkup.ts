@@ -11,8 +11,9 @@ import type { VideoMarks } from './videoMarks';
 export type Point = { x: number; y: number };
 /**
  * `panel` is which of a compare still's two pictures a mark belongs to, kept
- * once a layout change has carried it there. Without one, its place says: in an
- * overlay the first, otherwise the picture it starts in or is nearest to.
+ * once its still has joined another or changed layout. Without one, its place
+ * says: in an overlay the first, otherwise the picture it starts in or is
+ * nearest to.
  */
 export type Shape = { panel?: 0 | 1 } & (
   | { tool: 'pen'; colour: string; points: Point[] }
@@ -369,7 +370,7 @@ export function stillAngles(shapes: readonly Shape[], still: MarkedStill): numbe
   const areas = stillAreas(still);
   const overlay = still.compare?.layout === 'overlay';
   const angles: number[][] = (still.compare?.panels ?? areas).map(() => []);
-  for (const shape of shapes) if (shape.tool === 'angle' && shape.points.length === 3) angles[shape.panel ?? (overlay ? 0 : areaOf(shape.points[1], areas))].push(Math.round(angleDegrees(shape.points)));
+  for (const shape of shapes) if (shape.tool === 'angle' && shape.points.length === 3) angles[overlay ? shape.panel ?? 0 : areaOf(shape.points[1], areas)].push(Math.round(angleDegrees(shape.points)));
   return angles;
 }
 /** How far apart a compare still's two angles are, as the shown values read. Null unless each picture has exactly one. */
