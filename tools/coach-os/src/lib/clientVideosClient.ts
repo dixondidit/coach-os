@@ -118,7 +118,7 @@ export async function contactSheet(deps: VideosDeps, ref: VideoRef, options: { o
   const picked = evenlySpaced(frames, start, end, options.count ?? 24);
   const sheet = resolve(join(options.out, `${ref.messageId.toLowerCase()}-sheet.jpg`));
   await saveContactSheet(path!, frames, picked, sheet);
-  return { ...ref, path: sheet, start, end: Math.min(end, frames.end), framesPerSecond: Math.round(100 / frames.frameSeconds) / 100, times: picked.map(({ seconds }) => seconds) };
+  return { ...ref, path: sheet, start, end: Math.min(end, frames.end), framesPerSecond: Math.round(100 * frames.starts.length / (frames.end - frames.starts[0])) / 100, times: picked.map(({ seconds }) => seconds) };
 }
 
 /** Writes the frame at each time at the video's own size. */

@@ -26,10 +26,10 @@ export const suggestedStillCount = (suggestions: readonly Pick<VideoSuggestion, 
 export const SUGGESTION_STEP_MS = 250;
 
 /**
- * The still that came from the suggestion at `timeMs`, or null: the one
- * `grabbedFor` says the coach grabbed after going there, or one of that very
- * frame. A still that is only near it is the coach's own.
+ * The still that came from the suggestion at `timeMs`, or null: that very
+ * frame, else the one `grabbedFor` says the coach grabbed after going there. A
+ * still that is only near it is the coach's own.
  */
 export function stillFromSuggestion(timeMs: number, stillsMs: readonly number[], grabbedFor: Readonly<Record<number, number>>): number | null {
-  return [grabbedFor[timeMs], timeMs].find(still => stillsMs.includes(still)) ?? null;
+  return [timeMs, grabbedFor[timeMs]].find(still => stillsMs.includes(still)) ?? null;
 }

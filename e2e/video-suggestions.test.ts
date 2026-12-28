@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { stillFromSuggestion } from '../src/lib/videoSuggestions';
 import { eraseLocalClient } from '../tools/coach-os/src/lib/clientErasure';
 import { contactSheet, fullFrames, listVideos, suggestStills, withdrawStills, type VideosDeps } from '../tools/coach-os/src/lib/clientVideosClient';
-import { evenlySpaced, frameOnScreen, readVideoFrames } from '../tools/coach-os/src/lib/videoFrames';
+import { evenlySpaced, frameOnScreen, readVideoFrames, steadyFrame } from '../tools/coach-os/src/lib/videoFrames';
 import { getSessionStore } from '../tools/coach-os/src/lib/sessionRoute';
 import { GET as marksGET } from '../tools/coach-os/src/pages/api/client-communication/videos/[messageId]/marks';
 import { GET as suggestionsGET, POST as suggestionsPOST } from '../tools/coach-os/src/pages/api/client-communication/videos/[messageId]/suggestions';
@@ -97,6 +97,9 @@ test('a time means the frame on screen then, given back as its middle, and one o
   // A phone that drops to 30 fps halfway still gives a sheet spaced by the clock.
   const changing = { starts: [...Array.from({ length: 60 }, (_, index) => index / 60), ...Array.from({ length: 30 }, (_, index) => 1 + index / 30)], end: 2, frameSeconds: 2 / 90, offset: 0 };
   assert.deepEqual(evenlySpaced(changing, 0, 1.5, 4).map(({ index }) => index), [0, 30, 60, 75]);
+  // No one frame length fits it. One dropped frame changes nothing.
+  assert.equal(steadyFrame(changing.starts), null);
+  assert.ok(Math.abs(steadyFrame(changing.starts.slice(0, 60).filter((_, index) => index !== 20))! - 1 / 60) < 1e-9);
 });
 
 test('full-size frames and the contact sheet show the frames their times say, across the movement marks', async () => {
@@ -136,12 +139,16 @@ test('an agent suggests up to 8 stills inside the video, and suggesting again re
   await assert.rejects(suggestStills(deps, ref, [still(1, 'x'.repeat(201))]), /at most 200/);
   // The route holds the same lines for a caller that skips the command.
   const direct = (timesMs: number[]) => coachOs(new URL(`${origin}/api/client-communication/videos/${SIXTY}/suggestions?email=${encodeURIComponent(CLIENT)}`) as never, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'suggest', suggestions: timesMs.map(time => ({ timesMs: [time], reason: 'x', frameSeconds: 1 / 60 })) }) });
-  for (const times of [[3100], [1, 2, 3, 4, 5, 6, 7, 8, 9], []]) assert.equal((await direct(times)).status, 400);
-  // Stream rounds the length it gives, and may give none.
-  videos[1].seconds = null;
-  assert.equal((await direct([1000])).status, 400);
-  videos[1].seconds = 2.95;
-  assert.deepEqual((await suggestStills(deps, ref, [still(2.99)], { dryRun: true })).suggestions.map(({ id }) => id), ['2992']);
+  for (const times of [[3000], [3050], [1, 2, 3, 4, 5, 6, 7, 8, 9], []]) assert.equal((await direct(times)).status, 400);
+  // Stream may round the length down or give none. The archive copy then says.
+  for (const seconds of [2.95, null]) {
+    videos[1].seconds = seconds;
+    assert.equal((await direct([3050])).status, 400);
+    assert.deepEqual((await suggestStills(deps, ref, [still(2.99)], { dryRun: true })).suggestions.map(({ id }) => id), ['2992']);
+    await rename(videos[1].path, `${videos[1].path}.away`);
+    assert.equal((await direct([2992])).status, 400);
+    await rename(`${videos[1].path}.away`, videos[1].path);
+  }
   videos[1].seconds = 3;
   assert.deepEqual(waiting(), before);
 
@@ -184,7 +191,8 @@ test('suggestions need the client\'s own video, and erasing the client removes t
 
 test('a still comes from a suggestion when it is that frame or was grabbed after going there, not by being near', () => {
   assert.equal(stillFromSuggestion(1000, [800, 1000], {}), 1000);
-  assert.equal(stillFromSuggestion(1000, [1000, 1067], { 1000: 1067 }), 1067);
-  assert.equal(stillFromSuggestion(1000, [1000], { 1000: 1067 }), 1000);
+  assert.equal(stillFromSuggestion(1000, [800, 1067], { 1000: 1067 }), 1067);
+  // Stepping from one of a pair onto the other leaves each its own still.
+  assert.equal(stillFromSuggestion(1000, [1000, 1100], { 1000: 1100 }), 1000);
   assert.equal(stillFromSuggestion(1000, [800, 1800], {}), null);
 });

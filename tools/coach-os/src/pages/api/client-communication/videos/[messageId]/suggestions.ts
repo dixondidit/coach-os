@@ -1,11 +1,12 @@
 export const prerender = false;
 
 import type { APIRoute } from 'astro';
-import { clientVideoEmail, isClientVideoMessageId } from '../../../../../lib/clientVideoArchive';
+import { clientVideoArchivePath, clientVideoEmail, clientVideosDir, isClientVideoMessageId } from '../../../../../lib/clientVideoArchive';
 import { LibraryApiError } from '../../../../../lib/libraryApi';
 import { reviewVideos } from '../../../../../lib/reviewVideos';
 import { SessionNotFoundError, SessionValidationError } from '../../../../../lib/sessionReview';
 import { assertSessionWriteOrigin, getSessionStore, readSessionJson, sessionErrorResponse, sessionResponse } from '../../../../../lib/sessionRoute';
+import { readVideoFrames } from '../../../../../lib/videoFrames';
 import { parseSuggestions } from '../../../../../lib/videoSuggestionStore';
 
 /**
@@ -45,12 +46,11 @@ export const POST: APIRoute = async (context) => {
         const suggestions = parseSuggestions(body.suggestions);
         const [video] = (await reviewVideos({ email, messageId })).videos;
         if (!video) throw new SessionNotFoundError('This client has no such video ready to play');
-        const seconds = video.durationSeconds;
-        if (seconds === null) throw new SessionValidationError('The length of this video is not known yet, so nothing can be suggested for it');
-        // `client:videos` has checked the archive copy to the frame. Stream rounds the length it gives, which must not refuse the last one.
-        if (suggestions.some(({ timesMs }) => timesMs.some(time => time >= seconds * 1000 + 100))) {
-          throw new SessionValidationError(`The video is ${seconds} seconds long; suggest a still inside it`);
-        }
+        const latest = Math.max(...suggestions.flatMap(({ timesMs }) => timesMs)) / 1000;
+        let seconds = video.durationSeconds ?? 0;
+        // Stream may round the length down or not give one. The archive copy, which the coach's browser plays, then says.
+        if (latest >= seconds) seconds = await readVideoFrames(clientVideoArchivePath(clientVideosDir(), email, messageId)!).then(({ end }) => end, () => seconds);
+        if (latest >= seconds) throw new SessionValidationError(seconds ? `The video is ${seconds} seconds long; suggest a still inside it` : 'The length of this video is not known yet. Archive it first');
         return sessionResponse(videoSuggestions.suggest(email, messageId, suggestions, { dryRun }));
       }
       case 'withdraw':

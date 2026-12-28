@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { promisify } from 'node:util';
+import { DEFAULT_FRAME_SECONDS } from '../../../../src/lib/frameMarkup';
 
 /**
  * Frames of an archived client video, for an agent to look at and suggest
@@ -17,7 +18,7 @@ export type VideoFrames = {
   starts: number[];
   /** When the last frame ends. */
   end: number;
-  /** One frame's length: the average, which a rounded timestamp does not skew. */
+  /** One frame's length, for stepping: the average, which a rounded timestamp does not skew. Mark up's own default when the rate varies. */
   frameSeconds: number;
   /** What to add for FFmpeg's own clock, which a browser starts at zero when the file begins before it. */
   offset: number;
@@ -38,8 +39,17 @@ export async function readVideoFrames(path: string): Promise<VideoFrames> {
   if (!shown.length) throw new Error('This file has no video frames');
   const starts = shown.map(({ at }) => at);
   const last = shown.at(-1)!;
-  const frameSeconds = starts.length > 1 ? (last.at - starts[0]) / (starts.length - 1) : last.lasts || 1 / 30;
+  const frameSeconds = steadyFrame(starts) ?? DEFAULT_FRAME_SECONDS;
   return { starts, end: last.at + (last.lasts || frameSeconds), frameSeconds, offset };
+}
+
+/** The length nearly every frame has, or null when there is none. A dropped frame here and there does not count. */
+export function steadyFrame(starts: readonly number[]): number | null {
+  const gaps = starts.slice(1).map((start, index) => start - starts[index]);
+  const middle = gaps.toSorted((a, b) => a - b)[Math.floor(gaps.length / 2)];
+  // A container may round its times to the millisecond.
+  const usual = gaps.filter(gap => Math.abs(gap - middle) < 0.002);
+  return gaps.length && usual.length >= gaps.length * 0.9 ? usual.reduce((sum, gap) => sum + gap, 0) / usual.length : null;
 }
 
 /** The frame on screen at a time. Refused outside the video. */

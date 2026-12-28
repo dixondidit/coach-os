@@ -236,7 +236,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   // The suggestions carry the video's frame length. It still holds once they are dismissed.
   const suggestedFrame = useRef<number | null>(null);
   suggestedFrame.current = suggestions[0]?.frameSeconds ?? suggestedFrame.current;
-  // The suggested time the coach last went to, and the still grabbed there or a few steps away.
+  // The suggested time the coach went to and has yet to grab from, and the still grabbed there or a few steps away.
   const wentTo = useRef<number | null>(null);
   const [grabbedFor, setGrabbedFor] = useState<Record<number, number>>({});
   const [error, setError] = useState('');
@@ -467,6 +467,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   }
   function addedFromSuggestion(timeMs: number) {
     const suggested = wentTo.current;
+    wentTo.current = null;
     if (suggested !== null && Math.abs(timeMs - suggested) <= SUGGESTION_STEP_MS) setGrabbedFor(previous => ({ ...previous, [suggested]: timeMs }));
   }
   async function dismissSuggestions(ids: string[]) {
