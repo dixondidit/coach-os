@@ -993,12 +993,15 @@ test('landscape 3D keeps the full movement height when reps, timer and agenda ap
     await live.agenda({ on: true, now: 'Bodyweight Squat', next: 'Push-Up', sentAt: 'now' });
     await live.receive({ count: 999, timer: 'paused', remainingMs: 3_599_000, timerId: 1 });
     await expect(page.getByRole('group', { name: 'Timer' })).toHaveText('59:59');
-    const board = await box(page, 'Reps and timer');
-    const cue = (await page.getByText(/Keep your (feet|heels)/).boundingBox())!;
+    // Measured together: each separate read waits for a 3D frame, which takes over a second on a slow CI runner.
+    const [board, cue, after, ...parts] = await Promise.all([
+      box(page, 'Reps and timer'), page.getByText(/Keep your (feet|heels)/).boundingBox(), canvas.boundingBox(),
+      ...['Rep count', 'Timer', 'Agenda'].map(name => box(page, name)),
+    ]);
     expect(board.x).toBeGreaterThanOrEqual(before.x + before.width - 1);
-    expect(board.y + board.height).toBeLessThanOrEqual(cue.y);
-    for (const name of ['Rep count', 'Timer', 'Agenda']) expect(inside(await box(page, name), board)).toBe(true);
-    expect(await canvas.boundingBox()).toEqual(before);
+    expect(board.y + board.height).toBeLessThanOrEqual(cue!.y);
+    for (const part of parts) expect(inside(part, board)).toBe(true);
+    expect(after).toEqual(before);
     const figure = await figureBounds(canvas);
     expect(figure.height).toBeGreaterThan(height * .65);
     expect(figure.top).toBeGreaterThan(2);
