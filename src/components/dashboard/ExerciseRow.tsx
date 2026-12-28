@@ -180,7 +180,7 @@ export default function ExerciseRow({ prescription, framed = false, rowToggle = 
               labelDemo={Boolean(myVideos)}
             />
           )
-          : <span className="w-[52px] shrink-0" aria-hidden="true" />}
+          : <span className="w-[52px] shrink-0 sm:w-48" aria-hidden="true" />}
       </div>
       {check && prescription.notes && !isExpanded && (
         <p className="line-clamp-2 break-words pl-[42px] pr-4 text-[13px] text-dash-muted">{prescription.notes}</p>
@@ -471,6 +471,9 @@ export function stillIdentity(still: PrescriptionStill) {
  * notes or a bare link has always had. The badge keeps to a corner: the whole
  * still is the tap target, so the glyph only has to say "video", and the
  * subject of the frame, always centred by the portrait crop, stays in view.
+ * From a tablet up the still is a 192×144 box holding the whole frame, large
+ * enough to recall the move from: demos are both portrait and landscape, and
+ * no one crop shows the body in both.
  * A still signs only once the row is near the viewport, so a long Library
  * signs what is looked at rather than all of it; the link it gets is shared
  * with the open panel and the print sheet.
@@ -511,7 +514,7 @@ export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLea
 
   if (!still) {
     return (
-      <span className="flex min-w-[52px] shrink-0 justify-center">
+      <span className="flex min-w-[52px] shrink-0 justify-center sm:min-w-48">
         <button type="button" onClick={onToggle} className={`group -my-1.5 flex h-11 min-w-11 items-center justify-center rounded-full ${stretchClass}`} aria-label={label} aria-expanded={isExpanded}>
           {labelDemo && <span className="text-[13px] font-semibold text-dash-accent">Demo</span>}
           <span className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${isExpanded ? 'bg-dash-ink text-white' : 'text-dash-faint group-hover:bg-dash-ground group-hover:text-dash-ink'}`}>
@@ -528,9 +531,9 @@ export function RowStill({ still, name, playable, hasAnatomy = false, anatomyLea
 
   const showing = src && loadedSrc === src;
   return (
-    <button ref={ref} type="button" onClick={onToggle} aria-label={label} aria-expanded={isExpanded} className={`${stretchRow ? 'static' : 'relative overflow-hidden'} h-16 w-[52px] shrink-0 rounded-lg bg-dash-ground transition-colors hover:bg-dash-line-soft ${stretchClass}`}>
+    <button ref={ref} type="button" onClick={onToggle} aria-label={label} aria-expanded={isExpanded} className={`${stretchRow ? 'static' : 'relative overflow-hidden'} h-16 w-[52px] shrink-0 sm:h-36 sm:w-48 rounded-lg bg-dash-ground transition-colors hover:bg-dash-line-soft ${stretchClass}`}>
       <span className="relative block h-full w-full overflow-hidden rounded-lg">
-        {src && <img src={src} alt="" onLoad={() => setLoadedSrc(src)} className={`absolute inset-0 h-full w-full object-cover ${showing ? '' : 'opacity-0'}`} />}
+        {src && <img src={src} alt="" onLoad={() => setLoadedSrc(src)} className={`absolute inset-0 h-full w-full object-cover sm:object-contain ${showing ? '' : 'opacity-0'}`} />}
         {hasAnatomy && !isExpanded && (
           <span aria-hidden="true" className="absolute left-1 top-1 rounded bg-black/85 px-1 py-0.5 font-mono text-[8px] font-black leading-none text-white">
             3D
