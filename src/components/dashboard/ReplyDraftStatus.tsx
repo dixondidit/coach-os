@@ -41,7 +41,7 @@ export default function ReplyDraftStatus({ draft }: { draft: ReplyDraft }) {
   }
   if (error) return <div role="alert" className="comm-error">Draft not saved. {error} It is still here; keep this page open. <button type="button" onClick={() => void draft.flush()}>Try again</button></div>;
   if (draftIsEmpty(content)) return null;
-  return <p className="comm-muted comm-draft-status">
+  return <p className="comm-muted comm-draft-status" data-agent={writtenBy === 'agent' || undefined}>
     {writtenBy === 'agent' && <strong>Written by an agent. Check it before you send it. </strong>}
     {save === 'saved' ? 'Draft saved' : 'Saving draft…'}
   </p>;

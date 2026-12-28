@@ -433,6 +433,13 @@ export class ReplyDrafts {
     this.reading ??= this.read().finally(() => { this.reading = null; });
     return this.reading;
   }
+  /** Whether Coach OS knows this reply as sent. Leaves the drafts as they are, so a send goes from what the coach has on screen. */
+  async wentAlready(messageId: string): Promise<boolean> {
+    try {
+      const response = await this.send(this.url(), { signal: AbortSignal.timeout(15_000), headers: { Accept: 'application/json' } });
+      return (await response.json() as { closed?: Record<string, DraftEnd> }).closed?.[messageId]?.outcome === 'sent';
+    } catch { return false; }
+  }
   private async read() {
     const stamps = new Map([...this.all].map(([key, draft]) => [key, draft.stamp]));
     try {

@@ -301,6 +301,7 @@ test('On an iPhone, Coach steps a client video with on-screen buttons, grabs fra
     expect(parseFloat(await reply.evaluate(element => getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
     await reply.fill('Knee drifts in at the bottom.');
     await expect(dialog.getByRole('button', { name: 'Edit reply' })).toHaveAttribute('aria-expanded', 'true');
+    await onScreen(page, dialog.getByText('Draft saved'));
     await page.screenshot({ path: `${shots}/reply-open.png` });
 
     // Send: the compare still holds both frames, so the reply carries one image, linked to the earlier frame.

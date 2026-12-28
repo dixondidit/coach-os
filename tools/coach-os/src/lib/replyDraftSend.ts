@@ -1,16 +1,24 @@
+import { createHash } from 'node:crypto';
+import { isClientVideoMessageId } from './clientVideoArchive';
 import { TriageError } from './followUpTriage';
 import { callWorker } from './messageLater';
-import { ReplyDraftConflict } from './replyDraftStore';
+import { ReplyDraftConflict, type ReplyAttempt } from './replyDraftStore';
 import { getSessionStore, sessionResponse } from './sessionRoute';
 
 const IDENTITY_USED = 'Message identity already used for different content';
-const EARLIER = 'An earlier version of this reply was already sent. Check the conversation. Your draft is kept, and sending it now adds a second reply.';
+const EARLIER = 'An earlier version of this reply was already sent. Check the conversation. What you have here is kept, and sending it now adds a second reply.';
 
-/** Whether the Worker stored a reply it never confirmed. */
-async function stored(email: string, attempt: string): Promise<boolean> {
-  const { messageId, conversationId = `message:${messageId}` } = JSON.parse(attempt) as { messageId: string; conversationId?: string };
+/** What a send says. An image's size is left out: another browser may encode the same still differently. */
+const hashOf = (request: object) => createHash('sha256').update(JSON.stringify(request, (key, value) => key === 'images' && Array.isArray(value) ? value.map(({ sizeBytes: _, ...image }) => image) : value)).digest('hex');
+
+function parsed(body: string | undefined): { messageId?: unknown; conversationId?: unknown } | null {
+  try { return body ? JSON.parse(body) as { messageId?: unknown } | null : null; } catch { return null; }
+}
+
+/** Whether the Worker stored a reply it, or Coach OS, may never have confirmed. */
+async function stored(email: string, messageId: string, { conversationId }: ReplyAttempt): Promise<boolean> {
   try {
-    const { messages } = await callWorker<{ messages: { id: string }[] }>({ apiUrl: process.env.COACH_OS_LIBRARY_API_URL || null }, '/api/admin/communication', { email, conversationId });
+    const { messages } = await callWorker<{ messages: { id: string }[] }>({ apiUrl: process.env.COACH_OS_LIBRARY_API_URL || null }, '/api/admin/communication', { email, conversationId: conversationId ?? `message:${messageId}` });
     return messages.some(message => message.id === messageId);
   } catch (error) {
     if (error instanceof TriageError && error.status === 404) return false;
@@ -25,18 +33,23 @@ async function stored(email: string, attempt: string): Promise<boolean> {
  * the draft stays until the browser posts `sent`, once it holds the uploads.
  *
  * The Worker answers a repeated image or video reply with the one it has, even
- * when this one says something else. So a request that got no answer is
- * remembered, and before a different one goes the Worker is asked about it.
+ * when this one says something else. So every request is remembered by its
+ * message's identity, which outlives a draft that was emptied or never had
+ * text, and before a different one goes the Worker is asked about it.
  */
 export async function sendFromDraft(url: URL, email: string | null, body: string | undefined, send: () => Promise<Response>): Promise<Response> {
-  const messageId = url.searchParams.get('draft')?.toLowerCase();
+  const request = parsed(body);
+  const messageId = typeof request?.messageId === 'string' && isClientVideoMessageId(request.messageId) ? request.messageId.toLowerCase() : null;
+  if (!email || !request || !messageId) return send();
+  const draft = url.searchParams.get('draft')?.toLowerCase() ?? null;
   const revision = Number(url.searchParams.get('draftRevision'));
-  if (!email || !messageId || !body) return send();
   const drafts = getSessionStore().replyDrafts;
-  let earlier: boolean;
+  const attempt: ReplyAttempt = { conversationId: typeof request.conversationId === 'string' ? request.conversationId : null, hash: hashOf(request) };
+  let earlier = false;
   try {
-    const current = drafts.assertCurrent(email, messageId, revision);
-    earlier = current.earlier || (current.attempt !== null && current.attempt !== body && await stored(email, current.attempt));
+    if (draft) earlier = drafts.assertCurrent(email, draft, revision);
+    const tried = drafts.tried(email, messageId);
+    earlier ||= tried !== null && tried.hash !== attempt.hash && await stored(email, messageId, tried);
   } catch (error) {
     if (error instanceof ReplyDraftConflict) return sessionResponse({ error: 'This draft changed in another tab or browser, so nothing was sent. Check it, then send.' }, 409);
     if (error instanceof TriageError) return sessionResponse({ error: `Your last try got no answer, and it could not be checked, so nothing was sent now. ${error.message}` }, 502);
@@ -44,7 +57,7 @@ export async function sendFromDraft(url: URL, email: string | null, body: string
   }
   let response: Response | null = null;
   if (!earlier) {
-    drafts.attempt(email, messageId, body);
+    drafts.attempt(email, messageId, attempt);
     response = await send();
     earlier = response.status === 409 && (await response.clone().json().catch(() => null) as { error?: string } | null)?.error === IDENTITY_USED;
   }
@@ -52,11 +65,12 @@ export async function sendFromDraft(url: URL, email: string | null, body: string
   const expired = response?.status === 410;
   // What the Worker has is stored, whatever happens to the draft here. When that is an earlier version, or can no longer be finished, what the draft says now is another reply.
   try {
-    if (!response || earlier || expired) drafts.sent(email, messageId, null);
-    else if (response.ok && !url.searchParams.has('draftKeep')) drafts.sent(email, messageId, revision);
-    else if (response.ok) drafts.kept(email, messageId, revision);
-    if (response && response.status < 500) drafts.attempt(email, messageId, null);
+    // A clip or image first tried without text has an identity of its own, so its draft's is still unused.
+    if (!response || earlier || expired) { if (draft === messageId) drafts.sent(email, draft, null); }
+    else if (draft && response.ok) url.searchParams.has('draftKeep') ? drafts.kept(email, draft, revision) : drafts.sent(email, draft, revision);
+    // No such client or conversation, so nothing went.
+    if (response?.status === 404) drafts.attempt(email, messageId, null);
   } catch (error) { console.error(`reply draft not updated: ${error instanceof Error ? error.message : String(error)}`); }
-  if (expired) return sessionResponse({ error: 'An earlier try ran out of time before its upload finished. Your draft is kept. Send it again.' }, 409);
+  if (draft && expired) return sessionResponse({ error: 'An earlier try ran out of time before its upload finished. Your draft is kept. Send it again.' }, 409);
   return !response || earlier ? sessionResponse({ error: EARLIER }, 409) : response;
 }

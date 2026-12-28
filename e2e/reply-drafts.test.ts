@@ -350,6 +350,52 @@ test('stills changed after their reply was stored go as another reply, and one t
   assert.deepEqual([(await replay(sent.revision)).status, (await replay(sent.revision - 1)).status], [200, 409]);
 });
 
+test('images or a video whose first try was stored unheard never go again as something else', async () => {
+  const c = await client();
+  const [one, two] = [await browser(c.email), await browser(c.email)];
+  const draft = one.drafts.draft(c.key, { conversationId: c.conversationId, title: '' });
+  /** As the composer tries: the first try settles the identity. */
+  const start = async (messageId: string | null, extra: Record<string, unknown> = {}) => {
+    const sent = await draft.beginSend();
+    const id = messageId ?? (sent.revision ? sent.messageId : uuid());
+    const response = await one.send(`/api/client-communication/${extra.durationSeconds ? 'videos' : 'images'}?${new URLSearchParams({ email: c.email, ...draftQuery(sent) })}`, {
+      method: 'POST', body: JSON.stringify({ messageId: id, conversationId: c.conversationId, body: sent.content.body, notify: false, ...(extra.durationSeconds ? { sizeBytes: 1000 } : { images: [{ contentType: 'image/jpeg', sizeBytes: 10, width: 9, height: 16 }] }), ...extra }),
+    });
+    if (response.ok) draft.finishSend(sent); else await draft.failSend(sent, response);
+    return { id, status: response.status, error: (await response.json()).error as string | undefined };
+  };
+  const unheard = async (extra?: Record<string, unknown>) => { worker.deaf = true; const { id } = await start(null, extra); worker.deaf = false; return id; };
+
+  // The note is deleted, and its draft with it.
+  draft.change({ body: 'Not this' }); await draft.flush();
+  const cleared = await unheard();
+  draft.change({ body: '' }); await draft.flush();
+  assert.deepEqual(c.stored(), []);
+  assert.match((await start(cleared)).error!, /earlier version/);
+
+  // The note is written after a try without one.
+  const bare = await unheard();
+  draft.change({ body: 'Added later' }); await draft.flush();
+  assert.match((await start(bare)).error!, /earlier version/);
+  assert.equal(draft.content.body, 'Added later');
+
+  // Another take under the same words. The same take only finishes.
+  const take = await unheard({ durationSeconds: 5 });
+  assert.match((await start(take, { durationSeconds: 8 })).error!, /earlier version/);
+  const last = await unheard({ durationSeconds: 8 });
+  assert.equal((await start(last, { durationSeconds: 8 })).status, 200);
+  assert.deepEqual(c.replies(), ['Not this', '', 'Added later', 'Added later']);
+
+  // Asking whether a clip went does not take in what another browser wrote meanwhile, so that is not sent unseen.
+  draft.change({ body: 'Seen here' }); await draft.flush();
+  await two.drafts.refresh();
+  const other = two.drafts.draft(c.key);
+  other.change({ body: 'Not seen here' }); await other.flush();
+  assert.deepEqual([await one.drafts.wentAlready(last), await one.drafts.wentAlready(c.stored()[0]!.messageId)], [true, false]);
+  assert.equal((await start(null, { durationSeconds: 3 })).status, 409);
+  assert.equal(c.replies().length, 4);
+});
+
 test('a voice-over goes once under its draft, never from a stale tab, and leaves the stills as another reply', async () => {
   const c = await client();
   const [one, two] = [await browser(c.email), await browser(c.email)];
@@ -488,11 +534,12 @@ test('erasing a client removes their drafts and stills, and an open page cannot 
   const draft = tab.drafts.draft(c.key, { conversationId: c.conversationId, title: '' });
   draft.change({ body: 'Private', frames: [{ timeMs: 1, width: 9, height: 16, shapes: [], image: tab.drafts.keepPicture(picture()), compare: null }] });
   await draft.flush();
+  getSessionStore().replyDrafts.attempt(c.email, uuid(), { conversationId: c.conversationId, hash: 'tried' });
   const theirs = other.drafts.draft(kept.key, { conversationId: kept.conversationId, title: '' });
   theirs.change({ body: 'Kept' }); await theirs.flush();
 
   const places = eraseLocalClient({ email: c.email, execute: true, coachDbPath: join(dataDir, 'none.db'), sessionDataDir: dataDir, clientFilesDir: join(dataDir, 'none'), followUpsDir: join(dataDir, 'none') }).map(item => item.place);
-  for (const table of ['reply_drafts', 'reply_draft_pictures']) assert.ok(places.includes(`sessions.sqlite ${table}`), table);
+  for (const table of ['reply_drafts', 'reply_draft_pictures', 'reply_attempts']) assert.ok(places.includes(`sessions.sqlite ${table}`), table);
   sqlite.prepare('DELETE FROM client_messages WHERE conversation_id = ?').run(c.conversationId);
   sqlite.prepare('DELETE FROM client_conversations WHERE client_email = ?').run(c.email);
   sqlite.prepare('DELETE FROM clients WHERE email = ?').run(c.email);

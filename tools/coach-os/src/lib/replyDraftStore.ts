@@ -6,7 +6,7 @@ import { SessionConflictError, SessionValidationError, validateClientEmail } fro
 
 type Row = {
   client_email: string; draft_key: string; message_id: string; revision: number; save_id: string; conversation_id: string | null;
-  title: string; written_by: 'coach' | 'agent'; content_json: string; sent_revision: number | null; attempt: string | null; updated_at: number;
+  title: string; written_by: 'coach' | 'agent'; content_json: string; sent_revision: number | null; updated_at: number;
 };
 
 const uuid = z.uuid().toLowerCase();
@@ -62,7 +62,6 @@ const SCHEMA = `
     written_by TEXT NOT NULL CHECK(written_by IN ('coach', 'agent')),
     content_json TEXT NOT NULL,
     sent_revision INTEGER,
-    attempt TEXT,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (client_email, draft_key)
   );
@@ -82,7 +81,18 @@ const SCHEMA = `
     closed_at INTEGER NOT NULL,
     PRIMARY KEY (client_email, message_id)
   );
+  CREATE TABLE IF NOT EXISTS reply_attempts (
+    client_email TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    conversation_id TEXT,
+    request_hash TEXT NOT NULL,
+    tried_at INTEGER NOT NULL,
+    PRIMARY KEY (client_email, message_id)
+  );
 `;
+
+/** A send, without its words: `hash` tells whether another says the same. */
+export type ReplyAttempt = { conversationId: string | null; hash: string };
 
 /** The draft moved on. Carries what is there now, or how it ended. */
 export class ReplyDraftConflict extends SessionConflictError {
@@ -162,15 +172,15 @@ export class ReplyDraftStore {
       for (const id of used) if (!held.has(id) && !options.pictures?.has(id)) throw new SessionValidationError('A picture in this draft is missing');
       const row: Row = {
         client_email: email, draft_key: key, message_id: messageId, revision: revision + 1, save_id: saveId, conversation_id: conversationId,
-        title, written_by: options.writtenBy, content_json: JSON.stringify(content), sent_revision: current?.sent_revision ?? null, attempt: current?.attempt ?? null, updated_at: Date.now(),
+        title, written_by: options.writtenBy, content_json: JSON.stringify(content), sent_revision: current?.sent_revision ?? null, updated_at: Date.now(),
       };
       if (options.dryRun) return view(row);
       for (const [id, { contentType, bytes }] of options.pictures ?? []) {
         if (used.has(id) && !held.has(id)) this.db.prepare('INSERT INTO reply_draft_pictures (client_email, draft_key, picture_id, content_type, bytes) VALUES (?, ?, ?, ?, ?)').run(email, key, id, contentType, bytes);
       }
       for (const id of held) if (!used.has(id)) this.db.prepare('DELETE FROM reply_draft_pictures WHERE client_email = ? AND draft_key = ? AND picture_id = ?').run(email, key, id);
-      this.db.prepare(`INSERT OR REPLACE INTO reply_drafts (client_email, draft_key, message_id, revision, save_id, conversation_id, title, written_by, content_json, sent_revision, attempt, updated_at)
-        VALUES (@client_email, @draft_key, @message_id, @revision, @save_id, @conversation_id, @title, @written_by, @content_json, @sent_revision, @attempt, @updated_at)`).run(row);
+      this.db.prepare(`INSERT OR REPLACE INTO reply_drafts (client_email, draft_key, message_id, revision, save_id, conversation_id, title, written_by, content_json, sent_revision, updated_at)
+        VALUES (@client_email, @draft_key, @message_id, @revision, @save_id, @conversation_id, @title, @written_by, @content_json, @sent_revision, @updated_at)`).run(row);
       return view(row);
     }).immediate();
   }
@@ -195,20 +205,26 @@ export class ReplyDraftStore {
   }
   /**
    * Before a send: refuses one made from a draft that has since changed or been
-   * discarded. `earlier` when another revision is already the stored reply.
-   * `attempt` is the last request that got no answer.
+   * discarded. True when another revision is already the stored reply.
    */
-  assertCurrent(clientEmail: string, messageId: string, revision: number): { earlier: boolean; attempt: string | null } {
+  assertCurrent(clientEmail: string, messageId: string, revision: number): boolean {
     const email = validateClientEmail(clientEmail);
     const current = this.rowOf(email, messageId);
     // Repeating the very send that was stored is fine: only its answer was lost.
     const closed = this.closed(email, messageId);
     if (current ? current.revision !== revision : closed && closed.revision !== revision) throw this.conflict(email, messageId, current);
-    return { earlier: typeof current?.sent_revision === 'number' && current.sent_revision !== revision, attempt: current?.attempt ?? null };
+    return typeof current?.sent_revision === 'number' && current.sent_revision !== revision;
   }
-  /** The request going to the Worker, kept until it answers; null once it has. */
-  attempt(clientEmail: string, messageId: string, request: string | null) {
-    this.db.prepare('UPDATE reply_drafts SET attempt = ? WHERE client_email = ? AND message_id = ?').run(request, validateClientEmail(clientEmail), messageId);
+  /** The last request that went to the Worker under this identity, with or without a draft. */
+  tried(clientEmail: string, messageId: string): ReplyAttempt | null {
+    return this.db.prepare('SELECT conversation_id AS conversationId, request_hash AS hash FROM reply_attempts WHERE client_email = ? AND message_id = ?').get(validateClientEmail(clientEmail), messageId) as ReplyAttempt | undefined ?? null;
+  }
+  /** Remembers a request on its way to the Worker; null forgets it. */
+  attempt(clientEmail: string, messageId: string, attempt: ReplyAttempt | null) {
+    const email = validateClientEmail(clientEmail);
+    const now = Date.now();
+    this.db.prepare('DELETE FROM reply_attempts WHERE tried_at < ? OR (client_email = ? AND message_id = ?)').run(now - CLOSED_FOR_MS, email, messageId);
+    if (attempt) this.db.prepare('INSERT INTO reply_attempts (client_email, message_id, conversation_id, request_hash, tried_at) VALUES (?, ?, ?, ?, ?)').run(email, messageId, attempt.conversationId, attempt.hash, now);
   }
   /** The reply is stored, and its draft stays until the browser holds the uploads. An edit after this is another reply. */
   kept(clientEmail: string, messageId: string, revision: number) {
@@ -229,7 +245,7 @@ export class ReplyDraftStore {
       const whole = current.revision === revision;
       this.close(email, messageId, 'sent', whole ? current.revision : null);
       if (whole) this.delete(current);
-      else this.db.prepare('UPDATE reply_drafts SET message_id = ?, revision = revision + 1, sent_revision = NULL, attempt = NULL WHERE client_email = ? AND message_id = ?').run(crypto.randomUUID(), email, messageId);
+      else this.db.prepare('UPDATE reply_drafts SET message_id = ?, revision = revision + 1, sent_revision = NULL WHERE client_email = ? AND message_id = ?').run(crypto.randomUUID(), email, messageId);
     }).immediate();
   }
 }
