@@ -7,16 +7,19 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 import { stillFromSuggestion } from '../src/lib/videoSuggestions';
 import { eraseLocalClient } from '../tools/coach-os/src/lib/clientErasure';
-import { contactSheet, fullFrames, listVideos, suggestStills, withdrawStills, type VideosDeps } from '../tools/coach-os/src/lib/clientVideosClient';
+import { listDrafts, writeDraft } from '../tools/coach-os/src/lib/clientDraftsClient';
+import { contactSheet, fullFrames, grabStills, listVideos, suggestStills, withdrawStills, type VideosDeps } from '../tools/coach-os/src/lib/clientVideosClient';
 import { evenlySpaced, frameOnScreen, readVideoFrames, steadyFrame } from '../tools/coach-os/src/lib/videoFrames';
 import { getSessionStore } from '../tools/coach-os/src/lib/sessionRoute';
+import * as draftsApi from '../tools/coach-os/src/pages/api/client-communication/drafts';
 import { GET as marksGET } from '../tools/coach-os/src/pages/api/client-communication/videos/[messageId]/marks';
 import { GET as suggestionsGET, POST as suggestionsPOST } from '../tools/coach-os/src/pages/api/client-communication/videos/[messageId]/suggestions';
 import { GET as videosGET } from '../tools/coach-os/src/pages/api/client-videos';
 import { NUMBERED, numberedFootage, numberShown } from './support/numbered-footage';
 
 /**
- * Suggested stills and the frames an agent chooses them from (issue #84),
+ * Suggested stills, the frames an agent chooses them from (issue #84) and the
+ * stills it puts in a reply draft,
  * through the real Coach OS route handlers and real FFmpeg. Every frame of the
  * synthetic footage carries its own number.
  */
@@ -46,7 +49,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   const url = new URL(String(input));
   assert.equal(`${url.origin}${url.pathname}`, `${WORKER}/api/admin/communication/videos`);
   const { email, messageId } = Object.fromEntries(url.searchParams);
-  return Response.json({ hasMore: false, videos: videos.filter(video => email === CLIENT && (!messageId || video.messageId === messageId)).map(video => ({ messageId: video.messageId, clientEmail: CLIENT, note: '', sentAt: 0, durationSeconds: video.seconds })) });
+  return Response.json({ hasMore: false, videos: videos.filter(video => email === CLIENT && (!messageId || video.messageId === messageId)).map(video => ({ messageId: video.messageId, clientEmail: CLIENT, conversationId: 'thread', conversationTitle: 'Video', note: '', sentAt: 0, durationSeconds: video.seconds })) });
 }) as typeof fetch;
 test.after(async () => {
   globalThis.fetch = realFetch;
@@ -61,6 +64,7 @@ const coachOs = (async (input: URL, init: RequestInit = {}) => {
   const context = { request, url: new URL(request.url), params: { messageId } } as unknown as Parameters<typeof suggestionsPOST>[0];
   if (action === 'marks') { assert.equal(request.method, 'GET'); return marksGET(context); }
   if (action === 'suggestions') return request.method === 'POST' ? suggestionsPOST(context) : suggestionsGET(context);
+  if (input.pathname === '/api/client-communication/drafts') return request.method === 'POST' ? draftsApi.POST(context) : draftsApi.GET(context);
   assert.equal(`${request.method} ${input.pathname}`, 'GET /api/client-videos');
   return videosGET(context);
 }) as unknown as typeof fetch;
@@ -162,6 +166,45 @@ test('an agent suggests up to 8 stills inside the video, and suggesting again re
   assert.deepEqual(waiting().map(({ timesMs }) => timesMs), [[1008]]);
   await withdrawStills(deps, ref);
   assert.deepEqual([waiting(), drafts()], [[], []]);
+});
+
+test('an agent puts stills and a pair in the reply draft, the very frames asked for, until the coach edits it', async () => {
+  const target = { email: CLIENT, videoMessageId: SIXTY };
+  const saved = async () => (await listDrafts(deps, CLIENT)).drafts;
+  const numberOf = async (image: string) => {
+    const path = join(dataDir, `${image}.png`);
+    await writeFile(path, getSessionStore().replyDrafts.picture(CLIENT, `video:${SIXTY}`, image)!.bytes);
+    return (await numbersIn(path))[0];
+  };
+  const { width, height } = NUMBERED;
+
+  await writeDraft(deps, target, { text: 'Hips', stills: await grabStills(deps, ref, [[1]], { dryRun: true }) }, { dryRun: true });
+  assert.deepEqual(await saved(), []);
+  const { draft } = await writeDraft(deps, target, { text: 'Hips shift', notify: false, stills: await grabStills(deps, ref, [[2.99], [2.5, 0.5], [0]]) });
+  const [first, pair, last] = draft.content.frames;
+  assert.deepEqual([draft.writtenBy, draft.content.body, draft.content.notify, draft.content.frames.length], ['agent', 'Hips shift', false, 3]);
+  assert.deepEqual([first, last].map(frame => [frame.timeMs, frame.width, frame.height, frame.compare]), [[8, width, height, null], [2992, width, height, null]]);
+  assert.deepEqual(await Promise.all([first, last].map(frame => numberOf(frame.image!))), [0, 179]);
+  assert.deepEqual([pair.timeMs, pair.image, pair.compare!.panels.map(panel => [panel.timeMs, panel.label])], [508, null, [[508, 'Still at 0:00.50'], [2508, 'Still at 0:02.50']]]);
+  assert.deepEqual(await Promise.all(pair.compare!.panels.map(panel => numberOf(panel.image))), [30, 150]);
+
+  // Left out, the stills stay. Given, they replace the ones there.
+  const reworded = (await writeDraft(deps, target, { text: 'Hips shift late' }, { replaces: draft.saveId })).draft;
+  assert.deepEqual([reworded.content.body, reworded.content.frames], ['Hips shift late', draft.content.frames]);
+  const swapped = (await writeDraft(deps, target, { stills: await grabStills(deps, ref, [[1]]) }, { replaces: reworded.saveId })).draft;
+  assert.deepEqual([swapped.content.body, swapped.content.notify, swapped.content.frames.map(({ timeMs }) => timeMs)], ['Hips shift late', false, [1008]]);
+  assert.equal(getSessionStore().replyDrafts.picture(CLIENT, draft.key, first.image!), null);
+
+  await assert.rejects(grabStills(deps, ref, [[0], [0.5], [1], [1.5], [2]]), /up to 4 stills/);
+  await assert.rejects(grabStills(deps, ref, [[1], [1.001, 2]]), /the same frame/);
+  await assert.rejects(grabStills(deps, ref, [[1, 1.001]]), /two different frames/);
+  await assert.rejects(grabStills(deps, ref, [[3]]), /outside it/);
+
+  const { store, ...coach } = { store: getSessionStore().replyDrafts, ...swapped };
+  const edited = store.save(CLIENT, { ...coach, saveId: crypto.randomUUID(), content: { ...coach.content, body: 'Mine now' } }, { writtenBy: 'coach' });
+  await assert.rejects(writeDraft(deps, target, { stills: await grabStills(deps, ref, [[2]]) }, { replaces: edited.saveId }), /coach has written/);
+  assert.deepEqual((await saved()).map(({ content }) => [content.body, content.frames[0].timeMs]), [['Mine now', 1008]]);
+  store.discard(CLIENT, edited, { writtenBy: 'coach' });
 });
 
 test('what the coach dismisses stays dismissed when an agent suggests it again', async () => {

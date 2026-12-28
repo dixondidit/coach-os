@@ -193,12 +193,23 @@ after that an agent cannot change it. Every command prints JSON.
 npm run client:drafts -- list --email client@example.com
 npm run client:drafts -- write --email client@example.com --conversation <id> --text "Nice depth." --notify no
 npm run client:drafts -- write --email client@example.com --video <message id> --text "Watch the knee."
+npm run client:drafts -- write --email client@example.com --video <message id> --text "Watch the knee." \
+  --still 12.383 --pair 2.117,14.05
 npm run client:drafts -- clear --email client@example.com --conversation <id>
 ```
 
-A `--video` draft waits in that video's Mark up and is sent with a still. To
-replace an agent's own draft, pass the `saveId` that `list` shows as
-`--replaces`. Add
+A `--video` draft waits in that video's Mark up and is sent with a still.
+`--still` and `--pair` put up to 4 stills in it, at times `client:videos sheet`
+and `frames` give. A pair is one compare still. They are the frames **Grab
+frame** would take, at full size, and the coach can draw on, remove or add to
+them. Use `client:videos suggest` instead for moments the coach should choose
+from. Stills need FFmpeg and archive the video first when needed. Off the Coach
+OS host add `--save-to DIR`, and delete that copy when you are done:
+`client:erase` cannot reach it.
+
+To replace an agent's own draft, pass the `saveId` that `list` shows as
+`--replaces`. Text, email choice or stills you leave out stay as they were, and
+stills you give replace all the ones there. Add
 `--dry-run` to `write` or `clear` to change nothing. The server is the one
 `client:agenda` uses, or `--url`.
 

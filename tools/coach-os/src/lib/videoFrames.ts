@@ -105,6 +105,13 @@ const JPEG = ['-c:v', 'mjpeg', '-q:v', '2', '-pix_fmt', 'yuvj420p', '-f', 'image
 export const saveFrame = (path: string, frames: VideoFrames, frame: VideoFrame, to: string) =>
   writeImage(to, partial => run([...frameInput(path, frames, frame), ...JPEG, partial]));
 
+/** One frame at the video's own size, as a PNG: stored without loss, as Mark up stores the ones it grabs. */
+export async function grabFrame(path: string, frames: VideoFrames, frame: VideoFrame) {
+  const png = await run([...frameInput(path, frames, frame), '-c:v', 'png', '-pix_fmt', 'rgb24', '-f', 'image2pipe', '-']);
+  // The header names the size, which FFmpeg has already turned upright.
+  return { png, width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+}
+
 /** Five rows of three for each character of a time. Drawn here because FFmpeg often comes without a font. */
 const DIGITS: Record<string, string> = {
   0: '111101101101111', 1: '010110010010111', 2: '111001111100111', 3: '111001111001111', 4: '101101111001001',

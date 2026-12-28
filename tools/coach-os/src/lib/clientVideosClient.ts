@@ -1,24 +1,28 @@
 /**
  * The caller's side of `client:videos` (issue #78): what an agent uses to go
  * through client videos, mark where the movement starts, suggest stills
- * (issue #84) and write review briefs (issue #85). It talks only to
+ * (issue #84), grab them for a reply draft and write review briefs (issue #85). It talks only to
  * Coach OS routes that leave messages unread. `fetch` and the wait are passed
  * in, so tests run it against the real route handlers with no network.
  */
+import { randomUUID } from 'node:crypto';
 import { createWriteStream, statSync } from 'node:fs';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
+import { compareGeometry, defaultCompareLayout, frameTimeLabel, MARKUP_MAX_FRAMES } from '../../../../src/lib/frameMarkup';
+import type { ReplyDraftFrame, ReplyDraftPanel } from '../../../../src/lib/replyDrafts';
 import type { BriefSource, VideoBrief } from '../../../../src/lib/videoBriefs';
 import type { VideoMarks } from '../../../../src/lib/videoMarks';
 import { MAX_SUGGESTED_STILLS, type VideoSuggestion } from '../../../../src/lib/videoSuggestions';
+import type { DraftStills } from './clientDraftsClient';
 import { clientVideoArchivePath } from './clientVideoArchive';
 import type { MarkedReviewVideo } from './reviewVideos';
 import type { AgendaConnection } from './sessionAgendaClient';
 import type { BriefInput } from './videoBriefStore';
-import { evenlySpaced, frameOnScreen, readVideoFrames, saveContactSheet, saveFrame } from './videoFrames';
+import { evenlySpaced, frameOnScreen, grabFrame, readVideoFrames, saveContactSheet, saveFrame, type VideoFrames } from './videoFrames';
 
 export type VideosDeps = {
   fetch: typeof fetch;
@@ -136,7 +140,17 @@ export async function fullFrames(deps: VideosDeps, ref: VideoRef, times: number[
   return { ...ref, frames: saved };
 }
 
-export type StillIdea = { times: [number] | [number, number]; reason: string };
+/** One still, or two to compare, in seconds. */
+export type StillTimes = [number] | [number, number];
+export type StillIdea = { times: StillTimes; reason: string };
+
+/** The frames on screen at a still's times, earliest first. */
+function framesOf(frames: VideoFrames, times: StillTimes) {
+  const picked = times.map(time => frameOnScreen(frames, time)).sort((a, b) => a.index - b.index);
+  if (picked[0].index === picked[1]?.index) throw new Error('A pair needs two different frames');
+  return picked;
+}
+const timeMsOf = ({ seconds }: { seconds: number }) => Math.round(seconds * 1000);
 
 /**
  * Suggests stills for the coach, replacing what an agent suggested before.
@@ -149,13 +163,43 @@ export async function suggestStills(deps: VideosDeps, ref: VideoRef, ideas: Stil
   if (options.dryRun && !localPath(deps, ref, options.saveTo)) throw new Error('This video is not on this machine yet. Run archive first');
   const { frames } = await openVideo(deps, ref, options.saveTo);
   const suggestions = ideas.map(({ times, reason }) => {
-    const timesMs = times.map(time => Math.round(frameOnScreen(frames, time).seconds * 1000)).sort((a, b) => a - b);
-    if (timesMs[0] === timesMs[1]) throw new Error('A pair needs two different frames');
-    return { timesMs, reason, frameSeconds: frames.frameSeconds };
+    return { timesMs: framesOf(frames, times).map(timeMsOf), reason, frameSeconds: frames.frameSeconds };
   });
   const response = await post(deps, ref, 'suggestions', { action: 'suggest', suggestions, dryRun: options.dryRun === true });
   const stored = await response.json() as { suggestions: VideoSuggestion[]; skipped: string[] };
   return { action: 'suggest' as const, ...ref, ...stored, ...(options.dryRun ? { dryRun: true } : {}) };
+}
+
+/**
+ * Grabs stills for a reply draft, as Mark up itself would: the picture at the
+ * video's own size, named by the middle of its frame, and a pair as one compare
+ * still. Nothing is saved until `writeDraft` is given them.
+ */
+export async function grabStills(deps: VideosDeps, ref: VideoRef, stills: StillTimes[], options: { saveTo?: string; dryRun?: boolean } = {}): Promise<DraftStills> {
+  if (stills.length > MARKUP_MAX_FRAMES) throw new Error(`A reply carries up to ${MARKUP_MAX_FRAMES} stills. A pair is one still`);
+  if (options.dryRun && !localPath(deps, ref, options.saveTo)) throw new Error('This video is not on this machine yet. Run client:videos archive first');
+  const { path, frames } = await openVideo(deps, ref, options.saveTo);
+  const picked = stills.map(times => framesOf(frames, times)).sort(([a], [b]) => a.index - b.index);
+  const indexes = picked.flat().map(({ index }) => index);
+  if (new Set(indexes).size < indexes.length) throw new Error('Two of these stills are the same frame');
+  const pictures = new Map<string, Blob>();
+  const grabbed: ReplyDraftFrame[] = [];
+  for (const still of picked) {
+    const panels: ReplyDraftPanel[] = [];
+    for (const frame of still) {
+      const { png, width, height } = await grabFrame(path!, frames, frame);
+      const image = randomUUID();
+      pictures.set(image, new Blob([new Uint8Array(png)], { type: 'image/png' }));
+      panels.push({ timeMs: timeMsOf(frame), label: `Still at ${frameTimeLabel(timeMsOf(frame) / 1000)}`, width, height, image });
+    }
+    const [{ image, width, height }] = panels;
+    const timeMs = timeMsOf(still[0]);
+    if (panels.length === 1) { grabbed.push({ timeMs, width, height, shapes: [], image, compare: null }); continue; }
+    const layout = defaultCompareLayout(panels);
+    const size = compareGeometry(panels, layout);
+    grabbed.push({ timeMs, width: size.width, height: size.height, shapes: [], image: null, compare: { layout, panels } });
+  }
+  return { frames: grabbed, pictures };
 }
 
 /** Takes back what an agent suggested. */
