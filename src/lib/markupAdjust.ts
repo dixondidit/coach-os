@@ -153,7 +153,11 @@ export function isAdjusted(before: Shape, after: Shape, still: MarkedStill) {
 }
 
 /** Whether a move leaves some of a mark in the picture. Near an edge, a line can be picked up by a part already outside it. */
-export const isMoved = (before: Shape, after: Shape, still: Size) => seenLength(after, still) > 0 || !seenLength(before, still);
+export function isMoved(before: Shape, after: Shape, still: Size) {
+  // A path whose point never moved has no length, but its ends show.
+  const shows = (shape: Shape) => seenLength(shape, still) > 0 || (shape.tool === 'path' && shape.points.some(({ x, y }) => x >= 0 && x <= still.width && y >= 0 && y <= still.height));
+  return shows(after) || !shows(before);
+}
 
 export const moveMark = (shape: Shape, x: number, y: number) => mapShape(shape, point => ({ x: point.x + x, y: point.y + y }));
 

@@ -122,6 +122,8 @@ export class ReplyDraft {
   /** An old browser copy being imported, and what deletes it once it is stored or let go. */
   private brought: ReplyDraftContent | null = null;
   private settled: (() => void) | null = null;
+  /** Whether the coach is drawing or dragging, which nothing from elsewhere may replace. The save after it finds the other one. */
+  inHand: (() => boolean) | null = null;
 
   constructor(readonly key: string, private about: DraftAbout, private drafts: ReplyDrafts) {}
 
@@ -270,7 +272,7 @@ export class ReplyDraft {
   get stamp() { return this.flight ?? this.server; }
   /** Takes what the server has now. Edits not saved yet are never replaced. */
   adopt(draft: StoredReplyDraft | null) {
-    if (this.flight || this.holding) return;
+    if (this.flight || this.holding || this.inHand?.()) return;
     if (draft ? draft.messageId === this.server?.messageId && draft.revision === this.server.revision : !this.server) return;
     if (draft && this.owns(draft)) { this.server = draft; this.messageId = draft.messageId; this.emit(); return; }
     const closed = this.drafts.closed[this.messageId] ?? null;

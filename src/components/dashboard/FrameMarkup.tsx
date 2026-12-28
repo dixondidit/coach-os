@@ -369,6 +369,10 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   const asked = drafts.loaded || drafts.error !== null;
   const [reopen, setReopen] = useState(0);
   const openedBefore = useRef(false);
+  useEffect(() => {
+    draft.inHand = () => pressed.current !== null;
+    return () => { draft.inHand = null; };
+  }, [draft]);
   // As it opens, and again when the draft is replaced from elsewhere: another browser's copy, taken up here in place.
   useEffect(() => {
     if (!asked) return;
@@ -777,7 +781,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   }
   function changeMark(index: number, change: { colour: string } | { drift: boolean }) {
     // One in hand would come back as it was.
-    keepAdjusted();
+    settle();
     dropGesture();
     updateActive(history => commitShapes(history, history.shapes.map((shape, at) => at === index ? { ...shape, ...change } as Shape : shape)));
   }

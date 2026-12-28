@@ -222,6 +222,18 @@ test('two tabs editing at once: the later save is refused, and both texts surviv
   assert.equal(theirs.content.body, 'From tab one');
   assert.deepEqual(c.replies(), []);
 
+  // A mark being dragged is not replaced under the coach's hand: its save finds the other one.
+  mine.change({ body: 'From tab one, meanwhile' }); await mine.flush();
+  theirs.inHand = () => true;
+  await two.drafts.refresh();
+  assert.equal(theirs.content.body, 'From tab one');
+  theirs.inHand = null;
+  theirs.change({ body: 'From tab two, dragged' }); await theirs.flush();
+  assert.equal(theirs.view().save, 'conflict');
+  theirs.resolve('theirs');
+  mine.change({ body: 'From tab one' }); await mine.flush();
+  await two.drafts.refresh();
+
   // Refused, but only the connection failing is seen: what went was not this tab's version.
   const behind = await theirs.beginSend(); theirs.release();
   mine.change({ body: 'From tab one, better' }); await mine.flush();
