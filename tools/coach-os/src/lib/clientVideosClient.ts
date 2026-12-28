@@ -181,7 +181,7 @@ export async function writeBrief(deps: VideosDeps, ref: VideoRef, streamUid: str
   let toMs = (seconds: number) => Math.round(seconds * 1000);
   if (reps.length || checks.length) {
     // Asked first, so with briefs off nothing is archived for one.
-    await briefSource(deps, ref);
+    if ((await briefSource(deps, ref)).streamUid !== streamUid) throw new Error('This video is not the footage the brief was written from. Run facts again');
     if (options.dryRun && !localPath(deps, ref, options.saveTo)) throw new Error('This video is not on this machine yet. Run archive first');
     const { frames } = await openVideo(deps, ref, options.saveTo);
     toMs = seconds => Math.round(frameOnScreen(frames, seconds).seconds * 1000);

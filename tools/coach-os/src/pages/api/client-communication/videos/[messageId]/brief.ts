@@ -55,16 +55,14 @@ function suggestion(given: BriefInput['exercise'], { exercise, workouts }: Brief
   return { ...given, name: planned.name, workoutTitle: workout.title, side: given.round === null ? null : given.side ?? '' };
 }
 
-/** The client's whole sentences behind each quote, with any about pain in the video's own note. */
+/** The client's whole sentences behind each quote, with any about pain in the video's own note. What they sent with another video is about that one. */
 function pain(quotes: string[], { messageId, thread }: BriefSource): string[] {
-  const words = thread.filter(({ sameTurn, sender }) => sameTurn && sender === 'client');
+  const words = thread.filter(({ sameTurn, sender, hasVideo, messageId: id }) => sameTurn && sender === 'client' && (id === messageId || !hasVideo));
   const quoted = quotes.map(quote => {
-    for (const { body } of words) {
-      const found = inTheirWords(body, quote);
-      if (found && deniesPain(found)) throw new SessionValidationError(`The client says there is no pain there: "${found}"`);
-      if (found) return found;
-    }
-    throw new SessionValidationError('Quote pain in the client\'s own words, exactly as they wrote them with this video');
+    const found = words.flatMap(({ body }) => inTheirWords(body, quote) ?? []);
+    const hurts = found.find(sentence => !deniesPain(sentence));
+    if (hurts) return hurts;
+    throw new SessionValidationError(found.length ? `The client says there is no pain there: "${found[0]}"` : 'Quote pain in the client\'s own words, exactly as they wrote them with this video');
   });
   const noted = painIn(words.find(message => message.messageId === messageId)?.body ?? '');
   return [...new Set([...quoted, ...noted.filter(sentence => !quoted.some(quote => quote.includes(sentence)))])];
@@ -106,13 +104,10 @@ export const POST: APIRoute = async (context) => {
           repsMs: [...given.repsMs].sort((a, b) => a - b),
           checks: [...given.checks].sort((a, b) => a.timeMs - b.timeMs),
         }, { dryRun });
-        // Erasing clears the Worker first and this machine after, so a client erased while this ran is gone from the Worker by now.
+        // Erasing clears the Worker first and this machine after, so a client erased while this ran is gone from the Worker by now. Unless it says they are there, nothing is kept.
         if (!dryRun) {
           try { await briefSource(email, messageId); }
-          catch (error) {
-            if (error instanceof LibraryApiError && error.status === 404) videoBriefs.remove(email, messageId);
-            throw error;
-          }
+          catch (error) { videoBriefs.remove(email, messageId); throw error; }
         }
         return sessionResponse(stored);
       }

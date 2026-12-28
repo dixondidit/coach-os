@@ -10,7 +10,7 @@ import { communicationGet } from '../src/lib/communicationRoute';
 import { listClientVideosForReview, setClientVideoContext } from '../src/lib/clientMessageVideos';
 import { clientVideoBriefSource } from '../src/lib/clientVideoBriefSource';
 import { CommunicationError } from '../src/lib/clientCommunication';
-import { inReviewOrder, inTheirWords, isPlaceToLook, noteSignals, painIn, type VideoBrief } from '../src/lib/videoBriefs';
+import { deniesPain, inReviewOrder, inTheirWords, isPlaceToLook, noteSignals, painIn, type VideoBrief } from '../src/lib/videoBriefs';
 import { eraseLocalClient } from '../tools/coach-os/src/lib/clientErasure';
 import { briefSource, listVideos, writeBrief as writeBriefOf, type BriefIdeas, type VideoRef, type VideosDeps } from '../tools/coach-os/src/lib/clientVideosClient';
 import { getSessionStore } from '../tools/coach-os/src/lib/sessionRoute';
@@ -53,6 +53,7 @@ sql.prepare('INSERT INTO client_plans (email, data) VALUES (?, ?)').run(CLIENT, 
 
 /** What happens once, between the Worker reading a video and Coach OS hearing about it. */
 let meanwhile: (() => void) | null = null;
+let down = false;
 async function answered<T>(reading: Promise<T>): Promise<T> {
   const read = await reading;
   const happens = meanwhile;
@@ -67,6 +68,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   assert.equal(url.origin, WORKER);
   if (url.pathname === '/api/admin/communication') return Response.json(await communicationGet(d1(sql), email, 'coach', url));
   assert.equal(url.pathname, '/api/admin/communication/videos');
+  if (down) return Response.json({ error: 'Down' }, { status: 503 });
   try {
     return Response.json(filter === 'brief' ? await answered( clientVideoBriefSource(d1(sql), email, messageId)) : await listClientVideosForReview(d1(sql), { email, messageId }));
   } catch (error) {
@@ -186,6 +188,8 @@ test('a dismissed line stays dismissed when an agent runs again, and so does the
 
 test('a second video in one thread has the first as its previous one, and only its own brief', async () => {
   await writeBrief(deps, second, { ...nothing, question: 'Is the depth better?' });
+  // What hurt in the first one is not said of this one.
+  await assert.rejects(writeBrief(deps, second, { ...nothing, pain: ['left knee pinches'] }), /own words/);
   assert.equal((await inThread('today', 4))!.question, 'Is the depth better?');
   const { previous } = await facts(4);
   assert.deepEqual([previous.messageId, previous.reply], [id(3), null]);
@@ -247,6 +251,7 @@ test('waiting videos go by a direct question, reported pain, then the longest wa
   assert.deepEqual(painIn('Felt great, no knee pain. It didn’t hurt.\nBut my hip was sore after!'), ['But my hip was sore after!']);
   for (const fine of ['I did not feel any knee pain.', 'No lower back pain or numbness', 'It never hurts', 'Pain-free today']) assert.deepEqual(painIn(fine), [], fine);
   for (const hurts of ['I did not sleep and my knee hurts', 'No it hurts', 'Still not pain free', 'No pain but sore', 'It is not my knee, my hip aches']) assert.deepEqual(painIn(hurts), [hurts]);
+  assert.ok(deniesPain('Pain-free today.') && deniesPain('I did not feel any knee pain') && !deniesPain('My hip hurts') && !deniesPain('Feels tight'));
   assert.equal(inTheirWords('Set 2. It does not hurt today. Thanks', 'hurt today'), 'It does not hurt today.');
 });
 
@@ -282,8 +287,13 @@ test('no brief is in what the client app gets, and erasing the client removes ev
   const erase = (execute: boolean) => eraseLocalClient({ coachDbPath: join(dataDir, 'none.db'), sessionDataDir: dataDir, clientFilesDir: join(dataDir, 'none'), followUpsDir: join(dataDir, 'none'), email: CLIENT, execute })
     .find(({ place }) => place === 'sessions.sqlite client_video_briefs')?.count;
   const gone = () => { for (const table of ['client_message_images', 'client_message_videos', 'client_messages', 'client_conversations']) sql.exec(`DELETE FROM ${table}`); };
-  // Erased while a brief is on its way: nothing is left of it.
-  meanwhile = () => { gone(); assert.equal(erase(true), 3); };
+  // A brief is kept only when the Worker says after it that the client is still there.
+  meanwhile = () => { down = true; };
+  await assert.rejects(writeBrief(deps, second, { ...nothing, question: 'Late' }), /Down/);
+  down = false;
+  assert.equal(erase(false), 2);
+  // Erased while one is on its way: nothing is left of it.
+  meanwhile = () => { gone(); assert.equal(erase(true), 2); };
   await assert.rejects(writeBrief(deps, second, { ...nothing, question: 'Late' }), /no such video/);
   assert.equal(erase(false), undefined);
   // Nor does a page left open bring one back.

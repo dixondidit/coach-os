@@ -41,23 +41,25 @@ export default function TodayInbox({ clients, queue }: { clients: Client[]; queu
     return () => controller.abort();
   }, [clients]);
 
-  // Each waiting video has its own place in the order, also when a conversation holds several.
+  // Each waiting video has its own place in the order, also when a conversation holds several. Then unread messages, then
+  // conversations still to review whose videos all have an answer: only the coach takes those off the list.
   const byClient = clients.map(({ email, name }) => (results[email] ?? []).flatMap(thread => {
-    const videos = thread.video ? waiting.map((video, rank) => ({ video, rank })).filter(({ video }) => video.conversationId === thread.id && !video.answered) : [];
-    const row = (messageId: string | null, rank: number, first: boolean, words: string) => ({ rank, item: {
-      kind: thread.video ? 'video-review' : 'feedback-unread',
+    const inThread = waiting.map((video, rank) => ({ video, rank })).filter(({ video }) => video.conversationId === thread.id);
+    const videos = thread.video ? inThread.filter(({ video }) => !video.answered) : [];
+    const answered = inThread.length > 0 && !videos.length;
+    const row = (messageId: string | null, rank: number, first = true, words = '') => ({ rank, item: {
+      kind: messageId ? 'video-review' : 'feedback-unread',
       who: name,
       what: thread.title + (first && thread.unread ? ` · ${thread.unread} unread` : ''),
       href: workspaceHref(email, 'messages') + '&conversation=' + encodeURIComponent(thread.id)
         + (messageId ? '&message=' + encodeURIComponent(messageId) : ''),
       words,
     } satisfies QueueItem & { words: string } });
-    if (!videos.length) return [row(thread.video, Infinity, true, '')];
-    return videos.map(({ video, rank }, index) => row(video.messageId, rank, index === 0, reportedPain(video).join(' ') || (videos.length > 1 && video.note !== thread.title ? video.note : '')));
-  }));
-  const ranked = byClient.flat();
-  const videos = ranked.filter(({ item }) => item.kind === 'video-review').sort((a, b) => a.rank === b.rank ? 0 : a.rank - b.rank);
-  const messages = [...videos, ...ranked.filter(({ item }) => item.kind !== 'video-review')].map(({ item }) => item);
+    if (videos.length) return videos.map(({ video, rank }, index) => row(video.messageId, rank, index === 0, reportedPain(video).join(' ') || (videos.length > 1 && video.note !== thread.title ? video.note : '')));
+    if (!thread.video || (answered && thread.unread)) return [row(null, waiting.length + 1)];
+    return [row(thread.video, answered ? waiting.length + 2 : waiting.length)];
+  }).sort((a, b) => a.rank - b.rank));
+  const messages = byClient.flat().sort((a, b) => a.rank - b.rank).map(({ item }) => item);
   const badges = clients.map(({ email }, index) => {
     const first = byClient[index]?.[0]?.item;
     if (!first) return null;

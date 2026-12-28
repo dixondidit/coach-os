@@ -168,6 +168,18 @@ test('on a phone the brief sits under the video, and Today puts a question befor
     // Two videos in one conversation are two rows, each in its own place.
     await expect(mine.nth(2)).toHaveAttribute('href', new RegExp(plain.messageId));
     await page.screenshot({ path: `${shots}/today.png` });
+    // Answered, then written to again: what waits is the message, not the video.
+    const db = new DatabaseSync(localD1File('.e2e-state/d1'));
+    db.exec('PRAGMA busy_timeout = 5000');
+    const add = db.prepare("INSERT INTO client_messages (id, conversation_id, sender, body, created_at) VALUES (?, ?, ?, ?, ?)");
+    add.run(randomUUID(), asks.conversationId, 'coach', 'Yes, both.', Date.now() + 1000);
+    add.run(randomUUID(), asks.conversationId, 'client', 'Thanks!', Date.now() + 2000);
+    db.close();
+    await page.reload();
+    await queue.getByRole('button', { name: 'Waiting on you' }).click();
+    await expect(mine).toHaveCount(2);
+    await expect(mine.nth(0)).toContainText('Review video');
+    await expect(mine.nth(1)).toContainText('Read message');
 
     await client.command('brief', hurts.messageId, '--no-question', '--rep', '1');
     await page.setViewportSize({ width: 390, height: 780 });

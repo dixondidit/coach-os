@@ -109,7 +109,7 @@ export class VideoBriefStore {
     }).immediate();
   }
 
-  /** For a client or video that is gone. */
+  /** For a client or video that is gone, or may be. */
   remove(clientEmail: string, messageId: string) {
     this.db.prepare('DELETE FROM client_video_briefs WHERE client_email = ? AND message_id = ?').run(validateClientEmail(clientEmail), parse(messageIdSchema, messageId));
   }
