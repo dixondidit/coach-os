@@ -183,14 +183,22 @@ test('on a phone the brief sits under the video, and Today puts a question befor
 
     await client.command('brief', hurts.messageId, '--no-question', '--rep', '1');
     await page.setViewportSize({ width: 390, height: 780 });
+    // Marking the thread read takes a line out of the list above, here just as the video is moved.
+    let markRead = () => {};
+    const moved = new Promise<void>(done => { markRead = done; });
+    await page.route(url => url.pathname === '/api/client-communication', async route => { if (route.request().method() === 'POST') await moved; await route.fallback(); });
     const message = await openThread(page, client.email, hurts.conversationId, 'My hip aches');
     const brief = message.locator('.comm-brief');
     await expect(brief.getByText('No question with this video.')).toBeVisible();
     await brief.getByRole('button', { name: 'Rep 1 at 0:01.0' }).click();
+    const fresh = page.locator('.communication').getByText('New', { exact: true });
+    await expect(fresh).toHaveCount(3);
+    markRead();
+    await expect(fresh).toHaveCount(2);
     const player = message.locator('.comm-video-media video');
-    // Moved from below, the video comes back into view under the workspace's sticky header.
+    // Moved from below, the video comes back into view just under the workspace's sticky header.
     const strip = page.locator('.workspace-strip');
-    await expect.poll(async () => (await player.boundingBox())!.y - (await strip.boundingBox())!.y - (await strip.boundingBox())!.height).toBeGreaterThanOrEqual(0);
+    await expect.poll(async () => Math.abs((await player.boundingBox())!.y - (await strip.boundingBox())!.y - (await strip.boundingBox())!.height - 8)).toBeLessThan(2);
     await expect(player).toBeInViewport({ ratio: 0.99 });
     const [video, note] = [(await player.boundingBox())!, (await brief.boundingBox())!];
     expect(note.y).toBeGreaterThanOrEqual(video.y + video.height);

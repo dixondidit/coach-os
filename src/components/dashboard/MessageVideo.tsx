@@ -212,7 +212,8 @@ export default function MessageVideo({ video, coach, sender, loadPlayback, archi
   useEffect(() => {
     if (!shows) return;
     showPending();
-    media.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    // Not smoothly: a thread just opened drops its New line when it is marked read, and the shift stops a scroll under way.
+    media.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
   }, [shows]);
   /** The archive copy would not play. Stream still has the video. */
   function archiveFailed() {
