@@ -3,11 +3,11 @@ import { createPortal } from 'react-dom';
 import { anatomyRigAssetBaseUrlFromDocument } from '../../../../src/lib/anatomyDemo';
 import { loadAnatomyRegistry } from '../../../../src/lib/anatomyManifestCache';
 import type { ShownMedia } from '../../../../src/lib/realtimeProtocol';
-import { loadShowableExercises, searchShowable, withAnatomyMotions, type ShowableExercise } from '../lib/liveShow';
+import { loadLibraryExercises, loadShowableExercises, searchShowable, withAnatomyMotions, type LibraryExercise, type ShowableExercise } from '../lib/liveShow';
 import { anchorInClip, dropdownPlacement, type DropdownPosition } from '../lib/liveStageLayout';
 
 /** The file types the Image button offers, as coach reply images accept them. */
-const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif';
+export const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif';
 
 async function loadMotions() {
   const base = anatomyRigAssetBaseUrlFromDocument();
@@ -29,15 +29,19 @@ function useShowSource<T>(fetchItems: () => Promise<readonly T[]>) {
   return { items, status, load };
 }
 
-export function useDemoCatalog() {
-  const library = useShowSource(loadShowableExercises);
+function useCatalog<T extends ShowableExercise | LibraryExercise>(loadLibrary: () => Promise<readonly T[]>) {
+  const library = useShowSource(loadLibrary);
   const rig = useShowSource(loadMotions);
   const exercises = useMemo(() => withAnatomyMotions(library.items, rig.items), [library.items, rig.items]);
   const loading = library.status === 'loading' || rig.status === 'loading';
   const loadError = library.status === 'failed' ? 'The exercise library could not load.'
     : rig.status === 'failed' ? 'The 3D catalog could not load.' : null;
-  return { exercises, loading, loadError, load: () => { library.load(); rig.load(); } };
+  return { library: library.items, exercises, loading, loadError, load: () => { library.load(); rig.load(); } };
 }
+/** Every demo that can be shown. */
+export const useDemoCatalog = () => useCatalog(loadShowableExercises);
+/** Every exercise that can be swapped in, with a demo or without. */
+export const useExerciseCatalog = () => useCatalog(loadLibraryExercises);
 
 function optionKey({ name, demo }: ShowableExercise) {
   return `${demo.kind}:${demo.kind === 'anatomy' ? demo.motionId : demo.id}:${name}`;

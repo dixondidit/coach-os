@@ -9,11 +9,10 @@ import {
   seedAgendaLine,
   selectAgendaLine,
   stepAgendaLine,
-  todaysNames,
+  todaysItems,
   type AgendaLine,
 } from '../src/lib/liveAgendaLine';
 import { agendaLineMessage, callPayload, parseCallMessage, type CallMessage } from '../src/lib/realtimeProtocol';
-import { exerciseNames, type LedgerNode } from '../tools/coach-os/src/lib/dayLedger';
 
 /** The agenda line (#611): the pane's list rules and the now-and-next message. Exercise names are made up. */
 
@@ -22,17 +21,9 @@ const overTheWire = (message: CallMessage) => JSON.parse(JSON.stringify({ type: 
 const list = (items: string[], index = 0, on = false): AgendaLine => ({ items, index, on });
 
 test('a call starts from the day in plan order, off, on the first line; no workout starts empty', () => {
-  const exercise = (name: string): LedgerNode => ({ kind: 'exercise', key: name, name, prescribed: '', cue: '', markers: [], rest: '', sets: [], did: '', recorded: 'none', direction: {}, demo: null });
-  const nodes: LedgerNode[] = [
-    exercise('Wall march'),
-    { kind: 'group', key: 'g', title: 'A', label: 'Superset', rest: '', notes: '', markers: [], children: [exercise('Box step'), exercise('Band pull')] },
-    exercise('Band pull'),
-    exercise('Wall march'),
-  ];
-  assert.deepEqual(exerciseNames(nodes), ['Wall march', 'Box step', 'Band pull', 'Wall march']);
-  assert.deepEqual(seedAgendaLine(['  Wall   march ', '', 'Box step']), list(['Wall march', 'Box step']));
+  assert.deepEqual(seedAgendaLine(['Wall march', 'Box step']), list(['Wall march', 'Box step']));
   assert.deepEqual(seedAgendaLine([]), list([]));
-  assert.deepEqual(agendaShown(seedAgendaLine([])), { on: false, now: '', next: '' });
+  assert.deepEqual(agendaShown(seedAgendaLine<string>([])), { on: false, now: '', next: '' });
 });
 
 test('stepping stops at the first and last line, and the last has no next', () => {
@@ -48,13 +39,10 @@ test('stepping stops at the first and last line, and the last has no next', () =
   assert.equal(selectAgendaLine(agenda, 3), agenda);
 });
 
-test('a typed line goes in after the current one; into an empty list it is current', () => {
-  assert.deepEqual(addAgendaLine(list(['Wall march', 'Box step'], 0), ' Water   break '), list(['Wall march', 'Water break', 'Box step'], 0));
+test('an added line goes in after the current one; into an empty list it is current', () => {
+  assert.deepEqual(addAgendaLine(list(['Wall march', 'Box step'], 0), 'Water break'), list(['Wall march', 'Water break', 'Box step'], 0));
   assert.deepEqual(addAgendaLine(list(['Wall march'], 0), 'Cool down'), list(['Wall march', 'Cool down'], 0));
   assert.deepEqual(addAgendaLine(list([], 0, true), 'Talk'), list(['Talk'], 0, true));
-  const agenda = list(['Wall march']);
-  assert.equal(addAgendaLine(agenda, '   '), agenda);
-  assert.equal(addAgendaLine(list([]), 'x'.repeat(200)).items[0].length, AGENDA_LINE_MAX_LENGTH);
 });
 
 test('dropping a line keeps a sensible current line', () => {
@@ -94,10 +82,10 @@ test('a received agenda line is clamped, and anything malformed reads as off', (
 
 test('the seed is read by day, so a Cockpit left open overnight seeds the new day, and a day not loaded seeds nothing', () => {
   const seed = { '2026-12-08': ['Wall march'], '2026-12-09': ['Box step'] };
-  assert.deepEqual(todaysNames(seed, '2026-12-08'), ['Wall march']);
-  assert.deepEqual(todaysNames(seed, '2026-12-09'), ['Box step']);
-  assert.deepEqual(todaysNames(seed, '2026-12-14'), []);
-  assert.deepEqual(todaysNames({}, '2026-12-08'), []);
+  assert.deepEqual(todaysItems(seed, '2026-12-08'), ['Wall march']);
+  assert.deepEqual(todaysItems(seed, '2026-12-09'), ['Box step']);
+  assert.deepEqual(todaysItems(seed, '2026-12-14'), []);
+  assert.deepEqual(todaysItems({}, '2026-12-08'), []);
 });
 
 test('a workout that loads after the call joined fills only an empty list, keeping on', () => {

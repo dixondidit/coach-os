@@ -3,7 +3,8 @@ import type { ClientRun } from '../../../../src/lib/clientRuns';
 import type { AgendaSeed } from '../../../../src/lib/liveAgendaLine';
 import type { ClientFileContext } from '../lib/clientFileContext';
 import { addDaysToKey, weekStartOf } from '../lib/dateKeys';
-import { dayAnatomyDemos, demoNames, exerciseNames } from '../lib/dayLedger';
+import { dayAnatomyDemos, demoNames } from '../lib/dayLedger';
+import { runPlans, type RunPlan } from '../lib/liveRunSheet';
 import type { DayLedgerPayload } from '../lib/dayLedgerLoader';
 import { describeAsOf, formatMonthDay, formatShortDate } from '../lib/todayDashboard';
 import DayLedgerView, { DayDot, dayLabel, LedgerStatus, useDayLedger, type OpenLedgerVideo, type ShowOnCall } from './DayLedgerView';
@@ -165,10 +166,10 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
   const dayRuns = (cell && selected && payload?.runs?.[selected]) || [];
   // Each loaded day's published exercises, by day; a live call's agenda line starts from today's (#611). Kept once read, so
   // browsing other weeks before a call keeps them, and the pane picks the day the call starts on.
-  const [agendaSeed, setAgendaSeed] = useState<AgendaSeed>({});
+  const [agendaSeed, setAgendaSeed] = useState<AgendaSeed<RunPlan>>({});
   useEffect(() => {
     if (!payload) return;
-    const loaded = Object.fromEntries(payload.week.map(({ date }) => [date, exerciseNames(payload.days[date]?.nodes ?? [])]));
+    const loaded = Object.fromEntries(payload.week.map(({ date }) => [date, runPlans(payload.days[date]?.nodes ?? [])]));
     setAgendaSeed((kept) => ({ ...kept, ...loaded }));
   }, [payload]);
   const shownWeekStart = selected ? weekStartOf(selected) : undefined;

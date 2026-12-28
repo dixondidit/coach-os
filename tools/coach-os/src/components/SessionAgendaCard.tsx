@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { coachDay } from '../lib/dateKeys';
-import { agendaReference, startBlankAgenda, type AgendaSaveState } from '../lib/liveAgenda';
+import { agendaReference, startBlankAgenda, type AgendaSaveState, type LiveAgenda } from '../lib/liveAgenda';
 import { formatShortDate } from '../lib/todayDashboard';
 import AgendaMessageLinks from './AgendaMessageLinks';
 import type { OpenLedgerVideo } from './DayLedgerView';
@@ -31,7 +31,25 @@ import { useSessionAgendas } from './useSessionAgendas';
 type Props = { children?: ReactNode; email: string; date?: string; workoutDate?: string; workouts?: Record<string, LedgerDay>; active: boolean; onDirtyChange?: (dirty: boolean) => void; onStored?: () => void; onOpenMessage?: OpenLedgerVideo };
 
 /** The store's limit on a live note. */
-const NOTE_LIMIT = 20_000;
+export const NOTE_LIMIT = 20_000;
+
+/** Whether the note is stored, with the way out when it is not. `savedAt` is the time of the last save seen here. */
+export function AgendaSaveLine({ live, savedAt }: { live: LiveAgenda; savedAt?: string }) {
+  const { save, error } = live.view();
+  return (
+    <p className="agenda-save" data-state={save}>
+      {/* Only the words are announced; the buttons sit outside the live region. */}
+      <span role="status">
+        {save === 'saved' && (savedAt ? `Saved ${savedAt}` : 'Saved')}
+        {(save === 'saving' || save === 'unsaved') && 'Saving…'}
+        {save === 'retry' && `Not saved. ${error}`}
+        {save === 'conflict' && 'Changed elsewhere.'}
+      </span>
+      {save === 'retry' && <> <button type="button" className="agenda-link" onClick={() => void live.retry()}>Retry now</button></>}
+      {save === 'conflict' && <> <button type="button" className="agenda-link" onClick={() => live.resolve('mine')}>Keep mine</button> · <button type="button" className="agenda-link" onClick={() => live.resolve('theirs')}>Use the other</button></>}
+    </p>
+  );
+}
 
 const clock = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
@@ -66,8 +84,9 @@ export default function SessionAgendaCard({ email, date, workoutDate, workouts, 
   };
 
   const today = coachDay();
+  const startNote = () => void act(async () => { agendas.add(await startBlankAgenda(email, coachDay(), blankId.current ??= crypto.randomUUID())); blankId.current = null; return null; });
   const startButton = (
-    <button type="button" className="ledger-button agenda-start" data-small disabled={busy} onClick={() => void act(async () => { agendas.add(await startBlankAgenda(email, coachDay(), blankId.current ??= crypto.randomUUID())); blankId.current = null; return null; })}>
+    <button type="button" className="ledger-button agenda-start" data-small disabled={busy} onClick={startNote}>
       Start a note for today
     </button>
   );
@@ -83,7 +102,7 @@ export default function SessionAgendaCard({ email, date, workoutDate, workouts, 
 
   // Keep the same provider around the live pane even when an agenda arrives mid-call.
   const pane = (
-    <ExerciseAgendaContext.Provider value={{ live, workoutDate, workouts, focusLiveNote: selected && live ? focusLiveNote : undefined }}>
+    <ExerciseAgendaContext.Provider value={{ live, workoutDate, workouts, focusLiveNote: selected && live ? focusLiveNote : undefined, startNote: live || !agendas.loaded || busy ? undefined : startNote, noteError: refused }}>
       {children}
     </ExerciseAgendaContext.Provider>
   );
@@ -104,7 +123,7 @@ export default function SessionAgendaCard({ email, date, workoutDate, workouts, 
     );
   }
 
-  const { agenda, save } = selected;
+  const { agenda } = selected;
   const closed = agenda.status !== 'active';
   const ticked = agenda.items.filter((item) => item.checked).length;
   const todayOpen = agendas.choices.some((choice) => choice.status === 'active' && choice.scheduledDate === today);
@@ -186,17 +205,7 @@ export default function SessionAgendaCard({ email, date, workoutDate, workouts, 
           onBlur={() => void live.flush()}
         />
         <div className="agenda-foot">
-          <p className="agenda-save" data-state={save}>
-            {/* Only the words are announced; the buttons sit outside the live region. */}
-            <span role="status">
-              {save === 'saved' && (savedAt ? `Saved ${savedAt}` : 'Saved')}
-              {(save === 'saving' || save === 'unsaved') && 'Saving…'}
-              {save === 'retry' && `Not saved. ${selected.error}`}
-              {save === 'conflict' && 'Changed elsewhere.'}
-            </span>
-            {save === 'retry' && <> <button type="button" className="agenda-link" onClick={() => void live.retry()}>Retry now</button></>}
-            {save === 'conflict' && <> <button type="button" className="agenda-link" onClick={() => live.resolve('mine')}>Keep mine</button> · <button type="button" className="agenda-link" onClick={() => live.resolve('theirs')}>Use the other</button></>}
-          </p>
+          <AgendaSaveLine live={live} savedAt={savedAt} />
           {closed ? (
             <p className="agenda-actions">
               {agenda.status === 'closed' ? <>Closed. <a className="agenda-link" href={agenda.linkedSessionId
