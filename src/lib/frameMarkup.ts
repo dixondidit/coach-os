@@ -10,10 +10,11 @@ import type { VideoMarks } from './videoMarks';
 
 export type Point = { x: number; y: number };
 /**
- * `panel` is set only in an overlay, where place cannot tell the two pictures
- * apart: 1 on a mark that belongs to the second still, and none on the rest.
+ * `panel` is which of a compare still's two pictures a mark belongs to, kept
+ * once a layout change has carried it there. Without one, its place says: in an
+ * overlay the first, otherwise the picture it starts in or is nearest to.
  */
-export type Shape = { panel?: 1 } & (
+export type Shape = { panel?: 0 | 1 } & (
   | { tool: 'pen'; colour: string; points: Point[] }
   | { tool: 'line' | 'arrow' | 'ellipse'; colour: string; from: Point; to: Point }
   /** `scale` is the label's size against the usual one; labels in older drafts have none. */
@@ -178,6 +179,12 @@ function write(context: MarkupContext, text: string, at: Point, font: number, co
   context.fillText(text, at.x, at.y);
 }
 
+/** Whether a spotlight lights any of the picture. One carried right out of it by an overlay's top still must not leave the whole picture dark. */
+function spotlightReaches({ from, to }: Extract<Shape, { tool: 'spotlight' }>, { width, height }: Size) {
+  const off = (a: number, b: number, length: number) => { const middle = (a + b) / 2; return (Math.max(0, Math.min(length, middle)) - middle) / (Math.abs(b - a) / 2 || 1); };
+  return Math.hypot(off(from.x, to.x, width), off(from.y, to.y, height)) < 1;
+}
+
 /** Dim everything outside every spotlight. It goes under the other marks, so they keep their colours. */
 function dim(context: MarkupContext, spotlights: readonly Extract<Shape, { tool: 'spotlight' }>[]) {
   const { width, height } = context.canvas;
@@ -203,7 +210,7 @@ export function drawShapes(context: MarkupContext, shapes: readonly Shape[], siz
   context.save();
   context.lineCap = 'round';
   context.lineJoin = 'round';
-  const spotlights = shapes.filter(shape => shape.tool === 'spotlight');
+  const spotlights = shapes.filter(shape => shape.tool === 'spotlight').filter(shape => spotlightReaches(shape, context.canvas));
   if (spotlights.length) dim(context, spotlights);
   for (const shape of shapes) {
     if (shape.tool === 'text') {
@@ -362,7 +369,7 @@ export function stillAngles(shapes: readonly Shape[], still: MarkedStill): numbe
   const areas = stillAreas(still);
   const overlay = still.compare?.layout === 'overlay';
   const angles: number[][] = (still.compare?.panels ?? areas).map(() => []);
-  for (const shape of shapes) if (shape.tool === 'angle' && shape.points.length === 3) angles[overlay ? shape.panel ?? 0 : areaOf(shape.points[1], areas)].push(Math.round(angleDegrees(shape.points)));
+  for (const shape of shapes) if (shape.tool === 'angle' && shape.points.length === 3) angles[shape.panel ?? (overlay ? 0 : areaOf(shape.points[1], areas))].push(Math.round(angleDegrees(shape.points)));
   return angles;
 }
 /** How far apart a compare still's two angles are, as the shown values read. Null unless each picture has exactly one. */

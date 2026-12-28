@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   DEFAULT_FRAME_SECONDS, angleDegrees, angleDifference, angleLabelAt, angleLabels, commitShapes, compareCaution, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, drawStill, marksLoop, overlayPanels, placeShapes, TOP_STILL, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes, type CompareLayout, type ComparePanel, type Shape, type TopStill,
 } from '../src/lib/frameMarkup';
-import { carryShapes, handleAt, isAdjusted, isMoved, isSeen, markAt, markHandles, moveMark, moveTop, reshapeMark, resizeTop, snapLine, squareCorner, topHandles } from '../src/lib/markupAdjust';
+import { carryShapes, handleAt, isAdjusted, isMoved, isSeen, markAt, markHandles, moveMark, moveTop, placedByHand, reshapeMark, resizeTop, snapLine, squareCorner, topHandles } from '../src/lib/markupAdjust';
 import { STILL_CONFIRM_RETRY_MS, newStillUpload, restorableStillUpload, stillUploadExpired, type StillUpload } from '../src/lib/stillUploads';
 
 // Issue #289: the rules behind Coach OS frame markup that need no browser.
@@ -12,6 +12,8 @@ const red = '#ff2d2d';
 /** Ten pixels a letter at the usual label size, whatever the font. */
 const ruler = { font: '', measureText: (text: string) => ({ width: text.length * 10 * parseFloat(ruler.font.split(' ')[1]) / 21 }) } as never as Parameters<typeof carryShapes>[0] & { font: string };
 const pair = (panels: readonly ComparePanel[], layout: CompareLayout) => ({ ...compareGeometry(panels, layout), compare: { layout, panels } });
+/** The marks without which picture each belongs to. */
+const unowned = (shapes: readonly Shape[]) => shapes.map(({ panel: _panel, ...shape }) => shape);
 const line = (x: number): Shape => ({ tool: 'line', colour: red, from: { x: 0, y: 0 }, to: { x, y: 0 } });
 
 test('undo and redo walk the history, Clear is one undoable step, and a new mark drops the redo branch', () => {
@@ -206,7 +208,7 @@ test('marks carry into their panel and follow it when the layout changes', () =>
   const placed = [...placeShapes([circle], side.placements[0]), ...placeShapes([label], side.placements[1])];
   assert.deepEqual(placed[0], circle);
   assert.deepEqual(placed[1], { ...label, at: { x: 152, y: 100 } });
-  const move = (shapes: Shape[], from: CompareLayout, to: CompareLayout) => carryShapes(ruler, shapes, pair([size, size], from), pair([size, size], to));
+  const move = (shapes: Shape[], from: CompareLayout, to: CompareLayout) => unowned(carryShapes(ruler, shapes, pair([size, size], from), pair([size, size], to)));
   const moved = move(placed, 'side', 'stacked');
   assert.deepEqual(moved[0], circle);
   assert.deepEqual(moved[1], { ...label, at: { x: 50, y: 302 } });
@@ -272,10 +274,10 @@ test('an angle belongs to the picture its middle point is in, and the difference
   assert.equal(angleDifference([[90]]), null);
   // It moves with the joint it measures.
   const stacked = pair(panels, 'stacked');
-  assert.deepEqual(carryShapes(ruler, [right], still, stacked)[0], angle([-12, 252], [48, 252], [48, 212]));
+  assert.deepEqual(unowned(carryShapes(ruler, [right], still, stacked))[0], angle([-12, 252], [48, 252], [48, 212]));
   // A spotlight goes with its middle, whichever corner it was drawn from.
   const spotlight: Shape = { tool: 'spotlight', colour: red, from: { x: 122, y: 90 }, to: { x: 42, y: 10 } };
-  assert.deepEqual(carryShapes(ruler, [spotlight], still, stacked)[0], spotlight);
+  assert.deepEqual(unowned(carryShapes(ruler, [spotlight], still, stacked))[0], spotlight);
 });
 
 test("an angle's degrees sit outside it and inside its picture", () => {
@@ -421,26 +423,48 @@ test('marks stay on their own still through an overlay, moved, resized and flipp
       const placed = [...placeShapes([circle], apart.placements[0]), ...placeShapes([circle, label], apart.placements[1])];
       const plain = over(panels, {}), adjusted = over(panels, { x: 40, y: -30, scale: 1.5, flip: true });
       const laid = carryShapes(ruler, placed, apart, plain);
-      assert.deepEqual(laid.map(shape => shape.panel), [undefined, 1, 1]);
+      assert.deepEqual(laid.map(shape => shape.panel), [0, 1, 1]);
       const [first, second] = carryShapes(ruler, laid, plain, adjusted);
       close(first, laid[0]);
       // Flipped, the circle is as far from the second still's right edge as it was from its left.
       const { x, width, scale } = adjusted.placements[1];
       close((second as typeof circle).from.x, x + width - 10 * scale);
-      close(carryShapes(ruler, carryShapes(ruler, laid, plain, adjusted), adjusted, apart), placed);
+      close(unowned(carryShapes(ruler, carryShapes(ruler, laid, plain, adjusted), adjusted, apart)), placed);
     }
   }
 });
 
-test('a mark drawn on an overlay is the first still\'s, and so is one dragged clear of the second', () => {
+test('a mark keeps its still from layout to layout until it is moved by hand, and is never carried out of sight unsaid', () => {
   const small = over([phone, phone], { x: 300, y: 500, scale: 0.4 });
   const apart = pair([phone, phone], 'side');
   const drawn: Shape = { tool: 'line', colour: red, from: { x: 700, y: 1500 }, to: { x: 900, y: 1500 } };
-  assert.deepEqual(carryShapes(ruler, [drawn, { ...drawn, panel: 1 }, { ...moveMark(drawn, -600, -1200), panel: 1 }], small, apart).map(shape => (shape as typeof drawn).from.x > phone.width), [false, true, false]);
-  // Out of the picture with its still, a mark is kept and known to be out of sight.
-  const [away] = carryShapes(ruler, [{ ...drawn, panel: 1 }], over([phone, phone], {}), over([phone, phone], { x: 540 }));
-  assert.equal(isSeen(ruler, away, small), false);
-  assert.equal(isSeen(ruler, drawn, small), true);
+  const from = (shape: Shape) => (shape as typeof drawn).from;
+  // Drawn on the overlay, it is the first still's.
+  const [first] = carryShapes(ruler, [drawn], small, apart);
+  assert.deepEqual([first.panel, from(first)], [0, from(drawn)]);
+  // The second still's, dragged until it starts well outside that still, comes back to where it was.
+  const [placed] = [placedByHand(ruler, { ...drawn, from: { x: 20, y: 1500 }, panel: 1 }, small)];
+  assert.equal(placed.panel, 1);
+  const [back] = carryShapes(ruler, carryShapes(ruler, [placed], small, apart), apart, small);
+  assert.deepEqual([back.panel, Math.round(from(back).x)], [1, 20]);
+  // Dragged clear of its still, it is the first's, and stays put when the top still moves away.
+  const clear = placedByHand(ruler, { ...moveMark(drawn, -600, -1200), panel: 1 }, small);
+  assert.equal(clear.panel, 0);
+  assert.deepEqual(carryShapes(ruler, [clear], small, over([phone, phone], { x: 540 })), [clear]);
+  // Moved while the two are apart, its place decides.
+  assert.equal(placedByHand(ruler, { ...drawn, panel: 1 }, apart).panel, undefined);
+
+  // Out of the picture with its still, a mark is known to be out of sight, and a spotlight no longer darkens the picture.
+  const spotlight: Shape = { tool: 'spotlight', colour: red, from: { x: 700, y: 100 }, to: { x: 1000, y: 400 }, panel: 1 };
+  const plain = over([phone, phone], {}), away = over([phone, phone], { x: 540 });
+  const fills = (shape: Shape) => {
+    let count = 0;
+    drawShapes(new Proxy({ canvas: phone, fillRect: () => { count += 1; } }, { get: (target, key) => key in target ? target[key as keyof typeof target] : () => undefined }) as never, [shape], phone);
+    return count;
+  };
+  assert.deepEqual([isSeen(ruler, spotlight, plain), fills(spotlight)], [true, 1]);
+  const [gone] = carryShapes(ruler, [spotlight], plain, away);
+  assert.deepEqual([isSeen(ruler, gone, away), fills(gone)], [false, 0]);
 });
 
 test('the top still can be moved and resized, and never out of reach', () => {

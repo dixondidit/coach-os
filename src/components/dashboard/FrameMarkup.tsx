@@ -4,7 +4,7 @@ import {
   DEFAULT_FRAME_SECONDS, MARKUP_COLOURS, markupHotkey, MARKUP_RATES, markupScale, MARKUP_MAX_FRAMES, MARKUP_SHORTCUT_GROUPS, MARKUP_TOOLS, angleDifference, anglePointGap, commitShapes, compareCaution, compareGeometry, defaultCompareLayout, drawStill, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, loopRange, marksLoop, markSize, nextRate, nextStill, NO_LOOP, NO_ZOOM, OVERLAY_TAG_LENGTH, OVERLAY_TINTS, overlayPanels, pinchZoom, placeShapes, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, TOP_STILL, undoShapes,
   type CompareLayout, type MarkupHistory, type MarkupLoop, type MarkupTool, type OverlayPanel, type Point, type Shape, type TopStill, type Zoom,
 } from '../../lib/frameMarkup';
-import { carryShapes, drawHandles, handleAt, isAdjusted, isMoved, isSeen, markAt, markHandles, moveMark, moveTop, reshapeMark, resizeTop, snapLine, squareCorner, topHandles, type CompareStill } from '../../lib/markupAdjust';
+import { carryShapes, drawHandles, handleAt, isAdjusted, isMoved, isSeen, markAt, markHandles, moveMark, moveTop, placedByHand, reshapeMark, resizeTop, snapLine, squareCorner, topHandles, type CompareStill } from '../../lib/markupAdjust';
 import { markTime, playbackStart, type VideoMarkChange, type VideoMarks } from '../../lib/videoMarks';
 import { SUGGESTION_STEP_MS, type VideoSuggestion } from '../../lib/videoSuggestions';
 import type { DraftSend, ReplyDraft, ReplyDraftFrame, ReplyDrafts } from '../../lib/replyDrafts';
@@ -50,9 +50,9 @@ function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number) {
   return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('The frame could not be captured.')), type, quality));
 }
 
-/** Measures labels when no still is on screen. */
-let measuring: CanvasRenderingContext2D | null = null;
-const ruler = () => measuring ??= document.createElement('canvas').getContext('2d')!;
+/** One canvas off the page, to measure labels and to tint an overlay's top still on. A new one for every redraw would soon use up a phone's canvas memory. */
+let offPage: CanvasRenderingContext2D | null = null;
+const scratch = () => offPage ??= document.createElement('canvas').getContext('2d')!;
 
 /** An overlay's two pictures, the second over the first (issue #86). A tint keeps a picture's light and dark, and takes over its colour. */
 function drawOverlay(context: CanvasRenderingContext2D, pictures: readonly [ImageBitmap, ImageBitmap], panels: readonly Panel[]) {
@@ -62,20 +62,33 @@ function drawOverlay(context: CanvasRenderingContext2D, pictures: readonly [Imag
     target.save();
     if (place.flip) { target.translate(place.x * 2 + place.width, 0); target.scale(-1, 1); }
     target.drawImage(pictures[index], place.x, place.y, place.width, place.height);
-    if (panels[index].tint) {
-      target.globalCompositeOperation = 'color';
-      target.fillStyle = OVERLAY_TINTS[index];
-      target.fillRect(place.x, place.y, place.width, place.height);
-    }
     target.restore();
   };
-  draw(context, 0);
-  // On its own canvas first, so its tint does not reach the picture below.
-  const top = Object.assign(document.createElement('canvas'), { width, height });
-  draw(top.getContext('2d')!, 1);
+  const tint = (target: CanvasRenderingContext2D, index: 0 | 1) => {
+    const place = placements[index];
+    target.globalCompositeOperation = 'color';
+    target.fillStyle = OVERLAY_TINTS[index];
+    target.fillRect(place.x, place.y, place.width, place.height);
+    target.globalCompositeOperation = 'source-over';
+  };
   context.save();
+  draw(context, 0);
+  if (panels[0].tint) tint(context, 0);
   context.globalAlpha = (panels[1].top ?? TOP_STILL).opacity;
-  context.drawImage(top, 0, 0);
+  if (panels[1].tint) {
+    // On its own canvas first, so its tint does not reach the picture below.
+    const layer = scratch();
+    if (layer.canvas.width < width) layer.canvas.width = width;
+    if (layer.canvas.height < height) layer.canvas.height = height;
+    layer.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
+    draw(layer, 1);
+    tint(layer, 1);
+    // A demo with a clear background keeps it.
+    layer.globalCompositeOperation = 'destination-in';
+    draw(layer, 1);
+    layer.globalCompositeOperation = 'source-over';
+    context.drawImage(layer.canvas, 0, 0, width, height, 0, 0, width, height);
+  } else draw(context, 1);
   context.restore();
 }
 
@@ -274,7 +287,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   const [selection, setSelection] = useState<{ timeMs: number; index: number } | null>(null);
   // Whether dragging moves an overlay's top still rather than draws.
   const [movingTop, setMovingTop] = useState(false);
-  const [layoutNote, setLayoutNote] = useState('');
+  const [layoutNote, setLayoutNote] = useState<{ timeMs: number; text: string } | null>(null);
   const framesRef = useRef<Frame[]>([]);
   const { version, content } = draft.view();
   const body = content.body;
@@ -315,7 +328,9 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   const picked = selection && active?.timeMs === selection.timeMs ? active.history.shapes[selection.index] : undefined;
   const selected = picked && !placed.length && (tool === 'select' || (tool === 'angle' && picked.tool === 'angle')) ? selection!.index : null;
   const overlaid = active?.compare?.layout === 'overlay' ? active as Frame & CompareStill & { compare: { panels: Panel[] } } : null;
-  const topStill = overlaid?.compare.panels[1].top ?? TOP_STILL;
+  const topOf = ({ compare }: CompareStill) => compare.panels[1].top ?? TOP_STILL;
+  const topStill = overlaid ? topOf(overlaid) : TOP_STILL;
+  const adjustingTop = Boolean(overlaid) && movingTop;
   framesRef.current = frames;
 
   useEffect(() => {
@@ -356,7 +371,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       tops.current.forEach(top => top.close());
       tops.current = new Map(opened.flatMap(({ frame, top }) => top ? [[frame.timeMs, top] as const] : []));
       const stills = opened.map(({ frame }) => frame);
-      setTextEntry(null); setSelection(null); setComparing(false); setMovingTop(false); setLayoutNote(''); letGo();
+      setTextEntry(null); setSelection(null); setComparing(false); setMovingTop(false); setLayoutNote(null); letGo();
       setFrames(stills);
       // It opens on its first still. Replaced later, it stays on the video when that is what is shown.
       const first = !openedBefore.current;
@@ -613,9 +628,9 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     drawStill(context, !mark ? shapes : adjusted === undefined ? [...shapes, mark] : shapes.map((shape, index) => index === adjusted ? mark : shape), still);
     const held = adjusted === undefined ? selected === null ? null : shapes[selected] : mark;
     if (held) drawHandles(context, markHandles(context, held, active), 6 / screenScale());
-    if (overlaid && movingTop) drawHandles(context, topHandles(still as CompareStill, TOP_INSET / screenScale()), 6 / screenScale());
+    if (adjustingTop) drawHandles(context, topHandles(still as CompareStill, TOP_INSET / screenScale()), 6 / screenScale());
   }
-  useEffect(redraw, [active, bitmapsReady, selected, placed, zoom, movingTop]);
+  useEffect(redraw, [active, bitmapsReady, selected, placed, zoom, adjustingTop]);
   /** Screen pixels to one of the still's, zoom included. */
   function screenScale() { return stillInBox(canvas.current!.getBoundingClientRect(), canvas.current!).scaleX || 1; }
   // Another still, or the same one at a new size, starts unzoomed.
@@ -705,7 +720,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   const withTop = <Still extends CompareStill>(still: Still, top: TopStill): Still => ({ ...still, compare: { ...still.compare, panels: still.compare.panels.map((panel, index) => index ? { ...panel, top } : panel) } });
   /** A compare still in another layout, or with its top still elsewhere. Its marks, and those undo and redo bring back, stay on their own pictures. */
   function rearrange(before: Frame & CompareStill, after: Frame & CompareStill): Frame {
-    const carry = (shapes: Shape[]) => carryShapes(ruler(), shapes, before, after);
+    const carry = (shapes: Shape[]) => carryShapes(scratch(), shapes, before, after);
     const { shapes, past, future } = before.history;
     return { ...after, history: { shapes: carry(shapes), past: past.map(carry), future: future.map(carry) } };
   }
@@ -719,14 +734,14 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       return { ...changed, thumb: overlayThumb(pictures, changed.compare!.panels) };
     }));
   }
-  const placeTop = (top: TopStill) => changeOverlay(frame => rearrange(frame, withTop(frame, top)));
+  const placeTop = (change: (top: TopStill) => TopStill) => changeOverlay(frame => rearrange(frame, withTop(frame, change(topOf(frame)))));
   const setPanel = (index: number, patch: OverlayPanel) => changeOverlay(frame => ({ ...frame, compare: { ...frame.compare!, panels: frame.compare!.panels.map((panel, at) => at === index ? { ...panel, ...patch } : panel) } }));
   function toggleMovingTop() {
     commitText();
     letGo();
     setMovingTop(moving => !moving);
   }
-  const flipTop = () => { commitText(); letGo(); placeTop({ ...topStill, flip: !topStill.flip }); };
+  const flipTop = () => { commitText(); letGo(); placeTop(top => ({ ...top, flip: !top.flip })); };
   function takeTop(at: Point, touch: boolean) {
     if (!overlaid) return;
     const { reach, slack } = HOLD[touch ? 'touch' : 'mouse'];
@@ -739,7 +754,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     const x = at.x - hold.from.x, y = at.y - hold.from.y;
     if (!hold.moved && Math.hypot(x, y) < hold.slack) return;
     hold.moved = true;
-    hold.top = hold.corner === null ? moveTop(hold.start.compare.panels[1].top ?? TOP_STILL, x, y, hold.start) : resizeTop(hold.start, hold.corner, x, y);
+    hold.top = hold.corner === null ? moveTop(topOf(hold.start), x, y, hold.start) : resizeTop(hold.start, hold.corner, x, y);
     redraw();
   }
   /** The pointer lifted on one of an angle's three points. A second click on the same spot adds none. */
@@ -780,8 +795,8 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     // Another pointer has a mark in hand.
     if (pressed.current !== null && pressed.current !== event.pointerId) return;
     const at = pointAt(event);
-    setLayoutNote('');
-    if (tool === 'text' && !movingTop) {
+    setLayoutNote(null);
+    if (tool === 'text' && !adjustingTop) {
       // iOS opens the keyboard only for a focus made as the finger lifts, so a finger places the label then.
       if (event.pointerType !== 'mouse') { pendingText.current = { id: event.pointerId, at }; return; }
       commitText(); setTextEntry({ at, value: '' }); return;
@@ -790,7 +805,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* not capturable */ }
     pressed.current = event.pointerId;
     lastPoint.current = at;
-    if (overlaid && movingTop) { takeTop(at, event.pointerType === 'touch'); return; }
+    if (adjustingTop) { takeTop(at, event.pointerType === 'touch'); return; }
     if (!placedRef.current.length && takeHold(at, event.pointerType === 'touch')) { redraw(); return; }
     if (tool === 'select' || tool === 'text') return;
     drawing.current = tool === 'pen' ? { tool, colour, points: [at] } : tool === 'angle' ? { tool, colour, points: [...placedRef.current, inPicture(at)] } : { tool, colour, from: at, to: at };
@@ -837,11 +852,11 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     const adjustment = adjusting.current;
     const top = holdingTop.current;
     dropGesture();
-    if (top) { if (top.moved && event.type === 'pointerup') placeTop(top.top); else redraw(); return; }
+    if (top) { if (top.moved && event.type === 'pointerup') placeTop(() => top.top); else redraw(); return; }
     if (!shape || !active) return;
     if (event.type === 'pointerup') {
       if (adjustment) {
-        if (adjustment.moved && (adjustment.handle ? isAdjusted : isMoved)(adjustment.mark, shape, active)) { updateActive(history => commitShapes(history, history.shapes.map((item, index) => index === adjustment.index ? shape : item))); return; }
+        if (adjustment.moved && (adjustment.handle ? isAdjusted : isMoved)(adjustment.mark, shape, active)) { updateActive(history => commitShapes(history, history.shapes.map((item, index) => index === adjustment.index ? placedByHand(scratch(), shape, active) : item))); return; }
         // A click on a point of the last angle starts another from the same joint.
         if (!adjustment.moved && adjustment.handle && tool === 'angle') { placePoint(adjustment.handle.at); return; }
       } else if (shape.tool === 'angle') { placePoint(shape.points.at(-1)!); return; }
@@ -868,7 +883,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     setTextEntry(null);
     setComparing(false);
     setMovingTop(false);
-    setLayoutNote('');
+    setLayoutNote(null);
     letGo();
     setView('video');
   }
@@ -954,12 +969,11 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   /** Side by side, stacked or an overlay; the marks move with their panels. */
   async function changeLayout(layout: CompareLayout) {
     const frame = active;
-    if (!frame?.compare || frame.compare.layout === layout || composing.current) return;
+    if (!frame?.compare || frame.compare.layout === layout || sending || composing.current) return;
     composing.current = true;
     commitText();
     letGo();
-    setMovingTop(false);
-    setLayoutNote('');
+    setLayoutNote(null);
     try {
       const wasOverlay = frame.compare.layout === 'overlay';
       const prepared = (panels: Panel[]) => layout === 'overlay' ? overlayPanels(panels) : panels;
@@ -967,6 +981,13 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       // A label being typed and a mark in hand are still where the old layout had them.
       flushSync(() => commitOpenText.current());
       letGo();
+      setMovingTop(false);
+      // Another browser's draft may have come in meanwhile, or the still may be gone. These pictures are not for that one.
+      const now = framesRef.current.find(item => item.timeMs === frame.timeMs);
+      if (!now?.compare || now.compare.panels.some((panel, index) => panel.image !== frame.compare!.panels[index].image)) {
+        bitmap.close(); top?.close(); URL.revokeObjectURL(thumb);
+        return;
+      }
       bitmaps.current.get(frame.timeMs)?.close();
       bitmaps.current.set(frame.timeMs, bitmap);
       tops.current.get(frame.timeMs)?.close();
@@ -976,10 +997,9 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
         URL.revokeObjectURL(item.thumb);
         return rearrange(item as Frame & CompareStill, { ...item, width, height, image, thumb, compare: { layout, panels: prepared(item.compare.panels) } });
       }));
-      if (framesRef.current.find(item => item.timeMs === frame.timeMs)?.history.shapes.length) {
-        if (layout === 'overlay') setLayoutNote('Each mark stays on its own still. Marks you draw now go on the bottom one.');
-        else if (wasOverlay) setLayoutNote('Each mark is back on its own still. Marks drawn on the overlay are on the first one.');
-      }
+      if (now.history.shapes.length && (wasOverlay || layout === 'overlay')) setLayoutNote({ timeMs: frame.timeMs, text: layout === 'overlay'
+        ? 'Each mark stays on its own still. Marks you draw now go on the bottom one.'
+        : 'Each mark is back on its own still. Marks drawn on the overlay are on the first one.' });
       setBitmapsReady(count => count + 1);
     } catch (failure) { setError((failure as Error).message || 'The layout could not change.'); }
     finally { composing.current = false; }
@@ -1006,7 +1026,10 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   async function send() {
     if (!frames.length || sending || composing.current) return;
     // The draft is saved with a label still being typed before it is sent.
-    flushSync(commitText);
+    // So is a top still let go of only by sending.
+    const held = holdingTop.current;
+    flushSync(() => { commitText(); if (held?.moved) placeTop(() => held.top); });
+    dropGesture();
     await sendDraft(async sent => {
       const stills = await Promise.all(framesRef.current.map(async frame => ({ file: await flatten(frame, bitmaps.current.get(frame.timeMs)!, tops.current.get(frame.timeMs)), width: frame.width, height: frame.height, sourceTimeMs: frame.timeMs })));
       await onSend(stills, sent.content.body.trim(), sent.content.notify ?? notifyByDefault, sent);
@@ -1050,7 +1073,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     commitText();
     setComparing(false);
     // A stroke still being drawn belongs to the still it was started on.
-    if (next !== view) { letGo(); setMovingTop(false); setLayoutNote(''); }
+    if (next !== view) { letGo(); setMovingTop(false); setLayoutNote(null); }
     // Out of sight, the video waits where it was left.
     if (next !== 'video') pause();
     setView(next);
@@ -1058,7 +1081,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   function chooseTool(next: MarkupTool) {
     commitText();
     setPlaced([]);
-    if (drawing.current?.tool === 'angle') dropGesture();
+    if (drawing.current?.tool === 'angle' || holdingTop.current) dropGesture();
     setMovingTop(false);
     setTool(next);
   }
@@ -1108,7 +1131,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
     const { target } = event;
     if (typing(target)) return;
     // Esc lets go of a mark before it closes the mark-up.
-    if (event.key === 'Escape' && active && (drawing.current || placed.length || selected !== null || movingTop)) { event.preventDefault(); letGo(); setMovingTop(false); return; }
+    if (event.key === 'Escape' && active && (drawing.current || placed.length || selected !== null || adjustingTop)) { event.preventDefault(); letGo(); setMovingTop(false); return; }
     const mod = event.metaKey || event.ctrlKey;
     if (active && !voiceOver?.take) {
       if (mod && event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); return; }
@@ -1157,7 +1180,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   const difference = angleDifference(angles);
   const caution = active?.compare && angles.every(list => list.length) ? compareCaution(active.compare.panels, Boolean(grabbed), Boolean(overlaid)) : null;
   // Moving the top still can take its marks out of the picture. They are kept, and the coach is told.
-  const unseen = overlaid ? overlaid.history.shapes.filter(shape => !isSeen(ruler(), shape, overlaid)).length : 0;
+  const unseen = overlaid ? overlaid.history.shapes.filter(shape => !isSeen(scratch(), shape, overlaid)).length : 0;
   return <dialog
     ref={dialog}
     className="comm-markup"
@@ -1250,7 +1273,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
           </div>}
           {source.url && !voiceOver && <p className="comm-muted comm-markup-keys">← / → one frame{frameSeconds ? ` (${Math.round(1 / frameSeconds)} fps)` : ''} · Space plays or pauses · ? shows every shortcut · Up to {MARKUP_MAX_FRAMES} stills</p>}
         </div>
-        {active && <div className={`comm-markup-editor${movingTop ? ' comm-markup-adjusting' : ''}`}>
+        {active && <div className={`comm-markup-editor${adjustingTop ? ' comm-markup-adjusting' : ''}`}>
           <div className="comm-markup-tools">
             <span className="comm-markup-group" role="group" aria-label="Drawing tool">{MARKUP_TOOLS.map((item, index) => <button key={item.tool} type="button" aria-pressed={tool === item.tool} aria-keyshortcuts={String(index + 1)} title={`${item.label} (${index + 1})`} onClick={() => chooseTool(item.tool)}>{item.label}</button>)}</span>
             <span className="comm-markup-group" role="group" aria-label="Colour">{MARKUP_COLOURS.map(item => <button key={item.value} type="button" className="comm-markup-colour" aria-pressed={colour === item.value} aria-label={item.name} title={item.name} onClick={() => setColour(item.value)}><span style={{ background: item.value }} /></button>)}</span>
@@ -1300,11 +1323,11 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
             <p className="comm-muted">Grab another frame{loadLibraryStills ? ', or pick a library demo still,' : ''} to put beside this one.</p>
           </div>}
           {overlaid && <div className="comm-markup-overlay" role="group" aria-label="Overlay">
-            <label>Opacity <input type="range" aria-label="Opacity of the top still" min={0} max={100} value={Math.round(topStill.opacity * 100)} onChange={event => setPanel(1, { top: { ...topStill, opacity: Number(event.target.value) / 100 } })} /></label>
+            <label>Opacity <input type="range" aria-label="Opacity of the top still" min={0} max={100} value={Math.round(topStill.opacity * 100)} onChange={event => { const opacity = Number(event.target.value) / 100; changeOverlay(frame => withTop(frame, { ...topOf(frame), opacity })); }} /></label>
             <span className="comm-markup-group">
-              <button type="button" aria-pressed={movingTop} aria-keyshortcuts="M" title="Move or resize the top still (M)" onClick={toggleMovingTop}>Adjust</button>
+              <button type="button" aria-pressed={adjustingTop} aria-keyshortcuts="M" title="Move or resize the top still (M)" onClick={toggleMovingTop}>Adjust</button>
               <button type="button" aria-pressed={topStill.flip} aria-keyshortcuts="F" title="Flip the top still (F)" onClick={flipTop}>Flip</button>
-              <button type="button" title="Put the top still back where it was" disabled={!topStill.x && !topStill.y && topStill.scale === 1 && !topStill.flip} onClick={() => { commitText(); letGo(); placeTop({ ...TOP_STILL, opacity: topStill.opacity }); }}>Reset</button>
+              <button type="button" title="Put the top still back where it was" disabled={!topStill.x && !topStill.y && topStill.scale === 1 && !topStill.flip} onClick={() => { commitText(); letGo(); placeTop(({ opacity }) => ({ ...TOP_STILL, opacity })); }}>Reset</button>
             </span>
             {overlaid.compare.panels.map((panel, index) => {
               const which = index ? 'top' : 'bottom';
@@ -1321,7 +1344,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
                 width={active.width}
                 height={active.height}
                 aria-label={`${frameLabel(active)}. Draw on it.`}
-                style={movingTop ? { cursor: 'move' } : tool === 'select' ? { cursor: 'default' } : undefined}
+                style={adjustingTop ? { cursor: 'move' } : tool === 'select' ? { cursor: 'default' } : undefined}
                 onPointerDown={pointerDown}
                 onPointerMove={pointerMove}
                 onPointerUp={pointerUp}
@@ -1348,8 +1371,8 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
             </div>
             {zoom.scale > 1 && <button type="button" className="comm-markup-fit" onClick={() => setZoom(NO_ZOOM)}>Fit</button>}
           </div>
-          {(layoutNote || unseen > 0) && <p className="comm-markup-angles" role="status">
-            {layoutNote}{unseen > 0 && <strong> {unseen === 1 ? '1 mark is' : `${unseen} marks are`} outside the picture and will not be seen. Move or reset the top still to bring {unseen === 1 ? 'it' : 'them'} back.</strong>}
+          {(layoutNote?.timeMs === active.timeMs || unseen > 0) && <p className="comm-markup-angles" role="status">
+            {layoutNote?.timeMs === active.timeMs && layoutNote.text}{unseen > 0 && <strong> {unseen === 1 ? '1 mark is' : `${unseen} marks are`} outside the picture and will not be seen. Move or reset the top still to bring {unseen === 1 ? 'it' : 'them'} back.</strong>}
           </p>}
           {angles.flat().length > 0 && <p className="comm-markup-angles" role="status">
             {angles.flat().length > 1 ? 'Angles' : 'Angle'} in the {active.compare ? 'pictures' : 'picture'}: {angles.map(list => list.map(value => `${value}°`).join(', ')).filter(Boolean).join(' and ')}.
@@ -1357,7 +1380,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
             {active.compare && difference === null && (overlaid ? ' For the difference, each still needs one angle. One drawn here is the bottom still’s, so measure the top one side by side.' : ' For the difference, keep one angle in each picture.')}
             {caution ? <strong> {caution}</strong> : <span className="comm-markup-hint"> It depends on where the camera was.</span>}
           </p>}
-          <p className="comm-muted">{frameLabel(active)}<span className="comm-markup-hint"> · {movingTop ? 'Drag the top still to move it, or a corner to resize it.' : hint(tool, placed.length)}</span> <button type="button" onClick={() => removeFrame(active.timeMs)}>Remove this still</button></p>
+          <p className="comm-muted">{frameLabel(active)}<span className="comm-markup-hint"> · {adjustingTop ? 'Drag the top still to move it, or a corner to resize it.' : hint(tool, placed.length)}</span> <button type="button" onClick={() => removeFrame(active.timeMs)}>Remove this still</button></p>
         </div>}
       </div>
       <aside className={`comm-markup-side${replyOpen ? ' comm-markup-reply-open' : ''}`}>

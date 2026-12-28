@@ -151,7 +151,7 @@ test('an overlay is the same in another browser, and a tab from before overlays 
     { timeMs: 1016, label: 'Still at 0:01.01', width: 160, height: 90, image: first.drafts.keepPicture(top), tag: '', tint: false, top: { x: -4.5, y: 3, scale: 1.25, flip: true, opacity: 0.35 } },
   ];
   const mark = { tool: 'line' as const, colour: '#ff3b30', from: { x: 1, y: 2 }, to: { x: 30, y: 40 } };
-  const overlaid = { timeMs: 83, width: 90, height: 160, shapes: [mark, { ...mark, panel: 1 as const }], image: null, compare: null, overlay: panels };
+  const overlaid = { timeMs: 83, width: 90, height: 160, shapes: [mark, { ...mark, panel: 1 as const }, { ...mark, panel: 0 as const }], image: null, compare: null, overlay: panels };
   // Another layout keeps what was set for the next overlay.
   const apart = { timeMs: 83, width: 90, height: 160, shapes: [], image: null, compare: { layout: 'side' as const, panels } };
   const draft = first.drafts.draft(c.key, { conversationId: c.conversationId, title: 'Squat' });

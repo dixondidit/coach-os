@@ -62,14 +62,15 @@ async function openMarkup(page: Page, email: string) {
 }
 
 type Top = { x: number; y: number; scale: number; flip: boolean; opacity: number };
-type Mark = { tool: string; panel?: 1; text?: string; from?: { x: number; y: number }; to?: { x: number; y: number } };
+type Mark = { tool: string; panel?: 0 | 1; text?: string; from?: { x: number; y: number }; to?: { x: number; y: number } };
 type SavedFrame = { width: number; height: number; shapes: Mark[]; compare: { layout: string } | null; overlay?: { tag?: string; tint?: boolean; top?: Top }[] };
 /** The still Coach OS holds for the video, as its draft was last saved. */
 async function saved(page: Page, email: string, messageId: string, index = 0) {
   const response = await page.request.get(`${coachOs}/api/client-communication/drafts?${new URLSearchParams({ email, key: `video:${messageId}` })}`);
   return ((await response.json()).draft?.content.frames as SavedFrame[] | undefined)?.[index];
 }
-const round = (marks: Mark[] | undefined) => JSON.parse(JSON.stringify(marks ?? null), (_key, value) => typeof value === 'number' ? Math.round(value * 100) / 100 : value);
+/** The marks to a hundredth of a pixel, without which still each belongs to. */
+const round = (marks: Mark[] | undefined) => JSON.parse(JSON.stringify(marks ?? null), (key, value) => key === 'panel' ? undefined : typeof value === 'number' ? Math.round(value * 100) / 100 : value);
 
 const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 async function canvasPicture(canvas: Locator) {
@@ -151,7 +152,7 @@ test('Coach lays one rep over another, moves and flips it, keeps every mark on i
     await button('Overlay').click();
     await expect.poll(() => canvas.evaluate(element => [(element as HTMLCanvasElement).width, (element as HTMLCanvasElement).height])).toEqual([320, 240]);
     await expect(dialog.getByRole('status').filter({ hasText: 'Each mark stays on its own still.' })).toBeVisible();
-    await expect.poll(async () => (await still())?.shapes.map(mark => [mark.panel, mark.from])).toEqual([[undefined, { x: 20, y: 100 }], [1, { x: 200, y: 100 }]]);
+    await expect.poll(async () => (await still())?.shapes.map(mark => [mark.panel, mark.from])).toEqual([[0, { x: 20, y: 100 }], [1, { x: 200, y: 100 }]]);
     await dialog.getByLabel('Name of the bottom still').fill('Rep 1');
     await dialog.getByLabel('Name of the top still').fill('Rep 8');
     await page.screenshot({ path: `${shots}/overlay.png` });

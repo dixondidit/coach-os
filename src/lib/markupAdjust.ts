@@ -222,10 +222,6 @@ const placementsOf = ({ compare }: CompareStill) => compareGeometry(compare.pane
  * A compare still's marks after its layout changes or the top still of an
  * overlay is adjusted (issue #86). Each mark stays on its own picture, so a
  * circle round a knee stays round that knee, moved, resized or flipped with it.
- * Apart, that is the picture the mark starts in, or the nearest one for a mark
- * that starts in the gap. A mark drawn on an overlay is the first still's,
- * whose picture it is drawn across. So is one the coach has since dragged clear
- * of the second still: with the two apart it could be out of sight.
  */
 export function carryShapes(context: MarkupContext, shapes: readonly Shape[], before: CompareStill, after: CompareStill): Shape[] {
   const [from, to] = [placementsOf(before), placementsOf(after)];
@@ -242,12 +238,20 @@ export function carryShapes(context: MarkupContext, shapes: readonly Shape[], be
     return { ...shape, at: { x: middle.x - textWidth(context, shape, after) / 2, y: middle.y } };
   };
   return shapes.map(({ panel, ...mark }) => {
-    let index = wasOver ? panel ?? 0 : areaOf(anchor(mark), from);
-    if (wasOver && isOver && !index) return mark;
-    if (wasOver && !isOver && index && !isSeen(context, mark, before, from[1])) index = 0;
-    const carried = carry(mark, index);
-    return isOver && index ? { ...carried, panel: 1 } : carried;
+    const index = panel ?? (wasOver ? 0 : areaOf(anchor(mark), from) as 0 | 1);
+    return { ...carry(mark, index), panel: index };
   });
+}
+
+/**
+ * A mark the coach has just moved or reshaped by hand. With the pictures apart,
+ * its new place says whose it is. In an overlay it stays with its still, unless
+ * none of it is on the second still any more. Then it is the first still's: it
+ * could otherwise be carried out of sight with a picture it is not on.
+ */
+export function placedByHand(context: MarkupContext, { panel, ...mark }: Shape, still: MarkedStill): Shape {
+  if (still.compare?.layout !== 'overlay') return mark;
+  return { ...mark, panel: panel && isSeen(context, mark, still, placementsOf(still as CompareStill)[1]) ? 1 : 0 };
 }
 
 const MIN_TOP_SCALE = 0.2;

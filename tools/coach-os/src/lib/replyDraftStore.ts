@@ -14,7 +14,7 @@ const size = z.number().int().min(1).max(20_000);
 const number = z.number().min(-1e6).max(1e6);
 const point = z.strictObject({ x: number, y: number });
 const colour = z.string().regex(/^#[0-9a-f]{6}$/i);
-const ownPanel = { panel: z.literal(1).optional() };
+const ownPanel = { panel: z.literal([0, 1]).optional() };
 const shape: z.ZodType<Shape> = z.discriminatedUnion('tool', [
   z.strictObject({ ...ownPanel, tool: z.literal('pen'), colour, points: z.array(point).max(20_000) }),
   z.strictObject({ ...ownPanel, tool: z.literal('angle'), colour, points: z.array(point).length(3) }),
