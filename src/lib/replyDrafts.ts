@@ -1,4 +1,4 @@
-import type { CompareLayout, Shape } from './frameMarkup';
+import type { OverlayPanel, Shape } from './frameMarkup';
 import { deleteBrowserDraft, listBrowserDrafts } from './markupDrafts';
 
 /**
@@ -11,9 +11,19 @@ import { deleteBrowserDraft, listBrowserDrafts } from './markupDrafts';
  */
 
 /** One picture in a compare still. `image` is a stored picture's id; `timeMs` is null for a library or 3D demo. */
-export type ReplyDraftPanel = { timeMs: number | null; label: string; width: number; height: number; image: string };
-/** A still. One made of two pictures keeps those instead, and is put together again when it opens. */
-export type ReplyDraftFrame = { timeMs: number; width: number; height: number; shapes: Shape[]; image: string | null; compare: { layout: CompareLayout; panels: ReplyDraftPanel[] } | null };
+export type ReplyDraftPanel = { timeMs: number | null; label: string; width: number; height: number; image: string } & OverlayPanel;
+/**
+ * A still. One made of two pictures keeps those instead, and is put together
+ * again when it opens. Two laid over each other (issue #86) are in `overlay`,
+ * not `compare`: a tab opened before there were overlays would draw a layout it
+ * does not know as stacked, and could send that. This way it says the still
+ * could not load, and neither saves over it nor sends it.
+ */
+export type ReplyDraftFrame = {
+  timeMs: number; width: number; height: number; shapes: Shape[]; image: string | null;
+  compare: { layout: 'side' | 'stacked'; panels: ReplyDraftPanel[] } | null;
+  overlay?: ReplyDraftPanel[];
+};
 export type ReplyDraftContent = {
   body: string;
   /** Also notify by email; null follows the client's setting. */
@@ -51,7 +61,7 @@ export const conversationDraftKey = (conversationId: string) => `conversation:${
 /** A mark-up's draft: a client video's, or `live:<session>` for frames grabbed in a live call. */
 export const markupDraftKey = (sourceId: string) => sourceId.startsWith('live:') ? sourceId : `video:${sourceId}`;
 export const draftIsEmpty = (content: ReplyDraftContent) => !content.body.trim() && !content.frames.length;
-export const draftPictures = (content: ReplyDraftContent) => content.frames.flatMap(frame => [...(frame.image ? [frame.image] : []), ...(frame.compare?.panels.map(panel => panel.image) ?? [])]);
+export const draftPictures = (content: ReplyDraftContent) => content.frames.flatMap(frame => [...(frame.image ? [frame.image] : []), ...(frame.compare?.panels ?? frame.overlay ?? []).map(panel => panel.image)]);
 /**
  * Adds the draft to a send's URL. The server deletes it as it stores the
  * reply. `keep` leaves it until `confirmSent`: a mark-up's stills go up after

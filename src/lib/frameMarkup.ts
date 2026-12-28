@@ -9,7 +9,11 @@
 import type { VideoMarks } from './videoMarks';
 
 export type Point = { x: number; y: number };
-export type Shape =
+/**
+ * `panel` is set only in an overlay, where place cannot tell the two pictures
+ * apart: 1 on a mark that belongs to the second still, and none on the rest.
+ */
+export type Shape = { panel?: 1 } & (
   | { tool: 'pen'; colour: string; points: Point[] }
   | { tool: 'line' | 'arrow' | 'ellipse'; colour: string; from: Point; to: Point }
   /** `scale` is the label's size against the usual one; labels in older drafts have none. */
@@ -17,7 +21,8 @@ export type Shape =
   /** Three points, the measured one in the middle. Fewer while it is being placed. */
   | { tool: 'angle'; colour: string; points: Point[] }
   /** A circle with everything outside it dimmed. */
-  | { tool: 'spotlight'; colour: string; from: Point; to: Point };
+  | { tool: 'spotlight'; colour: string; from: Point; to: Point }
+);
 /** What the coach can hold: a tool for each kind of mark, and Select, which adjusts the marks already there. */
 export type MarkupTool = Shape['tool'] | 'select';
 
@@ -81,11 +86,11 @@ export function angleDegrees([first, middle, last]: readonly Point[]) {
   return Math.atan2(Math.abs(a.x * b.y - a.y * b.x), a.x * b.x + a.y * b.y) * 180 / Math.PI;
 }
 
-/** How an angle's degrees are written: their size, and the areas they stay inside. */
-export type AngleLabels = { font: number; areas: readonly Area[] };
+/** How an angle's degrees are written: their size, and the areas they stay inside. With `loose`, those of an angle carried out of the picture go with it. */
+export type AngleLabels = { font: number; areas: readonly Area[]; loose?: boolean };
 
 /** The centre of an angle's degrees: outside the angle, clear of the limbs it measures, and inside its picture. */
-export function angleLabelAt([first, middle, last]: readonly Point[], { font, areas }: AngleLabels): Point {
+export function angleLabelAt([first, middle, last]: readonly Point[], { font, areas, loose }: AngleLabels): Point {
   const unit = (point: Point) => { const length = Math.hypot(point.x - middle.x, point.y - middle.y) || 1; return { x: (point.x - middle.x) / length, y: (point.y - middle.y) / length }; };
   const a = unit(first), b = unit(last);
   let out = { x: -a.x - b.x, y: -a.y - b.y };
@@ -94,7 +99,7 @@ export function angleLabelAt([first, middle, last]: readonly Point[], { font, ar
   const length = Math.hypot(out.x, out.y) || 1;
   const at = { x: middle.x + out.x / length * font * 1.6, y: middle.y + out.y / length * font * 1.1 };
   const area = areas[areaOf(middle, areas)];
-  if (!area) return at;
+  if (!area || (loose && areaDistance(middle, area) > font)) return at;
   const clamp = (value: number, start: number, extent: number, margin: number) => Math.max(start + margin, Math.min(start + extent - margin, value));
   return { x: clamp(at.x, area.x, area.width, font * 1.2), y: clamp(at.y, area.y, area.height, font * 0.6) };
 }
@@ -237,22 +242,53 @@ export function redoShapes(history: MarkupHistory): MarkupHistory {
 
 /**
  * A compare still (issue #293): two pictures put together as one image, side by
- * side or stacked, drawn on and sent as one still. Each panel is a still grabbed
- * from the client's video or an Exercise's library demo still.
+ * side, stacked or one over the other (issue #86), drawn on and sent as one
+ * still. Each panel is a still grabbed from the client's video or an Exercise's
+ * library demo still.
  */
-export type CompareLayout = 'side' | 'stacked';
-/** Where one panel sits in the compare still, and how much it was shrunk to fit. */
-export type PanelPlacement = { x: number; y: number; width: number; height: number; scale: number };
+export type CompareLayout = 'side' | 'stacked' | 'overlay';
+/** Where one panel sits in the compare still, how much it was resized to fit, and whether it is mirrored there. */
+export type PanelPlacement = { x: number; y: number; width: number; height: number; scale: number; flip?: boolean };
 export type Size = { width: number; height: number };
+/**
+ * How the second still lies over the first: how far its middle is from the
+ * first's, in the first's pixels, and its size against the largest that fits
+ * inside the first.
+ */
+export type TopStill = { x: number; y: number; scale: number; flip: boolean; opacity: number };
+export const TOP_STILL: TopStill = { x: 0, y: 0, scale: 1, flip: false, opacity: 0.5 };
+/** What an overlay adds to a compare still's two pictures. `top` is only on the second. The other layouts ignore it, and keep it for the next overlay. */
+export type OverlayPanel = { tag?: string; tint?: boolean; top?: TopStill };
+export type ComparePanel = Size & OverlayPanel;
+/** Told apart by the colour-blind too. */
+export const OVERLAY_TINTS = ['#ff8a1f', '#2f9bff'] as const;
+export const OVERLAY_TAG_LENGTH = 40;
+
+/** The panels as an overlay first shows them. What was set before stays. */
+export function overlayPanels<Panel extends ComparePanel & { timeMs: number | null }>(panels: readonly Panel[]): (Panel & OverlayPanel)[] {
+  return panels.map((panel, index) => ({ tint: true, tag: panel.timeMs === null ? 'Demo' : frameTimeLabel(panel.timeMs / 1000), ...(index ? { top: TOP_STILL } : {}), ...panel }));
+}
 type Area = { x: number; y: number; width: number; height: number };
 
 /**
  * Side by side, both panels share the shorter panel's height; stacked, the
  * narrower panel's width. A panel is shrunk to fit, never enlarged, so the
  * client's frame keeps its own pixels unless the other picture is smaller.
- * A thin dark gap keeps the two apart.
+ * A thin dark gap keeps the two apart. An overlay is the first panel at its own
+ * size, with the second fitted inside it until the coach moves it.
  */
-export function compareGeometry(panels: readonly Size[], layout: CompareLayout) {
+export function compareGeometry(panels: readonly ComparePanel[], layout: CompareLayout) {
+  if (layout === 'overlay') {
+    const [{ width, height }, over] = panels;
+    const top = over.top ?? TOP_STILL;
+    const scale = Math.min(width / over.width, height / over.height) * top.scale;
+    const placed = { width: over.width * scale, height: over.height * scale };
+    const placements: PanelPlacement[] = [
+      { x: 0, y: 0, width, height, scale: 1 },
+      { x: width / 2 + top.x - placed.width / 2, y: height / 2 + top.y - placed.height / 2, ...placed, scale, flip: top.flip },
+    ];
+    return { width, height, placements };
+  }
   const side = layout === 'side';
   const common = Math.max(1, Math.min(...panels.map(panel => side ? panel.height : panel.width)));
   const gap = Math.max(2, Math.round(common / 120));
@@ -275,12 +311,12 @@ export function compareGeometry(panels: readonly Size[], layout: CompareLayout) 
  * keep the size they had on it, shrunk only as far as the frame itself was,
  * and do not grow because two pictures now share the image.
  */
-export function compareMarkSize(panels: readonly Size[], layout: CompareLayout): Size {
+export function compareMarkSize(panels: readonly ComparePanel[], layout: CompareLayout): Size {
   return compareGeometry(panels, layout).placements[0];
 }
 
 /** The layout whose compare still is closer to square: phone footage (portrait) sits side by side, landscape stacks. */
-export function defaultCompareLayout(panels: readonly Size[]): CompareLayout {
+export function defaultCompareLayout(panels: readonly Size[]): 'side' | 'stacked' {
   const squareness = (layout: CompareLayout) => { const { width, height } = compareGeometry(panels, layout); return Math.abs(Math.log(width / height)); };
   return squareness('side') <= squareness('stacked') ? 'side' : 'stacked';
 }
@@ -291,41 +327,25 @@ export function mapShape(shape: Shape, move: (point: Point) => Point): Shape {
   return { ...shape, from: move(shape.from), to: move(shape.to) };
 }
 /** The point that says which picture of a compare still a mark is in; an angle belongs to the joint it measures, and a spotlight to its middle. */
-const anchor = (shape: Shape) => shape.tool === 'angle' ? shape.points[1] : shape.tool === 'spotlight' ? { x: (shape.from.x + shape.to.x) / 2, y: (shape.from.y + shape.to.y) / 2 } : shape.tool === 'pen' ? shape.points[0] : shape.tool === 'text' ? shape.at : shape.from;
+export const anchor = (shape: Shape) => shape.tool === 'angle' ? shape.points[1] : shape.tool === 'spotlight' ? { x: (shape.from.x + shape.to.x) / 2, y: (shape.from.y + shape.to.y) / 2 } : shape.tool === 'pen' ? shape.points[0] : shape.tool === 'text' ? shape.at : shape.from;
+const areaDistance = (point: Point, area: Area) => Math.hypot(
+  Math.max(area.x - point.x, 0, point.x - (area.x + area.width)),
+  Math.max(area.y - point.y, 0, point.y - (area.y + area.height)),
+);
 /** The index of the area a point is in, or the nearest one. */
-function areaOf(point: Point, areas: readonly Area[]) {
-  const distance = (area: Area) => Math.hypot(
-    Math.max(area.x - point.x, 0, point.x - (area.x + area.width)),
-    Math.max(area.y - point.y, 0, point.y - (area.y + area.height)),
-  );
-  return areas.reduce((best, area, index) => distance(area) < distance(areas[best]) ? index : best, 0);
+export function areaOf(point: Point, areas: readonly Area[]) {
+  return areas.reduce((best, area, index) => areaDistance(point, area) < areaDistance(point, areas[best]) ? index : best, 0);
 }
 /** A single still's marks carried into its panel of a compare still. */
 export function placeShapes(shapes: readonly Shape[], placement: PanelPlacement) {
   return shapes.map(shape => mapShape(shape, point => ({ x: placement.x + point.x * placement.scale, y: placement.y + point.y * placement.scale })));
 }
 
-/**
- * The marks of a compare still after its layout changes. Each mark moves with
- * the panel it starts in (the nearest one, for a mark that starts in the gap),
- * so a circle round a knee stays round that knee.
- */
-export function moveShapes(shapes: readonly Shape[], from: readonly PanelPlacement[], to: readonly PanelPlacement[]) {
-  return shapes.map((shape) => {
-    const index = areaOf(anchor(shape), from);
-    const before = from[index], after = to[index];
-    return mapShape(shape, point => ({
-      x: after.x + (point.x - before.x) / before.scale * after.scale,
-      y: after.y + (point.y - before.y) / before.scale * after.scale,
-    }));
-  });
-}
-
 /** A still as it is drawn on: one picture, or a compare still's two. */
-export type MarkedStill = Size & { compare?: { layout: CompareLayout; panels: readonly Size[] } };
+export type MarkedStill = Size & { compare?: { layout: CompareLayout; panels: readonly ComparePanel[] } };
 /** What a still's marks are sized for: the still, or a compare still's first panel. */
 export const markSize = (still: MarkedStill): Size => still.compare ? compareMarkSize(still.compare.panels, still.compare.layout) : still;
-const stillAreas = (still: MarkedStill): Area[] => still.compare ? compareGeometry(still.compare.panels, still.compare.layout).placements : [{ x: 0, y: 0, width: still.width, height: still.height }];
+const stillAreas = (still: MarkedStill): Area[] => still.compare && still.compare.layout !== 'overlay' ? compareGeometry(still.compare.panels, still.compare.layout).placements : [{ x: 0, y: 0, width: still.width, height: still.height }];
 
 /**
  * An angle's degrees go in its own picture, clear of the note `drawStill` puts
@@ -334,14 +354,15 @@ const stillAreas = (still: MarkedStill): Area[] => still.compare ? compareGeomet
  */
 export function angleLabels(still: MarkedStill): AngleLabels {
   const font = Math.max(markupScale(markSize(still)).font, Math.round(still.width / 30));
-  return { font, areas: stillAreas(still).map(area => ({ ...area, height: Math.min(area.height, still.height - font * 1.4 - area.y) })) };
+  return { font, areas: stillAreas(still).map(area => ({ ...area, height: Math.min(area.height, still.height - font * 1.4 - area.y) })), loose: still.compare?.layout === 'overlay' };
 }
 
-/** The whole degrees of every angle, listed by the picture it is in. */
+/** The whole degrees of every angle, listed by the picture it is in. In an overlay that is the still it belongs to, however that one is moved, resized or flipped. */
 export function stillAngles(shapes: readonly Shape[], still: MarkedStill): number[][] {
   const areas = stillAreas(still);
-  const angles: number[][] = areas.map(() => []);
-  for (const shape of shapes) if (shape.tool === 'angle' && shape.points.length === 3) angles[areaOf(shape.points[1], areas)].push(Math.round(angleDegrees(shape.points)));
+  const overlay = still.compare?.layout === 'overlay';
+  const angles: number[][] = (still.compare?.panels ?? areas).map(() => []);
+  for (const shape of shapes) if (shape.tool === 'angle' && shape.points.length === 3) angles[overlay ? shape.panel ?? 0 : areaOf(shape.points[1], areas)].push(Math.round(angleDegrees(shape.points)));
   return angles;
 }
 /** How far apart a compare still's two angles are, as the shown values read. Null unless each picture has exactly one. */
@@ -353,8 +374,9 @@ export function angleDifference(angles: readonly (readonly number[])[]) {
  * Why the angles in a compare still's two pictures may not be comparable, or
  * null for two frames of one video, whose camera is taken to have stayed put.
  */
-export function compareCaution(panels: readonly (Size & { timeMs: number | null })[], live: boolean) {
+export function compareCaution(panels: readonly (ComparePanel & { timeMs: number | null })[], live: boolean, overlay = false) {
   if (panels.some(panel => panel.timeMs === null)) return 'These angles may not be comparable: the demo was seen from another camera.';
+  if (overlay && panels[1].top?.flip) return 'These angles may not be comparable: a flipped still shows the other side of the body.';
   const [first, second] = panels.map(panel => panel.width / panel.height);
   if (Math.abs(first - second) > 0.01 * first) return 'These angles may not be comparable: the pictures are different shapes, so the camera moved.';
   return live ? 'These angles may not be comparable: the camera can move during a call.' : null;
@@ -363,11 +385,13 @@ export function compareCaution(panels: readonly (Size & { timeMs: number | null 
 /**
  * A still's marks as the coach sees them and the client receives them: the
  * shapes, and along the bottom what an angle is, since it depends on where the
- * camera was. The note is shrunk to fit a narrow still.
+ * camera was. The note is shrunk to fit a narrow still. An overlay's stills are
+ * named in its top left corner, each beside its tint.
  */
 export function drawStill(context: MarkupContext, shapes: readonly Shape[], still: MarkedStill) {
   const labels = angleLabels(still);
   drawShapes(context, shapes, markSize(still), labels);
+  if (still.compare?.layout === 'overlay') drawTags(context, still.compare.panels, still);
   const angles = stillAngles(shapes, still);
   const count = angles.flat().length;
   if (!count) return;
@@ -379,6 +403,29 @@ export function drawStill(context: MarkupContext, shapes: readonly Shape[], stil
   context.font = markupFont(font);
   font *= Math.min(1, still.width * 0.92 / context.measureText(note).width);
   write(context, note, { x: still.width / 2, y: still.height - font * 0.9 }, font, '#ffffff', 'center');
+  context.restore();
+}
+
+/** About 15 pixels high on a phone, whichever way the still is turned. A long name is shrunk to fit. */
+function drawTags(context: MarkupContext, panels: readonly OverlayPanel[], still: Size) {
+  const font = Math.max(12, Math.round(still.width / 26));
+  context.save();
+  context.lineJoin = 'round';
+  let row = 0;
+  for (const [index, { tag, tint }] of panels.entries()) {
+    const name = tag?.trim();
+    if (!name) continue;
+    const x = font * 0.6, y = font * (1 + 1.4 * row++);
+    const start = tint ? x + font * 1.1 : x;
+    if (tint) {
+      context.fillStyle = OUTLINE;
+      context.fillRect(x - font * 0.1, y - font * 0.5, font, font);
+      context.fillStyle = OVERLAY_TINTS[index];
+      context.fillRect(x, y - font * 0.4, font * 0.8, font * 0.8);
+    }
+    context.font = markupFont(font);
+    write(context, name, { x: start, y }, font * Math.min(1, (still.width - start - x) / context.measureText(name).width), '#ffffff', 'left');
+  }
   context.restore();
 }
 
@@ -488,7 +535,7 @@ export function nextStill(times: readonly number[], view: 'video' | number, dire
 }
 
 export type MarkupHotkey =
-  | { kind: 'play' | 'grab' | 'video' | 'help' | 'loop' | 'delete' }
+  | { kind: 'play' | 'grab' | 'video' | 'help' | 'loop' | 'delete' | 'moveTop' | 'flipTop' }
   | { kind: 'step' | 'still' | 'rate'; direction: -1 | 1 }
   | { kind: 'jump'; seconds: number }
   | { kind: 'loopSet' | 'loopGo'; edge: 'start' | 'end' }
@@ -521,6 +568,8 @@ export function markupHotkey(key: string, shift: boolean, modified: boolean): Ma
     case 'p': return { kind: 'loop' };
     case 'g': return { kind: 'grab' };
     case 'v': return { kind: 'video' };
+    case 'm': return { kind: 'moveTop' };
+    case 'f': return { kind: 'flipTop' };
     case 'arrowup': return { kind: 'still', direction: -1 };
     case 'arrowdown': return { kind: 'still', direction: 1 };
     default: return null;
@@ -555,6 +604,10 @@ export const MARKUP_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     { keys: ['⇧'], label: 'Hold to keep a line level, upright or at 45°' },
     { keys: ['Esc'], label: 'Let go of a mark' },
     { keys: ['⌘Z', '⇧⌘Z'], label: 'Undo or redo a drawing' },
+  ] },
+  { heading: 'Overlay', shortcuts: [
+    { keys: ['M'], label: 'Adjust the top still, or stop' },
+    { keys: ['F'], label: 'Flip the top still' },
   ] },
   { heading: 'Help', shortcuts: [
     { keys: ['?'], label: 'Show or hide this list' },

@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  DEFAULT_FRAME_SECONDS, angleDegrees, angleDifference, angleLabelAt, angleLabels, commitShapes, compareCaution, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, marksLoop, moveShapes, placeShapes, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes, type Shape,
+  DEFAULT_FRAME_SECONDS, angleDegrees, angleDifference, angleLabelAt, angleLabels, commitShapes, compareCaution, compareGeometry, compareMarkSize, defaultCompareLayout, drawShapes, drawStill, marksLoop, overlayPanels, placeShapes, TOP_STILL, emptyHistory, frameAt, frameSecondsFrom, frameTimeLabel, isMark, jumpTime, lastFrame, loopDone, loopFrames, markupHotkey, markupScale, MAX_ZOOM, nextStill, NO_LOOP, NO_ZOOM, pinchZoom, redoShapes, setLoopEdge, stepTime, stillAngles, stillInBox, stillPoint, undoShapes, type CompareLayout, type ComparePanel, type Shape, type TopStill,
 } from '../src/lib/frameMarkup';
-import { handleAt, isAdjusted, isMoved, markAt, markHandles, moveMark, reshapeMark, snapLine, squareCorner } from '../src/lib/markupAdjust';
+import { carryShapes, handleAt, isAdjusted, isMoved, isSeen, markAt, markHandles, moveMark, moveTop, reshapeMark, resizeTop, snapLine, squareCorner, topHandles } from '../src/lib/markupAdjust';
 import { STILL_CONFIRM_RETRY_MS, newStillUpload, restorableStillUpload, stillUploadExpired, type StillUpload } from '../src/lib/stillUploads';
 
 // Issue #289: the rules behind Coach OS frame markup that need no browser.
 
 const red = '#ff2d2d';
+/** Ten pixels a letter at the usual label size, whatever the font. */
+const ruler = { font: '', measureText: (text: string) => ({ width: text.length * 10 * parseFloat(ruler.font.split(' ')[1]) / 21 }) } as never as Parameters<typeof carryShapes>[0] & { font: string };
+const pair = (panels: readonly ComparePanel[], layout: CompareLayout) => ({ ...compareGeometry(panels, layout), compare: { layout, panels } });
 const line = (x: number): Shape => ({ tool: 'line', colour: red, from: { x: 0, y: 0 }, to: { x, y: 0 } });
 
 test('undo and redo walk the history, Clear is one undoable step, and a new mark drops the redo branch', () => {
@@ -203,15 +206,15 @@ test('marks carry into their panel and follow it when the layout changes', () =>
   const placed = [...placeShapes([circle], side.placements[0]), ...placeShapes([label], side.placements[1])];
   assert.deepEqual(placed[0], circle);
   assert.deepEqual(placed[1], { ...label, at: { x: 152, y: 100 } });
-  const stacked = compareGeometry([size, size], 'stacked');
-  const moved = moveShapes(placed, side.placements, stacked.placements);
+  const move = (shapes: Shape[], from: CompareLayout, to: CompareLayout) => carryShapes(ruler, shapes, pair([size, size], from), pair([size, size], to));
+  const moved = move(placed, 'side', 'stacked');
   assert.deepEqual(moved[0], circle);
   assert.deepEqual(moved[1], { ...label, at: { x: 50, y: 302 } });
   // And back again, exactly.
-  assert.deepEqual(moveShapes(moved, stacked.placements, side.placements), placed);
+  assert.deepEqual(move(moved, 'stacked', 'side'), placed);
   // A freehand line that starts in the gap goes with the nearer panel.
   const pen: Shape = { tool: 'pen', colour: red, points: [{ x: 101, y: 10 }, { x: 140, y: 10 }] };
-  assert.deepEqual(moveShapes([pen], side.placements, stacked.placements)[0], { ...pen, points: [{ x: 101, y: 10 }, { x: 140, y: 10 }] });
+  assert.deepEqual(move([pen], 'side', 'stacked')[0], { ...pen, points: [{ x: 101, y: 10 }, { x: 140, y: 10 }] });
   // Shrunk panels shrink their marks.
   const half = compareGeometry([{ width: 200, height: 400 }, size], 'side');
   assert.deepEqual(placeShapes([circle], half.placements[0])[0], { ...circle, from: { x: 5, y: 10 }, to: { x: 15, y: 20 } });
@@ -233,7 +236,7 @@ test('marks on a compare still keep the size they had on the picture alone', () 
 
 const angle = (...points: [number, number][]): Shape => ({ tool: 'angle', colour: red, points: points.map(([x, y]) => ({ x, y })) });
 
-test('an angle reads 0°, 90° and 180° at its middle point, either way round, and the same in both compare layouts', () => {
+test('an angle reads 0°, 90° and 180° at its middle point, either way round, and the same in every compare layout', () => {
   const cases: [Shape, number][] = [
     [angle([100, 50], [50, 50], [90, 50]), 0],
     [angle([50, 10], [50, 50], [90, 50]), 90],
@@ -246,13 +249,13 @@ test('an angle reads 0°, 90° and 180° at its middle point, either way round, 
   for (const [shape, degrees] of cases) {
     assert.ok(Math.abs(angleDegrees((shape as { points: { x: number; y: number }[] }).points) - degrees) < 1e-9);
     let marks: Shape[] = [];
-    let from = compareGeometry(panels, 'side').placements;
-    marks = [...placeShapes([shape], from[0]), ...placeShapes([shape], from[1])];
-    for (const layout of ['side', 'stacked', 'side'] as const) {
-      const geometry = compareGeometry(panels, layout);
-      marks = moveShapes(marks, from, geometry.placements);
-      from = geometry.placements;
-      assert.deepEqual(stillAngles(marks, { ...geometry, compare: { layout, panels } }), [[degrees], [degrees]], layout);
+    let from = pair(panels, 'side');
+    marks = [...placeShapes([shape], from.placements[0]), ...placeShapes([shape], from.placements[1])];
+    for (const layout of ['side', 'stacked', 'overlay', 'side'] as const) {
+      const still = pair(panels, layout);
+      marks = carryShapes(ruler, marks, from, still);
+      from = still;
+      assert.deepEqual(stillAngles(marks, still), [[degrees], [degrees]], layout);
     }
   }
 });
@@ -268,11 +271,11 @@ test('an angle belongs to the picture its middle point is in, and the difference
   assert.equal(angleDifference([[], [90]]), null);
   assert.equal(angleDifference([[90]]), null);
   // It moves with the joint it measures.
-  const stacked = compareGeometry(panels, 'stacked');
-  assert.deepEqual(moveShapes([right], still.placements, stacked.placements)[0], angle([-12, 252], [48, 252], [48, 212]));
+  const stacked = pair(panels, 'stacked');
+  assert.deepEqual(carryShapes(ruler, [right], still, stacked)[0], angle([-12, 252], [48, 252], [48, 212]));
   // A spotlight goes with its middle, whichever corner it was drawn from.
   const spotlight: Shape = { tool: 'spotlight', colour: red, from: { x: 122, y: 90 }, to: { x: 42, y: 10 } };
-  assert.deepEqual(moveShapes([spotlight], still.placements, stacked.placements)[0], spotlight);
+  assert.deepEqual(carryShapes(ruler, [spotlight], still, stacked)[0], spotlight);
 });
 
 test("an angle's degrees sit outside it and inside its picture", () => {
@@ -323,8 +326,7 @@ test('Shift keeps a line vertical, horizontal or at 45°, as long as the pointer
 
 test('every kind of mark can be picked, moved and reshaped', () => {
   const still = { width: 300, height: 300 };
-  // Ten pixels a letter, whatever the font.
-  const context = { font: '', measureText: (text: string) => ({ width: text.length * 10 * parseFloat(context.font.split(' ')[1]) / 21 }) } as never as Parameters<typeof markHandles>[0] & { font: string };
+  const context = ruler;
   const spotlight: Shape = { tool: 'spotlight', colour: red, from: { x: 0, y: 0 }, to: { x: 280, y: 280 } };
   const circle: Shape = { tool: 'ellipse', colour: red, from: { x: 40, y: 40 }, to: { x: 140, y: 140 } };
   const text: Shape = { tool: 'text', colour: red, at: { x: 200, y: 250 }, text: 'Knee' };
@@ -393,6 +395,80 @@ test('an angle reads at 12 pixels on a phone, even in two landscape pictures sid
   assert.ok(angleLabels(still).font / still.width * 360 >= 11.9);
   // One picture's are the size of its other text.
   assert.equal(angleLabels(panels[0]).font, markupScale(panels[0]).font);
+});
+
+// Issue #86: one still over the other.
+
+const phone = { width: 1080, height: 1920 }, landscape = { width: 640, height: 360 };
+const over = (panels: readonly ComparePanel[], top: Partial<TopStill>) => pair([panels[0], { ...panels[1], top: { ...TOP_STILL, ...top } }], 'overlay');
+
+test('an overlay is the size of its first still, with the second fitted inside it whatever its size or orientation', () => {
+  const upright = over([phone, landscape], {});
+  assert.deepEqual([upright.width, upright.height], [1080, 1920]);
+  assert.deepEqual(upright.placements[1], { x: 0, y: 656.25, width: 1080, height: 607.5, scale: 1.6875, flip: false });
+  assert.deepEqual(over([landscape, phone], {}).placements[1], { x: 218.75, y: 0, width: 202.5, height: 360, scale: 0.1875, flip: false });
+  // Marks are the size they are on the first still alone.
+  assert.deepEqual(compareMarkSize([phone, landscape], 'overlay'), upright.placements[0]);
+});
+
+test('marks stay on their own still through an overlay, moved, resized and flipped with it, and come back exactly', () => {
+  const circle: Shape = { tool: 'ellipse', colour: red, from: { x: 10, y: 20 }, to: { x: 30, y: 40 } };
+  const label: Shape = { tool: 'text', colour: red, at: { x: 500, y: 100 }, text: 'Knee' };
+  const close = (actual: unknown, expected: unknown) => assert.deepEqual(JSON.parse(JSON.stringify(actual), (_key, value) => typeof value === 'number' ? Math.round(value * 1e6) / 1e6 : value), JSON.parse(JSON.stringify(expected), (_key, value) => typeof value === 'number' ? Math.round(value * 1e6) / 1e6 : value));
+  for (const panels of [[phone, phone], [phone, landscape], [landscape, phone]]) {
+    for (const layout of ['side', 'stacked'] as const) {
+      const apart = pair(panels, layout);
+      const placed = [...placeShapes([circle], apart.placements[0]), ...placeShapes([circle, label], apart.placements[1])];
+      const plain = over(panels, {}), adjusted = over(panels, { x: 40, y: -30, scale: 1.5, flip: true });
+      const laid = carryShapes(ruler, placed, apart, plain);
+      assert.deepEqual(laid.map(shape => shape.panel), [undefined, 1, 1]);
+      const [first, second] = carryShapes(ruler, laid, plain, adjusted);
+      close(first, laid[0]);
+      // Flipped, the circle is as far from the second still's right edge as it was from its left.
+      const { x, width, scale } = adjusted.placements[1];
+      close((second as typeof circle).from.x, x + width - 10 * scale);
+      close(carryShapes(ruler, carryShapes(ruler, laid, plain, adjusted), adjusted, apart), placed);
+    }
+  }
+});
+
+test('a mark drawn on an overlay is the first still\'s, and so is one dragged clear of the second', () => {
+  const small = over([phone, phone], { x: 300, y: 500, scale: 0.4 });
+  const apart = pair([phone, phone], 'side');
+  const drawn: Shape = { tool: 'line', colour: red, from: { x: 700, y: 1500 }, to: { x: 900, y: 1500 } };
+  assert.deepEqual(carryShapes(ruler, [drawn, { ...drawn, panel: 1 }, { ...moveMark(drawn, -600, -1200), panel: 1 }], small, apart).map(shape => (shape as typeof drawn).from.x > phone.width), [false, true, false]);
+  // Out of the picture with its still, a mark is kept and known to be out of sight.
+  const [away] = carryShapes(ruler, [{ ...drawn, panel: 1 }], over([phone, phone], {}), over([phone, phone], { x: 540 }));
+  assert.equal(isSeen(ruler, away, small), false);
+  assert.equal(isSeen(ruler, drawn, small), true);
+});
+
+test('the top still can be moved and resized, and never out of reach', () => {
+  const still = over([phone, phone], {});
+  assert.deepEqual(moveTop(TOP_STILL, 5000, -20, phone), { ...TOP_STILL, x: 540, y: -20 });
+  // A corner dragged half of the way to the middle halves it.
+  assert.equal(resizeTop(still, 2, -270, -480).scale, 0.5);
+  assert.equal(resizeTop(still, 0, 5000, 5000).scale, 0.2);
+  assert.equal(resizeTop(still, 0, -50000, -50000).scale, 5);
+  assert.deepEqual(topHandles(over([phone, phone], { scale: 2 }), 8), [{ x: 8, y: 8 }, { x: 1072, y: 8 }, { x: 1072, y: 1912 }, { x: 8, y: 1912 }]);
+});
+
+test('an overlay names its stills, and warns when one is flipped', () => {
+  const frames = [{ ...landscape, timeMs: 83 }, { ...landscape, timeMs: 1016 }];
+  const panels = overlayPanels(frames);
+  assert.deepEqual(panels.map(panel => panel.tag), ['0:00.08', '0:01.01']);
+  assert.equal(overlayPanels([frames[0], { ...landscape, timeMs: null }])[1].tag, 'Demo');
+  // What the coach set before is kept.
+  assert.deepEqual(overlayPanels(panels.map(panel => ({ ...panel, tag: '', tint: false }))).map(panel => [panel.tag, panel.tint]), [['', false], ['', false]]);
+  const written: string[] = [];
+  const context = new Proxy({ canvas: landscape, measureText: () => ({ width: 50 }), fillText: (text: string) => written.push(text) }, { get: (target, key) => key in target ? target[key as keyof typeof target] : () => undefined }) as never;
+  drawStill(context, [], { ...landscape, compare: { layout: 'overlay', panels } });
+  drawStill(context, [], { ...landscape, compare: { layout: 'side', panels } });
+  assert.deepEqual(written, ['0:00.08', '0:01.01']);
+  const flipped = [frames[0], { ...frames[1], top: { ...TOP_STILL, flip: true } }];
+  assert.match(compareCaution(flipped, false, true)!, /flipped/);
+  // Side by side, neither is.
+  assert.equal(compareCaution(flipped, false), null);
 });
 
 test('two clicks on one spot make no angle, and a flat spotlight is no mark', () => {
