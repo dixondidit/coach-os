@@ -51,7 +51,8 @@ async function setup(request: APIRequestContext) {
       await numberedFootage(path.join(archiveDir, `${messageId}.mp4`), { fps: FPS, seconds: 3 });
       return { messageId, conversationId: thread };
     },
-    async command(name: string, messageId: string, ...args: string[]) {
+    async command(name: string, messageId: string, ...args: string[]): Promise<any> {
+      if (name === 'brief') args.push('--stream-uid', (await this.command('facts', messageId)).streamUid);
       const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', 'src/scripts/client-videos.ts', name, '--email', email, '--message', messageId, ...args, '--url', coachOs], { cwd: path.join('tools', 'coach-os') });
       return JSON.parse(stdout);
     },

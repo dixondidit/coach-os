@@ -17,6 +17,7 @@
  *   withdraw --email E --message ID       take back an agent's suggestions
  *   facts --email E --message ID          what a review brief is written from
  *   brief --email E --message ID          the coach's private brief; replaces the last one
+ *         --stream-uid UID                the footage it was written from, as facts gives it
  *         --question T | --no-question    what the client asked, in one line
  *         [--pain QUOTE ...]              copied from what the client wrote with this video
  *         [--exercise NAME | --workout DATE --occurrence ID [--set N [--side left|right]]]   when none is attached
@@ -56,7 +57,7 @@ const USAGE = `Usage: client:videos list [--email E]
        client:videos suggest --email E --message ID [--still "SECONDS REASON" ...] [--pair "SECONDS,SECONDS REASON" ...] [--save-to DIR] [--dry-run]
        client:videos withdraw --email E --message ID [--dry-run]
        client:videos facts --email E --message ID
-       client:videos brief --email E --message ID (--question TEXT | --no-question) [--pain QUOTE ...]
+       client:videos brief --email E --message ID --stream-uid UID (--question TEXT | --no-question) [--pain QUOTE ...]
                      [--exercise NAME | --workout DATE --occurrence ID [--set N [--side left|right]]]
                      [--rep SECONDS ...] [--check "SECONDS PLACE" ...] [--save-to DIR] [--dry-run]
        (add --url U for a local dev server)
@@ -73,7 +74,7 @@ const FLAGS = {
   suggest: ['email', 'message', 'still', 'pair', 'save-to', 'dry-run', 'url'],
   withdraw: ['email', 'message', 'dry-run', 'url'],
   facts: ['email', 'message', 'url'],
-  brief: ['email', 'message', 'question', 'no-question', 'pain', 'exercise', 'workout', 'occurrence', 'set', 'side', 'rep', 'check', 'save-to', 'dry-run', 'url'],
+  brief: ['email', 'message', 'stream-uid', 'question', 'no-question', 'pain', 'exercise', 'workout', 'occurrence', 'set', 'side', 'rep', 'check', 'save-to', 'dry-run', 'url'],
 };
 
 function seconds(value: string, flag: string): number {
@@ -108,12 +109,12 @@ async function main() {
   const { values } = parseArgs({ args: rest, options: {
     email: string, message: string, start: string, end: string, 'save-to': string, url: string, out: string, count: string,
     at: { ...string, multiple: true }, still: { ...string, multiple: true }, pair: { ...string, multiple: true },
-    question: string, 'no-question': { type: 'boolean' }, pain: { ...string, multiple: true }, exercise: string, workout: string, occurrence: string, set: string, side: string,
+    'stream-uid': string, question: string, 'no-question': { type: 'boolean' }, pain: { ...string, multiple: true }, exercise: string, workout: string, occurrence: string, set: string, side: string,
     rep: { ...string, multiple: true }, check: { ...string, multiple: true }, 'dry-run': { type: 'boolean' },
   } });
   const unused = Object.keys(values).find(name => !FLAGS[command as keyof typeof FLAGS].includes(name));
   if (unused) throw new Error(`${command} does not take --${unused}`);
-  const required = (name: 'email' | 'message' | 'start' | 'out') => {
+  const required = (name: 'email' | 'message' | 'start' | 'out' | 'stream-uid') => {
     const value = values[name];
     if (!value) throw new Error(`--${name} is required`);
     return value;
@@ -134,7 +135,7 @@ async function main() {
     if (values.side !== undefined && values.side !== 'left' && values.side !== 'right') throw new Error('--side is left or right');
     const round = values.set === undefined ? null : Number(values.set);
     if (round !== null && !(Number.isInteger(round) && round >= 1)) throw new Error('--set is a whole number from 1');
-    result = await writeBrief(deps, ref(), {
+    result = await writeBrief(deps, ref(), required('stream-uid'), {
       question: values.question ?? null,
       pain: values.pain ?? [],
       exercise: values.exercise !== undefined ? { mode: 'exercise', name: values.exercise }

@@ -174,9 +174,10 @@ export type BriefIdeas = Pick<BriefInput, 'question' | 'pain' | 'exercise'> & { 
 /**
  * Writes the review brief of a video, replacing the one there. Times are
  * checked against the archive copy and moved to the middle of their frame, like
- * stills. What the coach has dismissed is not shown again.
+ * stills. What the coach has dismissed is not shown again. `streamUid` names
+ * the footage the agent read, so its times never land on a replacement.
  */
-export async function writeBrief(deps: VideosDeps, ref: VideoRef, { reps, checks, ...rest }: BriefIdeas, options: { saveTo?: string; dryRun?: boolean } = {}) {
+export async function writeBrief(deps: VideosDeps, ref: VideoRef, streamUid: string, { reps, checks, ...rest }: BriefIdeas, options: { saveTo?: string; dryRun?: boolean } = {}) {
   let toMs = (seconds: number) => Math.round(seconds * 1000);
   if (reps.length || checks.length) {
     // Asked first, so with briefs off nothing is archived for one.
@@ -186,6 +187,6 @@ export async function writeBrief(deps: VideosDeps, ref: VideoRef, { reps, checks
     toMs = seconds => Math.round(frameOnScreen(frames, seconds).seconds * 1000);
   }
   const brief: BriefInput = { ...rest, repsMs: reps.map(toMs), checks: checks.map(({ seconds, place }) => ({ timeMs: toMs(seconds), place })) };
-  const stored = await (await post(deps, ref, 'brief', { action: 'write', brief, dryRun: options.dryRun === true })).json() as { brief: VideoBrief | null; dismissed: boolean };
+  const stored = await (await post(deps, ref, 'brief', { action: 'write', streamUid, brief, dryRun: options.dryRun === true })).json() as { brief: VideoBrief | null; dismissed: boolean };
   return { action: 'brief' as const, ...ref, ...stored, ...(options.dryRun ? { dryRun: true } : {}) };
 }

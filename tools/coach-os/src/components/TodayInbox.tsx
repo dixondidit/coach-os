@@ -5,7 +5,7 @@ import { workspaceHref, type QueueItem, type QueueKind } from '../lib/todayDashb
 import AttentionSignal from './AttentionSignal';
 
 type Thread = { id: string; title: string; video: string | null; unread: number };
-type WaitingVideo = { messageId: string; conversationId: string; note: string; brief: VideoBrief | null };
+type WaitingVideo = { messageId: string; conversationId: string; note: string; answered: boolean; brief: VideoBrief | null };
 type Client = { email: string; name: string };
 const actions: Record<QueueKind, string> = {
   'session-failed': 'Open failure', 'session-review': 'Review recap', 'follow-ups': 'Follow up',
@@ -43,7 +43,7 @@ export default function TodayInbox({ clients, queue }: { clients: Client[]; queu
 
   // Each waiting video has its own place in the order, also when a conversation holds several.
   const byClient = clients.map(({ email, name }) => (results[email] ?? []).flatMap(thread => {
-    const videos = thread.video ? waiting.map((video, rank) => ({ video, rank })).filter(({ video }) => video.conversationId === thread.id) : [];
+    const videos = thread.video ? waiting.map((video, rank) => ({ video, rank })).filter(({ video }) => video.conversationId === thread.id && !video.answered) : [];
     const row = (messageId: string | null, rank: number, first: boolean, words: string) => ({ rank, item: {
       kind: thread.video ? 'video-review' : 'feedback-unread',
       who: name,
@@ -53,7 +53,7 @@ export default function TodayInbox({ clients, queue }: { clients: Client[]; queu
       words,
     } satisfies QueueItem & { words: string } });
     if (!videos.length) return [row(thread.video, Infinity, true, '')];
-    return videos.map(({ video, rank }, index) => row(video.messageId, rank, index === 0, reportedPain(video).join(' ') || (videos.length > 1 ? video.note : '')));
+    return videos.map(({ video, rank }, index) => row(video.messageId, rank, index === 0, reportedPain(video).join(' ') || (videos.length > 1 && video.note !== thread.title ? video.note : '')));
   }));
   const ranked = byClient.flat();
   const videos = ranked.filter(({ item }) => item.kind === 'video-review').sort((a, b) => a.rank === b.rank ? 0 : a.rank - b.rank);

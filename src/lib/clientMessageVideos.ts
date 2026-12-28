@@ -408,6 +408,8 @@ export type ReviewVideo = {
   archivedAt: number | null;
   /** The coach has not opened the thread since it arrived. */
   unread: boolean;
+  /** The coach has written in the thread since it arrived. */
+  answered: boolean;
 };
 const REVIEW_LIST_LIMIT = 200;
 
@@ -421,7 +423,8 @@ export async function listClientVideosForReview(db: D1Database, options: { email
   const { email, messageId } = options;
   const result = await db.prepare(`SELECT v.message_id AS messageId, v.stream_uid AS streamUid, v.client_email AS clientEmail, c.id AS conversationId, c.title AS conversationTitle,
       COALESCE(NULLIF(v.exercise_name, ''), c.exercise_name) AS exerciseName, m.body AS note, m.created_at AS sentAt,
-      v.duration_seconds AS durationSeconds, v.archived_at AS archivedAt, m.created_at > c.coach_read_at AS unread
+      v.duration_seconds AS durationSeconds, v.archived_at AS archivedAt, m.created_at > c.coach_read_at AS unread,
+      EXISTS (SELECT 1 FROM client_messages reply WHERE reply.conversation_id = c.id AND reply.sender = 'coach' AND reply.created_at > m.created_at) AS answered
     FROM client_message_videos v
     JOIN client_messages m ON m.id = v.message_id AND m.sender = 'client'
     JOIN client_conversations c ON c.id = m.conversation_id AND c.client_email = v.client_email
@@ -429,8 +432,8 @@ export async function listClientVideosForReview(db: D1Database, options: { email
       AND ${messageId ? 'v.message_id = ?' : `c.addressed_at IS NULL AND ${activeClientCondition('v.client_email')}`}${email ? ' AND v.client_email = ?' : ''}
     ORDER BY m.created_at DESC, m.id DESC LIMIT ${REVIEW_LIST_LIMIT + 1}`)
     .bind(options.now ?? Date.now(), ...(messageId ? [messageId] : []), ...(email ? [email] : []))
-    .all<Omit<ReviewVideo, 'unread'> & { unread: number }>();
-  const videos: ReviewVideo[] = result.results.slice(0, REVIEW_LIST_LIMIT).map(row => ({ ...row, unread: Boolean(row.unread) }));
+    .all<Omit<ReviewVideo, 'unread' | 'answered'> & { unread: number; answered: number }>();
+  const videos: ReviewVideo[] = result.results.slice(0, REVIEW_LIST_LIMIT).map(row => ({ ...row, unread: Boolean(row.unread), answered: Boolean(row.answered) }));
   return { videos, hasMore: result.results.length > REVIEW_LIST_LIMIT };
 }
 

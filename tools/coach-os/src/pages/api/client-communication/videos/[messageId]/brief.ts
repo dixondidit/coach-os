@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from 'astro';
-import { inTheirWords, painIn, type BriefFacts, type BriefSource, type SuggestedExercise } from '../../../../../../../../src/lib/videoBriefs';
+import { deniesPain, inTheirWords, painIn, type BriefFacts, type BriefSource, type SuggestedExercise } from '../../../../../../../../src/lib/videoBriefs';
 import { formatVideoSetLabel } from '../../../../../../../../src/lib/clientVideoViews';
 import { clientVideoEmail, isClientVideoMessageId } from '../../../../../lib/clientVideoArchive';
 import { LibraryApiError } from '../../../../../lib/libraryApi';
@@ -16,11 +16,11 @@ import { parseBrief, type BriefInput } from '../../../../../lib/videoBriefStore'
  * `{ exercise, previous }`. With `?for=agent` it answers everything a brief is
  * written from. POST takes:
  *
- *   { action: 'write', brief, dryRun? }   an agent's; replaces its last one
+ *   { action: 'write', streamUid, brief, dryRun? }   an agent's, on the footage it read; replaces its last one
  *   { action: 'dismiss', streamUid, lines }   the coach's, on that footage; a line's name, or `all`
  *
  * An agent's two requests are refused unless this coach has turned briefs on.
- * The Worker is asked last before a brief is stored, so none is kept for a
+ * The Worker is asked once more after a brief is stored, so none is kept for a
  * client erased in the meantime, and pain must be quoted from what the client
  * wrote.
  */
@@ -61,6 +61,7 @@ function pain(quotes: string[], { messageId, thread }: BriefSource): string[] {
   const quoted = quotes.map(quote => {
     for (const { body } of words) {
       const found = inTheirWords(body, quote);
+      if (found && deniesPain(found)) throw new SessionValidationError(`The client says there is no pain there: "${found}"`);
       if (found) return found;
     }
     throw new SessionValidationError('Quote pain in the client\'s own words, exactly as they wrote them with this video');
@@ -94,16 +95,26 @@ export const POST: APIRoute = async (context) => {
         const given = parseBrief(body.brief);
         const times = [...given.repsMs, ...given.checks.map(({ timeMs }) => timeMs)];
         const archived = times.length ? await archivedSeconds(email, messageId) : null;
-        // Asked last, so nothing is stored for a client erased in the meantime.
         const source = await briefSource(email, messageId);
+        if (body.streamUid !== source.streamUid) throw new SessionValidationError('This video is not the footage the brief was written from. Run facts again');
         requireInside(times, archived ?? source.durationSeconds);
-        return sessionResponse(videoBriefs.write(email, messageId, source.streamUid, {
+        const dryRun = body.dryRun === true;
+        const stored = videoBriefs.write(email, messageId, source.streamUid, {
           question: given.question,
           pain: pain(given.pain, source),
           exercise: suggestion(given.exercise, source),
           repsMs: [...given.repsMs].sort((a, b) => a - b),
           checks: [...given.checks].sort((a, b) => a.timeMs - b.timeMs),
-        }, { dryRun: body.dryRun === true }));
+        }, { dryRun });
+        // Erasing clears the Worker first and this machine after, so a client erased while this ran is gone from the Worker by now.
+        if (!dryRun) {
+          try { await briefSource(email, messageId); }
+          catch (error) {
+            if (error instanceof LibraryApiError && error.status === 404) videoBriefs.remove(email, messageId);
+            throw error;
+          }
+        }
+        return sessionResponse(stored);
       }
       case 'dismiss': return sessionResponse({ brief: videoBriefs.dismiss(email, messageId, body.streamUid, body.lines) });
       default: throw new SessionValidationError('Unknown brief action');

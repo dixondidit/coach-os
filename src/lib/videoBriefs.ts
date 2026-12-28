@@ -20,6 +20,9 @@ export type VideoBrief = {
   repsMs: number[];
   /** Places to look, never findings. */
   checks: { timeMs: number; place: string }[];
+  /** Whether it held a question and pain when it was written. A dismissal leaves these, so it does not move the video in the order. */
+  asks: boolean;
+  hurts: boolean;
   /** The lines the coach is done with, as `briefLine` names them. */
   dismissed: string[];
   preparedAt: number;
@@ -90,6 +93,9 @@ const sentences = (text: string) => text.split(/(?<=[.!?…])\s+|\n+/).map(oneLi
 /** The sentences in which a client says something hurts, as they wrote them. */
 export const painIn = (text: string) => sentences(text).filter(sentence => NOT_PAIN_FREE.test(sentence) || PAIN_WORD.test(sentence.replace(NO_PAIN, ' ')));
 
+/** Whether these words name pain only to say there is none. */
+export const deniesPain = (text: string) => PAIN_WORD.test(text) && !painIn(text).length;
+
 /** The whole sentences of `text` that hold `quote`, so a few words never lose the "not" before them. Null when the client did not write it. */
 export function inTheirWords(text: string, quote: string): string | null {
   const wanted = oneLine(quote);
@@ -118,14 +124,12 @@ const PLACE_TO_LOOK = new RegExp(`^${NAMED}(?:(?:\\s*,\\s*|\\s+(?:at|of|in|on|du
  */
 export const isPlaceToLook = (place: string) => PLACE_TO_LOOK.test(place.trim());
 
-type Waiting = { messageId: string; note: string; sentAt: number; brief: VideoBrief | null };
 /** Reported pain on a waiting video: from its brief, or from the note sent with it. */
-export const reportedPain = ({ brief, note }: Pick<Waiting, 'brief' | 'note'>) => brief ? brief.pain : painIn(note);
-const asks = ({ brief, note }: Waiting) => brief && brief.question !== undefined ? brief.question !== null : note.includes('?');
+export const reportedPain = ({ brief, note }: { brief: VideoBrief | null; note: string }) => brief ? brief.pain : painIn(note);
+/** What puts a video first when no brief says so: its own note. */
+export const noteSignals = (note: string) => ({ asks: note.includes('?'), hurts: painIn(note).length > 0 });
 
-/** Waiting videos in the order to answer them: a direct question, then reported pain, then the longest wait. */
-export function inReviewOrder<T extends Waiting>(videos: readonly T[]): T[] {
-  return videos.map(video => ({ video, asks: asks(video), pain: reportedPain(video).length > 0 }))
-    .sort((a, b) => Number(b.asks) - Number(a.asks) || Number(b.pain) - Number(a.pain) || a.video.sentAt - b.video.sentAt || (a.video.messageId < b.video.messageId ? -1 : 1))
-    .map(({ video }) => video);
+/** Waiting videos in the order to answer them: a direct question, then reported pain, then the longest wait. Those the coach has written after come last. */
+export function inReviewOrder<T extends { messageId: string; sentAt: number; answered: boolean; asks: boolean; hurts: boolean }>(videos: readonly T[]): T[] {
+  return [...videos].sort((a, b) => Number(a.answered) - Number(b.answered) || Number(b.asks) - Number(a.asks) || Number(b.hurts) - Number(a.hurts) || a.sentAt - b.sentAt || (a.messageId < b.messageId ? -1 : 1));
 }

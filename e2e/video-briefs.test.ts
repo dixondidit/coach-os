@@ -10,9 +10,9 @@ import { communicationGet } from '../src/lib/communicationRoute';
 import { listClientVideosForReview, setClientVideoContext } from '../src/lib/clientMessageVideos';
 import { clientVideoBriefSource } from '../src/lib/clientVideoBriefSource';
 import { CommunicationError } from '../src/lib/clientCommunication';
-import { inReviewOrder, inTheirWords, isPlaceToLook, painIn, type VideoBrief } from '../src/lib/videoBriefs';
+import { inReviewOrder, inTheirWords, isPlaceToLook, noteSignals, painIn, type VideoBrief } from '../src/lib/videoBriefs';
 import { eraseLocalClient } from '../tools/coach-os/src/lib/clientErasure';
-import { briefSource, listVideos, writeBrief, type BriefIdeas, type VideosDeps } from '../tools/coach-os/src/lib/clientVideosClient';
+import { briefSource, listVideos, writeBrief as writeBriefOf, type BriefIdeas, type VideoRef, type VideosDeps } from '../tools/coach-os/src/lib/clientVideosClient';
 import { getSessionStore } from '../tools/coach-os/src/lib/sessionRoute';
 import { GET as threadGET } from '../tools/coach-os/src/pages/api/client-communication';
 import { GET as briefGET, POST as briefPOST } from '../tools/coach-os/src/pages/api/client-communication/videos/[messageId]/brief';
@@ -51,6 +51,15 @@ const squat = (date: string, occurrenceId: string) => ({ date, title: 'Lower A',
 ] }] });
 sql.prepare('INSERT INTO client_plans (email, data) VALUES (?, ?)').run(CLIENT, JSON.stringify({ trainingPlan: [squat(lastWeek, 'squat-1'), squat(today, 'squat-2')] }));
 
+/** What happens once, between the Worker reading a video and Coach OS hearing about it. */
+let meanwhile: (() => void) | null = null;
+async function answered<T>(reading: Promise<T>): Promise<T> {
+  const read = await reading;
+  const happens = meanwhile;
+  meanwhile = null;
+  happens?.();
+  return read;
+}
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: RequestInfo | URL) => {
   const url = new URL(String(input));
@@ -59,7 +68,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   if (url.pathname === '/api/admin/communication') return Response.json(await communicationGet(d1(sql), email, 'coach', url));
   assert.equal(url.pathname, '/api/admin/communication/videos');
   try {
-    return Response.json(filter === 'brief' ? await clientVideoBriefSource(d1(sql), email, messageId) : await listClientVideosForReview(d1(sql), { email, messageId }));
+    return Response.json(filter === 'brief' ? await answered( clientVideoBriefSource(d1(sql), email, messageId)) : await listClientVideosForReview(d1(sql), { email, messageId }));
   } catch (error) {
     if (error instanceof CommunicationError) return Response.json({ error: error.message }, { status: error.status });
     throw error;
@@ -95,6 +104,9 @@ function video(n: number, conversationId: string, note: string, sentAt: number) 
     VALUES (?, ?, ?, 'ready', 100, 3, ?, ?, ?)`).run(id(n), `uid-${n}`, CLIENT, sentAt, sentAt, NOW + 80 * DAY);
   return { email: CLIENT, messageId: id(n) };
 }
+/** Written from the footage that is there now. */
+const writeBrief = (to: VideosDeps, ref: VideoRef, ideas: BriefIdeas, options?: { dryRun?: boolean }) =>
+  writeBriefOf(to, ref, String(sql.prepare('SELECT stream_uid FROM client_message_videos WHERE message_id = ?').get(ref.messageId)?.stream_uid), ideas, options);
 const nothing: BriefIdeas = { question: null, pain: [], exercise: null, reps: [], checks: [] };
 const path = (n: number) => `/api/client-communication/videos/${id(n)}/brief?email=${encodeURIComponent(CLIENT)}`;
 const facts = async (n: number) => (await call(path(n))).json();
@@ -222,12 +234,16 @@ test('with no exercise attached one is suggested from the workouts, and only the
 });
 
 test('waiting videos go by a direct question, reported pain, then the longest wait, with pain as the client wrote it', async () => {
-  assert.deepEqual((await listVideos(deps, CLIENT)).videos.map(({ messageId }) => messageId), [id(4), id(3), id(1), id(5)]);
-  const waiting = (messageId: string, note: string, sentAt: number, brief: Partial<VideoBrief> | null = null) => ({ messageId, note, sentAt, brief: brief && { pain: [], exercise: null, repsMs: [], checks: [], dismissed: [], preparedAt: 1, ...brief } });
+  // The coach has written after 1, 3 and 4. The brief of 3 asked and named pain, though all of it is dismissed.
+  assert.deepEqual((await listVideos(deps, CLIENT)).videos.map(({ messageId, answered }) => [messageId, answered]), [[id(5), false], [id(3), true], [id(4), true], [id(1), true]]);
+  await assert.rejects(writeBrief(deps, loose, { ...nothing, pain: ['pain today'] }), /no pain there/);
+  // The question is in the brief alone. Dismissing it, or all of it, does not move the video.
+  await writeBrief(deps, loose, { ...nothing, question: 'Is this right?' });
+  for (const line of ['question', 'all']) { await dismiss(5, line); assert.equal((await listed(5)).asks, true); }
+  const waiting = (messageId: string, note: string, sentAt: number, answered = false) => ({ messageId, sentAt, answered, ...noteSignals(note) });
   assert.deepEqual(inReviewOrder([
-    waiting('old', 'Set 1', 1), waiting('newer-pain', '', 3, { question: null, pain: ['Hip aches.'] }), waiting('older-pain', 'My hip aches.', 2),
-    waiting('asks-in-brief', 'Set 2', 5, { question: 'Is it deep enough?' }), waiting('asks', 'ok?', 6), waiting('both', 'My hip aches. Why?', 7), waiting('no-question', 'ready?! go', 0, { question: null }),
-  ]).map(({ messageId }) => messageId), ['both', 'asks-in-brief', 'asks', 'older-pain', 'newer-pain', 'no-question', 'old']);
+    waiting('old', 'Set 1', 1), waiting('answered', 'My hip aches. Why?', 0, true), waiting('newer-pain', 'Hip aches.', 3), waiting('older-pain', 'My hip aches.', 2), waiting('asks', 'ok?', 6), waiting('both', 'My hip aches. Why?', 7),
+  ]).map(({ messageId }) => messageId), ['both', 'asks', 'older-pain', 'newer-pain', 'old', 'answered']);
   assert.deepEqual(painIn('Felt great, no knee pain. It didn’t hurt.\nBut my hip was sore after!'), ['But my hip was sore after!']);
   for (const fine of ['I did not feel any knee pain.', 'No lower back pain or numbness', 'It never hurts', 'Pain-free today']) assert.deepEqual(painIn(fine), [], fine);
   for (const hurts of ['I did not sleep and my knee hurts', 'No it hurts', 'Still not pain free', 'No pain but sore', 'It is not my knee, my hip aches']) assert.deepEqual(painIn(hurts), [hurts]);
@@ -238,6 +254,7 @@ test('a brief is not shown for footage that replaced what it was written about',
   await dismiss(4, 'question');
   sql.prepare("UPDATE client_message_videos SET stream_uid = 'uid-new' WHERE message_id = ?").run(id(4));
   assert.deepEqual([await inThread('today', 4), (await listed(4)).brief], [null, null]);
+  await assert.rejects(writeBriefOf(deps, second, 'uid-4', { ...nothing, question: 'From the old footage?' }), /not the footage/);
   // Written again, nothing dismissed on the old footage is missing, nor what a page still showing it dismisses.
   assert.equal((await writeBrief(deps, second, { ...nothing, question: 'And now?' })).brief!.question, 'And now?');
   assert.equal(await dismiss(4, 'all'), null);
@@ -264,10 +281,12 @@ test('no brief is in what the client app gets, and erasing the client removes ev
 
   const erase = (execute: boolean) => eraseLocalClient({ coachDbPath: join(dataDir, 'none.db'), sessionDataDir: dataDir, clientFilesDir: join(dataDir, 'none'), followUpsDir: join(dataDir, 'none'), email: CLIENT, execute })
     .find(({ place }) => place === 'sessions.sqlite client_video_briefs')?.count;
-  assert.equal(erase(true), 3);
-  // Neither a page left open nor an agent part-way through brings one back.
-  assert.equal(await dismissOn('uid-new', 4, 'question'), null);
-  for (const table of ['client_message_images', 'client_message_videos', 'client_messages', 'client_conversations']) sql.exec(`DELETE FROM ${table}`);
+  const gone = () => { for (const table of ['client_message_images', 'client_message_videos', 'client_messages', 'client_conversations']) sql.exec(`DELETE FROM ${table}`); };
+  // Erased while a brief is on its way: nothing is left of it.
+  meanwhile = () => { gone(); assert.equal(erase(true), 3); };
   await assert.rejects(writeBrief(deps, second, { ...nothing, question: 'Late' }), /no such video/);
+  assert.equal(erase(false), undefined);
+  // Nor does a page left open bring one back.
+  assert.equal(await dismissOn('uid-new', 4, 'question'), null);
   assert.equal(erase(false), undefined);
 });

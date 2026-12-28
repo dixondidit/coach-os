@@ -135,7 +135,7 @@ test('a full client:videos run lists, archives and marks a video, and leaves eve
   assert.equal(listed.hasMore, false);
   const { sentAt, ...video } = listed.videos[0];
   assert.equal(typeof sentAt, 'number');
-  assert.deepEqual(video, { messageId, streamUid: 'uid-1', clientEmail: CLIENT, conversationId: 'conversation-1', conversationTitle: 'Goblet squat', exerciseName: 'Goblet squat', note: 'How is my depth?', durationSeconds: 10, archivedAt: null, unread: true, marks: null, suggestions: [], brief: null, briefDismissed: false, path: null });
+  assert.deepEqual(video, { messageId, streamUid: 'uid-1', clientEmail: CLIENT, conversationId: 'conversation-1', conversationTitle: 'Goblet squat', exerciseName: 'Goblet squat', note: 'How is my depth?', durationSeconds: 10, archivedAt: null, unread: true, marks: null, suggestions: [], brief: null, briefDismissed: false, answered: false, asks: true, hurts: false, path: null });
 
   assert.deepEqual(await archiveVideo(deps, ref, { dryRun: true }), { action: 'archive', path: null, dryRun: true });
   assert.equal((await listVideos(deps, CLIENT)).videos[0].archivedAt, null);

@@ -73,22 +73,22 @@ export class VideoBriefStore {
     return row ? { streamUid: row.stream_uid, brief: { ...JSON.parse(row.content_json) as Omit<VideoBrief, 'preparedAt'>, preparedAt: row.prepared_at } } : null;
   }
 
-  /** The brief for this footage, and whether the coach has dismissed the whole of it. */
-  get(clientEmail: string, messageId: string, streamUid: string | undefined): { brief: VideoBrief | null; dismissed: boolean } {
+  /** The brief for this footage, whether the coach has dismissed the whole of it, and what it says about the order. */
+  get(clientEmail: string, messageId: string, streamUid: string | undefined): { brief: VideoBrief | null; dismissed: boolean; signals: Pick<VideoBrief, 'asks' | 'hurts'> | null } {
     const stored = this.read(validateClientEmail(clientEmail), parse(messageIdSchema, messageId));
-    if (!stored || stored.streamUid !== streamUid) return { brief: null, dismissed: false };
+    if (!stored || stored.streamUid !== streamUid) return { brief: null, dismissed: false, signals: null };
     const brief = withoutDismissed(stored.brief);
-    return { brief, dismissed: brief === null };
+    return { brief, dismissed: brief === null, signals: { asks: stored.brief.asks, hurts: stored.brief.hurts } };
   }
 
   /** Writes the brief, replacing the one there. What the coach dismissed stays dismissed, unless that was for other footage. */
-  write(clientEmail: string, messageId: string, streamUid: string, content: Omit<VideoBrief, 'dismissed' | 'preparedAt'>, options: { dryRun?: boolean } = {}): { brief: VideoBrief | null; dismissed: boolean } {
+  write(clientEmail: string, messageId: string, streamUid: string, content: Omit<VideoBrief, 'asks' | 'hurts' | 'dismissed' | 'preparedAt'>, options: { dryRun?: boolean } = {}): { brief: VideoBrief | null; dismissed: boolean } {
     const email = validateClientEmail(clientEmail);
     const id = parse(messageIdSchema, messageId);
     return this.db.transaction(() => {
       const before = this.read(email, id);
       const dismissed = before?.streamUid === streamUid ? before.brief.dismissed : [];
-      const next: VideoBrief = { ...content, dismissed, preparedAt: Date.now() };
+      const next: VideoBrief = { ...content, asks: Boolean(content.question), hurts: content.pain.length > 0, dismissed, preparedAt: Date.now() };
       const brief = withoutDismissed(next);
       if (!options.dryRun) this.save(email, id, streamUid, next);
       return { brief, dismissed: brief === null };
@@ -109,8 +109,13 @@ export class VideoBriefStore {
     }).immediate();
   }
 
+  /** For a client or video that is gone. */
+  remove(clientEmail: string, messageId: string) {
+    this.db.prepare('DELETE FROM client_video_briefs WHERE client_email = ? AND message_id = ?').run(validateClientEmail(clientEmail), parse(messageIdSchema, messageId));
+  }
+
   private save(email: string, id: string, streamUid: string, brief: VideoBrief) {
-    const { preparedAt, ...content } = withoutDismissed(brief) ?? { ...EMPTY, dismissed: [briefLine.all], preparedAt: brief.preparedAt };
+    const { preparedAt, ...content } = withoutDismissed(brief) ?? { ...EMPTY, asks: brief.asks, hurts: brief.hurts, dismissed: [briefLine.all], preparedAt: brief.preparedAt };
     this.db.prepare('INSERT INTO client_video_briefs (client_email, message_id, stream_uid, content_json, prepared_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET stream_uid = excluded.stream_uid, content_json = excluded.content_json, prepared_at = excluded.prepared_at')
       .run(email, id, streamUid, JSON.stringify(content), preparedAt);
   }

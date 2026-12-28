@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import type { ReviewVideo } from '../../../../src/lib/clientMessageVideos';
-import { inReviewOrder, type BriefSource, type VideoBrief } from '../../../../src/lib/videoBriefs';
+import { inReviewOrder, noteSignals, type BriefSource, type VideoBrief } from '../../../../src/lib/videoBriefs';
 import type { VideoMarks } from '../../../../src/lib/videoMarks';
 import type { VideoSuggestion } from '../../../../src/lib/videoSuggestions';
 import { clientVideoArchivePath, clientVideosDir } from './clientVideoArchive';
@@ -9,7 +9,7 @@ import { SessionValidationError } from './sessionReview';
 import { getSessionStore } from './sessionRoute';
 import { FfmpegMissingError, readVideoFrames } from './videoFrames';
 
-export type MarkedReviewVideo = ReviewVideo & { marks: VideoMarks | null; suggestions: VideoSuggestion[]; brief: VideoBrief | null; /** The coach is done with the whole brief: a new one is not shown. */ briefDismissed: boolean };
+export type MarkedReviewVideo = ReviewVideo & { marks: VideoMarks | null; suggestions: VideoSuggestion[]; brief: VideoBrief | null; /** The coach is done with the whole brief: a new one is not shown. */ briefDismissed: boolean; /** What puts it first: a direct question, then reported pain. */ asks: boolean; hurts: boolean };
 
 async function askWorker<T>(query: Record<string, string>): Promise<T | null> {
   const configured = process.env.COACH_OS_LIBRARY_API_URL;
@@ -34,8 +34,8 @@ export async function reviewVideos(filter: { email?: string | null; messageId?: 
   const { videoMarks, videoSuggestions, videoBriefs } = getSessionStore();
   const videos = payload.videos.map((video): MarkedReviewVideo => {
     const { clientEmail: email, messageId: id } = video;
-    const { brief, dismissed } = videoBriefs.get(email, id, video.streamUid);
-    return { ...video, marks: videoMarks.get(email, id), suggestions: videoSuggestions.list(email, id), brief, briefDismissed: dismissed };
+    const { brief, dismissed, signals } = videoBriefs.get(email, id, video.streamUid);
+    return { ...video, marks: videoMarks.get(email, id), suggestions: videoSuggestions.list(email, id), brief, briefDismissed: dismissed, ...signals ?? noteSignals(video.note) };
   });
   return { videos: filter.messageId ? videos : inReviewOrder(videos), hasMore: Boolean(payload.hasMore) };
 }

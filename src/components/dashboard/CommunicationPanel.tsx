@@ -403,7 +403,7 @@ function CommunicationPanelInner({ formCheckHref, onFormState, onLater, refreshK
     if (!coach) return Promise.resolve([]);
     libraryRequest.current ??= fetch('/api/library-exercise-index', { signal: AbortSignal.timeout(15_000), headers: { Accept: 'application/json' } })
       .then(async (response) => {
-        if (!response.ok) return [];
+        if (!response.ok) { libraryRequest.current = null; return []; }
         const payload = await response.json() as { exercises?: LibraryExerciseOption[] };
         if (!Array.isArray(payload.exercises)) return [];
         setLibraryExercises(payload.exercises);

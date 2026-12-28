@@ -58,7 +58,9 @@ npm run client:videos -- clear --email client@example.com --message <id>
 `list` puts a direct question first, then reported pain, then the longest wait.
 It goes by the [review brief](#review-briefs) where there is one, and otherwise by
 the note sent with the video. Today's **Waiting on you** uses the same order and
-quotes the pain.
+quotes the pain. A video the coach has already written after comes last in `list`,
+as `answered`, and Today leaves it out. Dismissing a line of a brief does not move
+its video.
 
 Add `--dry-run` to `archive`, `mark` or `clear` to write nothing. The server is
 the one `client:agenda` uses, or `--url`. `archive` prints the local path on the
@@ -122,15 +124,17 @@ scheduled job is set up.
 
 ```bash
 npm run client:videos -- facts --email client@example.com --message <id>
-npm run client:videos -- brief --email client@example.com --message <id> \
+npm run client:videos -- brief --email client@example.com --message <id> --stream-uid <uid> \
   --question "Is my depth better than last week?" --pain "left knee pinches" \
   --rep 2.1 --rep 4.6 --rep 7.2 --check "7.2 left knee at the bottom of rep 3"
 ```
 
+- `--stream-uid` is the `streamUid` that `facts` gave. If the footage has been
+  replaced since, the brief is refused.
 - `--question` is what the client asked, in one line. Use `--no-question` when they
   did not ask one.
 - `--pain` is copied from what the client wrote with this video. It is refused if
-  they did not write it, and the coach sees the whole sentence. Pain in the video's
+  they did not write it or wrote that it does not hurt, and the coach sees the whole sentence. Pain in the video's
   own note is added even when it is left out.
 - `--rep` is when each rep starts, up to 30.
 - `--check` is a time and a place to look, up to 3. Say where to look, not what is
