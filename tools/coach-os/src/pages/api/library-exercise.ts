@@ -21,7 +21,7 @@ export const GET: APIRoute = async ({ url }) => {
     // The cached snapshot remains one JSON blob, but an editor request should
     // not rebuild every media composition merely to open one exercise.
     const exercise = sourceExercise
-      ? applyStagedLibraryChanges(baselineExercises({ ...snapshot, exercises: [sourceExercise] }), stagedChanges, vocabulary, snapshot.mediaAssetSpokenInstruction || {})[0]
+      ? applyStagedLibraryChanges(baselineExercises({ ...snapshot, exercises: [sourceExercise] }), stagedChanges, vocabulary)[0]
       : undefined;
     if (exercise) return detailResponse({ baselineVersion: snapshot.version, exercise });
   }
@@ -50,9 +50,6 @@ export const GET: APIRoute = async ({ url }) => {
     baselineGuides: [],
     anatomyDemo: parseAnatomyDemoJson(draft.anatomyDemoJson),
     baselineAnatomyDemo: null,
-    primaryDemoSpokenInstruction: Boolean(
-      draft.primaryDemoMediaAssetStableId && snapshot?.mediaAssetSpokenInstruction?.[draft.primaryDemoMediaAssetStableId],
-    ),
     default_demo_url: draft.primaryDemoUrl,
     committedDemoUrl: draft.primaryDemoUrl,
     baselineDemoUrl: null,

@@ -159,21 +159,18 @@ test('anatomyDemo domain normalization, phase resolution, and smart coexistence 
   assert.equal(threeDOnly.anatomyLeads, true);
   assert.deepEqual(threeDOnly.tabs.map((tab) => tab.label), ['3D Anatomy']);
 
-  // 3D + silent video -> 3D leads
+  // 3D + video, talk-through or not -> 3D leads
   const silentCoexistence = resolveExerciseVisualTabs({ anatomyDemo: parsed, media: sampleMedia });
   assert.equal(silentCoexistence.anatomyLeads, true);
-  assert.equal(silentCoexistence.spokenPrimaryLeads, false);
   assert.deepEqual(silentCoexistence.tabs.map((tab) => tab.label), ['3D Anatomy', 'Coach Demo', 'View 2']);
 
-  // 3D + spoken coach talk-through video (lookup map or inline flag) -> coach video leads, 3D is tab 2
-  const spokenCoexistence = resolveExerciseVisualTabs({
-    anatomyDemo: parsed,
+  // The coach's override -> their video leads, 3D is tab 2
+  const videoFirst = resolveExerciseVisualTabs({
+    anatomyDemo: { ...parsed, playbackConfig: { ...parsed.playbackConfig, coachVideoFirst: true } },
     media: sampleMedia,
-    mediaAssetSpokenInstruction: { 'media-asset:vid-1': true },
   });
-  assert.equal(spokenCoexistence.anatomyLeads, false);
-  assert.equal(spokenCoexistence.spokenPrimaryLeads, true);
-  assert.deepEqual(spokenCoexistence.tabs.map((tab) => tab.label), ['Primary', '3D Anatomy', 'View 2']);
+  assert.equal(videoFirst.anatomyLeads, false);
+  assert.deepEqual(videoFirst.tabs.map((tab) => tab.label), ['Primary', '3D Anatomy', 'View 2']);
 });
 
 test('anatomy positions use timestamps and keep the last cue at the GLB loop boundary', () => {
@@ -549,7 +546,7 @@ test('planMediaPublication coverage, dayLedger demoMedia coexistence, and realti
   });
   assert.deepEqual(
     demoMedia({
-      anatomyDemo: anatomySpec,
+      anatomyDemo: { ...anatomySpec, playbackConfig: { ...anatomySpec.playbackConfig, coachVideoFirst: true } },
       exerciseMedia: [{
         exerciseMediaStableId: 'em:spoken',
         mediaAssetStableId: 'media-asset:spoken-vid',

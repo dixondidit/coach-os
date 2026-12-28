@@ -78,7 +78,8 @@ const MOCK_MANIFEST = {
 };
 
 async function routeAnatomyAssets(page: Page) {
-  await page.route('https://anatomy-assets.example/**', async (route) => {
+  // On the context, so requests the service worker makes are mocked too.
+  await page.context().route('https://anatomy-assets.example/**', async (route) => {
     const url = route.request().url();
     if (url.endsWith('/motions/manifest.json')) {
       await route.fulfill({
@@ -87,6 +88,10 @@ async function routeAnatomyAssets(page: Page) {
         headers: { 'Access-Control-Allow-Origin': '*' },
         body: JSON.stringify(MOCK_MANIFEST),
       });
+      return;
+    }
+    if (url.endsWith('/posters/barbell-romanian-deadlift.webp')) {
+      await route.fulfill({ status: 200, contentType: 'image/svg+xml', headers: { 'Access-Control-Allow-Origin': '*' }, body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#fff"/></svg>' });
       return;
     }
     await route.fulfill({
@@ -168,11 +173,15 @@ test.describe('Anatomy Rig Viewer integration (#632)', () => {
       await catalogSelect.selectOption('kettlebell-goblet-squat');
       await expect(drawer.getByLabel('Motion slug')).toHaveValue('kettlebell-goblet-squat');
 
+      await drawer.getByLabel('Show my video before the 3D figure').check();
       await Promise.all([
         page.waitForResponse((res) => res.url().includes('/api/library-drafts') && res.request().method() === 'PUT'),
         drawer.getByRole('button', { name: 'Stage 3D anatomy' }).click(),
       ]);
       await expect(drawer).toBeHidden();
+      await editor.getByRole('button', { name: 'Configure 3D anatomy' }).click();
+      await expect(drawer.getByLabel('Show my video before the 3D figure')).toBeChecked();
+      await drawer.getByRole('button', { name: 'Cancel' }).click();
       await expect(editor).toContainText('kettlebell-goblet-squat');
 
       // Grid still mounts 0 canvases and shows a static 3D badge on the tile.
@@ -233,23 +242,23 @@ test.describe('Anatomy Rig Viewer integration (#632)', () => {
                 },
                 {
                   kind: 'prescription',
-                  occurrenceId: 'occ-silent-coexist',
-                  name: 'E2E 3D Silent RDL',
+                  occurrenceId: 'occ-talk-through',
+                  name: 'E2E 3D Talk-through RDL',
                   perRound: [{ reps: '8', load: '135 lb', rpe: '' }],
                   uniform: true,
                   notes: '',
                   exerciseMedia: [
                     {
-                      exerciseMediaStableId: 'em-silent-rdl',
+                      exerciseMediaStableId: 'em-talk-rdl',
                       mediaAssetStableId: null,
-                      url: 'https://imagedelivery.net/e2e-account/e2e-silent-rdl/public.png',
+                      url: 'https://imagedelivery.net/e2e-account/e2e-talk-rdl/public.png',
                       mediaType: 'external',
                       isPrimary: true,
                       displayOrder: 0,
                       caption: null,
                       accessibilityDescription: null,
                       thumbnail: null,
-                      containsSpokenInstruction: false,
+                      containsSpokenInstruction: true,
                     },
                   ],
                   anatomyDemo: {
@@ -262,8 +271,8 @@ test.describe('Anatomy Rig Viewer integration (#632)', () => {
                 },
                 {
                   kind: 'prescription',
-                  occurrenceId: 'occ-spoken-coexist',
-                  name: 'E2E Spoken Split Squat',
+                  occurrenceId: 'occ-video-first',
+                  name: 'E2E Video First Split Squat',
                   perRound: [{ reps: '8/side', load: '35 lb', rpe: '' }],
                   uniform: true,
                   notes: '',
@@ -285,7 +294,7 @@ test.describe('Anatomy Rig Viewer integration (#632)', () => {
                     motionId: 'bulgarian-split-squat',
                     cameraPreset: 'three_quarter',
                     defaultPhase: null,
-                    playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true },
+                    playbackConfig: { speed: 1, autoPlay: true, autoMuscleHighlight: true, coachVideoFirst: true },
                     poster: null,
                   },
                 },
@@ -327,9 +336,10 @@ test.describe('Anatomy Rig Viewer integration (#632)', () => {
     await expect(swingRow.locator('[data-anatomy-fallback][data-anatomy-motion="kettlebell-swing"]')).toBeVisible();
     await expect(swingRow).toContainText('3D viewer requires WebGL support in this browser.');
 
-    // Silent primary media -> 3D Anatomy leads as tab 1; Coach Demo is tab 2.
-    const rdlRow = page.locator('[data-exercise-occurrence="occ-silent-coexist"]');
-    await rdlRow.getByRole('button', { name: 'Show details for E2E 3D Silent RDL' }).click();
+    // 3D leads even over a talk-through: the row rests on the motion's poster, and Coach Demo is tab 2.
+    const rdlRow = page.locator('[data-exercise-occurrence="occ-talk-through"]');
+    await expect(rdlRow.locator('img')).toHaveAttribute('src', 'https://anatomy-assets.example/v0.2.0/posters/barbell-romanian-deadlift.webp');
+    await rdlRow.getByRole('button', { name: 'Show details for E2E 3D Talk-through RDL' }).click();
     const rdlTabs = rdlRow.getByRole('tablist').getByRole('tab');
     await expect(rdlTabs).toHaveCount(2);
     await expect(rdlTabs.nth(0)).toHaveText('3D Anatomy');
@@ -340,9 +350,10 @@ test.describe('Anatomy Rig Viewer integration (#632)', () => {
     await rdlTabs.nth(0).click();
     await expect(rdlRow.locator('[data-anatomy-fallback][data-anatomy-motion="barbell-romanian-deadlift"]')).toBeVisible();
 
-    // Spoken coach instruction primary media -> Primary leads as tab 1; 3D Anatomy sits as tab 2.
-    const splitRow = page.locator('[data-exercise-occurrence="occ-spoken-coexist"]');
-    await splitRow.getByRole('button', { name: 'Show details for E2E Spoken Split Squat' }).click();
+    // The coach's override -> their media leads the row and tab 1; 3D Anatomy sits as tab 2.
+    const splitRow = page.locator('[data-exercise-occurrence="occ-video-first"]');
+    await expect(splitRow.locator('img')).toHaveAttribute('src', /e2e-spoken-split/);
+    await splitRow.getByRole('button', { name: 'Show details for E2E Video First Split Squat' }).click();
     const splitTabs = splitRow.getByRole('tablist').getByRole('tab');
     await expect(splitTabs).toHaveCount(2);
     await expect(splitTabs.nth(0)).toContainText('Primary');

@@ -48,17 +48,15 @@ export default function CoachMediaPreview({
   media,
   fallbackUrl,
   anatomyDemo,
-  mediaAssetSpokenInstruction,
 }: {
   exerciseName: string;
   media?: PreviewMedia[];
   fallbackUrl?: string | null;
   anatomyDemo?: AnatomyDemoSpec | null;
-  mediaAssetSpokenInstruction?: Readonly<Record<string, boolean>>;
 }) {
   const visual = React.useMemo(
-    () => resolveExerciseVisualTabs({ anatomyDemo, media, mediaAssetSpokenInstruction }),
-    [anatomyDemo, media, mediaAssetSpokenInstruction],
+    () => resolveExerciseVisualTabs({ anatomyDemo, media }),
+    [anatomyDemo, media],
   );
   const tabKeySignature = visual.tabs.map((tab) => tab.key).join('|');
   const [selectedTabKey, setSelectedTabKey] = React.useState<string | null>(visual.tabs[0]?.key ?? null);
