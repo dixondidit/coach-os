@@ -453,6 +453,9 @@ test('a mark keeps its still from layout to layout until it is moved by hand, an
   assert.deepEqual(carryShapes(ruler, [clear], small, over([phone, phone], { x: 540 })), [clear]);
   // Moved while the two are apart, its place decides.
   assert.equal(placedByHand(ruler, { ...drawn, panel: 1 }, apart).panel, undefined);
+  // So it does when a tab from before overlays moved it, and left the owner it had.
+  const second = apart.placements[1].x;
+  assert.equal(carryShapes(ruler, [{ ...drawn, from: { x: second + 100, y: 300 }, to: { x: second + 300, y: 300 }, panel: 0 }], apart, small)[0].panel, 1);
 
   // Out of the picture with its still, a mark is known to be out of sight, and a spotlight no longer darkens the picture.
   const spotlight: Shape = { tool: 'spotlight', colour: red, from: { x: 700, y: 100 }, to: { x: 1000, y: 400 }, panel: 1 };
@@ -465,6 +468,9 @@ test('a mark keeps its still from layout to layout until it is moved by hand, an
   assert.deepEqual([isSeen(ruler, spotlight, plain), fills(spotlight)], [true, 1]);
   const [gone] = carryShapes(ruler, [spotlight], plain, away);
   assert.deepEqual([isSeen(ruler, gone, away), fills(gone)], [false, 0]);
+  // An angle just past the edge still shows its degrees; far past it, nothing.
+  const angle = (x: number): Shape => ({ tool: 'angle', colour: red, points: [{ x: x - 200, y: 600 }, { x, y: 800 }, { x: x - 200, y: 1000 }], panel: 1 });
+  assert.deepEqual([-10, -400].map(x => isSeen(ruler, angle(x), away)), [true, false]);
 });
 
 test('the top still can be moved and resized, and never out of reach', () => {

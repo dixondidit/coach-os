@@ -205,8 +205,13 @@ export function markAt(context: MarkupContext, shapes: readonly Shape[], at: Poi
   return found;
 }
 
-/** Whether any of a mark shows in the picture, or in one `area` of it. */
-export function isSeen(context: MarkupContext, shape: Shape, still: MarkedStill, area: Point & Size = { x: 0, y: 0, width: still.width, height: still.height }) {
+/** Whether any of a mark shows in the picture, an angle's degrees included, or in one `area` of it. */
+export function isSeen(context: MarkupContext, shape: Shape, still: MarkedStill, only?: Point & Size) {
+  const area = only ?? { x: 0, y: 0, width: still.width, height: still.height };
+  if (!only && shape.tool === 'angle' && shape.points.length === 3) {
+    const labels = angleLabels(still), { x, y } = angleLabelAt(shape.points, labels);
+    if (Math.abs(x - area.width / 2) < area.width / 2 + labels.font && Math.abs(y - area.height / 2) < area.height / 2 + labels.font / 2) return true;
+  }
   const mark = moveMark(shape, -area.x, -area.y);
   if (mark.tool === 'text') {
     const half = markupScale(markSize(still)).font * (mark.scale ?? 1) / 2;
@@ -222,6 +227,8 @@ const placementsOf = ({ compare }: CompareStill) => compareGeometry(compare.pane
  * A compare still's marks after its layout changes or the top still of an
  * overlay is adjusted (issue #86). Each mark stays on its own picture, so a
  * circle round a knee stays round that knee, moved, resized or flipped with it.
+ * With the pictures apart, a mark none of which is on its own one goes by its
+ * place: a tab opened before overlays moves a mark and leaves its old owner.
  */
 export function carryShapes(context: MarkupContext, shapes: readonly Shape[], before: CompareStill, after: CompareStill): Shape[] {
   const [from, to] = [placementsOf(before), placementsOf(after)];
@@ -238,7 +245,8 @@ export function carryShapes(context: MarkupContext, shapes: readonly Shape[], be
     return { ...shape, at: { x: middle.x - textWidth(context, shape, after) / 2, y: middle.y } };
   };
   return shapes.map(({ panel, ...mark }) => {
-    const index = panel ?? (wasOver ? 0 : areaOf(anchor(mark), from) as 0 | 1);
+    const own = panel !== undefined && (wasOver || isSeen(context, mark, before, from[panel])) ? panel : null;
+    const index = own ?? (wasOver ? 0 : areaOf(anchor(mark), from) as 0 | 1);
     return { ...carry(mark, index), panel: index };
   });
 }

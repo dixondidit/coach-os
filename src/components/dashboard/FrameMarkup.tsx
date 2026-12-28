@@ -934,7 +934,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
    * library still last.
    */
   async function compareWith(other: { frame: Frame } | { still: LibraryStill }, first = active) {
-    if (!first || first.compare || sending || composing.current) return;
+    if (!first || first.compare || !loaded || sending || composing.current) return;
     composing.current = 'compare';
     commitText();
     letGo();
@@ -957,12 +957,12 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       }
       const layout = defaultCompareLayout(panels);
       const { geometry, image, thumb, bitmap } = await composeCompare(panels, layout);
+      const now = (frame: Frame) => framesRef.current.find(item => item.timeMs === frame.timeMs && !item.compare);
+      if (outdated() || !own.every(now)) { bitmap.close(); URL.revokeObjectURL(thumb); return; }
       // The marks as they are now: a demo can take a while to load, and Coach may have kept drawing.
       flushSync(() => commitOpenText.current());
       letGo();
-      const now = own.map(frame => framesRef.current.find(item => item.timeMs === frame.timeMs));
-      if (outdated() || !now.every(frame => frame && !frame.compare)) { bitmap.close(); URL.revokeObjectURL(thumb); return; }
-      const shapes = now.flatMap((frame, index) => placeShapes(frame!.history.shapes, geometry.placements[index]).map(shape => ({ ...shape, panel: index as 0 | 1 })));
+      const shapes = own.flatMap((frame, index) => placeShapes(now(frame)!.history.shapes, geometry.placements[index]).map(shape => ({ ...shape, panel: index as 0 | 1 })));
       const compare: Frame = { timeMs: own[0].timeMs, width: geometry.width, height: geometry.height, image, thumb, history: emptyHistory(shapes), compare: { layout, panels } };
       for (const frame of own) { bitmaps.current.get(frame.timeMs)?.close(); bitmaps.current.delete(frame.timeMs); }
       bitmaps.current.set(compare.timeMs, bitmap);
@@ -979,7 +979,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
   /** Side by side, stacked or an overlay; the marks move with their panels. */
   async function changeLayout(layout: CompareLayout) {
     const frame = active;
-    if (!frame?.compare || frame.compare.layout === layout || sending || composing.current) return;
+    if (!frame?.compare || frame.compare.layout === layout || !loaded || sending || composing.current) return;
     composing.current = 'layout';
     commitText();
     letGo();
@@ -988,15 +988,15 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
       const wasOverlay = frame.compare.layout === 'overlay';
       const prepared = (panels: Panel[]) => layout === 'overlay' ? overlayPanels(panels) : panels;
       const { geometry: { width, height }, image, thumb, bitmap, top } = await composeCompare(prepared(frame.compare.panels), layout);
+      const now = () => framesRef.current.find(item => item.timeMs === frame.timeMs && item.compare);
+      if (outdated() || !now()) {
+        bitmap.close(); top?.close(); URL.revokeObjectURL(thumb);
+        return;
+      }
       // A label being typed and a mark in hand are still where the old layout had them.
       flushSync(() => commitOpenText.current());
       letGo();
       setMovingTop(false);
-      const now = framesRef.current.find(item => item.timeMs === frame.timeMs);
-      if (outdated() || !now?.compare) {
-        bitmap.close(); top?.close(); URL.revokeObjectURL(thumb);
-        return;
-      }
       bitmaps.current.get(frame.timeMs)?.close();
       bitmaps.current.set(frame.timeMs, bitmap);
       tops.current.get(frame.timeMs)?.close();
@@ -1006,7 +1006,7 @@ export default function FrameMarkup({ drafts, draft, title, clientName, notifyBy
         URL.revokeObjectURL(item.thumb);
         return rearrange(item as Frame & CompareStill, { ...item, width, height, image, thumb, compare: { layout, panels: prepared(item.compare.panels) } });
       }));
-      if (now.history.shapes.length && (wasOverlay || layout === 'overlay')) setLayoutNote({ timeMs: frame.timeMs, text: layout === 'overlay'
+      if (now()!.history.shapes.length && (wasOverlay || layout === 'overlay')) setLayoutNote({ timeMs: frame.timeMs, text: layout === 'overlay'
         ? 'Each mark stays on its own still. Marks you draw now go on the bottom one.'
         : 'Each mark is back on its own still. Marks drawn on the overlay are on the first one.' });
       setBitmapsReady(count => count + 1);
