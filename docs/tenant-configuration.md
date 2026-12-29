@@ -48,14 +48,14 @@ to a workout or importing it into the Exercise Library.
 For local testing, `npm run demo:dev` passes the same environment variable to
 both apps. A loopback HTTP URL works when both browsers run on the same machine.
 Use a viewer compatible with the manifest in both apps. For example, the
-0.3.0 equipment types require the 0.3.0 viewer. To try an unreleased build,
+0.4.0 equipment types require the 0.4.0 viewer. To try an unreleased build,
 run `npm pack` in Anatomy Rig's `viewer` directory after installing its dependencies.
 From the Coach OS repository root, install that archive locally and point the
 demo at the matching compiled assets served with CORS enabled.
 
 ```sh
-npm install --no-save /path/to/anatomy-rig-viewer-0.3.0.tgz
-npm --prefix tools/coach-os install --no-save /path/to/anatomy-rig-viewer-0.3.0.tgz
+npm install --no-save /path/to/anatomy-rig-viewer-0.4.0.tgz
+npm --prefix tools/coach-os install --no-save /path/to/anatomy-rig-viewer-0.4.0.tgz
 ANATOMY_RIG_ASSET_BASE_URL=http://127.0.0.1:4193 npm run demo:dev
 ```
 
