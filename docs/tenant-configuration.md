@@ -54,8 +54,8 @@ From the Coach OS repository root, install that archive locally and point the
 demo at the matching compiled assets served with CORS enabled.
 
 ```sh
-npm install --no-save /path/to/anatomy-rig-viewer-0.5.0.tgz
-npm --prefix tools/coach-os install --no-save /path/to/anatomy-rig-viewer-0.5.0.tgz
+npm install --no-save /path/to/anatomy-rig-viewer-0.6.0.tgz
+npm --prefix tools/coach-os install --no-save /path/to/anatomy-rig-viewer-0.6.0.tgz
 ANATOMY_RIG_ASSET_BASE_URL=http://127.0.0.1:4193 npm run demo:dev
 ```
 
