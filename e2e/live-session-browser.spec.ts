@@ -3072,3 +3072,17 @@ test('private clips stay off on rejoin and erase if the indicator stops answerin
   await expect(clipIndicator(client)).toHaveCount(0);
   await expect(page.locator('.live-remote')).toHaveJSProperty('paused', false);
 });
+
+test('a demo without shoulder anatomy keeps playing after a failed cutaway', async ({ page }) => {
+  // The synthetic mannequin has no shoulder skeleton or atlas attachment points.
+  const show = await openSquat(page);
+  await show();
+  const panel = page.getByRole('region', { name: 'Present 3D demo' });
+  const open = panel.getByRole('button', { name: 'Shoulder cutaway', exact: true });
+  await expect(open).toBeVisible(RIG_STARTUP);
+  await open.click();
+  await expect(panel.getByText(/Shoulder anatomy could not load/)).toBeVisible();
+  await expect(open).toHaveAttribute('aria-expanded', 'false');
+  await panel.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+});
