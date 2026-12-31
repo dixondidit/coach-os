@@ -895,6 +895,7 @@ html[data-run-import-active] .run-import-install { opacity: .82; }
 .live-stage[data-presenting] .live-status { pointer-events: none; }
 .live-demo-panel { padding: 10px; border-radius: 10px; border: 1px solid var(--coach-border); background: var(--coach-card); }
 .live-demo-heading { display: flex; gap: 6px; align-items: center; justify-content: space-between; font-size: 14px; line-height: 1.25; overflow-wrap: anywhere; }
+.live-demo-heading button { flex: none; }
 .live-demo-modes { display: flex; padding: 3px; gap: 2px; margin: 9px 0; border-radius: 9px; background: var(--coach-surface); }
 .live-demo-modes button {
   display: flex; align-items: center; justify-content: center; gap: 4px; padding: 7px 2px; flex: 1;

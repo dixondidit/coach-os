@@ -17,6 +17,7 @@ import {
   type FrameState,
   type MotionEntry,
   type MotionManifest,
+  type ShoulderView,
 } from 'anatomy-rig-viewer';
 import type { CameraPreset, MotionRegistry } from 'anatomy-rig-viewer/registry';
 import {
@@ -31,6 +32,7 @@ import {
   acquireAnatomyContext,
   touchAnatomyContext,
 } from '../../lib/anatomyWebglPool';
+import ShoulderControls from './ShoulderControls';
 import WorkoutDemoControls from './WorkoutDemoControls';
 import WorkoutDemoFrame from './WorkoutDemoFrame';
 
@@ -111,6 +113,12 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
   const [frame, setFrame] = useState<FrameState | null>(null);
   const [speed, setSpeed] = useState<number>(anatomyDemo.playbackConfig.speed ?? 1);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>(anatomyDemo.cameraPreset ?? 'three_quarter');
+  const shoulderRequest = useRef(0);
+  const [shoulder, setShoulder] = useState<ShoulderView | null>(null);
+  // The viewer restores the original camera when the close-up ends.
+  const [shoulderPreset, setShoulderPreset] = useState<CameraPreset | null>(null);
+  const selectedPreset = shoulder ? shoulderPreset : cameraPreset;
+  const [shoulderError, setShoulderError] = useState(false);
   const [autoMuscles, setAutoMuscles] = useState<boolean>(anatomyDemo.playbackConfig.autoMuscleHighlight ?? true);
   const [manualMuscles, setManualMuscles] = useState<Set<string>>(() => new Set());
   const inView = useRef(true);
@@ -207,6 +215,8 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     viewer.pause();
     pausedByVisibility.current = false;
     setLoading(true);
+    setShoulder(null);
+    setShoulderError(false);
     setMotion(null);
     setFrame(null);
     setManualMuscles(new Set());
@@ -270,6 +280,9 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
 
     return () => {
       canceled = true;
+      // Cancel an in-flight atlas import as well as an already open cutaway.
+      shoulderRequest.current++;
+      void viewer.setShoulderCutaway(null);
       cancelAnimationFrame(paint);
       unsubscribe?.();
     };
@@ -379,7 +392,25 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     touchAnatomyContext(instanceId);
     presentation?.onViewChange();
     viewer.setCameraPreset(preset);
-    setCameraPreset(preset);
+    if (shoulder) setShoulderPreset(preset);
+    else setCameraPreset(preset);
+  };
+
+  const changeShoulder = (view: ShoulderView | null) => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    touchAnatomyContext(instanceId);
+    presentation?.onViewChange();
+    setShoulderError(false);
+    const request = ++shoulderRequest.current;
+    if (view?.side !== shoulder?.side) setShoulderPreset(null);
+    setShoulder(view);
+    void viewer.setShoulderCutaway(view).catch(() => {
+      if (request !== shoulderRequest.current || viewer !== viewerRef.current) return;
+      void viewer.setShoulderCutaway(null);
+      setShoulder(null);
+      setShoulderError(true);
+    });
   };
 
   const step = (frames: number) => {
@@ -600,6 +631,15 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
           )}
         </div>
 
+        {presentation && <>
+          <ShoulderControls view={shoulder} onChange={changeShoulder} onRecenter={() => {
+            presentation.onViewChange();
+            viewerRef.current?.frameShoulder();
+            setShoulderPreset(null);
+          }} />
+          {shoulderError && <p role="status">Shoulder anatomy could not load. The demo is still available.</p>}
+        </>}
+
         {/* Camera preset pills */}
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Camera views">
           <span className={`text-[11px] font-semibold ${controlMuted}`}>View:</span>
@@ -607,10 +647,10 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
             <button
               key={preset}
               type="button"
-              aria-pressed={cameraPreset === preset}
+              aria-pressed={selectedPreset === preset}
               onClick={() => handleCamera(preset)}
               className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors ${
-                cameraPreset === preset
+                selectedPreset === preset
                   ? 'border-dash-accent bg-dash-accent text-white'
                   : pillInactive
               }`}
@@ -645,7 +685,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
           </div>
         )}
 
-        {!compact && hasMuscles && (presentation ? (
+        {!compact && hasMuscles && !shoulder && (presentation ? (
           <details>
             <summary className="cursor-pointer py-2 font-semibold">Muscle highlights</summary>
             {renderMuscles()}
