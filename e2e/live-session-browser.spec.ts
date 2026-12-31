@@ -225,6 +225,52 @@ test('fullscreen keeps the call, demo, board and controls together and follows b
   await expect(stage).toHaveCount(0);
 });
 
+test.describe('on a tablet', () => {
+  test.use({ hasTouch: true });
+
+  // Chromium refuses to resize a fullscreen window, so each shape joins on its own.
+  for (const [width, height] of [[1180, 820], [820, 1180]]) test(`Join opens the call fullscreen, keeps demo names clear of the corner, and gives the browser back at the end (${width} × ${height})`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.route('https://imagedelivery.net/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: CARD }));
+    const filled = () => page.evaluate(() => !!document.fullscreenElement);
+    await joinAsClient(page);
+    await expect.poll(filled).toBe(true);
+    await expect(page.getByRole('button', { name: 'Exit fullscreen' })).toBeVisible();
+
+    // iPadOS draws its close button in the top left corner, about 64px square with its margin.
+    const clear = async (name: string) => {
+      const label = (await page.getByText(name, { exact: true }).boundingBox())!;
+      expect(label.x >= 64 || label.y >= 64).toBe(true);
+    };
+    await harness(page).show({ kind: 'image', url: SIGNED_DEMO, name: 'Goblet squat' });
+    await clear('Goblet squat');
+    await harness(page).show({ kind: 'anatomy', motionId: 'curl', name: 'Biceps curl' });
+    await clear('Biceps curl');
+
+    await page.getByRole('button', { name: 'Leave' }).click();
+    await expect(page.getByText('Session ended')).toBeVisible();
+    await expect.poll(filled).toBe(false);
+  });
+
+  test('a join that fails before fullscreen opens still gives the browser back', async ({ page }) => {
+    await page.addInitScript(() => {
+      const request = Element.prototype.requestFullscreen;
+      Element.prototype.requestFullscreen = async function (options) {
+        await request.call(this, options);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        document.documentElement.dataset.fullscreenSettled = '';
+      };
+    });
+    await page.route('**/api/communication/live-sessions/active', (route) => route.fulfill({ json: { session: { id: 'live-1', startedAt: 1 }, configured: true } }));
+    await page.route('**/api/communication/live-sessions/live-1/join', (route) => route.fulfill({ status: 503, json: {} }));
+    await page.goto('/?view=live-client');
+    await page.getByRole('button', { name: 'Join session' }).click();
+    await expect(page.getByRole('alert')).toContainText('not available right now');
+    await expect(page.locator('html[data-fullscreen-settled]')).toHaveCount(1);
+    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+  });
+});
+
 test('a rejected fullscreen request leaves the call usable', async ({ page }) => {
   await page.addInitScript(() => {
     Element.prototype.requestFullscreen = async () => { throw new TypeError('Denied'); };

@@ -23,7 +23,8 @@ export const IMAGE_RETRY_MS = 1500;
  * Render it inside the picture so it never covers the rep count and timer
  * (#600). Interactive 3D gets its own space between the call controls. The link comes
  * signed in the message; the coach alone hides it. An Exercise's name sits small
- * in the top left corner; an ad hoc image has none. The coach's `marks` (#602)
+ * at the top left, level with the self-view and clear of the close button iPadOS
+ * puts in the corner in fullscreen; an ad hoc image has none. The coach's `marks` (#602)
  * are drawn over an image, never mirrored; a video or 3D demo draws none.
  */
 export default function LiveShownMedia({ media, marks, sentAt, onPlayback, sideBoard }: {
@@ -78,7 +79,7 @@ export default function LiveShownMedia({ media, marks, sentAt, onPlayback, sideB
       {media.kind !== 'anatomy' && media.name && (
         <p
           className="absolute left-3 max-w-[45%] truncate rounded bg-black/70 px-2 py-0.5 text-sm font-semibold text-white"
-          style={{ top: 'calc(env(safe-area-inset-top) + 0.75rem)', marginLeft: 'env(safe-area-inset-left)' }}
+          style={{ top: 'calc(env(safe-area-inset-top) + 4.5rem)', marginLeft: 'env(safe-area-inset-left)' }}
         >
           {media.name}
         </p>

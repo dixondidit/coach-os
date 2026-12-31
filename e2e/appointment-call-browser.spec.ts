@@ -53,6 +53,8 @@ async function install(context: BrowserContext, f: Fixture) {
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const waiting = async (f: Fixture) => (await (await f.upcoming()).json()).appointments[0]?.waiting;
+// Inside the dialog: a fullscreen page would be painted over the call.
+const filled = (page: Page) => page.evaluate(() => !!document.fullscreenElement?.closest('dialog'));
 const stopped = (page: Page) => page.evaluate(() => (window as unknown as MediaWindow).tracks.every(track => track.readyState === 'ended'));
 
 async function playback(video: Locator) {
@@ -75,6 +77,7 @@ test('scheduled dashboard opens on the boundary, previews privately and connects
   f.clock.time++;
   await expect(page.getByText(/go live when your coach starts/)).toBeVisible();
   await button(page, 'Join').tap();
+  await expect.poll(() => filled(page)).toBe(true);
   await playback(page.getByLabel('Private camera preview'));
   await button(page, 'Mic on').tap();
   await expect.poll(() => waiting(f)).toBe(1);
@@ -123,8 +126,10 @@ test('scheduled dashboard opens on the boundary, previews privately and connects
   await button(coach, 'Enable clips').click();
   await expect(indicator).toHaveAccessibleName(/Silent video buffer on/);
   await page.locator('video').first().tap();
+  expect(await filled(page)).toBe(true);
   await button(page, 'Leave').tap();
   await expect.poll(() => stopped(page)).toBe(true);
+  await expect.poll(() => filled(page)).toBe(false);
 });
 
 test('late arrival, failed auto-join and reconnect retain camera-off and use the original room', async ({ page, context }) => {
@@ -166,6 +171,8 @@ for (const ending of ['Leave', 'cancel', 'move', 'no-show'] as const) {
     await playback(page.getByLabel('Private camera preview'));
     await expect.poll(() => waiting(f)).toBe(1);
     if (ending === 'Leave') {
+      // Chromium refuses to resize a fullscreen window.
+      await page.evaluate(() => document.exitFullscreen());
       await page.setViewportSize({ width: 844, height: 390 });
       await expect(button(page, 'Leave')).toBeInViewport({ ratio: 1 });
       await button(page, 'Leave').tap();
