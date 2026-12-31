@@ -217,6 +217,11 @@
 	}
 }
 
+/* A swipe down on a call closes iPad fullscreen. Without this, the next one is Safari's pull to refresh, which ends the call. */
+html:has(.live-call) {
+	overscroll-behavior: none;
+}
+
 /*
   Installed on a phone's home screen, the dashboard runs without browser chrome
   (see /dashboard/guides/install). Drop the rubber-band bounce, the grey tap

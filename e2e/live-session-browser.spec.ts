@@ -233,6 +233,7 @@ test.describe('on a tablet', () => {
     await page.setViewportSize({ width, height });
     await page.route('https://imagedelivery.net/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: CARD }));
     const filled = () => page.evaluate(() => !!document.fullscreenElement);
+    const overscroll = () => page.evaluate(() => getComputedStyle(document.documentElement).overscrollBehaviorY);
     const enter = page.getByRole('button', { name: 'Fullscreen', exact: true });
     const picture = page.locator('video').first();
     // Join and the call's own buttons leave the browser alone: iPad Safari hides its camera prompt behind a fullscreen page.
@@ -258,6 +259,8 @@ test.describe('on a tablet', () => {
     // Someone who leaves fullscreen stays out until they ask for it.
     await page.evaluate(() => document.exitFullscreen());
     await expect(enter).toBeVisible();
+    // Another swipe down must not pull to refresh, which would end the call.
+    expect(await overscroll()).toBe('none');
     await picture.tap();
     await page.getByRole('button', { name: 'Mic off' }).tap();
     await expect(page.getByRole('button', { name: 'Mic on' })).toBeVisible();
@@ -268,6 +271,7 @@ test.describe('on a tablet', () => {
     await page.getByRole('button', { name: 'Leave' }).tap();
     await expect(page.getByText('Session ended')).toBeVisible();
     await expect.poll(filled).toBe(false);
+    expect(await overscroll()).toBe('auto');
   });
 });
 

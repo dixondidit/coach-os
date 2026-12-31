@@ -541,7 +541,7 @@ export function Stage({ onEnded, onFailed }: {
   return (
     <div
       ref={stageRef}
-      className={`fixed inset-0 flex overflow-hidden bg-black text-white ${side ? 'flex-row' : 'flex-col'}`}
+      className={`live-call fixed inset-0 flex overflow-hidden bg-black text-white ${side ? 'flex-row' : 'flex-col'}`}
       style={{ height: '100dvh' }}
       onPointerDown={(event) => {
         pressedAt.current = { x: event.clientX, y: event.clientY };
