@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { CalendarDays } from 'lucide-react';
 import { joinWindowOpen, type AppointmentWindow } from '../../lib/appointmentTime';
-import { enterCallFullscreen, exitCallFullscreen } from '../../lib/callFullscreen';
 import { primeChime } from '../../lib/liveChime';
 import { useAppointments } from '../../lib/useAppointments';
 
@@ -16,24 +15,18 @@ export default function UpcomingSessions({ compact = false, impersonating }: { c
   const query = impersonate ? `?impersonate=${encodeURIComponent(impersonate)}` : '';
   const [selected, setSelected] = useState<{ slot: AppointmentWindow; deadline: number }>();
   const dialog = useRef<HTMLDialogElement>(null);
-  const screen = useRef<HTMLDivElement>(null);
   const { appointments, now, configured, readAt, error, reload } = useAppointments<AppointmentWindow>(selected ? null : `/api/communication/appointments${query}`);
   useEffect(() => {
-    if (!selected) return;
-    dialog.current?.showModal();
-    if (screen.current) enterCallFullscreen(screen.current);
-    return exitCallFullscreen;
+    if (selected) dialog.current?.showModal();
   }, [selected]);
 
   if (selected) {
     const exit = () => setSelected(undefined);
     return <dialog ref={dialog} aria-label="Scheduled session" onCancel={exit}
       className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-black p-0 text-center text-white [--dash-surface:white]">
-      <div ref={screen} className="h-full">
-        <Suspense fallback={<button type="button" onClick={exit} className="mt-10 min-h-12">Loading call… Cancel</button>}>
-          <ScheduledCall {...selected} onExit={exit} />
-        </Suspense>
-      </div>
+      <Suspense fallback={<button type="button" onClick={exit} className="mt-10 min-h-12">Loading call… Cancel</button>}>
+        <ScheduledCall {...selected} onExit={exit} />
+      </Suspense>
     </dialog>;
   }
   if (compact && !appointments?.length) return null;
