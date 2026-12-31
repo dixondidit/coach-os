@@ -77,7 +77,6 @@ test('scheduled dashboard opens on the boundary, previews privately and connects
   f.clock.time++;
   await expect(page.getByText(/go live when your coach starts/)).toBeVisible();
   await button(page, 'Join').tap();
-  await expect.poll(() => filled(page)).toBe(true);
   await playback(page.getByLabel('Private camera preview'));
   await button(page, 'Mic on').tap();
   await expect.poll(() => waiting(f)).toBe(1);
@@ -125,11 +124,12 @@ test('scheduled dashboard opens on the boundary, previews privately and connects
   for (const side of [coach, page]) await side.evaluate(() => (window as unknown as MediaWindow).liveHarness.connectClips());
   await button(coach, 'Enable clips').click();
   await expect(indicator).toHaveAccessibleName(/Silent video buffer on/);
+  expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(false);
   await page.locator('video').first().tap();
-  expect(await filled(page)).toBe(true);
+  await expect.poll(() => filled(page)).toBe(true);
   await button(page, 'Leave').tap();
   await expect.poll(() => stopped(page)).toBe(true);
-  await expect.poll(() => filled(page)).toBe(false);
+  await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
 });
 
 test('late arrival, failed auto-join and reconnect retain camera-off and use the original room', async ({ page, context }) => {
@@ -171,8 +171,6 @@ for (const ending of ['Leave', 'cancel', 'move', 'no-show'] as const) {
     await playback(page.getByLabel('Private camera preview'));
     await expect.poll(() => waiting(f)).toBe(1);
     if (ending === 'Leave') {
-      // Chromium refuses to resize a fullscreen window.
-      await page.evaluate(() => document.exitFullscreen());
       await page.setViewportSize({ width: 844, height: 390 });
       await expect(button(page, 'Leave')).toBeInViewport({ ratio: 1 });
       await button(page, 'Leave').tap();

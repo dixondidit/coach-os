@@ -12,7 +12,6 @@ import type { AnatomyPlayback, LiveSessionActiveResponse, LiveSessionJoinRespons
 import { AGENDA_LINE_TYPE, ANATOMY_PLAYBACK_TYPE, callPayload, liveSessionClientOptions, parseCallMessage, SHOWN_MEDIA_TYPE, SIGNAL_BOARD_TYPE, TELESTRATION_TYPE } from '../../lib/realtimeProtocol';
 import type { AgendaShown } from '../../lib/liveAgendaLine';
 import { playChime, primeChime } from '../../lib/liveChime';
-import { enterCallFullscreen, exitCallFullscreen } from '../../lib/callFullscreen';
 import { formatCountdown, receivedTimer, TIMER_END_SHOW_MS, type LocalTimer } from '../../lib/liveSignals';
 import LiveShownMedia from './LiveShownMedia';
 import LiveClipIndicator from './LiveClipIndicator';
@@ -248,7 +247,7 @@ export function Stage({ onEnded, onFailed }: {
   const [audioOn, setAudioOn] = useState(meeting.self.audioEnabled);
   const [videoOn, setVideoOn] = useState(meeting.self.videoEnabled);
   const [fit, setFit] = useState<'cover' | 'contain'>('cover');
-  const [fullscreen, setFullscreen] = useState(() => !!document.fullscreenElement);
+  const [fullscreen, setFullscreen] = useState(false);
   const [showSelf, setShowSelf] = useState(true);
   const portrait = useMediaQuery('(orientation: portrait)');
   const side = useMediaQuery(BOARD_SIDE_QUERY);
@@ -298,10 +297,14 @@ export function Stage({ onEnded, onFailed }: {
     return () => window.clearTimeout(idleTimer.current);
   }, [showControls, anatomy]);
 
-  // Join may have put the whole page in fullscreen, and the browser can exit it with Escape or a swipe.
+  // The browser can also exit fullscreen with Escape or a swipe.
+  const wasFullscreen = useRef(false);
   useEffect(() => {
-    const sync = () => setFullscreen(!!document.fullscreenElement);
-    sync();
+    const sync = () => {
+      const filled = document.fullscreenElement === stageRef.current;
+      setFullscreen(filled);
+      if (filled) wasFullscreen.current = true;
+    };
     document.addEventListener('fullscreenchange', sync);
     return () => document.removeEventListener('fullscreenchange', sync);
   }, []);
@@ -426,9 +429,23 @@ export function Stage({ onEnded, onFailed }: {
     const stage = stageRef.current;
     if (!stage) return;
     return run(
-      () => document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen({ navigationUI: 'hide' }),
+      () => document.fullscreenElement === stage ? document.exitFullscreen() : stage.requestFullscreen({ navigationUI: 'hide' }),
       'Could not change fullscreen mode.',
     );
+  };
+
+  // On a touch screen the first tap on the picture fills the screen, once, so a
+  // client who leaves fullscreen stays out. Not at Join: iPad Safari hides its
+  // camera and microphone prompt behind a fullscreen page. Not on click: Safari
+  // sends none for a tap that brings the controls back.
+  const pressedAt = useRef({ x: 0, y: 0 });
+  const fillOnFirstTap = (event: React.PointerEvent) => {
+    if (wasFullscreen.current || !document.fullscreenEnabled || event.pointerType === 'mouse') return;
+    if ((event.target as Element).closest('button, a, input')) return;
+    // Turning a 3D demo is not a tap.
+    if (Math.hypot(event.clientX - pressedAt.current.x, event.clientY - pressedAt.current.y) > 10) return;
+    wasFullscreen.current = true;
+    void stageRef.current?.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
   };
 
   const flip = () =>
@@ -526,7 +543,11 @@ export function Stage({ onEnded, onFailed }: {
       ref={stageRef}
       className={`fixed inset-0 flex overflow-hidden bg-black text-white ${side ? 'flex-row' : 'flex-col'}`}
       style={{ height: '100dvh' }}
-      onPointerDown={showControls}
+      onPointerDown={(event) => {
+        pressedAt.current = { x: event.clientX, y: event.clientY };
+        showControls();
+      }}
+      onPointerUp={fillOnFirstTap}
       onPointerMove={anatomy ? showControls : undefined}
       onFocusCapture={showControls}
     >
@@ -572,10 +593,10 @@ export function Stage({ onEnded, onFailed }: {
         </div>
 
         {/* During a 3D demo the self-view and call controls sit outside the figure. */}
-        <div className={anatomy && !landscapeDemo ? `flex min-h-11 shrink-0 items-center justify-between gap-3 py-1 pr-2 ${fullscreen ? 'pl-18' : 'pl-4'}` : 'contents'}>
+        <div className={anatomy && !landscapeDemo ? `flex min-h-11 shrink-0 items-center justify-between gap-3 py-1 pr-2 ${fullscreen ? 'pl-22' : 'pl-4'}` : 'contents'}>
           {anatomy && (
-            // iPadOS puts its own close button in the top left corner of a fullscreen page.
-            <p className={`text-sm font-semibold ${landscapeDemo ? `col-start-1 row-start-2 mr-2 line-clamp-3 wrap-anywhere ${fullscreen ? 'ml-18' : 'ml-4'}` : 'truncate'}`}>
+            // iPadOS puts its own close button over the first 80px of a fullscreen page's top left corner.
+            <p className={`text-sm font-semibold ${landscapeDemo ? `col-start-1 row-start-2 mr-2 line-clamp-3 wrap-anywhere ${fullscreen ? 'ml-22' : 'ml-4'}` : 'truncate'}`}>
               {shown.name}
             </p>
           )}
@@ -690,7 +711,6 @@ export default function LiveSessionCall() {
   const join = async () => {
     // Inside the tap, so iPhone and iPad Safari let the timer's chime play later.
     primeChime();
-    enterCallFullscreen();
     setError(null);
     setPhase('joining');
     // Asked again at the tap: The coach may have restarted the session since this page loaded.
@@ -726,9 +746,6 @@ export default function LiveSessionCall() {
       setPhase('ready');
     }
   };
-
-  const inCall = phase === 'joining' || phase === 'joined';
-  useEffect(() => (inCall ? exitCallFullscreen : undefined), [inCall]);
 
   const onEnded = useCallback(() => setPhase('ended'), []);
   const onFailed = useCallback(() => {
