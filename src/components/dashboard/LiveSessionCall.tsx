@@ -12,6 +12,7 @@ import type { AnatomyPlayback, LiveSessionActiveResponse, LiveSessionJoinRespons
 import { AGENDA_LINE_TYPE, ANATOMY_PLAYBACK_TYPE, callPayload, liveSessionClientOptions, parseCallMessage, SHOWN_MEDIA_TYPE, SIGNAL_BOARD_TYPE, TELESTRATION_TYPE } from '../../lib/realtimeProtocol';
 import type { AgendaShown } from '../../lib/liveAgendaLine';
 import { playChime, primeChime } from '../../lib/liveChime';
+import { enterCallFullscreen, exitCallFullscreen } from '../../lib/callFullscreen';
 import { formatCountdown, receivedTimer, TIMER_END_SHOW_MS, type LocalTimer } from '../../lib/liveSignals';
 import LiveShownMedia from './LiveShownMedia';
 import LiveClipIndicator from './LiveClipIndicator';
@@ -247,7 +248,7 @@ export function Stage({ onEnded, onFailed }: {
   const [audioOn, setAudioOn] = useState(meeting.self.audioEnabled);
   const [videoOn, setVideoOn] = useState(meeting.self.videoEnabled);
   const [fit, setFit] = useState<'cover' | 'contain'>('cover');
-  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(() => !!document.fullscreenElement);
   const [showSelf, setShowSelf] = useState(true);
   const portrait = useMediaQuery('(orientation: portrait)');
   const side = useMediaQuery(BOARD_SIDE_QUERY);
@@ -297,9 +298,10 @@ export function Stage({ onEnded, onFailed }: {
     return () => window.clearTimeout(idleTimer.current);
   }, [showControls, anatomy]);
 
-  // The browser can also exit fullscreen with Escape or a swipe.
+  // Join may have put the whole page in fullscreen, and the browser can exit it with Escape or a swipe.
   useEffect(() => {
-    const sync = () => setFullscreen(document.fullscreenElement === stageRef.current);
+    const sync = () => setFullscreen(!!document.fullscreenElement);
+    sync();
     document.addEventListener('fullscreenchange', sync);
     return () => document.removeEventListener('fullscreenchange', sync);
   }, []);
@@ -424,7 +426,7 @@ export function Stage({ onEnded, onFailed }: {
     const stage = stageRef.current;
     if (!stage) return;
     return run(
-      () => document.fullscreenElement === stage ? document.exitFullscreen() : stage.requestFullscreen({ navigationUI: 'hide' }),
+      () => document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen({ navigationUI: 'hide' }),
       'Could not change fullscreen mode.',
     );
   };
@@ -570,9 +572,10 @@ export function Stage({ onEnded, onFailed }: {
         </div>
 
         {/* During a 3D demo the self-view and call controls sit outside the figure. */}
-        <div className={anatomy && !landscapeDemo ? 'flex min-h-11 shrink-0 items-center justify-between gap-3 py-1 pl-4 pr-2' : 'contents'}>
+        <div className={anatomy && !landscapeDemo ? `flex min-h-11 shrink-0 items-center justify-between gap-3 py-1 pr-2 ${fullscreen ? 'pl-18' : 'pl-4'}` : 'contents'}>
           {anatomy && (
-            <p className={`text-sm font-semibold ${landscapeDemo ? 'col-start-1 row-start-2 mr-2 ml-4 line-clamp-3 wrap-anywhere' : 'truncate'}`}>
+            // iPadOS puts its own close button in the top left corner of a fullscreen page.
+            <p className={`text-sm font-semibold ${landscapeDemo ? `col-start-1 row-start-2 mr-2 line-clamp-3 wrap-anywhere ${fullscreen ? 'ml-18' : 'ml-4'}` : 'truncate'}`}>
               {shown.name}
             </p>
           )}
@@ -687,6 +690,7 @@ export default function LiveSessionCall() {
   const join = async () => {
     // Inside the tap, so iPhone and iPad Safari let the timer's chime play later.
     primeChime();
+    enterCallFullscreen();
     setError(null);
     setPhase('joining');
     // Asked again at the tap: The coach may have restarted the session since this page loaded.
@@ -722,6 +726,9 @@ export default function LiveSessionCall() {
       setPhase('ready');
     }
   };
+
+  const inCall = phase === 'joining' || phase === 'joined';
+  useEffect(() => (inCall ? exitCallFullscreen : undefined), [inCall]);
 
   const onEnded = useCallback(() => setPhase('ended'), []);
   const onFailed = useCallback(() => {
