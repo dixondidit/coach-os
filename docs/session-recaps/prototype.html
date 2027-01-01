@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Session recap prototypes</title>
+<style>
+  /* Coach colors: tools/coach-os/src/styles/workspace.css. Client colors: src/styles/dashboard.css. */
+  :root {
+    --surface: #172032; --card: #222e43; --line: #3b4e66; --ink: #f0f5fc; --muted: #becde1;
+    --accent: #77e5c5; --soft: #284858; --warn: #ffd087; --warn-bg: #403329;
+    --violet: #dccaff; --violet-bg: #352f51; --violet-line: #79639e;
+    --c-ink: #15213b; --c-accent: #2850c8; --c-tint: #e6ecfa; --c-ground: #f5f6f8; --c-line: #e3e6ea; --c-muted: #5b6472;
+  }
+  * { box-sizing: border-box }
+  [hidden] { display: none !important }
+  body { margin: 0; background: var(--surface); color: var(--ink); font: 15px/1.5 system-ui, sans-serif }
+  header, main { max-width: 1240px; margin: auto; padding: 16px 20px }
+  h1 { font-size: 22px; margin: 0 } h2 { font-size: 17px; margin: 0 } h3 { font-size: 15px; margin: 0 0 4px }
+  p { margin: 0 } .quiet { color: var(--muted); font-size: 13px }
+  button, textarea, input { font: inherit; color: inherit }
+  button { cursor: pointer; border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 8px 13px; font-weight: 600; font-size: 14px }
+  button:hover { background: var(--soft) } button:disabled { opacity: .45; cursor: default }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+  button.primary { background: var(--accent); color: #000; border-color: transparent }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center }
+  .bar > span { width: 64px; color: var(--muted); font-size: 13px }
+  .bar button[aria-pressed=true] { background: var(--soft); color: var(--accent); border-color: var(--accent) }
+  #about { margin-top: 14px; padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--card); border-radius: 0 8px 8px 0 }
+  .columns { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) 390px; align-items: start }
+  .three { display: grid; gap: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start }
+  .card { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 16px; margin-top: 14px }
+  .head { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center }
+  .pill { display: inline-block; border-radius: 99px; padding: 2px 9px; font-size: 12px; font-weight: 600; background: var(--soft); color: var(--accent); white-space: nowrap }
+  .pill.ask { background: var(--warn-bg); color: var(--warn) } .pill.private { background: var(--violet-bg); color: var(--violet) }
+  label { display: block; font-weight: 700; margin-top: 14px; font-size: 14px }
+  label small { display: block; font-weight: 400; color: var(--muted) }
+  textarea, input[type=text] { display: block; width: 100%; margin-top: 6px; padding: 9px 11px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; resize: vertical; field-sizing: content }
+  .private-card { border: 2px solid var(--violet-line); background: var(--violet-bg) }
+  .private-card p, .private-card li { font-size: 14px } ul { margin: 6px 0 0; padding-left: 20px }
+  .moment { border-top: 1px solid var(--line); padding: 12px 0 }
+  .moment.off > textarea, .moment.off > p { opacity: .6 }
+  .source { margin-top: 6px; border-left: 2px solid var(--line); padding-left: 8px; color: var(--muted); font-size: 13px }
+  .moment .bar { margin-top: 8px } .moment button { padding: 4px 10px; font-size: 13px }
+  details { margin-top: 14px } summary { cursor: pointer; font-weight: 600; color: var(--accent) }
+  td { padding: 3px 12px 3px 0; vertical-align: top; font-size: 14px } td:first-child { color: var(--muted); font-variant-numeric: tabular-nums }
+
+  .client { background: var(--c-ground); color: var(--c-ink); border-radius: 16px; padding: 14px; margin-top: 14px }
+  .client article, .client aside { background: #fff; border: 1px solid var(--c-line); border-radius: 12px; padding: 20px }
+  .client aside { margin-top: 10px; padding: 12px 16px }
+  .client time, .eyebrow { display: block; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--c-muted) }
+  .client .lead { font-size: 18px; line-height: 1.65; margin-top: 10px }
+  .client section { border-top: 1px solid var(--c-line); margin-top: 20px; padding-top: 16px }
+  .client h3 { font-size: 16px } .client section li, .client section p { color: var(--c-muted); line-height: 1.7 } .client strong { color: var(--c-ink) }
+  .client .cue { border: 0; background: var(--c-tint); border-radius: 10px; padding: 14px 16px; margin-top: 14px }
+  .client .cue p { color: var(--c-ink); font-size: 18px; line-height: 1.5; margin-top: 4px }
+  .client .owners { display: grid; grid-template-columns: 1fr 1fr; gap: 14px }
+  .client .none { text-align: center; color: var(--c-muted); padding: 36px 20px }
+  .three .owners { grid-template-columns: 1fr }
+  @media (max-width: 900px) { .columns, .three { grid-template-columns: minmax(0, 1fr) } .bar > span { width: 100% } }
+</style>
+
+<header>
+  <h1>Session recap prototypes</h1>
+  <p class="quiet">Three invented people and sessions. Edits stay in this tab. Nothing is saved, sent or published.</p>
+  <div class="bar" id="cases" role="group" aria-label="Case"><span>Session</span></div>
+  <div class="bar" id="versions" role="group" aria-label="Version"><span>Recap</span></div>
+  <p id="about"></p>
+</header>
+<main id="main"></main>
+
+<!-- Everything below is invented. check.mjs reads this block and the logic block. -->
+<script type="application/json" id="data">
+[
+  {
+    "id": "talk",
+    "name": "Jules",
+    "label": "Jules · mostly talk",
+    "email": "jules@example.test",
+    "date": "2026-11-12",
+    "about": "Most of the hour was conversation. One cue clicked. Jules reads recaps on a phone and likes them short and friendly.",
+    "agenda": [
+      { "text": "Kettlebell deadlift, hinge check", "checked": true },
+      { "text": "Side planks if there is time", "checked": false }
+    ],
+    "exercises": [
+      { "name": "Kettlebell deadlift", "shown": false, "done": true },
+      { "name": "Side plank", "shown": false, "done": false }
+    ],
+    "liveNote": "#1 ✓ floor cue worked",
+    "dictation": "Carrying a lot at home right now. Keep next week light and do not push on sleep.",
+    "plan": "- Jules will deadlift once this weekend with the 16 kg bell.\n- The coach will send a ten-minute hotel room routine by Friday.",
+    "private": ["sister", "sleeping", "at home right now", "next week light"],
+    "segments": [
+      { "start": 31, "speaker": "Client", "text": "Long week. My sister is moving in and we are still sorting the house out." },
+      { "start": 95, "speaker": "Client", "text": "I am not sleeping much, honestly." },
+      { "start": 560, "speaker": "Coach", "text": "We will get to side planks if there is time." },
+      { "start": 610, "speaker": "Coach", "text": "Kettlebell deadlift. Push the floor away, like you are standing up out of a chair." },
+      { "start": 624, "speaker": "Client", "text": "Oh, that one clicked. That feels like my legs, not my back." },
+      { "start": 1480, "speaker": "Coach", "text": "Before your trip I will send you a ten-minute hotel room routine, by Friday." },
+      { "start": 1492, "speaker": "Client", "text": "And I will do the deadlifts once this weekend, same weight." },
+      { "start": 1500, "speaker": "Coach", "text": "Once is plenty. Same bell, sixteen." }
+    ],
+    "current": {
+      "overview": "It was good to catch up, and I'm glad we got some movement in during a long week. We kept your deadlift going and talked through what's ahead.",
+      "takeaways": "- We caught up on how your week has been going.\n- We worked on your kettlebell deadlift with the 16 kg bell.\n- We practiced pushing the floor away as you stand up.",
+      "feedback": "- You told me it has been a long week with your sister moving in.\n- You said you are not sleeping much.\n- You said the deadlift felt like your legs, not your back.",
+      "nextSteps": "- I'll send you a ten-minute hotel room routine by Friday.\n- Do your deadlifts once this weekend with the same bell."
+    },
+    "fields": {
+      "draft": {
+        "overview": "Good to catch up, Jules. The one to keep from today: on deadlifts, push the floor away, like you're standing up out of a chair.",
+        "takeaways": "- Kettlebell deadlifts with the 16 kg bell.",
+        "feedback": "- Pushing the floor away felt like your legs, not your back.",
+        "nextSteps": "- **For you:** deadlifts once this weekend, same 16 kg bell.\n- **From me:** I'll send the ten-minute hotel room routine by Friday."
+      }
+    },
+    "moments": {
+      "note": "Good to catch up today, Jules.",
+      "lead": "note",
+      "items": [
+        { "id": "cue", "kind": "Cue", "movement": "Kettlebell deadlift", "text": "Push the floor away, like you're standing up out of a chair.", "source": "Coach at 10:10, then the client at 10:24: “That one clicked.”", "state": "in", "keep": true, "next": true },
+        { "id": "did", "kind": "Did", "text": "Kettlebell deadlifts with the 16 kg bell.", "source": "Ticked done on the agenda. Client at 10:24: “That feels like my legs.”", "state": "in" },
+        { "id": "told", "kind": "Told me", "text": "That felt like your legs, not your back.", "source": "Client at 10:24", "state": "in" },
+        { "id": "planned", "kind": "Planned", "text": "Side planks.", "source": "On the agenda, not ticked. No sign it happened.", "state": "out", "next": true },
+        { "id": "home", "kind": "Told me", "text": "Home and sleep came up.", "source": "Client at 0:31 and 1:35. Personal, so it starts private.", "state": "private" }
+      ],
+      "actions": [
+        { "owner": "client", "text": "Deadlifts once this weekend, same 16 kg bell." },
+        { "owner": "coach", "text": "Your ten-minute hotel room routine, by Friday." }
+      ],
+      "review": {}
+    }
+  },
+  {
+    "id": "technical",
+    "name": "Tamsin",
+    "label": "Tamsin · technical",
+    "email": "tamsin@example.test",
+    "date": "2026-11-13",
+    "about": "A silent setup change fixed the movement. Nobody said what it was, so it is only in the live note. Tamsin wants the detail and the reason.",
+    "agenda": [
+      { "text": "Retest split squat, left side", "checked": true },
+      { "text": "Show single-leg RDL for next block", "checked": true }
+    ],
+    "exercises": [
+      { "name": "Rear-foot-elevated split squat", "shown": true, "done": true },
+      { "name": "Single-leg RDL", "shown": true, "done": false }
+    ],
+    "liveNote": "#1 ✓ L front foot 2in fwd, heel stayed down. last set no cue\n#2 ✓ shown only",
+    "dictation": "May still be guarding the left side. Could be habit. Check next week before saying anything.",
+    "plan": "- Tamsin will do split squats on Monday, three sets of eight each side, with the new foot position.\n- The coach will film the setup and send it tomorrow.",
+    "private": ["guarding", "could be habit", "before saying anything"],
+    "segments": [
+      { "start": 140, "speaker": "Coach", "text": "Split squats. Left side first, eight each." },
+      { "start": 232, "speaker": "Client", "text": "My heel keeps popping up on the left." },
+      { "start": 248, "speaker": "Coach", "text": "Try that. Better?" },
+      { "start": 261, "speaker": "Client", "text": "Way better. What did we change?" },
+      { "start": 266, "speaker": "Coach", "text": "I will explain in a second. Finish the set." },
+      { "start": 415, "speaker": "Coach", "text": "Same again. I am not saying anything this time." },
+      { "start": 470, "speaker": "Client", "text": "That felt solid the whole way." },
+      { "start": 700, "speaker": "Coach", "text": "This is the single-leg RDL. Just watch today, we start it next block." },
+      { "start": 1010, "speaker": "Coach", "text": "Keep that foot position on Monday. Three sets of eight each side." },
+      { "start": 1022, "speaker": "Client", "text": "Got it. Can you film the setup so I can copy it?" },
+      { "start": 1028, "speaker": "Coach", "text": "Yes, I will film the setup and send it tomorrow." }
+    ],
+    "current": {
+      "overview": "We worked on your split squats and looked at what's coming next. Your left side felt much better after a small change.",
+      "takeaways": "- We worked on split squats, eight each side.\n- We made a change on your left side that felt way better.\n- We went over the single-leg RDL for your next block.",
+      "feedback": "- You told me your left heel kept popping up.\n- You said the last set felt solid the whole way.",
+      "nextSteps": "- Keep that foot position on Monday, three sets of eight each side.\n- I'll film the setup and send it tomorrow."
+    },
+    "fields": {
+      "draft": {
+        "overview": "Split squats, left side: a change to your setup made it feel way better.",
+        "takeaways": "- Split squats, eight each side.\n- I showed you the single-leg RDL. We start it next block.",
+        "feedback": "- Your left heel kept popping up before the change.\n- The last set felt solid the whole way.",
+        "nextSteps": "- **For you:** on Monday, split squats, three sets of eight each side, same foot position.\n- **From me:** I'll film the setup and send it tomorrow."
+      },
+      "reviewed": {
+        "overview": "Split squats, left side: front foot two inches further forward. Your heel stayed down, and you did the last set without a cue from me.",
+        "takeaways": "- Split squats, eight each side.\n- I showed you the single-leg RDL. We start it next block.",
+        "feedback": "- Your left heel kept popping up before the change.\n- The last set felt solid the whole way.",
+        "nextSteps": "- **For you:** on Monday, split squats, three sets of eight each side, left foot two inches further forward.\n- **From me:** I'll film the setup and send it tomorrow."
+      }
+    },
+    "moments": {
+      "note": "",
+      "lead": "cue",
+      "items": [
+        { "id": "cue", "kind": "I saw", "movement": "Split squat, left side", "text": "Front foot two inches further forward. That kept your heel down.", "source": "Your live note. The recording only has “Try that. Better?”", "state": "ask", "question": "From your private note. Share this wording?", "keep": true, "next": true },
+        { "id": "alone", "kind": "I saw", "text": "You did the last set without a cue from me.", "source": "Your live note. Coach at 6:55: “I am not saying anything this time.”", "state": "ask", "question": "From your private note. Share this wording?" },
+        { "id": "did", "kind": "Did", "text": "Split squats, eight each side.", "source": "Ticked done on the agenda. Coach at 2:20.", "state": "in" },
+        { "id": "told", "kind": "Told me", "text": "The last set felt solid the whole way.", "source": "Client at 7:50", "state": "in" },
+        { "id": "shown", "kind": "Shown", "text": "Single-leg RDL.", "source": "Shown, not ticked done. Coach at 11:40: “Just watch today.”", "state": "out", "next": true },
+        { "id": "guard", "kind": "Private", "text": "May still be guarding the left side.", "source": "Your dictation. Always private.", "state": "private", "locked": true, "next": true }
+      ],
+      "actions": [
+        { "owner": "client", "text": "Monday: split squats, three sets of eight each side, same foot position as your last set." },
+        { "owner": "coach", "text": "A video of the setup, tomorrow." }
+      ],
+      "review": { "cue": "in", "alone": "in" }
+    }
+  },
+  {
+    "id": "sparse",
+    "name": "Noor",
+    "label": "Noor · quiet",
+    "email": "noor@example.test",
+    "date": "2026-11-14",
+    "about": "A quiet session. Nobody named a movement and the coach typed nothing. Noor prefers few messages.",
+    "agenda": [
+      { "text": "Hip flow", "checked": false },
+      { "text": "Farmer carry", "checked": false }
+    ],
+    "exercises": [
+      { "name": "Hip flow", "shown": true, "done": false },
+      { "name": "Farmer carry", "shown": false, "done": false }
+    ],
+    "liveNote": "",
+    "dictation": "",
+    "plan": "Not recorded",
+    "private": [],
+    "segments": [
+      { "start": 20, "speaker": "Coach", "text": "Morning. Let's keep it easy today." },
+      { "start": 45, "speaker": "Client", "text": "Yeah, sounds good." },
+      { "start": 600, "speaker": "Coach", "text": "Nice." },
+      { "start": 1320, "speaker": "Coach", "text": "Okay, that's us." },
+      { "start": 1330, "speaker": "Client", "text": "Thanks. See you next week." }
+    ],
+    "current": {
+      "overview": "We kept things nice and easy today. Thanks for coming in, and I'll see you next week.",
+      "takeaways": "- We kept today's session easy.\n- The movements we did were not recorded.",
+      "feedback": "- Not recorded",
+      "nextSteps": "- We didn't agree anything new today."
+    },
+    "fields": { "draft": { "overview": "", "takeaways": "", "feedback": "", "nextSteps": "" } },
+    "moments": {
+      "note": "",
+      "lead": "note",
+      "items": [
+        { "id": "flow", "kind": "Shown", "text": "Hip flow.", "source": "Shown, not ticked done. Nothing in the recording.", "state": "ask", "question": "Did they do it?", "yes": "Did" },
+        { "id": "carry", "kind": "Planned", "text": "Farmer carry.", "source": "On the agenda, not ticked.", "state": "out", "next": true }
+      ],
+      "actions": [],
+      "review": { "flow": "out" }
+    }
+  }
+]
+</script>
+
+<script id="logic">
+'use strict';
+/** B: what the client gets from the moments the coach kept. Null means there is nothing to send. */
+function momentsRecap(moments) {
+  const kept = moments.items.filter(item => item.state === 'in' && item.text.trim());
+  const cue = kept.find(item => item.keep) || null;
+  const texts = kind => kept.filter(item => item !== cue && item.kind === kind).map(item => item.text);
+  const actions = owner => moments.actions.filter(action => action.owner === owner && action.text.trim()).map(action => action.text);
+  const recap = {
+    note: moments.note.trim(), lead: moments.lead,
+    cue: cue && { movement: cue.movement || '', text: cue.text },
+    did: [...texts('Did'), ...texts('Cue')], saw: texts('I saw'), told: texts('Told me'),
+    shown: texts('Shown'), planned: texts('Planned'),
+    you: actions('client'), me: actions('coach'),
+  };
+  return recap.note || recap.cue || [recap.did, recap.saw, recap.told, recap.shown, recap.planned, recap.you, recap.me].some(list => list.length) ? recap : null;
+}
+
+/** The rest-day card shows the first line of nextSteps, as latestCoachNote() does today. */
+function firstStep(nextSteps) {
+  return nextSteps.split('\n', 1)[0].replace(/^[-*] /, '').replace(/\*\*([^*]+)\*\*/g, '$1').trim();
+}
+</script>
+
+<script>
+'use strict';
+const CASES = JSON.parse(document.getElementById('data').textContent);
+const VERSIONS = [['current', 'Today'], ['fields', 'A · Same fields, clearer words'], ['moments', 'B · Reviewed moments'], ['compare', 'Compare client output']];
+const FIELDS = {
+  current: [['takeaways', 'What we worked on'], ['feedback', 'What you told me'], ['nextSteps', 'Your next steps']],
+  fields: [['takeaways', 'What we worked on'], ['feedback', 'What you told me'], ['nextSteps', 'Next steps']],
+};
+const copy = value => JSON.parse(JSON.stringify(value));
+const clock = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+const longDate = value => new Date(value + 'T12:00:00').toLocaleDateString('en-US', { dateStyle: 'long' });
+
+/** One working draft per session and version. `approved` is the exact wording signed off, or null. */
+const drafts = {};
+for (const item of CASES) {
+  drafts[item.id + ':current'] = { body: copy(item.current), approved: null };
+  drafts[item.id + ':fields'] = { body: copy(item.fields.draft), approved: null };
+  drafts[item.id + ':moments'] = { body: copy(item.moments), approved: null };
+}
+let session = CASES[0];
+let version = 'current';
+
+function h(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key in node) node[key] = value; else node.setAttribute(key, value);
+  }
+  node.append(...children.flat().filter(child => child !== null && child !== undefined && child !== false));
+  return node;
+}
+const bold = text => text.split(/(\*\*[^*]+\*\*)/).map(part => part.startsWith('**') ? h('strong', {}, part.slice(2, -2)) : part);
+const list = items => h('ul', {}, items.map(item => h('li', {}, bold(item))));
+const lines = text => text.split('\n').filter(line => line.trim()).map(line => line.replace(/^[-*] /, ''));
+
+const empty = body => !Object.values(body).some(value => value.trim());
+const output = (kind, body) => kind === 'moments' ? momentsRecap(body) : empty(body) ? null : body;
+const ready = (kind, body) => kind === 'moments' ? Boolean(momentsRecap(body)) : Boolean(body.overview.trim() && body.takeaways.trim());
+
+function clientView(kind, recap, date) {
+  if (!recap) return h('div', { className: 'client' }, h('article', { className: 'none' }, 'Nothing new. No recap is sent for this session.'));
+  const section = (title, items) => items.length ? h('section', {}, h('h3', {}, title), list(items)) : null;
+  const when = h('time', { dateTime: date }, longDate(date));
+  let article, step;
+  if (kind === 'moments') {
+    const note = recap.note ? h('p', { className: 'lead' }, recap.note) : null;
+    const cue = recap.cue && h('section', { className: 'cue' }, h('span', { className: 'eyebrow' }, 'Keep this' + (recap.cue.movement ? ' · ' + recap.cue.movement : '')), h('p', {}, recap.cue.text));
+    article = h('article', {}, when, recap.lead === 'cue' ? [cue, note] : [note, cue],
+      section('What you did', recap.did), section('What I noticed', recap.saw), section('What you told me', recap.told),
+      section('What I showed you', recap.shown), section('For another day', recap.planned),
+      (recap.you.length || recap.me.length) ? h('section', { className: 'owners' },
+        recap.you.length ? h('div', {}, h('h3', {}, 'For you'), list(recap.you)) : null,
+        recap.me.length ? h('div', {}, h('h3', {}, 'From me'), list(recap.me)) : null) : null);
+    step = recap.you[0];
+  } else {
+    article = h('article', {}, when, h('p', { className: 'lead' }, recap.overview),
+      FIELDS[kind].map(([key, title]) => section(title, lines(recap[key]))));
+    step = firstStep(recap.nextSteps);
+  }
+  return h('div', { className: 'client' }, article,
+    step ? h('aside', {}, h('span', { className: 'eyebrow' }, 'Rest-day card on the workout page'), h('p', {}, step)) : null);
+}
+
+/** What the coach reads before the next session. Today and in A that is the overview, in the session brief. */
+function nextTime(kind, body) {
+  if (kind !== 'moments') return [body.overview.trim() || 'Nothing. The brief falls back to the private plan or the title.'];
+  const items = body.items.filter(item => item.next && item.text.trim()).map(item => item.kind + ': ' + (item.movement ? item.movement + '. ' : '') + item.text);
+  return items.length ? items : ['Nothing carried forward.'];
+}
+
+function capture() {
+  return h('section', { className: 'card private-card' },
+    h('div', { className: 'head' }, h('h2', {}, 'Live capture'), h('span', { className: 'pill private' }, 'Private')),
+    h('ul', {}, session.agenda.map(item => h('li', {}, (item.checked ? '✓ ' : '○ ') + item.text))),
+    h('p', { style: 'margin-top:8px;white-space:pre-wrap' }, session.liveNote || 'No live note was typed.'));
+}
+
+function evidence() {
+  const states = session.exercises.map(item => item.name + (item.shown ? ', shown' : '') + (item.done ? ', ticked done' : ', not ticked done'));
+  return h('details', {}, h('summary', {}, 'Everything recorded for this invented session'),
+    h('div', { className: 'card' }, h('h3', {}, 'Transcript'),
+      h('table', {}, h('tbody', {}, session.segments.map(item => h('tr', {}, h('td', {}, clock(item.start)), h('td', {}, item.speaker), h('td', {}, item.text))))),
+      h('h3', { style: 'margin-top:12px' }, 'Exercises on the agenda'), list(states),
+      h('h3', { style: 'margin-top:12px' }, 'Live note'), h('p', { style: 'white-space:pre-wrap' }, session.liveNote || 'None'),
+      h('h3', { style: 'margin-top:12px' }, 'Private dictation'), h('p', {}, session.dictation || 'None')));
+}
+
+function fieldEditor(draft, changed) {
+  const names = [['overview', 'Overview'], ...FIELDS[version]];
+  const help = version === 'current'
+    ? { overview: 'One or two warm sentences that open the recap.', takeaways: 'What we worked on and the cues that matter.', feedback: 'What they said they felt, noticed or asked.', nextSteps: 'Actions and follow-ups that were agreed, written as things to do.' }
+    : { overview: 'The movement and the cue to keep. This also shows in their list and in your next session brief.', takeaways: 'Only what they did. Say so if something was only shown.', feedback: 'What they said about the training. Personal talk stays out.', nextSteps: 'Theirs first, marked For you. Yours after, marked From me.' };
+  return names.map(([key, title]) => h('label', {}, title, h('small', {}, help[key]),
+    h('textarea', { rows: key === 'overview' ? 3 : Math.max(2, lines(draft.body[key]).length + 1), value: draft.body[key], oninput: event => { draft.body[key] = event.target.value; changed(); } })));
+}
+
+function momentEditor(draft, changed) {
+  const redraw = () => { changed(); render(); };
+  const row = item => {
+    const set = state => () => {
+      item.state = state;
+      // Shown becomes Did only while the coach says so.
+      if (item.yes) { item.was ??= item.kind; item.kind = state === 'in' ? item.yes : item.was; }
+      redraw();
+    };
+    const choice = (state, text) => h('button', { type: 'button', 'aria-pressed': String(item.state === state), onclick: set(state) }, text);
+    return h('div', { className: 'moment' + (item.state === 'in' || item.state === 'ask' ? '' : ' off') },
+      h('div', { className: 'head' }, h('span', { className: 'pill' + (item.locked ? ' private' : '') }, item.kind),
+        item.state === 'ask' ? h('span', { className: 'pill ask' }, 'Your call') : null),
+      item.movement ? h('p', { className: 'quiet' }, item.movement) : null,
+      h('textarea', { rows: 1, value: item.text, 'aria-label': item.kind + ' wording', oninput: event => { item.text = event.target.value; changed(); } }),
+      h('p', { className: 'source' }, item.source),
+      item.state === 'ask' ? h('p', { style: 'margin-top:8px;font-weight:600' }, item.question) : null,
+      h('div', { className: 'bar' },
+        item.locked ? null : [choice('in', item.yes && item.state !== 'in' ? 'Yes, they did' : 'In recap'), choice('private', 'Keep private'), choice('out', 'Leave out')],
+        h('button', { type: 'button', 'aria-pressed': String(Boolean(item.next)), onclick: () => { item.next = !item.next; render(); } }, 'Next time')));
+  };
+  return [
+    h('label', {}, 'Personal note', h('small', {}, 'Optional. Left out when empty.'), h('input', { type: 'text', value: draft.body.note, oninput: event => { draft.body.note = event.target.value; changed(); } })),
+    h('div', { style: 'margin-top:14px' }, draft.body.items.map(row)),
+    draft.body.actions.length ? h('div', { className: 'moment' }, h('h3', {}, 'Agreed actions'), draft.body.actions.map(action => h('label', {}, action.owner === 'client' ? 'For you (client)' : 'From me (coach)',
+      h('textarea', { rows: 1, value: action.text, oninput: event => { action.text = event.target.value; changed(); } })))) : null,
+  ];
+}
+
+function review() {
+  const draft = drafts[session.id + ':' + version];
+  const clientPane = h('div');
+  const nextPane = h('div');
+  const status = h('span', { className: 'pill', role: 'status' });
+  const approve = h('button', { type: 'button', className: 'primary', onclick: () => { draft.approved = copy(draft.body); paint(); } }, 'Approve recap');
+  function paint() {
+    const recap = output(version, draft.body);
+    clientPane.replaceChildren(clientView(version, recap, session.date));
+    nextPane.replaceChildren(list(nextTime(version, draft.body)));
+    status.textContent = draft.approved ? 'Approved, not published' : 'Preview, not approved';
+    status.className = draft.approved ? 'pill' : 'pill ask';
+    approve.disabled = Boolean(draft.approved) || !ready(version, draft.body);
+  }
+  // Any edit to client wording withdraws the approval, as a new saved revision does today.
+  const changed = () => { draft.approved = null; paint(); };
+
+  const sparse = version === 'fields' && empty(draft.body) && !draft.writing;
+  const example = version === 'fields' ? session.fields.reviewed : version === 'moments' && Object.keys(session.moments.review).length ? session.moments.review : null;
+  const editor = h('section', { className: 'card' },
+    h('div', { className: 'head' }, h('h2', {}, version === 'moments' ? 'Review moments' : 'Edit client recap'),
+      example && h('button', { type: 'button', onclick: () => {
+        if (version === 'fields') draft.body = copy(example);
+        else for (const item of draft.body.items) if (example[item.id]) item.state = example[item.id];
+        draft.approved = null; render();
+      } }, 'Apply the example review')),
+    sparse
+      ? [h('p', { style: 'margin-top:12px;font-weight:600' }, 'Too little here to draft a recap.'),
+        h('p', { className: 'quiet' }, 'No movement, cue or agreement was named. Nothing is sent unless you write something.'),
+        h('button', { type: 'button', style: 'margin-top:12px', onclick: () => { draft.writing = true; render(); } }, 'Write one myself')]
+      : version === 'moments' ? momentEditor(draft, changed) : fieldEditor(draft, changed),
+    sparse ? null : h('div', { className: 'bar' }, approve, h('button', { type: 'button', disabled: true }, 'Publish (off in this prototype)')));
+
+  const page = h('div', {},
+    h('div', { className: 'columns' },
+      h('div', {}, h('h2', {}, 'What the coach reviews'), version === 'fields' ? capture() : null, editor,
+        h('section', { className: 'card' }, h('h2', {}, 'What the coach sees before next time'), nextPane)),
+      h('div', {}, h('div', { className: 'head' }, h('h2', {}, 'What ' + session.name + ' would receive'), status), clientPane)),
+    evidence());
+  paint();
+  return page;
+}
+
+/** Each version after its example review. */
+function compare() {
+  const moments = copy(session.moments);
+  for (const item of moments.items) if (moments.review[item.id]) item.state = moments.review[item.id];
+  const bodies = { current: session.current, fields: session.fields.reviewed || session.fields.draft, moments };
+  return h('div', {}, h('div', { className: 'three' }, VERSIONS.slice(0, 3).map(([kind, title]) =>
+    h('div', {}, h('h2', {}, title), clientView(kind, output(kind, bodies[kind]), session.date)))),
+    h('p', { className: 'quiet', style: 'margin-top:14px' }, 'A and B are shown after the example coach review. Today is shown as drafted.'), evidence());
+}
+
+function render() {
+  const buttons = (id, options, current, pick) => {
+    const bar = document.getElementById(id);
+    bar.replaceChildren(bar.firstElementChild, ...options.map(([value, text]) => h('button', { type: 'button', 'aria-pressed': String(value === current), onclick: () => { pick(value); render(); } }, text)));
+  };
+  buttons('cases', CASES.map(item => [item.id, item.label]), session.id, id => { session = CASES.find(item => item.id === id); });
+  buttons('versions', VERSIONS, version, id => { version = id; });
+  document.getElementById('about').textContent = session.about;
+  document.getElementById('main').replaceChildren(version === 'compare' ? compare() : review());
+}
+render();
+</script>
+</html>
