@@ -5,6 +5,7 @@ import {
   ANATOMY_CAMERA_PRESETS,
   anatomyRigAssetBaseUrlFromDocument,
   normalizeAnatomyDemo,
+  offeredAnatomyMotions,
   serializeAnatomyDemo,
   type AnatomyCameraPreset,
   type AnatomyDemoSpec,
@@ -98,17 +99,20 @@ export default function AnatomyDemoDrawer({
     };
   }, [posterAssetStableId]);
 
+  const offeredMotions = useMemo<MotionEntry[]>(() => {
+    const all = registry ? offeredAnatomyMotions(registry.listMotions()) : [];
+    return all.sort((left, right) => left.name.localeCompare(right.name));
+  }, [registry]);
+
   const motions = useMemo<MotionEntry[]>(() => {
-    const all = registry ? [...registry.listMotions()] : [];
-    all.sort((left, right) => left.name.localeCompare(right.name));
     const query = motionSearch.trim().toLocaleLowerCase();
-    if (!query) return all;
-    return all.filter((motion) =>
+    if (!query) return offeredMotions;
+    return offeredMotions.filter((motion) =>
       motion.id.toLocaleLowerCase().includes(query)
       || motion.name.toLocaleLowerCase().includes(query)
       || (motion.category ?? '').toLocaleLowerCase().includes(query),
     );
-  }, [motionSearch, registry]);
+  }, [motionSearch, offeredMotions]);
 
   const selectedMotion = useMemo(
     () => (registry && motionId ? registry.getMotion(motionId.trim()) ?? null : null),
@@ -282,7 +286,7 @@ export default function AnatomyDemoDrawer({
               Motion Catalog
             </label>
             {registryLoading && <span className="text-xs text-slate-500">Loading catalog…</span>}
-            {registry && <span className="text-xs text-slate-500">{registry.listMotions().length} motions available</span>}
+            {registry && <span className="text-xs text-slate-500">{offeredMotions.length} motions available</span>}
           </div>
 
           {registryError && (
