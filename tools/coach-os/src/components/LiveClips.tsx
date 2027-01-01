@@ -39,41 +39,88 @@ export function ClipControls({ clips }: { clips: LiveClips }) {
   );
 }
 
-function MomentPlayer({ frames }: { frames: Extract<Clip, { kind: 'moment' }>['frames'] }) {
+function PlaybackControls({ rate, setRate, loop, setLoop, step, disabled }: {
+  rate: number;
+  setRate: (rate: number) => void;
+  loop: boolean;
+  setLoop: (loop: boolean) => void;
+  step: (direction: -1 | 1) => void;
+  disabled: boolean;
+}) {
+  return <div className="live-signal-row">
+    {[0.25, 0.5, 1].map(speed =>
+      <button key={speed} type="button" className="ledger-button" data-small aria-pressed={rate === speed}
+        data-primary={rate === speed || undefined} onClick={() => setRate(speed)}>{speed}×</button>)}
+    <button type="button" className="ledger-button" data-small aria-label="Previous frame" disabled={disabled} onClick={() => step(-1)}>−1f</button>
+    <button type="button" className="ledger-button" data-small aria-label="Next frame" disabled={disabled} onClick={() => step(1)}>+1f</button>
+    <button type="button" className="ledger-button" data-small aria-pressed={loop} data-primary={loop || undefined} onClick={() => setLoop(!loop)}>Loop</button>
+  </div>;
+}
+
+function MomentPlayer({ frames, active }: { frames: Extract<Clip, { kind: 'moment' }>['frames']; active: boolean }) {
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [rate, setRate] = useState(1);
+  const [loop, setLoop] = useState(false);
+  const last = frames.length - 1;
+  const seek = (target: number) => {
+    setPlaying(false);
+    setIndex(Math.max(0, Math.min(last, target)));
+  };
   useEffect(() => {
     if (!playing) return;
-    const next = frames[index + 1];
-    if (!next) return setPlaying(false);
-    const timer = window.setTimeout(() => setIndex(index + 1), next.time - frames[index].time);
+    if (!active || (index === last && !loop)) return setPlaying(false);
+    // Give the last frame the same time as its predecessor before wrapping.
+    const end = Math.min(index + 1, last);
+    const delay = (frames[end].time - frames[end - 1].time) / rate;
+    const timer = window.setTimeout(() => setIndex(index === last ? 0 : index + 1), delay);
     return () => window.clearTimeout(timer);
-  }, [frames, index, playing]);
+  }, [active, frames, index, last, loop, playing, rate]);
   return <>
     <img src={frames[index].image} alt="Client movement" />
     <div className="live-signal-row">
-      <button type="button" className="ledger-button" data-small onClick={() => {
-        if (index === frames.length - 1) setIndex(0);
+      <button type="button" className="ledger-button" data-small disabled={!last} onClick={() => {
+        if (!playing && index === last) setIndex(0);
         setPlaying(!playing);
       }}>{playing ? 'Pause moment' : 'Play moment'}</button>
-      <input aria-label="Moment frame" type="range" min="0" max={frames.length - 1} value={index} onChange={event => {
-        setPlaying(false);
-        setIndex(Number(event.target.value));
-      }} />
+      <input aria-label="Moment frame" type="range" min="0" max={last} value={index} onChange={event => seek(Number(event.target.value))} />
     </div>
+    {last > 0 && <PlaybackControls rate={rate} setRate={setRate} loop={loop} setLoop={setLoop} step={direction => seek(index + direction)} disabled={false} />}
   </>;
 }
 
 function RecordingPlayer({ blob }: { blob: Blob }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const [rate, setRate] = useState(1);
+  const [loop, setLoop] = useState(false);
+  const [times, setTimes] = useState<number[]>([]);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    import('../lib/clipFrameTimes')
+      .then(({ clipFrameTimes }) => clipFrameTimes(blob, controller.signal))
+      .then(setTimes)
+      .catch(() => { /* Native playback remains available if indexing fails. */ });
+    return () => controller.abort();
+  }, [blob]);
+
+  const step = (direction: -1 | 1) => {
+    const video = ref.current!;
+    video.pause();
+    const current = Math.max(0, times.findLastIndex(time => time <= video.currentTime));
+    const target = Math.max(0, Math.min(times.length - 1, current + direction));
+    // Seek inside the frame to avoid rounding onto the previous one.
+    const start = times[target];
+    video.currentTime = (start + (times[target + 1] ?? video.duration)) / 2;
+  };
   useEffect(() => {
     const video = ref.current!;
     const url = URL.createObjectURL(blob);
     // Chromium writes WebM without a duration. Seek past the end once so
     // the native timeline knows its length before the coach presses Play.
-    const rewind = () => { video.currentTime = 0; };
+    const rewind = () => { video.currentTime = 0; setReady(true); };
     const measure = () => {
-      if (video.duration !== Infinity) return;
+      if (video.duration !== Infinity) return setReady(true);
       video.addEventListener('seeked', rewind, { once: true });
       video.currentTime = Number.MAX_SAFE_INTEGER;
     };
@@ -88,18 +135,23 @@ function RecordingPlayer({ blob }: { blob: Blob }) {
       URL.revokeObjectURL(url);
     };
   }, [blob]);
-  return <video ref={ref} playsInline controls controlsList="nodownload noremoteplayback" disablePictureInPicture preload="auto" />;
+  return <>
+    <video ref={ref} playsInline controls controlsList="nodownload noremoteplayback" disablePictureInPicture preload="auto"
+      loop={loop} onRateChange={event => setRate(event.currentTarget.playbackRate)} />
+    <PlaybackControls rate={rate} setRate={speed => { ref.current!.playbackRate = speed; }}
+      loop={loop} setLoop={setLoop} step={step} disabled={!ready || times.length < 2} />
+  </>;
 }
 
 const names = { moment: 'Client moment', set: 'Client set · silent', demo: 'Coach demo · voice' };
 
-function ReviewItem({ clip, discard }: { clip: Clip; discard: () => void }) {
+function ReviewItem({ clip, active, discard }: { clip: Clip; active: boolean; discard: () => void }) {
   const [note, setNote] = useState('');
   const [accepted, setAccepted] = useState(false);
   return (
     <article className="live-clip">
       <strong>{time(clip.at)} · {names[clip.kind]} · {(clip.duration / 1000).toFixed(1)}s</strong>
-      {clip.kind === 'moment' ? <MomentPlayer frames={clip.frames} /> : <RecordingPlayer blob={clip.blob} />}
+      {clip.kind === 'moment' ? <MomentPlayer active={active} frames={clip.frames} /> : <RecordingPlayer blob={clip.blob} />}
       <textarea rows={2} autoComplete="off" spellCheck={false} aria-label="Private observation" placeholder="What did you notice?" value={note} onChange={event => {
         setNote(event.target.value);
         setAccepted(false);
@@ -125,7 +177,7 @@ export function ClipReviewTray({ clips, expiry, remove, active }: { clips: Clip[
       </div>
       <p className="live-hint">Clips and observations stay here only. They clear at {new Date(expiry).toLocaleTimeString()}, on reload or when starting another call. Nothing goes into the recap.</p>
       <div className="live-clip-list">
-        {clips.map(clip => <ReviewItem key={clip.kind + clip.at} clip={clip} discard={() => remove(clip)} />)}
+        {clips.map(clip => <ReviewItem active={active} key={clip.kind + clip.at} clip={clip} discard={() => remove(clip)} />)}
       </div>
     </section>
   );
