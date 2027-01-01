@@ -2858,6 +2858,7 @@ for (const [width, height] of [[390, 844], [844, 390]]) {
 }
 
 test('private clips keep client sets silent, mark during a set and review voiced coach demos only in the Cockpit', async ({ page, context }) => {
+  test.slow();
   const requests: string[] = [];
   await startAsCoach(page, requests, '/?view=live-coach&cockpit&dark');
   const client = await context.newPage();
@@ -2893,12 +2894,32 @@ test('private clips keep client sets silent, mark during a set and review voiced
   await expect(items.nth(2)).toContainText('Coach demo · voice');
   await expect(clipIndicator(client)).toHaveCount(0);
   await expect(client.getByRole('region', { name: 'Private clip review' })).toHaveCount(0);
-  await tray.getByRole('button', { name: 'Play moment' }).click();
-  await expect.poll(() => tray.getByRole('slider').inputValue()).not.toEqual('0');
+  const moment = items.nth(1);
+  const slider = moment.getByRole('slider');
+  await moment.getByText('0.25×').click();
+  await moment.getByText('Play moment').click();
+  await expect.poll(() => slider.inputValue()).not.toEqual('0');
+  await slider.press('Home');
+  await expect(moment.getByText('Play moment')).toBeVisible();
+  await moment.getByLabel('Next frame').click();
+  await expect(slider).toHaveValue('1');
+  await moment.getByLabel('Previous frame').click();
+  await expect(slider).toHaveValue('0');
+  await slider.press('End');
+  await slider.press('ArrowLeft');
+  await moment.getByText('Loop').click();
+  await moment.getByText('0.5×').click();
+  await moment.getByText('Play moment').click();
+  await expect.poll(async () => Number(await slider.inputValue())).toBeLessThan(5);
+  await moment.getByText('Pause moment').click();
+  if (process.env.LIVE_LAYOUT_SHOTS) await moment.screenshot({ path: `${process.env.LIVE_LAYOUT_SHOTS}/moment.png` });
   for (const [index, audio] of [0, 1].entries()) {
     const player = tray.locator('video').nth(index);
     await expect.poll(() => player.evaluate((v: HTMLVideoElement) =>
       Number.isFinite(v.duration) && v.duration > 0 && !v.seeking && v.currentTime === 0)).toBe(true);
+    const card = items.nth(index * 2);
+    await card.getByText('0.25×').click();
+    await expect(player).toHaveJSProperty('playbackRate', 0.25);
     const decoded = await player.evaluate(async (video: HTMLVideoElement) => {
       await video.play();
       const stream = (video as HTMLVideoElement & { captureStream(): MediaStream }).captureStream();
@@ -2906,7 +2927,40 @@ test('private clips keep client sets silent, mark during a set and review voiced
     });
     expect(decoded).toEqual(audio ? [1, 640, 480] : [0, 1280, 720]);
     await expect.poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0);
+    await card.getByText('0.5×').click();
+    await expect(player).toHaveJSProperty('playbackRate', 0.5);
+    await card.getByText('1×').click();
+    await expect(player).toHaveJSProperty('playbackRate', 1);
+    await card.getByText('Loop').click();
+    await player.evaluate((v: HTMLVideoElement) => { v.currentTime = v.duration - 0.15; return v.play(); });
+    await expect.poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeLessThan(0.8);
+    await card.getByLabel('Next frame').click();
+    await expect(player).toHaveJSProperty('paused', true);
+    // The synthetic camera moves a yellow square across the middle row.
+    const picture = async () => {
+      await expect(player).toHaveJSProperty('seeking', false);
+      return player.evaluate((v: HTMLVideoElement) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = v.videoWidth;
+        canvas.height = 1;
+        canvas.getContext('2d')!.drawImage(v, 0, -v.videoHeight / 2);
+        return canvas.toDataURL();
+      });
+    };
+    const stepped = await picture();
+    await card.getByLabel('Previous frame').click();
+    expect(await picture()).not.toEqual(stepped);
+    // A durationless WebM can end exactly at its last frame timestamp.
+    await player.evaluate((v: HTMLVideoElement) => { v.currentTime = v.duration - 0.001; });
+    for (let i = 0; i < 2; i++) {
+      await card.getByLabel('Next frame').click();
+      await expect(player).toHaveJSProperty('seeking', false);
+      expect(await player.evaluate((v: HTMLVideoElement) => v.currentTime / v.duration)).toBeGreaterThan(0.9);
+    }
+    if (process.env.LIVE_LAYOUT_SHOTS) await card.screenshot({ path: `${process.env.LIVE_LAYOUT_SHOTS}/recording-${index}.png` });
   }
+  const set = await tray.locator('video').first().evaluateHandle((v: HTMLVideoElement) => v);
+  const url = await set.evaluate(async v => { await v.play(); return v.src; });
   const note = items.first().getByRole('textbox');
   await note.fill('Check balance');
   await tray.getByRole('button', { name: 'Accept observation' }).first().click();
@@ -2915,6 +2969,8 @@ test('private clips keep client sets silent, mark during a set and review voiced
   await expect(items.first().getByText('Accept observation')).toBeVisible();
   await items.first().getByRole('button', { name: 'Discard clip' }).click();
   await expect(items).toHaveCount(2);
+  await expect.poll(() => set.evaluate(v => v.paused && !v.src)).toBe(true);
+  expect(await page.evaluate(url => fetch(url).then(() => false, () => true), url)).toBe(true);
   await expect(items.first().getByRole('textbox')).toHaveValue('');
   await tray.getByRole('button', { name: 'Erase all clips' }).click();
   await expect(tray).toHaveCount(0);
