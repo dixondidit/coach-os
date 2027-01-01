@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { readQueue, writeQueue, type TriageItem } from '../tools/coach-os/src/lib/followUpTriage';
+import { expect, test, type Page } from '@playwright/test';
 import { savePlanFixture } from './support/plan-fixture';
 import { serviceIdentity } from './support/service-identity';
 
@@ -41,4 +42,70 @@ test('triage cards send an edited draft to the thread and snooze a note', async 
   await expect(page.getByText('Nothing to triage.')).toBeVisible();
   await page.getByText('Snoozed (1)').click();
   await expect(page.getByRole('article', { name: 'Erin: Add to client file' }).getByText(/snoozed to/)).toBeVisible();
+});
+
+test('triage totals follow the cards through reversed responses and a retry', async ({ page }) => {
+  const dir = '.e2e-state/follow-ups';
+  const previous = readQueue(dir);
+  const item = (title: string): TriageItem => ({
+    key: `session:${title}#1`, title, email: CLIENT, client: 'Erin', source: 'Test session',
+    kind: 'owed', state: 'open', returned: false, addedOn: '2026-01-01', deadline: '2099-01-01',
+    prepared: { type: 'message', text: 'Initial draft' },
+  });
+  writeQueue(dir, { version: 1, items: [item('First'), { ...item('Weekly'), state: 'weekly' }, { ...item('Draft'), byHand: true }] });
+  try {
+    const posts: string[] = [];
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route('**/api/follow-ups', async (route) => {
+      const { key } = route.request().postDataJSON();
+      posts.push(key);
+      if (key === 'session:First#1') {
+        const response = await route.fetch();
+        held.resolve();
+        await release.promise;
+        return route.fulfill({ response });
+      }
+      if (key === 'session:Draft#1' && posts.filter((post) => post === key).length === 1) {
+        return route.fulfill({ status: 503, json: { error: 'Try again' } });
+      }
+      return route.continue();
+    });
+    await page.goto('/follow-ups');
+    await page.waitForSelector('astro-island[component-url*="FollowUpTriage"]:not([ssr])');
+    const card = (title: string) => page.getByRole('article', { name: `Erin: ${title}` });
+    const draft = page.getByLabel('Edit the draft');
+    await card('Draft').getByText('Edit').click();
+    await draft.fill('Keep this edit');
+    await card('First').getByText('Done').click();
+    await held.promise;
+    await page.getByText('Weekly list (1)').click();
+    await card('Weekly').getByText('Snooze', { exact: true }).click();
+    await card('Weekly').getByRole('button', { name: /^Tomorrow/ }).click();
+    await expect(page.getByText('Snoozed (1)')).toBeVisible();
+    await card('Draft').getByText('Drop').click();
+    await expect(page.getByRole('alert')).toHaveText('Try again');
+    await expect(draft).toHaveValue('Keep this edit');
+    release.resolve();
+    await expect(card('First')).toHaveCount(0);
+    const totals = async (view: Page) => ({
+      cap: await view.locator('.triage-cap').innerText(),
+      lit: await view.locator('.triage-meter [data-on]').count(),
+      detail: await view.locator('.triage-sub').innerText(),
+    });
+    const reversed = await totals(page);
+    await expect(draft).toHaveValue('Keep this edit');
+    await expect(page.getByRole('alert')).toHaveText('Try again');
+    const fresh = await page.context().newPage();
+    await fresh.goto('/follow-ups');
+    expect(reversed).toEqual(await totals(fresh));
+    await fresh.close();
+    expect(reversed).toMatchObject({ cap: '1 of 7 open', lit: 1, detail: expect.stringContaining('1 snoozed · weekly list 0 · 1 added by hand') });
+    await card('Draft').getByText('Drop').click();
+    await expect(card('Draft')).toHaveCount(0);
+    await expect(page.locator('.triage-sub')).not.toContainText('added by hand');
+    expect(posts).toEqual(['session:First#1', 'session:Weekly#1', 'session:Draft#1', 'session:Draft#1']);
+  } finally {
+    writeQueue(dir, previous);
+  }
 });

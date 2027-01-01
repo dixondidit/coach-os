@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { addDaysToKey, dateFromKey } from '../lib/dateKeys';
-import type { TriageSummary } from '../lib/followUpTriage';
+import { summarizeItems } from '../lib/followUpSummary';
 import type { TriageView, TriageViewItem } from '../lib/followUpTriageRoute';
 
 /**
@@ -10,11 +10,11 @@ import type { TriageView, TriageViewItem } from '../lib/followUpTriageRoute';
  */
 export default function FollowUpTriage({ initial }: { initial: TriageView }) {
   const [items, setItems] = useState(initial.items);
-  const [summary, setSummary] = useState(initial.summary);
+  // Independent card responses can arrive with stale queue snapshots.
+  const summary = summarizeItems(items, initial.summary.cap);
   const { today } = initial;
-  const update = (item: TriageViewItem, next: TriageSummary) => {
+  const update = (item: TriageViewItem) => {
     setItems((current) => current.map((entry) => (entry.key === item.key ? item : entry)));
-    setSummary(next);
   };
 
   const open = items.filter((item) => item.state === 'open');
@@ -53,7 +53,7 @@ export default function FollowUpTriage({ initial }: { initial: TriageView }) {
   );
 }
 
-function TriageGroup({ title, items, today, onUpdate }: { title: string; items: TriageViewItem[]; today: string; onUpdate: (item: TriageViewItem, summary: TriageSummary) => void }) {
+function TriageGroup({ title, items, today, onUpdate }: { title: string; items: TriageViewItem[]; today: string; onUpdate: (item: TriageViewItem) => void }) {
   if (items.length === 0) return null;
   return (
     <details className="triage-group">
@@ -65,7 +65,7 @@ function TriageGroup({ title, items, today, onUpdate }: { title: string; items: 
 
 type Post = { action: 'send' | 'note'; text: string } | { action: 'done' | 'drop' } | { action: 'snooze'; until: string };
 
-function TriageCard({ item, today, onUpdate }: { item: TriageViewItem; today: string; onUpdate: (item: TriageViewItem, summary: TriageSummary) => void }) {
+function TriageCard({ item, today, onUpdate }: { item: TriageViewItem; today: string; onUpdate: (item: TriageViewItem) => void }) {
   const prepared = item.prepared;
   const [draft, setDraft] = useState(prepared.type === 'message' || prepared.type === 'note' ? (item.sending?.text ?? prepared.text) : '');
   const [editing, setEditing] = useState(false);
@@ -83,9 +83,9 @@ function TriageCard({ item, today, onUpdate }: { item: TriageViewItem; today: st
     setError(null);
     try {
       const response = await fetch('/api/follow-ups', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ key: item.key, ...body }) });
-      const payload = await response.json().catch(() => null) as { item?: TriageViewItem; summary?: TriageSummary; error?: string } | null;
+      const payload = await response.json().catch(() => null) as { item?: TriageViewItem; summary?: TriageView['summary']; error?: string } | null;
       if (!response.ok || !payload?.item || !payload.summary) throw new Error(payload?.error ?? `HTTP ${response.status}`);
-      onUpdate(payload.item, payload.summary);
+      onUpdate(payload.item);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Request failed');
     } finally {
