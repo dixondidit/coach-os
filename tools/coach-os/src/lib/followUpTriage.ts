@@ -26,6 +26,9 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addDaysToKey, isDateKey } from './dateKeys';
+import { summarizeItems, type TriageSummary } from './followUpSummary';
+
+export type { TriageSummary } from './followUpSummary';
 
 export const TRIAGE_KINDS = ['owed', 'proposed', 'quiet'] as const;
 export type TriageKind = (typeof TRIAGE_KINDS)[number];
@@ -148,14 +151,8 @@ export function settle(queue: TriageQueue, today: string): { queue: TriageQueue;
   return { queue: { ...queue, items }, changed };
 }
 
-/** `open` and `snoozed` count against the cap; `byHand` is how many open or snoozed ones do not. */
-export type TriageSummary = { open: number; snoozed: number; weekly: number; byHand: number; cap: number; room: number };
-
 export function summarize(queue: TriageQueue): TriageSummary {
-  const count = (state: TriageState, byHand = false) => queue.items.filter((item) => item.state === state && Boolean(item.byHand) === byHand).length;
-  const open = count('open');
-  const snoozed = count('snoozed');
-  return { open, snoozed, weekly: count('weekly') + count('weekly', true), byHand: count('open', true) + count('snoozed', true), cap: OPEN_CAP, room: Math.max(0, OPEN_CAP - open - snoozed) };
+  return summarizeItems(queue.items, OPEN_CAP);
 }
 
 /** What happens if the coach does nothing, in the page's words. */
