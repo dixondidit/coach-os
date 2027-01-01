@@ -239,7 +239,7 @@
       "feedback": "- Not recorded",
       "nextSteps": "- We didn't agree anything new today."
     },
-    "currentReviewed": { "overview": "", "takeaways": "", "feedback": "", "nextSteps": "" },
+    "currentReviewed": { "withheld": true },
     "fields": { "draft": { "overview": "", "takeaways": "", "feedback": "", "nextSteps": "" } },
     "moments": {
       "note": "",
@@ -275,11 +275,11 @@ function momentsRecap(moments) {
 
 /**
  * The rest-day card. Today latestCoachNote() takes the first line of nextSteps.
- * A takes the first "For you:" line, or nothing when only the coach has something to do.
+ * With `owners` (A), it takes the first "For you:" line, or nothing when only the coach has something to do.
  */
-function restDayCard(nextSteps) {
+function restDayCard(nextSteps, owners) {
   const plain = nextSteps.split('\n').map(line => line.replace(/^[-*] /, '').replace(/\*\*([^*]+)\*\*/g, '$1').trim());
-  return plain.some(line => /^(For you|From me):/.test(line)) ? plain.find(line => line.startsWith('For you:')) || '' : plain[0];
+  return owners && plain.some(line => /^(For you|From me):/.test(line)) ? plain.find(line => line.startsWith('For you:')) || '' : plain[0];
 }
 </script>
 
@@ -318,7 +318,7 @@ const list = items => h('ul', {}, items.map(item => h('li', {}, bold(item))));
 const lines = text => text.split('\n').filter(line => line.trim()).map(line => line.replace(/^[-*] /, ''));
 
 const empty = body => !Object.values(body).some(value => value.trim());
-const output = (kind, body) => kind === 'moments' ? momentsRecap(body) : empty(body) ? null : body;
+const output = (kind, body) => !body ? null : kind === 'moments' ? momentsRecap(body) : empty(body) ? null : body;
 const ready = (kind, body) => kind === 'moments' ? Boolean(momentsRecap(body)) : Boolean(body.overview.trim() && body.takeaways.trim());
 
 function clientView(kind, recap, date) {
@@ -339,7 +339,7 @@ function clientView(kind, recap, date) {
   } else {
     article = h('article', {}, when, h('p', { className: 'lead' }, recap.overview),
       FIELDS[kind].map(([key, title]) => section(title, lines(recap[key]))));
-    step = restDayCard(recap.nextSteps);
+    step = restDayCard(recap.nextSteps, kind === 'fields');
   }
   return h('div', { className: 'client' }, article,
     step ? h('aside', {}, h('span', { className: 'eyebrow' }, 'Rest-day card on the workout page'), h('p', {}, step)) : null);
@@ -413,24 +413,26 @@ function review() {
   const clientPane = h('div');
   const nextPane = h('div');
   const status = h('span', { className: 'pill', role: 'status' });
-  const approve = h('button', { type: 'button', className: 'primary', onclick: () => { draft.approved = copy(draft.body); paint(); } }, 'Approve recap');
+  const approve = h('button', { type: 'button', className: 'primary', onclick: () => { draft.approved = copy(draft.body); draft.withheld = false; paint(); } }, 'Approve recap');
   function paint() {
-    const recap = output(version, draft.body);
+    const recap = draft.withheld ? null : output(version, draft.body);
     clientPane.replaceChildren(clientView(version, recap, session.date));
     nextPane.replaceChildren(list(nextTime(version, draft.body)));
-    status.textContent = draft.approved ? 'Approved, not published' : 'Preview, not approved';
+    status.textContent = draft.withheld ? 'Left unpublished' : draft.approved ? 'Approved, not published' : 'Preview, not approved';
     status.className = draft.approved ? 'pill' : 'pill ask';
     approve.disabled = Boolean(draft.approved) || !ready(version, draft.body);
   }
   // Any edit to client wording withdraws the approval, as a new saved revision does today.
-  const changed = () => { draft.approved = null; paint(); };
+  const changed = () => { draft.approved = null; draft.withheld = false; paint(); };
 
   const sparse = version === 'fields' && empty(draft.body) && !draft.writing;
   const example = version === 'fields' ? session.fields.reviewed : version === 'current' ? session.currentReviewed : version === 'moments' && Object.keys(session.moments.review).length ? session.moments.review : null;
   const editor = h('section', { className: 'card' },
     h('div', { className: 'head' }, h('h2', {}, version === 'moments' ? 'Review moments' : 'Edit client recap'),
       example && h('button', { type: 'button', onclick: () => {
-        if (version !== 'moments') draft.body = { ...draft.body, ...example };
+        // The coach can also leave a draft unpublished. Its text stays, and still feeds the session brief.
+        if (example.withheld) draft.withheld = true;
+        else if (version !== 'moments') draft.body = { ...draft.body, ...example };
         else for (const item of draft.body.items) if (example[item.id]) { item.state = example[item.id]; item.decided = true; }
         draft.approved = null; render();
       } }, 'Apply the example review')),
@@ -458,7 +460,7 @@ function compare() {
   const moments = copy(session.moments);
   if (done) for (const item of moments.items) item.state = moments.review[item.id] || item.state;
   const bodies = {
-    current: { ...session.current, ...(done && session.currentReviewed) },
+    current: done && session.currentReviewed.withheld ? null : { ...session.current, ...(done && session.currentReviewed) },
     fields: { ...session.fields.draft, ...(done && session.fields.reviewed) },
     moments,
   };

@@ -130,4 +130,4 @@ node --import tsx docs/session-recaps/check.mjs
 - an empty recap is refused
 - A's label causes the duplicate promise in Closeout
 
-Today's rest-day card comes from the real code. A's card and all of B use the prototype's own logic. For B, the check confirms that kept items appear under their own type and that waiting, private and left-out items do not appear. It does not click through the page.
+The prototype's rest-day card for Today matches the real code. A's card and all of B use the prototype's own logic. For B, the check confirms that kept items appear under their own type, and that waiting, private and left-out items and the listed private phrases do not appear. It does not click through the page.

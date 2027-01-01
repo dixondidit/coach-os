@@ -52,16 +52,21 @@ const promises = (item, sessionId) => readCloseout({ sessions: store, triageDir:
 try {
   for (const item of cases) {
     const drafted = { Today: item.current, A: item.fields.draft };
-    const edits = { Today: item.currentReviewed ?? {}, A: item.fields.reviewed ?? {} };
+    const { withheld, ...todayEdits } = item.currentReviewed;
+    const edits = { Today: todayEdits, A: item.fields.reviewed ?? {} };
     for (const version of ['Today', 'A']) {
       const recap = { ...drafted[version], ...edits[version] };
       const row = { session: item.name, version, 'words drafted': words(Object.values(drafted[version])), 'words after review': words(Object.values(recap)), 'fields the coach edits': Object.keys(edits[version]).length };
+      if (version === 'Today' && withheld) {
+        results.push({ ...row, 'words after review': 'left unpublished' });
+        continue;
+      }
       const { session, draft } = seed(item, recap);
       if (!Object.values(recap).some(Boolean)) {
         // What stops an empty recap from finishing today: approval, and overview generation inside the job.
         assert.throws(() => store.approve(item.email, session.id, session.revision, 'recap'), /takeaways are required/);
         await assert.rejects(generateSessionRecapMetadata(recap, { apiKey: 'unused', send: () => assert.fail('no request expected') }), /no client-facing content/);
-        results.push({ ...row, ...(version === 'Today' && { 'fields the coach edits': 'left unpublished' }) });
+        results.push(row);
         continue;
       }
       assert.throws(() => store.preparePublication(item.email, session.id, session.revision), /Approve the current saved recap/);
@@ -70,6 +75,9 @@ try {
       // Exactly the recap is published. The live note, dictation, plan and transcript are stored beside it and stay behind.
       assert.deepEqual(payload, { publicationId: payload.publicationId, sessionId: session.id, clientEmail: item.email, revision: approved.revision, date: item.date,
         overview: recap.overview, topics: [], recap: { takeaways: recap.takeaways, feedback: recap.feedback, nextSteps: recap.nextSteps } });
+      // The prototype's Today card matches the real one, in either order of owners.
+      const swapped = { ...payload, recap: { ...payload.recap, nextSteps: recap.nextSteps.split('\n').reverse().join('\n') } };
+      for (const sent of [payload, swapped]) assert.equal(logic.restDayCard(sent.recap.nextSteps, false), await cardToday(sent));
       const found = promises(item, session.id);
       assert.ok(found <= 1 || version === 'A');
       if (version === 'A') {
@@ -78,7 +86,7 @@ try {
         assert.equal(found, 2);
         assert.equal(promises(item, plain.session.id), 1);
       }
-      results.push({ ...row, 'rest-day card': version === 'A' ? logic.restDayCard(recap.nextSteps) : await cardToday(payload), 'promises in Closeout now': found });
+      results.push({ ...row, 'rest-day card': logic.restDayCard(recap.nextSteps, version === 'A'), 'promises in Closeout now': found });
       // Editing afterwards needs a new approval.
       const edited = store.save(item.email, session.id, approved.revision, { ...draft, recap: { ...draft.recap, overview: `${recap.overview} Edited.` } });
       assert.throws(() => store.preparePublication(item.email, session.id, edited.revision), /Approve the current saved recap/);
@@ -91,6 +99,7 @@ try {
     for (const stage of ['drafted', 'reviewed']) {
       if (stage === 'reviewed') for (const moment of moments.items) moment.state = moments.review[moment.id] ?? moment.state;
       const recap = logic.momentsRecap(moments);
+      for (const phrase of item.private) assert.ok(!JSON.stringify(recap).toLowerCase().includes(phrase.toLowerCase()), `${item.name} B ${stage}: "${phrase}" was sent`);
       for (const moment of moments.items) {
         if (moment.state !== 'in') assert.ok(!JSON.stringify(recap).includes(moment.text), `${item.name} B ${stage}: ${moment.id} was sent`);
         else if (moment.keep) assert.equal(recap.cue.text, moment.text);
@@ -101,8 +110,8 @@ try {
     results.push({ session: item.name, version: 'B', 'words drafted': lengths[0], 'words after review': lengths[1], 'items to confirm': moments.items.filter((moment) => item.moments.review[moment.id]).length });
   }
   // Older recaps have no labels, and a coach-only list should not become the client's reminder.
-  assert.equal(logic.restDayCard('- Walk twice.\n- I will call.'), 'Walk twice.');
-  assert.equal(logic.restDayCard('- **From me:** A video tomorrow.'), '');
+  assert.equal(logic.restDayCard('- Walk twice.\n- I will call.', true), 'Walk twice.');
+  assert.equal(logic.restDayCard('- **From me:** A video tomorrow.', true), '');
 } finally {
   store.close();
   rmSync(dir, { recursive: true, force: true });
