@@ -3,6 +3,7 @@ import { copyFile, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { APIRequestContext, Page } from '@playwright/test';
+import { appointmentClock } from '../src/lib/appointmentTime';
 import { laterDay } from '../src/lib/messageLater';
 import { addDaysToKey, coachDay } from '../tools/coach-os/src/lib/dateKeys';
 import { localD1File } from './support/d1-migrations.mjs';
@@ -39,8 +40,8 @@ async function addClient(request: APIRequestContext, name: string) {
   return email;
 }
 
-async function clientWrites(request: APIRequestContext, email: string, body: string) {
-  const response = await request.post(`${app}/api/communication?impersonate=${encodeURIComponent(email)}`, { headers: { Origin: app }, data: { action: 'send', messageId: randomUUID(), body } });
+async function clientWrites(request: APIRequestContext, email: string, body: string, conversationId?: string) {
+  const response = await request.post(`${app}/api/communication?impersonate=${encodeURIComponent(email)}`, { headers: { Origin: app }, data: { action: 'send', messageId: randomUUID(), conversationId, body } });
   expect(response.status(), await response.text()).toBe(200);
   return (await response.json()).message as { id: string; conversation_id: string };
 }
@@ -57,10 +58,10 @@ async function addVideo(email: string, messageId: string) {
   return () => rm(directory, { recursive: true, force: true });
 }
 
-function book(email: string, startsAt: number) {
+function book(email: string, startsAt: number, id = randomUUID()) {
   const db = database(localD1File('.e2e-state/d1'));
   db.prepare(`INSERT INTO session_appointments (id, client_email, starts_at, ends_at, time_zone, status, series_index, series_length)
-    VALUES (?, ?, ?, ?, ?, 'scheduled', 0, 1)`).run(randomUUID(), email, startsAt, startsAt + 3000, TEST_TIME_ZONE);
+    VALUES (?, ?, ?, ?, ?, 'scheduled', 0, 1)`).run(id, email, startsAt, startsAt + 3000, TEST_TIME_ZONE);
   db.close();
   return coachDay(new Date(startsAt * 1000), TEST_TIME_ZONE);
 }
@@ -76,6 +77,9 @@ const inReview = (page: Page) => page.locator('.comm-inbox li');
 test('Reply later names its day, leaves To review, undoes, and closes when a reply or a mark-up is sent', async ({ page, request }) => {
   test.setTimeout(120_000);
   const email = await addClient(request, 'Later Client');
+  const clock = appointmentClock(TEST_TIME_ZONE);
+  book(email, clock.instant(tomorrow, '09:00')!);
+  book(email, clock.instant(tomorrow, '20:00')!);
   const sent = await clientWrites(request, email, 'Is my knee caving at the bottom?');
   const removeVideo = await addVideo(email, sent.id);
   try {
@@ -198,3 +202,88 @@ test('Discuss next session offers the booked sessions, and the Cockpit bullet op
     await expect(page.getByText('Discussed')).toHaveCount(0);
   } finally { await removeVideo(); }
 });
+
+test('a shared date requires a session choice and only the chosen discussion follows a move', async ({ page, request }) => {
+  const email = await addClient(request, 'Two Sessions');
+  const first = await clientWrites(request, email, 'Morning warmup');
+  const second = await clientWrites(request, email, 'Evening cooldown', first.conversation_id);
+  const clock = appointmentClock(TEST_TIME_ZONE);
+  const morning = randomUUID();
+  const evening = randomUUID();
+  book(email, clock.instant(tomorrow, '09:00')!, morning);
+  book(email, clock.instant(tomorrow, '20:00')!, evening);
+
+  const cooldown = await openMessages(page, email, 'Evening cooldown');
+  const warmup = page.locator('.comm-messages li').filter({ hasText: 'Morning warmup' });
+  const dialog = page.getByRole('dialog', { name: 'Discuss next session' });
+  const session = dialog.getByRole('combobox', { name: 'Session' });
+  const save = dialog.getByRole('button', { name: 'Add to agenda' });
+  await cooldown.locator('.comm-later summary').click();
+  await cooldown.getByRole('button', { name: 'Discuss next session' }).click();
+  await session.selectOption('');
+  await dialog.getByLabel('Session date').fill(tomorrow);
+  await expect(save).toBeDisabled();
+  await expect(dialog.getByRole('status')).toContainText('Choose a session');
+  await dialog.screenshot({ path: 'test-results/playwright/message-later-shared-date.png' });
+  await session.selectOption({ index: 1 });
+  await save.click();
+  await expect(cooldown.getByText(`On the agenda for ${laterDay(tomorrow)}`)).toBeVisible();
+
+  await warmup.locator('.comm-later summary').click();
+  await warmup.getByRole('button', { name: 'Discuss next session' }).click();
+  await expect(session).toHaveValue(morning);
+  await save.click();
+  await expect(warmup.getByText(`On the agenda for ${laterDay(tomorrow)}`)).toBeVisible();
+
+  async function bullets(date: string) {
+    const response = await request.get(`${coachOs}/api/session-agenda`, { params: { email, date } });
+    return (await response.json()).agenda.items;
+  }
+  const morningBullet = expect.objectContaining({ message: expect.objectContaining({ messageId: first.id, session: { id: morning, date: tomorrow } }) });
+  const eveningBullet = (date: string) => expect.objectContaining({ message: expect.objectContaining({ messageId: second.id, session: { id: evening, date } }) });
+  expect(await bullets(tomorrow)).toEqual([eveningBullet(tomorrow), morningBullet]);
+
+  // Simulate a schedule change in the fixture. Opening Messages reconciles the agendas.
+  const moved = addDaysToKey(tomorrow, 1);
+  const start = clock.instant(moved, '20:00')!;
+  const db = database(localD1File('.e2e-state/d1'));
+  db.prepare('UPDATE session_appointments SET starts_at = ?, ends_at = ?, revision = revision + 1 WHERE id = ?').run(start, start + 3000, evening);
+  db.close();
+  await openMessages(page, email, 'Evening cooldown');
+  await expect(cooldown.getByText(`On the agenda for ${laterDay(moved)}`)).toBeVisible();
+  await expect(warmup.getByText(`On the agenda for ${laterDay(tomorrow)}`)).toBeVisible();
+  expect(await bullets(tomorrow)).toEqual([morningBullet]);
+  expect(await bullets(moved)).toEqual([eveningBullet(moved)]);
+});
+
+for (const matches of [0, 1, 2]) {
+  test(`Another date with ${matches} matching sessions saves the expected agenda link`, async ({ page, request }) => {
+    const email = await addClient(request, 'Manual Date');
+    await clientWrites(request, email, 'Check technique');
+    const id = randomUUID();
+    // Put the manual date at the edge of the four-session preview.
+    const clock = appointmentClock(TEST_TIME_ZONE);
+    for (let i = 0; i < 3; i++) book(email, clock.instant(addDaysToKey(tomorrow, i), '09:00')!);
+    const date = addDaysToKey(tomorrow, 3);
+    if (matches) book(email, clock.instant(date, '09:00')!, id);
+    const evening = randomUUID();
+    if (matches === 2) book(email, clock.instant(date, '20:00')!, evening);
+    const message = await openMessages(page, email, 'Check technique');
+    await message.locator('.comm-later summary').click();
+    await message.getByRole('button', { name: 'Discuss next session' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Discuss next session' });
+    const session = dialog.getByRole('combobox', { name: 'Session' });
+    await session.selectOption('');
+    await dialog.getByLabel('Session date').fill(date);
+    const save = dialog.getByRole('button', { name: 'Add to agenda' });
+    if (matches === 2) {
+      await expect(save).toBeDisabled();
+      await session.selectOption(evening);
+    }
+    await save.click();
+    await expect(message.getByText(`On the agenda for ${laterDay(date)}`)).toBeVisible();
+    const response = await request.get(`${coachOs}/api/session-agenda`, { params: { email, date } });
+    const expected = matches === 2 ? evening : id;
+    expect((await response.json()).agenda.items[0].message.session).toEqual(matches ? { id: expected, date } : undefined);
+  });
+}

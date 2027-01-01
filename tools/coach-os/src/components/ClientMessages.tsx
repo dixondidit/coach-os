@@ -81,12 +81,16 @@ function LaterDialog({ task, email, clientName, onClose }: { task: LaterTask; em
     return () => controller.abort();
   }, [discuss, email]);
 
+  const matches = !session && booked ? booked.filter(entry => entry.date === date) : [];
+  const needsSession = matches.length > 1;
+  const canSave = !busy && !!date && !!text.trim() && !needsSession;
+
   async function save() {
-    if (busy) return;
+    if (!canSave) return;
     setBusy(true);
     setError('');
     try {
-      const appointmentId = session || booked?.find(entry => entry.date === date)?.id;
+      const appointmentId = session || (matches.length === 1 ? matches[0].id : undefined);
       await task.save({ text: text.trim(), date, ...(appointmentId ? { appointmentId } : {}) });
       onClose();
     } catch (failure) {
@@ -109,13 +113,14 @@ function LaterDialog({ task, email, clientName, onClose }: { task: LaterTask; em
         </select></label>}
         {discuss && !booked.length && <p>{scheduleError ? 'The schedule could not load.' : 'No session is booked.'} Choose a date.</p>}
         {!session && <label>{discuss ? 'Session date' : 'Due date'}<input type="date" required className={field} min={today} max={discuss ? undefined : addDaysToKey(today, 30)} value={date} onChange={event => setDate(event.target.value)} /></label>}
+        {needsSession && <p role="status">More than one session is booked that day. Choose a session above.</p>}
       </>}
       <label>{discuss ? 'Agenda bullet' : 'Follow-up'}<textarea required className={field} maxLength={120} value={text} onChange={event => setText(event.target.value)} /></label>
       <p className="text-xs text-coach-muted">Private. {clientName} is not told.</p>
       {error && <p role="alert">{error}</p>}
       <div className="flex justify-end gap-3">
         <button type="button" disabled={busy} onClick={onClose}>Cancel</button>
-        <button type="submit" className="ledger-button" data-primary disabled={busy || !date || !text.trim()}>{discuss ? 'Add to agenda' : 'Save follow-up'}</button>
+        <button type="submit" className="ledger-button" data-primary disabled={!canSave}>{discuss ? 'Add to agenda' : 'Save follow-up'}</button>
       </div>
     </form>
   </CoachDialog>;
