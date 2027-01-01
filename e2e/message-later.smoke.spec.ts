@@ -77,6 +77,9 @@ const inReview = (page: Page) => page.locator('.comm-inbox li');
 test('Reply later names its day, leaves To review, undoes, and closes when a reply or a mark-up is sent', async ({ page, request }) => {
   test.setTimeout(120_000);
   const email = await addClient(request, 'Later Client');
+  const clock = appointmentClock(TEST_TIME_ZONE);
+  book(email, clock.instant(tomorrow, '09:00')!);
+  book(email, clock.instant(tomorrow, '20:00')!);
   const sent = await clientWrites(request, email, 'Is my knee caving at the bottom?');
   const removeVideo = await addVideo(email, sent.id);
   try {
@@ -253,22 +256,34 @@ test('a shared date requires a session choice and only the chosen discussion fol
   expect(await bullets(moved)).toEqual([eveningBullet(moved)]);
 });
 
-for (const matches of [0, 1]) {
+for (const matches of [0, 1, 2]) {
   test(`Another date with ${matches} matching sessions saves the expected agenda link`, async ({ page, request }) => {
     const email = await addClient(request, 'Manual Date');
     await clientWrites(request, email, 'Check technique');
     const id = randomUUID();
-    const bookedDay = matches ? tomorrow : addDaysToKey(tomorrow, 1);
-    book(email, appointmentClock(TEST_TIME_ZONE).instant(bookedDay, '09:00')!, id);
+    // Put the manual date at the edge of the four-session preview.
+    const clock = appointmentClock(TEST_TIME_ZONE);
+    for (let i = 0; i < 3; i++) book(email, clock.instant(addDaysToKey(tomorrow, i), '09:00')!);
+    const date = addDaysToKey(tomorrow, 3);
+    if (matches) book(email, clock.instant(date, '09:00')!, id);
+    const evening = randomUUID();
+    if (matches === 2) book(email, clock.instant(date, '20:00')!, evening);
     const message = await openMessages(page, email, 'Check technique');
     await message.locator('.comm-later summary').click();
     await message.getByRole('button', { name: 'Discuss next session' }).click();
     const dialog = page.getByRole('dialog', { name: 'Discuss next session' });
-    await dialog.getByRole('combobox', { name: 'Session' }).selectOption('');
-    await dialog.getByLabel('Session date').fill(tomorrow);
-    await dialog.getByRole('button', { name: 'Add to agenda' }).click();
-    await expect(message.getByText(`On the agenda for ${laterDay(tomorrow)}`)).toBeVisible();
-    const response = await request.get(`${coachOs}/api/session-agenda`, { params: { email, date: tomorrow } });
-    expect((await response.json()).agenda.items[0].message.session).toEqual(matches ? { id, date: tomorrow } : undefined);
+    const session = dialog.getByRole('combobox', { name: 'Session' });
+    await session.selectOption('');
+    await dialog.getByLabel('Session date').fill(date);
+    const save = dialog.getByRole('button', { name: 'Add to agenda' });
+    if (matches === 2) {
+      await expect(save).toBeDisabled();
+      await session.selectOption(evening);
+    }
+    await save.click();
+    await expect(message.getByText(`On the agenda for ${laterDay(date)}`)).toBeVisible();
+    const response = await request.get(`${coachOs}/api/session-agenda`, { params: { email, date } });
+    const expected = matches === 2 ? evening : id;
+    expect((await response.json()).agenda.items[0].message.session).toEqual(matches ? { id: expected, date } : undefined);
   });
 }

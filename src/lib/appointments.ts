@@ -73,10 +73,16 @@ export async function adminAppointments({ db, identity, serviceSub, url, timeZon
     const email = url.searchParams.get('email')?.trim().toLowerCase() ?? null;
     const { results } = await db.prepare(`SELECT a.*, coalesce(c.wait_until > ?1, 0) AS waiting, s.id AS liveSessionId
       FROM (SELECT ${columns} FROM session_appointments
-        WHERE status = 'scheduled' AND ends_at > ?1 AND (?2 IS NULL OR client_email = ?2) ORDER BY starts_at LIMIT 4) a
+        WHERE status = 'scheduled' AND ends_at > ?1 AND (?2 IS NULL OR client_email = ?2) ORDER BY starts_at LIMIT 5) a
       LEFT JOIN session_appointment_calls c ON c.appointment_id = a.id AND c.revision = a.revision AND c.client_email = a.clientEmail
       LEFT JOIN live_sessions s ON s.id = c.session_id AND s.status = 'active'
       ORDER BY a.startsAt`).bind(now, email).all<Appointment>();
+    // Look one slot past the usual four so a manual discussion date cannot
+    // mistake the first of two same-day sessions for a unique match.
+    if (results.length === 5) {
+      const clock = appointmentClock(timeZone);
+      if (!email || clock.local(results[3]!.startsAt).date !== clock.local(results[4]!.startsAt).date) results.pop();
+    }
     return json({ appointments: results, now });
   } catch (error) { return unavailable(error); }
 }
