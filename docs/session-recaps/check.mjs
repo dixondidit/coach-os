@@ -2,6 +2,7 @@
 // From the repo root: node --import tsx docs/session-recaps/check.mjs
 // No network, no model calls. The session store is a temporary folder.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,6 @@ import vm from 'node:vm';
 import { sessionPublicationPayloadSchema } from '../../src/lib/sessionPublication.ts';
 import { latestCoachNote } from '../../src/lib/sessionPublicationRoute.ts';
 import { readCloseout } from '../../tools/coach-os/src/lib/sessionCloseout.ts';
-import { supportingSegment } from '../../tools/coach-os/src/lib/sessionPromises.ts';
 import { generateSessionRecapMetadata } from '../../tools/coach-os/src/lib/sessionRecapMetadata.ts';
 import { emptySessionDraft } from '../../tools/coach-os/src/lib/sessionReview.ts';
 import { SessionStore } from '../../tools/coach-os/src/lib/sessionStore.ts';
@@ -20,84 +20,89 @@ const cases = JSON.parse(block('data'));
 const logic = vm.createContext({});
 vm.runInContext(block('logic'), logic);
 
-const bullets = (text) => text.split('\n').filter((line) => line.trim()).map((line) => line.replace(/^[-*] /, ''));
-const wordCount = (text) => text.split(/\s+/).filter(Boolean).length;
-/** A coach promise with nothing in front of it to say whose it is. */
-const unlabelled = (line) => /^(I'll|I will)\b/.test(line);
+const words = (texts) => texts.join(' ').replaceAll('**', '').split(/\s+/).filter((word) => /\w/.test(word)).length;
 
-/** The card query, answered with one published payload. */
-const cardFor = (payload) => latestCoachNote({
+/** The real rest-day card query, answered with one published payload. */
+const cardToday = async (payload) => (await latestCoachNote({
   prepare: () => ({ bind: () => ({ all: async () => ({ results: [{ payload: JSON.stringify(payload), published_at: 1, unread: 0 }] }) }) }),
-}, payload.clientEmail);
+}, payload.clientEmail))?.text ?? '';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'recap-prototype-'));
 const store = new SessionStore(dir);
-const closeoutFor = (item, sessionId) => readCloseout({ sessions: store, triageDir: path.join(dir, sessionId), clientName: () => item.name }, item.email, { sessionId }, true);
 const results = [];
+
+/** A stored session with its private plan and dictation, linked to an agenda that holds the live note. */
+function seed(item, recap) {
+  const base = emptySessionDraft(item.date, 'Synthetic session');
+  const draft = {
+    ...base, recap: { ...recap, topics: [] }, notes: { ...base.notes, plan: item.plan }, dictation: { ...base.dictation, note: item.dictation },
+    segments: item.segments.map((segment, index) => ({ id: `s${index}`, start: segment.start, end: segment.start + 5, speaker: segment.speaker, text: segment.text, reviewed: false })),
+  };
+  const session = store.create(item.email, { date: item.date, title: draft.title, draft }, randomUUID());
+  const { agenda } = store.agendas.create(item.email, {
+    agendaId: randomUUID(), scheduledDate: item.date, liveNote: item.liveNote,
+    items: item.agenda.map((bullet, index) => ({ id: `b${index}`, text: bullet.text, tag: '', checked: bullet.checked })),
+  });
+  const linked = store.agendas.linkSession(item.email, agenda.agendaId, agenda.revision, session.id);
+  store.agendas.update(item.email, agenda.agendaId, linked.revision, { status: 'closed' });
+  return { session: store.get(item.email, session.id), draft };
+}
+const promises = (item, sessionId) => readCloseout({ sessions: store, triageDir: path.join(dir, sessionId), clientName: () => item.name }, item.email, { sessionId }, true).promises.length;
+
 try {
   for (const item of cases) {
-    const segments = item.segments.map((segment, index) => ({ id: `s${index}`, start: segment.start, end: segment.start + 5, speaker: segment.speaker, text: segment.text, reviewed: false }));
-    const fields = item.fields.reviewed ?? item.fields.draft;
-    for (const [version, body] of [['Today', item.current], ['A', fields]]) {
-      const base = emptySessionDraft(item.date, 'Synthetic session');
-      const draft = {
-        ...base, segments, recap: { ...body, topics: [] }, notes: { ...base.notes, plan: item.plan },
-        dictation: { ...base.dictation, note: item.dictation },
-      };
-      const created = store.create(item.email, { date: item.date, title: draft.title, draft }, `${item.id}-${version}`);
-      const row = { case: item.name, recap: version };
-      if (!Object.values(body).some(Boolean)) {
-        // The sparse case: what has to change before an empty draft can finish today.
-        assert.throws(() => store.approve(item.email, created.id, created.revision, 'recap'), /takeaways are required/);
-        await assert.rejects(generateSessionRecapMetadata(body, { apiKey: 'unused', send: () => assert.fail('no request expected') }), /no client-facing content/);
-        results.push({ ...row, words: 0, 'rest-day card': '(none)' });
+    const drafted = { Today: item.current, A: item.fields.draft };
+    const edits = { Today: item.currentReviewed ?? {}, A: item.fields.reviewed ?? {} };
+    for (const version of ['Today', 'A']) {
+      const recap = { ...drafted[version], ...edits[version] };
+      const row = { session: item.name, version, 'words drafted': words(Object.values(drafted[version])), 'words after review': words(Object.values(recap)), 'fields the coach edits': Object.keys(edits[version]).length };
+      const { session, draft } = seed(item, recap);
+      if (!Object.values(recap).some(Boolean)) {
+        // What stops an empty recap from finishing today: approval, and overview generation inside the job.
+        assert.throws(() => store.approve(item.email, session.id, session.revision, 'recap'), /takeaways are required/);
+        await assert.rejects(generateSessionRecapMetadata(recap, { apiKey: 'unused', send: () => assert.fail('no request expected') }), /no client-facing content/);
+        results.push({ ...row, ...(version === 'Today' && { 'fields the coach edits': 'left unpublished' }) });
         continue;
       }
-      assert.throws(() => store.preparePublication(item.email, created.id, created.revision), /Approve the current saved recap/);
-      const approved = store.approve(item.email, created.id, created.revision, 'recap');
-      const payload = sessionPublicationPayloadSchema.parse(store.preparePublication(item.email, created.id, approved.revision));
-      const sent = JSON.stringify(payload).toLowerCase();
-      for (const phrase of [item.dictation, item.liveNote].filter(Boolean)) assert.ok(!sent.includes(phrase.toLowerCase()), `${item.name} ${version}: a private note was sent`);
-      const leaked = item.private.filter((phrase) => sent.includes(phrase.toLowerCase()));
-      if (version === 'A') assert.deepEqual(leaked, []);
-      const steps = bullets(body.nextSteps);
-      const lines = [body.takeaways, body.feedback, body.nextSteps].flatMap(bullets);
-      const closeout = closeoutFor(item, created.id);
-      // A's “From me:” label stops Closeout seeing that the recap and the plan hold one promise. Without it they merge.
-      const plain = store.create(item.email, { date: item.date, title: draft.title, draft: { ...draft, recap: { ...draft.recap, nextSteps: body.nextSteps.replaceAll('**From me:** ', '') } } }, `${item.id}-${version}-plain`);
-      const merged = closeoutFor(item, plain.id);
-      assert.ok(merged.promises.length <= 1);
-      assert.equal(closeout.promises.length, merged.promises.length + (version === 'A' ? 1 : 0));
-      const card = await cardFor(payload);
-      if (version === 'A') assert.ok(card.text.startsWith('For you:'));
-      results.push({
-        ...row,
-        words: wordCount([body.overview, ...lines].join(' ').replaceAll('**', '')),
-        'coach actions with no owner label': steps.filter(unlabelled).length,
-        'rest-day card': card.text,
-        'personal talk sent': leaked.join(', ') || 'no',
-        'promises in Closeout': closeout.promises.length,
-        'promises in Closeout with the label ignored': merged.promises.length,
-        'lines matched to transcript': `${lines.filter((line) => supportingSegment(line, segments)).length} of ${lines.length}`,
-      });
-      // Editing the wording afterwards must need a new approval.
-      const edited = store.save(item.email, created.id, approved.revision, { ...draft, recap: { ...draft.recap, overview: `${body.overview} Edited.` } });
-      assert.throws(() => store.preparePublication(item.email, created.id, edited.revision), /Approve the current saved recap/);
+      assert.throws(() => store.preparePublication(item.email, session.id, session.revision), /Approve the current saved recap/);
+      const approved = store.approve(item.email, session.id, session.revision, 'recap');
+      const payload = sessionPublicationPayloadSchema.parse(store.preparePublication(item.email, session.id, approved.revision));
+      // Exactly the recap is published. The live note, dictation, plan and transcript are stored beside it and stay behind.
+      assert.deepEqual(payload, { publicationId: payload.publicationId, sessionId: session.id, clientEmail: item.email, revision: approved.revision, date: item.date,
+        overview: recap.overview, topics: [], recap: { takeaways: recap.takeaways, feedback: recap.feedback, nextSteps: recap.nextSteps } });
+      const found = promises(item, session.id);
+      assert.ok(found <= 1 || version === 'A');
+      if (version === 'A') {
+        // A's "From me:" label stops Closeout seeing that the recap and the plan hold one promise. Without it they merge.
+        const plain = seed(item, { ...recap, nextSteps: recap.nextSteps.replaceAll('**From me:** ', '') });
+        assert.equal(found, 2);
+        assert.equal(promises(item, plain.session.id), 1);
+      }
+      results.push({ ...row, 'rest-day card': version === 'A' ? logic.restDayCard(recap.nextSteps) : await cardToday(payload), 'promises in Closeout now': found });
+      // Editing afterwards needs a new approval.
+      const edited = store.save(item.email, session.id, approved.revision, { ...draft, recap: { ...draft.recap, overview: `${recap.overview} Edited.` } });
+      assert.throws(() => store.preparePublication(item.email, session.id, edited.revision), /Approve the current saved recap/);
     }
 
-    // B: nothing unreviewed or private reaches the client, before or after the example review.
-    for (const reviewed of [false, true]) {
-      const moments = structuredClone(item.moments);
-      if (reviewed) for (const moment of moments.items) moment.state = moments.review[moment.id] ?? moment.state;
+    // B, as drafted and after the example review: every item in the recap is under its own type, and nothing else is there.
+    const moments = structuredClone(item.moments);
+    const sections = { Did: 'did', Cue: 'did', 'I saw': 'saw', 'Told me': 'told', Shown: 'shown', Planned: 'planned' };
+    const lengths = [];
+    for (const stage of ['drafted', 'reviewed']) {
+      if (stage === 'reviewed') for (const moment of moments.items) moment.state = moments.review[moment.id] ?? moment.state;
       const recap = logic.momentsRecap(moments);
-      const sent = JSON.stringify(recap);
-      for (const moment of moments.items) if (moment.state !== 'in') assert.ok(!sent.includes(moment.text), `${item.name} B: ${moment.id} was sent`);
-      for (const phrase of item.private) assert.ok(!sent.toLowerCase().includes(phrase.toLowerCase()), `${item.name} B: ${phrase}`);
-      if (!reviewed) continue;
-      const lines = recap ? [recap.note, recap.cue?.movement, recap.cue?.text, ...recap.did, ...recap.saw, ...recap.told, ...recap.shown, ...recap.planned, ...recap.you, ...recap.me].filter(Boolean) : [];
-      results.push({ case: item.name, recap: 'B', words: wordCount(lines.join(' ')), 'rest-day card': recap?.you[0] ?? '(none)', 'personal talk sent': 'no' });
+      for (const moment of moments.items) {
+        if (moment.state !== 'in') assert.ok(!JSON.stringify(recap).includes(moment.text), `${item.name} B ${stage}: ${moment.id} was sent`);
+        else if (moment.keep) assert.equal(recap.cue.text, moment.text);
+        else assert.ok(recap[sections[moment.kind]].includes(moment.text), `${item.name} B ${stage}: ${moment.id} is missing`);
+      }
+      lengths.push(recap ? words([recap.note, recap.cue?.movement ?? '', recap.cue?.text ?? '', ...['did', 'saw', 'told', 'shown', 'planned', 'you', 'me'].flatMap((key) => recap[key])]) : 0);
     }
+    results.push({ session: item.name, version: 'B', 'words drafted': lengths[0], 'words after review': lengths[1], 'items to confirm': moments.items.filter((moment) => item.moments.review[moment.id]).length });
   }
+  // Older recaps have no labels, and a coach-only list should not become the client's reminder.
+  assert.equal(logic.restDayCard('- Walk twice.\n- I will call.'), 'Walk twice.');
+  assert.equal(logic.restDayCard('- **From me:** A video tomorrow.'), '');
 } finally {
   store.close();
   rmSync(dir, { recursive: true, force: true });

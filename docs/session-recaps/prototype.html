@@ -62,7 +62,7 @@
 
 <header>
   <h1>Session recap prototypes</h1>
-  <p class="quiet">Three invented people and sessions. Edits stay in this tab. Nothing is saved, sent or published.</p>
+  <p class="quiet">Three invented people and sessions. Previews update as you type. Edits stay in this tab. Nothing is saved, sent or published.</p>
   <div class="bar" id="cases" role="group" aria-label="Case"><span>Session</span></div>
   <div class="bar" id="versions" role="group" aria-label="Version"><span>Recap</span></div>
   <p id="about"></p>
@@ -107,6 +107,9 @@
       "feedback": "- You told me it has been a long week with your sister moving in.\n- You said you are not sleeping much.\n- You said the deadlift felt like your legs, not your back.",
       "nextSteps": "- I'll send you a ten-minute hotel room routine by Friday.\n- Do your deadlifts once this weekend with the same bell."
     },
+    "currentReviewed": {
+      "feedback": "- You said the deadlift felt like your legs, not your back."
+    },
     "fields": {
       "draft": {
         "overview": "Good to catch up, Jules. The one to keep from today: on deadlifts, push the floor away, like you're standing up out of a chair.",
@@ -123,7 +126,7 @@
         { "id": "did", "kind": "Did", "text": "Kettlebell deadlifts with the 16 kg bell.", "source": "Ticked done on the agenda. Client at 10:24: “That feels like my legs.”", "state": "in" },
         { "id": "told", "kind": "Told me", "text": "That felt like your legs, not your back.", "source": "Client at 10:24", "state": "in" },
         { "id": "planned", "kind": "Planned", "text": "Side planks.", "source": "On the agenda, not ticked. No sign it happened.", "state": "out", "next": true },
-        { "id": "home", "kind": "Told me", "text": "Home and sleep came up.", "source": "Client at 0:31 and 1:35. Personal, so it starts private.", "state": "private" }
+        { "id": "home", "kind": "Told me", "text": "Home and sleep came up.", "source": "Client at 0:31 and 1:35. Personal, so it starts private. You can still choose to share it.", "state": "private" }
       ],
       "actions": [
         { "owner": "client", "text": "Deadlifts once this weekend, same 16 kg bell." },
@@ -166,21 +169,23 @@
     ],
     "current": {
       "overview": "We worked on your split squats and looked at what's coming next. Your left side felt much better after a small change.",
-      "takeaways": "- We worked on split squats, eight each side.\n- We made a change on your left side that felt way better.\n- We went over the single-leg RDL for your next block.",
+      "takeaways": "- We worked on split squats, left side first.\n- We made a change on your left side that felt way better.\n- We went over the single-leg RDL for your next block.",
       "feedback": "- You told me your left heel kept popping up.\n- You said the last set felt solid the whole way.",
       "nextSteps": "- Keep that foot position on Monday, three sets of eight each side.\n- I'll film the setup and send it tomorrow."
+    },
+    "currentReviewed": {
+      "takeaways": "- We worked on split squats, left side first.\n- We moved your left front foot two inches forward. Your heel stayed down, and you did the last set without a cue from me.\n- I showed you the single-leg RDL for your next block.",
+      "nextSteps": "- Keep your left foot two inches further forward on Monday, three sets of eight each side.\n- I'll film the setup and send it tomorrow."
     },
     "fields": {
       "draft": {
         "overview": "Split squats, left side: a change to your setup made it feel way better.",
-        "takeaways": "- Split squats, eight each side.\n- I showed you the single-leg RDL. We start it next block.",
+        "takeaways": "- Split squats.\n- I showed you the single-leg RDL. We start it next block.",
         "feedback": "- Your left heel kept popping up before the change.\n- The last set felt solid the whole way.",
         "nextSteps": "- **For you:** on Monday, split squats, three sets of eight each side, same foot position.\n- **From me:** I'll film the setup and send it tomorrow."
       },
       "reviewed": {
         "overview": "Split squats, left side: front foot two inches further forward. Your heel stayed down, and you did the last set without a cue from me.",
-        "takeaways": "- Split squats, eight each side.\n- I showed you the single-leg RDL. We start it next block.",
-        "feedback": "- Your left heel kept popping up before the change.\n- The last set felt solid the whole way.",
         "nextSteps": "- **For you:** on Monday, split squats, three sets of eight each side, left foot two inches further forward.\n- **From me:** I'll film the setup and send it tomorrow."
       }
     },
@@ -190,7 +195,7 @@
       "items": [
         { "id": "cue", "kind": "I saw", "movement": "Split squat, left side", "text": "Front foot two inches further forward. That kept your heel down.", "source": "Your live note. The recording only has “Try that. Better?”", "state": "ask", "question": "From your private note. Share this wording?", "keep": true, "next": true },
         { "id": "alone", "kind": "I saw", "text": "You did the last set without a cue from me.", "source": "Your live note. Coach at 6:55: “I am not saying anything this time.”", "state": "ask", "question": "From your private note. Share this wording?" },
-        { "id": "did", "kind": "Did", "text": "Split squats, eight each side.", "source": "Ticked done on the agenda. Coach at 2:20.", "state": "in" },
+        { "id": "did", "kind": "Did", "text": "Split squats.", "source": "Ticked done on the agenda. Coach at 2:20. The number of reps done is not on record.", "state": "in" },
         { "id": "told", "kind": "Told me", "text": "The last set felt solid the whole way.", "source": "Client at 7:50", "state": "in" },
         { "id": "shown", "kind": "Shown", "text": "Single-leg RDL.", "source": "Shown, not ticked done. Coach at 11:40: “Just watch today.”", "state": "out", "next": true },
         { "id": "guard", "kind": "Private", "text": "May still be guarding the left side.", "source": "Your dictation. Always private.", "state": "private", "locked": true, "next": true }
@@ -234,6 +239,7 @@
       "feedback": "- Not recorded",
       "nextSteps": "- We didn't agree anything new today."
     },
+    "currentReviewed": { "overview": "", "takeaways": "", "feedback": "", "nextSteps": "" },
     "fields": { "draft": { "overview": "", "takeaways": "", "feedback": "", "nextSteps": "" } },
     "moments": {
       "note": "",
@@ -267,9 +273,13 @@ function momentsRecap(moments) {
   return recap.note || recap.cue || [recap.did, recap.saw, recap.told, recap.shown, recap.planned, recap.you, recap.me].some(list => list.length) ? recap : null;
 }
 
-/** The rest-day card shows the first line of nextSteps, as latestCoachNote() does today. */
-function firstStep(nextSteps) {
-  return nextSteps.split('\n', 1)[0].replace(/^[-*] /, '').replace(/\*\*([^*]+)\*\*/g, '$1').trim();
+/**
+ * The rest-day card. Today latestCoachNote() takes the first line of nextSteps.
+ * A takes the first "For you:" line, or nothing when only the coach has something to do.
+ */
+function restDayCard(nextSteps) {
+  const plain = nextSteps.split('\n').map(line => line.replace(/^[-*] /, '').replace(/\*\*([^*]+)\*\*/g, '$1').trim());
+  return plain.some(line => /^(For you|From me):/.test(line)) ? plain.find(line => line.startsWith('For you:')) || '' : plain[0];
 }
 </script>
 
@@ -329,7 +339,7 @@ function clientView(kind, recap, date) {
   } else {
     article = h('article', {}, when, h('p', { className: 'lead' }, recap.overview),
       FIELDS[kind].map(([key, title]) => section(title, lines(recap[key]))));
-    step = firstStep(recap.nextSteps);
+    step = restDayCard(recap.nextSteps);
   }
   return h('div', { className: 'client' }, article,
     step ? h('aside', {}, h('span', { className: 'eyebrow' }, 'Rest-day card on the workout page'), h('p', {}, step)) : null);
@@ -373,6 +383,7 @@ function momentEditor(draft, changed) {
   const row = item => {
     const set = state => () => {
       item.state = state;
+      item.decided = true;
       // Shown becomes Did only while the coach says so.
       if (item.yes) { item.was ??= item.kind; item.kind = state === 'in' ? item.yes : item.was; }
       redraw();
@@ -380,7 +391,7 @@ function momentEditor(draft, changed) {
     const choice = (state, text) => h('button', { type: 'button', 'aria-pressed': String(item.state === state), onclick: set(state) }, text);
     return h('div', { className: 'moment' + (item.state === 'in' || item.state === 'ask' ? '' : ' off') },
       h('div', { className: 'head' }, h('span', { className: 'pill' + (item.locked ? ' private' : '') }, item.kind),
-        item.state === 'ask' ? h('span', { className: 'pill ask' }, 'Your call') : null),
+        item.state === 'ask' ? h('span', { className: 'pill ask' }, 'Your call') : item.state === 'in' && !item.decided ? h('span', { className: 'quiet' }, 'Suggested') : null),
       item.movement ? h('p', { className: 'quiet' }, item.movement) : null,
       h('textarea', { rows: 1, value: item.text, 'aria-label': item.kind + ' wording', oninput: event => { item.text = event.target.value; changed(); } }),
       h('p', { className: 'source' }, item.source),
@@ -415,12 +426,12 @@ function review() {
   const changed = () => { draft.approved = null; paint(); };
 
   const sparse = version === 'fields' && empty(draft.body) && !draft.writing;
-  const example = version === 'fields' ? session.fields.reviewed : version === 'moments' && Object.keys(session.moments.review).length ? session.moments.review : null;
+  const example = version === 'fields' ? session.fields.reviewed : version === 'current' ? session.currentReviewed : version === 'moments' && Object.keys(session.moments.review).length ? session.moments.review : null;
   const editor = h('section', { className: 'card' },
     h('div', { className: 'head' }, h('h2', {}, version === 'moments' ? 'Review moments' : 'Edit client recap'),
       example && h('button', { type: 'button', onclick: () => {
-        if (version === 'fields') draft.body = copy(example);
-        else for (const item of draft.body.items) if (example[item.id]) item.state = example[item.id];
+        if (version !== 'moments') draft.body = { ...draft.body, ...example };
+        else for (const item of draft.body.items) if (example[item.id]) { item.state = example[item.id]; item.decided = true; }
         draft.approved = null; render();
       } }, 'Apply the example review')),
     sparse
@@ -440,14 +451,21 @@ function review() {
   return page;
 }
 
-/** Each version after its example review. */
+/** All three versions at the same stage: as drafted, or after each one's example review. */
+let stage = 'reviewed';
 function compare() {
+  const done = stage === 'reviewed';
   const moments = copy(session.moments);
-  for (const item of moments.items) if (moments.review[item.id]) item.state = moments.review[item.id];
-  const bodies = { current: session.current, fields: session.fields.reviewed || session.fields.draft, moments };
-  return h('div', {}, h('div', { className: 'three' }, VERSIONS.slice(0, 3).map(([kind, title]) =>
-    h('div', {}, h('h2', {}, title), clientView(kind, output(kind, bodies[kind]), session.date)))),
-    h('p', { className: 'quiet', style: 'margin-top:14px' }, 'A and B are shown after the example coach review. Today is shown as drafted.'), evidence());
+  if (done) for (const item of moments.items) item.state = moments.review[item.id] || item.state;
+  const bodies = {
+    current: { ...session.current, ...(done && session.currentReviewed) },
+    fields: { ...session.fields.draft, ...(done && session.fields.reviewed) },
+    moments,
+  };
+  const pick = (value, text) => h('button', { type: 'button', 'aria-pressed': String(stage === value), onclick: () => { stage = value; render(); } }, text);
+  return h('div', {}, h('div', { className: 'bar', role: 'group', 'aria-label': 'Stage', style: 'margin:0 0 18px' }, h('span', {}, 'Show'), pick('drafted', 'As drafted'), pick('reviewed', 'After coach review')),
+    h('div', { className: 'three' }, VERSIONS.slice(0, 3).map(([kind, title]) =>
+      h('div', {}, h('h2', {}, title), clientView(kind, output(kind, bodies[kind]), session.date)))), evidence());
 }
 
 function render() {
