@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { anatomyRigAssetBaseUrlFromDocument } from '../../../../src/lib/anatomyDemo';
+import { anatomyRigAssetBaseUrlFromDocument, offeredAnatomyMotions } from '../../../../src/lib/anatomyDemo';
 import { loadAnatomyRegistry } from '../../../../src/lib/anatomyManifestCache';
 import type { ShownMedia } from '../../../../src/lib/realtimeProtocol';
 import { loadLibraryExercises, loadShowableExercises, searchShowable, withAnatomyMotions, type LibraryExercise, type ShowableExercise } from '../lib/liveShow';
@@ -11,7 +11,7 @@ export const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/hei
 
 async function loadMotions() {
   const base = anatomyRigAssetBaseUrlFromDocument();
-  return base ? (await loadAnatomyRegistry(base)).listMotions() : [];
+  return base ? offeredAnatomyMotions((await loadAnatomyRegistry(base)).listMotions()) : [];
 }
 
 /** Load each list independently on first focus. Refocusing retries only a failed source. */

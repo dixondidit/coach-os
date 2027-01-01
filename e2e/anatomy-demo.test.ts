@@ -17,6 +17,7 @@ import {
   anatomyPhaseIndex,
   anatomySeekTime,
   normalizeAnatomyDemo,
+  offeredAnatomyMotions,
   parseAnatomyDemoJson,
   resolveAnatomyPhaseTime,
   resolveExerciseVisualTabs,
@@ -640,10 +641,10 @@ test('SSR ExerciseRow (collapsed) and PrintSheet render zero WebGL canvas elemen
   assert.ok(printHtml.includes('3D'));
 });
 
-test('anatomy-rig-viewer v0.7.0 validates pole apparatus, sandbag accessory, and v0.7.0 R2 asset base URL', () => {
+test('anatomy-rig-viewer v0.9.0 validates pole apparatus, sandbag accessory, and v0.9.0 R2 asset base URL', () => {
   assert.equal(
     DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL,
-    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.7.0',
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.9.0',
   );
 
   const v2Manifest = {
@@ -727,16 +728,53 @@ test('anatomy-rig-viewer v0.7.0 validates pole apparatus, sandbag accessory, and
   assert.equal(registry.listMotions().length, 3);
   assert.equal(
     registry.resolveMotionGlbUrl(DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL, 'seated-hip-ir-liftoff'),
-    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.7.0/motions/seated-hip-ir-liftoff.glb',
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.9.0/motions/seated-hip-ir-liftoff.glb',
   );
   assert.equal(
     registry.resolveMotionGlbUrl(DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL, 'two-pole-single-leg-hip-opener'),
-    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.7.0/motions/two-pole-single-leg-hip-opener.glb',
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.9.0/motions/two-pole-single-leg-hip-opener.glb',
   );
   assert.equal(
     registry.resolveMotionGlbUrl(DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL, 'single-hip-step-bridge'),
-    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.7.0/motions/single-hip-step-bridge.glb',
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.9.0/motions/single-hip-step-bridge.glb',
   );
+});
+
+test('pickers leave out prototype clips, and a saved prototype demo still resolves', () => {
+  const clip = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    name: id,
+    description: id,
+    glb: `motions/${id}.glb`,
+    fps: 50,
+    duration_s: 5.9,
+    loop: false,
+    ground_contact: 'none',
+    recommended_views: ['three_quarter'],
+    muscles: { primary: ['gluteus_medius_R'], secondary: [] },
+    phases: [{ t: 0, label: 'Start', cue: 'Setup', active_muscles: { primary: ['gluteus_medius_R'], secondary: [] } }],
+    ...extra,
+  });
+  const manifest = {
+    schema_version: '2.0.0',
+    base_figure: 'base-figure.glb',
+    muscle_mask: 'muscle-mask.png',
+    muscle_zones: [{ id: 'gluteus_medius_R', label: 'Glute Med R', bone: 'pelvis', material: 'mat_glute_med_r' }],
+    motions: [
+      clip('bodyweight-squat', { tags: ['squat'] }),
+      clip('cane-assisted-walking', {
+        tags: ['prototype', 'gait'],
+        accessories: [{ kind: 'cane', attach: 'hand_R', tip_track: [{ t: 0, position_m: [-0.288, 0.498, 0] }] }],
+      }),
+    ],
+  };
+
+  const validation = validateMotionManifest(manifest);
+  assert.equal(validation.ok, true, validation.ok ? '' : validation.errors.join('; '));
+
+  const registry = parseMotionRegistry(manifest);
+  assert.deepEqual(offeredAnatomyMotions(registry.listMotions()).map((motion) => motion.id), ['bodyweight-squat']);
+  assert.equal(registry.getMotion('cane-assisted-walking')?.id, 'cane-assisted-walking');
 });
 
 test('both Tailwind entrypoints scan src/components/anatomy and Coach OS defines dash theme tokens', () => {
