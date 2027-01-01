@@ -93,6 +93,7 @@ function RecordingPlayer({ blob }: { blob: Blob }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [rate, setRate] = useState(1);
   const [loop, setLoop] = useState(false);
+  const [playing, setPlaying] = useState(false);
   const [times, setTimes] = useState<number[]>([]);
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -118,9 +119,9 @@ function RecordingPlayer({ blob }: { blob: Blob }) {
     const url = URL.createObjectURL(blob);
     // Chromium writes WebM without a duration. Seek past the end once so
     // the native timeline knows its length before the coach presses Play.
-    const rewind = () => { video.currentTime = 0; setReady(true); };
+    const rewind = () => { video.currentTime = 0; setReady(Number.isFinite(video.duration)); };
     const measure = () => {
-      if (video.duration !== Infinity) return setReady(true);
+      if (video.duration !== Infinity) return setReady(Number.isFinite(video.duration));
       video.addEventListener('seeked', rewind, { once: true });
       video.currentTime = Number.MAX_SAFE_INTEGER;
     };
@@ -137,7 +138,9 @@ function RecordingPlayer({ blob }: { blob: Blob }) {
   }, [blob]);
   return <>
     <video ref={ref} playsInline controls controlsList="nodownload noremoteplayback" disablePictureInPicture preload="auto"
-      loop={loop} onRateChange={event => setRate(event.currentTarget.playbackRate)} />
+      // Native looping can wrap even a paused seek to the final frame.
+      loop={loop && playing} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+      onRateChange={event => setRate(event.currentTarget.playbackRate)} />
     <PlaybackControls rate={rate} setRate={speed => { ref.current!.playbackRate = speed; }}
       loop={loop} setLoop={setLoop} step={step} disabled={!ready || times.length < 2} />
   </>;

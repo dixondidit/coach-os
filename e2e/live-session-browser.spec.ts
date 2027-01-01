@@ -2932,7 +2932,7 @@ test('private clips keep client sets silent, mark during a set and review voiced
     await card.getByText('1×').click();
     await expect(player).toHaveJSProperty('playbackRate', 1);
     await card.getByText('Loop').click();
-    await player.evaluate((v: HTMLVideoElement) => { v.currentTime = v.duration - 0.15; });
+    await player.evaluate((v: HTMLVideoElement) => { v.currentTime = v.duration - 0.15; return v.play(); });
     await expect.poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeLessThan(0.8);
     await card.getByLabel('Next frame').click();
     await expect(player).toHaveJSProperty('paused', true);
@@ -2950,6 +2950,13 @@ test('private clips keep client sets silent, mark during a set and review voiced
     const stepped = await picture();
     await card.getByLabel('Previous frame').click();
     expect(await picture()).not.toEqual(stepped);
+    // A durationless WebM can end exactly at its last frame timestamp.
+    await player.evaluate((v: HTMLVideoElement) => { v.currentTime = v.duration - 0.001; });
+    for (let i = 0; i < 2; i++) {
+      await card.getByLabel('Next frame').click();
+      await expect(player).toHaveJSProperty('seeking', false);
+      expect(await player.evaluate((v: HTMLVideoElement) => v.currentTime / v.duration)).toBeGreaterThan(0.9);
+    }
     if (process.env.LIVE_LAYOUT_SHOTS) await card.screenshot({ path: `${process.env.LIVE_LAYOUT_SHOTS}/recording-${index}.png` });
   }
   const set = await tray.locator('video').first().evaluateHandle((v: HTMLVideoElement) => v);
