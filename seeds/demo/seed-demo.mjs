@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -292,8 +293,11 @@ function seedCoachOsSqlite(fixtures, { coachDbPath, sessionDataDir, followUpsDir
     db.prepare('INSERT INTO exercise_work_state (exercise_stable_id, status, updated_at) VALUES (?, ?, ?)')
       .run('exercise:3', 'needs-refilming', nowSec);
 
+    // The version is the Worker's own hash of its definitions, so the demo starts
+    // on the published baseline and can stage and publish vocabulary changes.
+    const vocabularyVersion = createHash('sha256').update(JSON.stringify(markerDefinitions)).digest('hex');
     db.prepare('INSERT INTO instruction_vocabulary_baselines (version, snapshot_json, pulled_at) VALUES (?, ?, ?)')
-      .run('demo-vocab-v1', JSON.stringify({ version: 'demo-vocab-v1', definitions: markerDefinitions }), nowSec);
+      .run(vocabularyVersion, JSON.stringify({ version: vocabularyVersion, definitions: markerDefinitions }), nowSec);
 
     // Local draft week for active client in Plan Builder.
     db.prepare('INSERT INTO local_drafts (client_email, week_start, week_plan, coach_notes, saved_at) VALUES (?, ?, ?, ?, ?)')
