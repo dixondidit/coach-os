@@ -288,6 +288,15 @@ if (verifyMode) {
     await checkEndpoint(`${coachOsOrigin}/builder/alex.rivera@example.com`, 200, 'Alex Rivera');
     await checkEndpoint(`${coachOsOrigin}/follow-ups`, 200, 'Send tempo pacing note before Friday session');
 
+    // The seeded Instruction Vocabulary baseline must be the snapshot the Worker publishes.
+    const publishedVocabulary = JSON.parse(await checkEndpoint(`${workerOrigin}/api/admin/instruction-vocabulary/snapshot`, 200));
+    const localVocabulary = JSON.parse(await checkEndpoint(`${coachOsOrigin}/api/instruction-vocabulary-changes`, 200));
+    assert.deepEqual(
+      { version: localVocabulary.version, definitions: localVocabulary.baselineDefinitions },
+      publishedVocabulary,
+      'Seeded Instruction Vocabulary baseline differs from the published snapshot',
+    );
+
     console.log('✅ Zero-account demo verification succeeded across Worker, Coach OS, and mock media endpoints.');
     await shutdown(0);
   } catch (error) {

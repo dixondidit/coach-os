@@ -399,12 +399,14 @@ export function buildDemoFixtures() {
     ],
   };
 
+  // Same shape and order as the Worker's published snapshot of the markers that
+  // db/migrations/0001_initial.sql seeds, so Coach OS reads it as a pulled baseline.
   const markerDefinitions = [
-    { stableId: 'instruction-marker:single-side', label: 'Single side', compactKind: 'text', compactValue: '1S', shape: 'capsule', color: 'indigo', allowsGroup: 1, allowsPrescription: 1, lifecycle: 'active', displayOrder: 0 },
-    { stableId: 'instruction-marker:alternating', label: 'Alternating', compactKind: 'icon', compactValue: 'ArrowLeftRight', shape: 'capsule', color: 'teal', allowsGroup: 1, allowsPrescription: 1, lifecycle: 'active', displayOrder: 1 },
-    { stableId: 'instruction-marker:lactic-style', label: 'Lactic style', compactKind: 'icon', compactValue: 'Flame', shape: 'capsule', color: 'amber', allowsGroup: 1, allowsPrescription: 0, lifecycle: 'active', displayOrder: 2 },
-    { stableId: 'instruction-marker:pulses', label: 'Pulses', compactKind: 'icon', compactValue: 'Activity', shape: 'capsule', color: 'violet', allowsGroup: 0, allowsPrescription: 1, lifecycle: 'active', displayOrder: 3 },
-    { stableId: 'instruction-marker:form-failure', label: 'Form failure', compactKind: 'icon', compactValue: 'OctagonX', shape: 'capsule', color: 'rose', allowsGroup: 0, allowsPrescription: 1, lifecycle: 'active', displayOrder: 4 },
+    { stableId: 'instruction-marker:single-side', label: 'Single side', compactIdentity: { kind: 'text', value: '1S' }, shape: 'capsule', color: 'indigo', allowedTargets: ['group', 'prescription'], lifecycle: 'active', survivorStableId: null, displayOrder: 0 },
+    { stableId: 'instruction-marker:alternating', label: 'Alternating', compactIdentity: { kind: 'icon', value: 'ArrowLeftRight' }, shape: 'capsule', color: 'teal', allowedTargets: ['group', 'prescription'], lifecycle: 'active', survivorStableId: null, displayOrder: 1 },
+    { stableId: 'instruction-marker:lactic-style', label: 'Lactic style', compactIdentity: { kind: 'icon', value: 'Flame' }, shape: 'capsule', color: 'amber', allowedTargets: ['group'], lifecycle: 'active', survivorStableId: null, displayOrder: 2 },
+    { stableId: 'instruction-marker:pulses', label: 'Pulses', compactIdentity: { kind: 'icon', value: 'Activity' }, shape: 'capsule', color: 'violet', allowedTargets: ['prescription'], lifecycle: 'active', survivorStableId: null, displayOrder: 3 },
+    { stableId: 'instruction-marker:form-failure', label: 'Form failure', compactIdentity: { kind: 'icon', value: 'OctagonX' }, shape: 'capsule', color: 'rose', allowedTargets: ['prescription'], lifecycle: 'active', survivorStableId: null, displayOrder: 4 },
   ];
 
   return {
