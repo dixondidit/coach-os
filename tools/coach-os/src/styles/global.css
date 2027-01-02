@@ -1255,3 +1255,65 @@ ul.live-show-results { position: fixed; z-index: 60; box-sizing: border-box; ove
 .exercise-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 16rem; overflow: auto; padding: 4px; }
 .exercise-picker input { min-width: 0; padding: 6px 8px; border: 1px solid var(--coach-control); border-radius: 8px; background: var(--coach-surface); color: var(--coach-ink); }
 .exercise-picker summary { cursor: pointer; font-weight: 650; }
+
+/* The Run screen (#126): one column for the phone in the coach's hand, centred in a wide window.
+   It takes the whole window, so the app header steps aside while it is up. So does Astro's dev
+   toolbar, which only a dev server draws and which would sit over the note at the bottom of a phone. */
+body:has(.srun[data-active]) .coach-shell-header,
+body:has(.srun[data-active]) astro-dev-toolbar { display: none; }
+@media (max-width: 520px) { .cockpit-run { justify-content: center; min-height: 44px; padding-inline: 16px; } }
+.srun { --srun-head: 56px; display: flex; flex-direction: column; max-width: 30rem; min-height: 100dvh; margin-inline: auto; font-size: 16px; color: var(--coach-ink); }
+.srun :is(a, button, input, textarea):focus-visible { outline: 3px solid var(--coach-focus); outline-offset: 2px; }
+.srun h2:focus { outline: none; }
+.srun-head { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 8px; min-height: var(--srun-head); padding: 6px 12px 6px 4px; border-bottom: 1px solid var(--coach-border); background: var(--coach-card); }
+.srun-head h1 { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 750; line-height: 1.2; }
+.srun-head h1 span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srun-head h1 small { display: block; font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--coach-accent); }
+.srun-back { flex: none; width: 44px; height: 44px; border-radius: 10px; color: var(--coach-muted); font-size: 30px; line-height: 1; cursor: pointer; }
+.srun-back:hover { color: var(--coach-ink); }
+.srun-clock { flex: none; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.srun-end { flex: none; min-width: 64px; min-height: 44px; padding: 0 14px; border: 1px solid var(--coach-error-border); border-radius: 10px; color: var(--coach-error); font-weight: 700; cursor: pointer; }
+.srun-end:disabled { opacity: .55; cursor: default; }
+.srun-body { flex: 1; display: grid; align-content: start; gap: 12px; padding: 12px; }
+.srun-card { min-width: 0; margin: 0; border: 1px solid var(--coach-border); border-radius: 14px; padding: 16px; background: var(--coach-card); }
+.srun-muted { color: var(--coach-muted); }
+/* The current card fills the window down to the note, with its controls at the bottom: what a thumb needs sits in the lower two thirds, and the top of Next shows under it. */
+.srun-now { display: flex; flex-direction: column; min-height: calc(100dvh - var(--srun-head) - 208px); }
+.srun-controls { display: grid; gap: 10px; margin-top: auto; padding-top: 16px; }
+.srun-eyebrow { display: flex; justify-content: space-between; gap: 12px; margin: 0; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--coach-muted); }
+.srun-eyebrow span:first-child { color: var(--coach-accent); }
+.srun-card h2 { margin: 8px 0 0; font-size: 28px; font-weight: 750; letter-spacing: -.02em; line-height: 1.15; overflow-wrap: anywhere; text-wrap: balance; }
+.srun-card h3 { margin: 6px 0 0; font-size: 19px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.srun-plan { margin: 6px 0 0; color: var(--coach-muted); line-height: 1.4; overflow-wrap: anywhere; }
+.srun-cue { margin: 10px 0 0; color: var(--coach-warning); font-weight: 550; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; }
+.srun-stepper { display: grid; grid-template-columns: minmax(0, 1fr) 56px 88px 56px; align-items: center; gap: 8px; }
+.srun-stepper-label { font-size: 17px; font-weight: 700; }
+.srun-stepper-label small { font-size: 14px; font-weight: 600; color: var(--coach-muted); }
+.srun-stepper button { width: 56px; height: 56px; border: 1px solid var(--coach-control); border-radius: 14px; background: var(--coach-surface); color: var(--coach-ink); font-size: 30px; font-weight: 500; line-height: 1; cursor: pointer; touch-action: manipulation; }
+.srun-stepper button:disabled { opacity: .4; cursor: default; }
+.srun-stepper input { width: 100%; height: 56px; border: 1px solid var(--coach-border); border-radius: 14px; background: var(--coach-surface); color: var(--coach-ink); font: inherit; font-size: 26px; font-weight: 750; font-variant-numeric: tabular-nums; text-align: center; }
+.srun-primary, .srun-secondary { display: flex; align-items: center; justify-content: center; width: 100%; border-radius: 14px; font: inherit; font-weight: 750; text-align: center; text-decoration: none; cursor: pointer; touch-action: manipulation; }
+.srun-primary { min-height: 60px; border: 1px solid var(--coach-accent); background: var(--coach-accent); color: var(--coach-on-accent); font-size: 19px; }
+.srun-primary:where(:not(:disabled)):hover { background: var(--coach-accent-hover); }
+.srun-secondary { min-height: 48px; padding: 6px 12px; border: 1px solid var(--coach-control); background: none; color: var(--coach-ink); font-size: 16px; }
+.srun-secondary:where(:not(:disabled)):hover { background: var(--coach-accent-soft); }
+:is(.srun-primary, .srun-secondary):disabled { opacity: .55; cursor: default; }
+.srun-row { display: flex; justify-content: space-between; gap: 12px; }
+.srun-quiet { min-width: 44px; min-height: 44px; padding: 0 4px; color: var(--coach-muted); font-size: 15px; font-weight: 650; text-decoration: underline; cursor: pointer; }
+.srun-quiet:hover { color: var(--coach-ink); }
+.srun-undo { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; border-top: 1px solid var(--coach-border); padding-top: 6px; color: var(--coach-muted); font-size: 14px; }
+.srun-hint { margin: 0; color: var(--coach-muted); font-size: 14px; line-height: 1.4; }
+.srun-hint[data-failed], .srun-problem { color: var(--coach-warning); font-weight: 600; }
+.srun-problem { margin: 0; }
+.srun-demo { display: grid; gap: 8px; min-width: 0; }
+.srun-agenda { display: grid; margin: 6px 0 0; padding: 0; list-style: none; }
+.srun-agenda label { display: flex; align-items: center; gap: 12px; min-height: 44px; padding-block: 4px; line-height: 1.35; cursor: pointer; }
+.srun-agenda input { flex: none; width: 22px; height: 22px; }
+.srun-agenda label[data-checked] span { color: var(--coach-muted); text-decoration: line-through; }
+.srun-agenda small { color: var(--coach-muted); font-size: 12px; font-weight: 700; text-transform: uppercase; }
+/* The note is docked, so it is one reach away wherever the page is scrolled to. */
+.srun-note { position: sticky; bottom: 0; z-index: 20; display: grid; gap: 4px; border-top: 1px solid var(--coach-border); padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--coach-card); }
+.srun-note-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 13px; }
+.srun-note-head label { font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--coach-muted); }
+.srun-note-head .agenda-save { margin: 0; color: var(--coach-muted); }
+.srun-note textarea { display: block; width: 100%; min-height: 56px; border: 1px solid var(--coach-control); border-radius: 10px; padding: 8px 10px; background: var(--coach-surface); color: var(--coach-ink); font: inherit; font-size: 16px; line-height: 1.4; resize: none; }

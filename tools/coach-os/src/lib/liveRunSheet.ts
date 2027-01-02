@@ -161,9 +161,10 @@ export function parseRest(text: string): number | null {
   return ms > 0 && ms <= SIGNAL_TIMER_MAX_MS ? ms : null;
 }
 
-/** The live note's line for a finished set. It says what was counted, and keeps the plan apart from it. */
-export function setNoteLine(item: RunItem, reps: number): string {
+/** The live note's line for a finished set. It says what was counted (reps, and the load when one is given, in pounds unless the plan is in kilograms), and keeps the plan apart from it. */
+export function setNoteLine(item: RunItem, reps: number, load = 0, unit: 'lb' | 'kg' = 'lb'): string {
   const set = item.done + 1;
   const planned = item.sets[item.done];
-  return `${item.name}, set ${set}: ${reps ? `${reps} ${reps === 1 ? 'rep' : 'reps'}` : 'done'}${planned && planned !== '—' ? ` (plan ${planned})` : ''}`;
+  const counted = [reps ? `${reps} ${reps === 1 ? 'rep' : 'reps'}` : '', load ? `${reps ? 'at ' : ''}${load} ${unit}` : ''].filter(Boolean).join(' ') || 'done';
+  return `${item.name}, set ${set}: ${counted}${planned && planned !== '—' ? ` (plan ${planned})` : ''}`;
 }

@@ -5,6 +5,8 @@ import { expect, test } from './support/react-browser-test';
 import { addDaysToKey, coachDay } from '../tools/coach-os/src/lib/dateKeys';
 import type { SessionAgenda } from '../tools/coach-os/src/lib/sessionAgendaStore';
 import { formatShortDate } from '../tools/coach-os/src/lib/todayDashboard';
+import { savePlanFixture } from './support/plan-fixture';
+import { serviceIdentity } from './support/service-identity';
 
 /**
  * The Cockpit's Session Agenda and live note, and their read-only copy in
@@ -444,4 +446,116 @@ test('Session Review shows the ticked bullets and live note of the linked or sam
   await expect(privateNote).toBeVisible();
   await expect(page.getByLabel('Date', { exact: true })).toHaveValue(addDaysToKey(today, -12));
   await expect(capture).toHaveCount(0);
+});
+
+test('the Run screen on a phone logs sets into the live note, holds the steppers to their bounds and saves the note by itself', async ({ page, request }) => {
+  const email = `run-screen-${run}@example.com`;
+  registerClient(email, 'Robin Run');
+  const set = (reps: string, load: string) => ({ reps, load, rpe: '' });
+  const saved = await savePlanFixture(request, 'http://127.0.0.1:4324/api/admin/save-plan', {
+    headers: { 'CF-Access-Client-Id': serviceIdentity.id, 'CF-Access-Client-Secret': serviceIdentity.secret },
+    data: { email, data: JSON.stringify({ name: 'Robin Run', email, joined: '2026-01-01', trainingPlan: [{ date: today, title: 'Run Day', nodes: [
+      { kind: 'group', rounds: 2, title: 'Main', children: [{ kind: 'prescription', occurrenceId: 'run-squat', name: 'Goblet Squat', uniform: true, perRound: [set('8', '35 lb')], notes: '' }] },
+      { kind: 'prescription', occurrenceId: 'run-swing', name: 'Kettlebell Swing', uniform: true, perRound: [set('10', '24 kg')], notes: '' },
+    ] }] }) },
+  });
+  expect(saved.status(), await saved.text()).toBe(200);
+  const agenda = await seedAgenda(request, email, today);
+  const note = async () => (await stored(request, agenda)).liveNote;
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  // Today's workout in the Cockpit is the one way in.
+  await openCockpit(page, email);
+  await page.getByRole('button', { name: 'Run session' }).click();
+  await expect(page).toHaveURL(/[?&]view=run\b/);
+  const screen = page.locator('.srun');
+  await screen.getByRole('button', { name: 'Start session' }).click();
+  const heading = screen.getByRole('heading', { level: 2 });
+  const reps = screen.getByRole('textbox', { name: 'Reps' });
+  const load = screen.getByRole('textbox', { name: /^Load in/ });
+  const box = screen.getByRole('textbox', { name: 'Note' });
+  const logSet = screen.getByRole('button', { name: 'Log set' });
+  await expect(heading).toHaveText('Goblet Squat');
+  await expect(screen.getByText('Set 1 of 2')).toBeVisible();
+  await expect(screen.getByText('Plan 8 reps at 35 lb')).toBeVisible();
+  await expect(reps).toHaveValue('8');
+  await expect(load).toHaveValue('35');
+  await expect(load).toHaveAccessibleName('Load in lb');
+
+  // A phone: nothing scrolls sideways, and everything a thumb presses is at least 44 px each way.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await screen.locator('button:visible, input[type=text]:visible, textarea:visible, .srun-agenda label:visible')
+    .evaluateAll((controls) => controls.map((control) => control.getBoundingClientRect()).filter((size) => size.width < 44 || size.height < 44).length)).toBe(0);
+
+  // The steppers move one rep and five pounds a tap, and stop at zero and at the most the client's own log allows.
+  await screen.getByRole('button', { name: 'Increase reps' }).click();
+  await expect(reps).toHaveValue('9');
+  await screen.getByRole('button', { name: 'Decrease load' }).click();
+  await expect(load).toHaveValue('30');
+  await reps.fill('0');
+  await expect(screen.getByRole('button', { name: 'Decrease reps' })).toBeDisabled();
+  await reps.fill('5000');
+  await reps.blur();
+  await expect(reps).toHaveValue('1000');
+  await expect(screen.getByRole('button', { name: 'Increase reps' })).toBeDisabled();
+  await load.fill('-5');
+  await load.blur();
+  await expect(load).toHaveValue('0');
+  await expect(screen.getByRole('button', { name: 'Decrease load' })).toBeDisabled();
+  await load.fill('99999');
+  await load.blur();
+  await expect(load).toHaveValue('2000');
+  await expect(screen.getByRole('button', { name: 'Increase load' })).toBeDisabled();
+  await reps.fill('7');
+  await load.fill('32.5');
+
+  // Log set writes one line into the session's note, which stores itself, and moves to the next set with the same numbers.
+  const first = 'Goblet Squat, set 1: 7 reps at 32.5 lb (plan 35 × 8)';
+  await logSet.click();
+  await expect(box).toHaveValue(first);
+  await expect.poll(note).toBe(first);
+  await expect(screen.getByText('Set 2 of 2')).toBeVisible();
+  await expect(reps).toHaveValue('7');
+  await expect(load).toHaveValue('32.5');
+
+  // Undo takes the set and its line back.
+  await screen.getByRole('button', { name: 'Undo' }).click();
+  await expect(screen.getByText('Set 1 of 2')).toBeVisible();
+  await expect(box).toHaveValue('');
+  await expect.poll(note).toBe('');
+  await logSet.click();
+  await expect.poll(note).toBe(first);
+
+  // The note is one box with no Save button: typing lands after the logged line and stores itself.
+  await box.click();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Knees tracked well.');
+  await expect(screen.locator('.srun-note').getByRole('status')).toHaveText(/^Saved/);
+  expect(await note()).toBe(`${first}\nKnees tracked well.`);
+
+  // The last set of one exercise leads to the next, which is planned in kilograms and counted in them.
+  await logSet.click();
+  await expect(heading).toHaveText('Kettlebell Swing');
+  await expect(screen.getByText('Plan 10 reps at 24 kg')).toBeVisible();
+  await expect(load).toHaveAccessibleName('Load in kg');
+  await expect(load).toHaveValue('24');
+  await screen.getByRole('button', { name: 'Increase load' }).click();
+  await expect(load).toHaveValue('26.5');
+  await logSet.click();
+  await expect(heading).toHaveText('Last set logged');
+  await expect(heading).toBeFocused();
+  await expect.poll(note).toBe([first, 'Knees tracked well.', 'Goblet Squat, set 2: 7 reps at 32.5 lb (plan 35 × 8)', 'Kettlebell Swing, set 1: 10 reps at 26.5 kg (plan 24 kg × 10)'].join('\n'));
+
+  // The agenda's bullets tick from here too.
+  await screen.getByRole('checkbox', { name: /Recheck left hip/ }).check();
+  await expect.poll(async () => (await stored(request, agenda)).items.map((item) => item.checked)).toEqual([true, false, false]);
+
+  // A reload, or a phone that slept, comes back to the same place; End closes the session.
+  await page.reload();
+  await expect(heading).toHaveText('Last set logged');
+  await screen.getByRole('button', { name: 'End session' }).click();
+  await expect(heading).toHaveText('3 sets logged with Robin');
+  await expect.poll(async () => (await stored(request, agenda)).status).toBe('closed');
+  await expect(screen.getByRole('link', { name: 'Open closeout' })).toBeVisible();
 });

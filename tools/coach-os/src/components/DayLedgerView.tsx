@@ -74,7 +74,7 @@ function Prose({ text }: { text: string }) {
 }
 
 /** Puts an Exercise's demo in the client's call picture (#582, #601), through the live pane's Show row; present only while a live call is joined. */
-export type ShowOnCall = (exercise: LedgerExercise) => Promise<'shown' | 'cancelled'>;
+export type ShowOnCall = (exercise: Pick<LedgerExercise, 'name' | 'demo'>) => Promise<'shown' | 'cancelled'>;
 
 /** Opens a client video attached to a workout exercise/set in Messages. */
 export type OpenLedgerVideo = (target: { conversationId: string; messageId: string }) => void;

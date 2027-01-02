@@ -8,4 +8,5 @@
   - `mediaCatalogue*.ts`, `mediaManagementProxy.ts` — Cloudflare Images/Stream coordination
   - `sessionStore.ts`, `sessionReview.ts`, `sessionCloseout.ts`, `sessionProcessingWorker.ts` — Session recording & closeout
   - `followUpTriage*.ts`, `todayDashboard*.ts`, `dayLedger*.ts` — Daily triage & cockpit views
+  - `sessionRun.ts`, `liveRunSheet.ts`, `liveAgenda.ts` — The phone Run screen (`?view=run`) and the call's run sheet, over the Day Ledger and the Session Agenda's live note
 - `src/pages/` — Astro pages & API proxies (`/builder`, `/clients`, `/library`, `/media`, `/intake`, `/follow-ups`, `/publications`).

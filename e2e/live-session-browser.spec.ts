@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { anatomyMotion, figureBounds } from './support/anatomy-motion';
+import { coachDay } from '../tools/coach-os/src/lib/dateKeys';
 
 /**
  * The rep count and timer (#600), the demo or image shown in the client's
@@ -79,6 +80,14 @@ async function openCoach(page: Page, requests: string[], path: string) {
       if (route.request().method() === 'GET') return route.fulfill({ json: { agendas: [agenda] } });
       agenda = { ...agenda, ...route.request().postDataJSON(), revision: agenda.revision + 1 };
       return route.fulfill({ json: { agenda } });
+    }
+    if (url.pathname === '/api/day-ledger') {
+      // The Run screen reads today's published workout here (`?run`): one exercise with a library demo.
+      const today = coachDay();
+      return route.fulfill({ json: { email: 'browser.fixture@example.com', date: today, today, days: { [today]: {
+        date: today, heading: 'Lower A', state: 'prescribed', upcoming: false, removed: [], ticks: '', logged: '', planChanged: false, orphans: null,
+        nodes: [{ kind: 'exercise', key: 'squat', name: 'Goblet squat', prescribed: '2 sets · 35 × 8', cue: '', markers: [], rest: '', sets: [], did: '', recorded: 'none', direction: {}, demo: { id: 'media-asset:goblet', kind: 'image' } }],
+      } } } });
     }
     if (url.pathname === '/api/library-exercise-index') {
       const entry = (canonicalName: string, demo: unknown, aliases: string[] = []) => ({ stableId: canonicalName, canonicalName, isActive: true, tags: [], aliases, media: [], demo });
@@ -699,6 +708,24 @@ test('the coach shows any library demo from search or the Day Ledger, hides it w
   // Hide sends nothing shown.
   await page.getByRole('button', { name: 'Hide' }).click();
   await expect.poll(lastShow).toMatchObject({ kind: 'off' });
+});
+
+test("the Run screen puts the current exercise's demo on the client's screen through the call, and only offers it while a call is joined", async ({ page }) => {
+  await openCoach(page, [], '/?view=live-coach&run');
+  const run = page.locator('.srun');
+  await run.getByRole('button', { name: 'Start session' }).click();
+  await expect(run.getByRole('heading', { level: 2 })).toHaveText('Goblet squat');
+  // No call yet: nothing can reach the client's screen, and this exercise has no 3D to play here.
+  const show = run.getByRole('button', { name: "Show demo on Browser's screen" });
+  await expect(show).toHaveCount(0);
+
+  await startCall(page);
+  const live = harness(page);
+  await expect.poll(async () => (await live.shows()).length, { timeout: 4000 }).toBe(2);
+  await show.click();
+  await expect.poll(async () => (await live.shows()).at(-1)).toEqual({ kind: 'image', url: SIGNED_DEMO, name: 'Goblet squat', sentAt: expect.any(String) });
+  await expect(run.getByRole('status').filter({ hasText: "Goblet squat is on Browser's screen." })).toBeVisible();
+  await expect(page.getByLabel("Shown on the client's screen")).toHaveText('Goblet squat');
 });
 
 // Chromium renders the real viewer in software on CI. The first frame can take

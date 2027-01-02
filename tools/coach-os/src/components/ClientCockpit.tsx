@@ -52,6 +52,10 @@ export type ClientCockpitProps = {
   onOpenProgress: () => void;
   /** Opens a client video, or the message an agenda bullet came from, in Messages. */
   onOpenVideo?: OpenLedgerVideo;
+  /** Opens the Run screen for today's session (#126). */
+  onRun?: () => void;
+  /** Hears the live pane's "show on the client's screen" sender while a call is joined, for the Run screen. */
+  onShowOnCallChange?: (show: ShowOnCall | null) => void;
 };
 
 /** Where the day on screen came from, and how the client reads supersets. */
@@ -127,7 +131,7 @@ function ClientFileCard({ email }: { email: string }) {
   );
 }
 
-export default function ClientCockpit({ email, clientName, initialDate, active, lastSession, onSession, programmedThrough, focusDay, onPickDate, onOpenBuild, onOpenProgress, onOpenVideo, onDirtyChange, onAgendaStored }: ClientCockpitProps) {
+export default function ClientCockpit({ email, clientName, initialDate, active, lastSession, onSession, programmedThrough, focusDay, onPickDate, onOpenBuild, onOpenProgress, onOpenVideo, onDirtyChange, onAgendaStored, onRun, onShowOnCallChange: onShowOnCallHeard }: ClientCockpitProps) {
   const schedule = useAppointments<Appointment>(active ? `/api/appointments?email=${encodeURIComponent(email)}` : null);
   // No picked day means today, which only the server's answer names.
   const [picked, setPicked] = useState(initialDate);
@@ -136,7 +140,7 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
   const { payload, error, loading, retry } = useDayLedger(email, asked, true);
   // Set by the live session pane while a call is joined, so each ledger row can show its Exercise on the client's screen.
   const [showOnCall, setShowOnCall] = useState<ShowOnCall | null>(null);
-  const onShowOnCallChange = useCallback((show: ShowOnCall | null) => setShowOnCall(() => show), []);
+  const onShowOnCallChange = useCallback((show: ShowOnCall | null) => { setShowOnCall(() => show); onShowOnCallHeard?.(show); }, [onShowOnCallHeard]);
   const setDate = (date: string) => {
     setPicked(date);
     onPickDate(date);
@@ -173,10 +177,13 @@ export default function ClientCockpit({ email, clientName, initialDate, active, 
     setAgendaSeed((kept) => ({ ...kept, ...loaded }));
   }, [payload]);
   const shownWeekStart = selected ? weekStartOf(selected) : undefined;
+  // Today's session is run from here (#126); on any other day Build stays the one primary action.
+  const runnable = Boolean(onRun && selected && selected === payload?.today);
   const dayActions = (
     <div className="cockpit-actions">
+      {runnable && <button type="button" className="ledger-button cockpit-run" data-primary onClick={onRun}>Run session</button>}
       <button type="button" className="ledger-button" onClick={() => setRunDialog({ open: true, run: null })}>+ Log run</button>
-      <button type="button" className="ledger-button" data-primary onClick={() => onOpenBuild(selected)}>
+      <button type="button" className="ledger-button" data-primary={!runnable || undefined} onClick={() => onOpenBuild(selected)}>
         {selected ? `Edit ${formatMonthDay(selected)} in Build` : 'Edit in Build'}
       </button>
     </div>
