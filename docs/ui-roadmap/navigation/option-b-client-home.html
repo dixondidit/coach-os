@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Option B: a client home with the next action · Coach OS navigation mock</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body>
+<!-- Static mock for issue #126, piece 4. Demo data only. The address picks the moment: add #plan, #today, #run or #review. -->
+<section class="screen" id="plan" data-default>
+<header class="shell "><nav aria-label="Coach OS">
+  <span class="brand">COACH <span>OS</span></span>
+  <div class="links"><span class="sched">Schedule</span><span>Library</span><span>Follow-ups</span></div>
+  <span class="more">More ▾</span>
+</nav></header>
+<div class="split">
+<div class="home">
+  <div class="idrow"><button type="button" class="cname" aria-label="Switch client"><b>Alex Rivera <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></b></button><span class="iconbtn rec only-phone" aria-label="Recording off"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></span><button type="button" class="iconbtn" aria-label="Client settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+  <p class="status only-desk"><span class="visits"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg> No visits yet</span><span class="rec"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg> Recording off</span></p>
+  <section class="card nextcard"><p class="eyebrow accent">Next for Alex</p><h2>Plan next week</h2>
+    <p>The plan runs out Tue, Jan 5. A draft for the week of Jan 4 was saved at 11:22 PM.</p>
+    <a class="btn" data-primary data-big href="#build">Open the draft</a>
+    <div class="also"><b>Also waiting: close out Thu 31 Dec</b><u>1 promise</u></div></section>
+  <a class="card rowlink solo" href="#run"><b>Today</b><span>Sat 2 Jan · Full Body Tempo</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+  <details class="card group" open><summary>Plan <small>Program, resources, notes, client view</small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></summary>
+    <a class="rowlink" href="#build" aria-current="page"><b>Program</b><span>Draft · week of Jan 4</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <span class="rowlink"><b>Resources</b><span>1 shared</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+    <span class="rowlink"><b>Notes from Coach</b><span>has notes</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+    <span class="rowlink"><b>Client view</b><span>No visits yet</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+  </details>
+  <details class="card group"><summary>Review <small>Sessions, closeout, progress</small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></summary>
+    <a class="rowlink" href="#closeout"><b>Sessions</b><span>Thu 31 Dec · closeout 1</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <span class="rowlink"><b>Progress</b><span>1 day recorded in 12 weeks</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+  </details>
+  <span class="card rowlink solo"><b>Messages</b><span class="count" style="justify-self:end">1</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+</div>
+<div class="pane" data-behind><header class="pushed only-phone"><a class="back" href="#plan"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Alex</a><h1>Program</h1><span class="pad44"></span></header><main class="body"><div class="panehead only-desk"><h1>Program</h1><span class="muted">Plan</span></div><div class="build">
+  <div class="build-main">
+    
+    <div class="weekrow">
+      <span class="weekpill">Week of Jan 4 <em>· Draft 11:22 PM</em></span>
+      <span class="weeknav"><button type="button" aria-label="Previous week"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><button type="button">Today</button><button type="button" aria-label="Next week"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></span>
+    </div>
+    <ol class="bdays" aria-label="Week">
+      <li><button type="button">Mon<small>01/04</small></button></li>
+      <li><button type="button" data-has>Tue<small>01/05</small></button></li>
+      <li><button type="button">Wed<small>01/06</small></button></li>
+      <li><button type="button" aria-pressed="true" data-has>Thu<small>01/07</small></button></li>
+      <li><button type="button">Fri<small>01/08</small></button></li>
+      <li><button type="button">Sat<small>01/09</small></button></li>
+      <li><button type="button">Sun<small>01/10</small></button></li>
+    </ol>
+    <div class="build-actions"><button type="button" class="btn">Reuse workout</button><button type="button" class="btn" data-light>Save draft</button><button type="button" class="btn" data-primary>Review changes</button></div>
+    <article class="card workout">
+      <header><h2>Lower &amp; Hinge</h2><span class="tools">Note · Save template · Load template</span></header>
+      <section><h3>Hinge <small>Superset · 3 rounds</small></h3>
+        <div class="ex"><b>Romanian Deadlift</b><span>3 sets · 135 × 8 · RPE 7</span><small>Three seconds down.</small></div>
+        <div class="ex"><b>Rear-Foot Elevated Split Squat</b><span>3 sets · 35 × 8/side · RPE 7.5</span></div>
+      </section>
+      <section><h3>Trunk <small>2 sets</small></h3>
+        <div class="ex"><b>Dead Bug <i class="chip" data-tone="warn">no demo</i></b><span>2 sets · 8/side</span></div>
+      </section>
+      <button type="button" class="dashed">+ Add section</button>
+    </article>
+  </div>
+  <aside class="asset only-desk" aria-label="Exercise library">
+  <header><span class="eyebrow">Exercise library</span><div class="search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg> Search exercises…</div></header>
+  <ul>
+    <li><span>90/90 Hip Switch <i class="tag3d">3D</i></span><span class="add">+</span></li>
+    <li><span>Chest-Supported Row <i class="chip" data-tone="warn">no demo</i></span><span class="add">+</span></li>
+    <li><span>Copenhagen Plank <i class="chip" data-tone="warn">no demo</i></span><span class="add">+</span></li>
+    <li><span>Dead Bug <i class="chip" data-tone="warn">no demo</i></span><span class="add">+</span></li>
+    <li><span>Front Squat <i class="chip" data-tone="warn">no demo</i></span><span class="add">+</span></li>
+    <li><span>Goblet Squat <i class="tag3d">3D</i></span><span class="add">+</span></li>
+    <li><span>Kettlebell Swing <i class="tag3d">3D</i></span><span class="add">+</span></li>
+  </ul>
+</aside>
+</div></main></div>
+</div>
+</section>
+
+<section class="screen" id="build">
+<header class="shell only-desk"><nav aria-label="Coach OS">
+  <span class="brand">COACH <span>OS</span></span>
+  <div class="links"><span class="sched">Schedule</span><span>Library</span><span>Follow-ups</span></div>
+  <span class="more">More ▾</span>
+</nav></header>
+<div class="split">
+<div class="home" data-rail>
+  <div class="idrow"><button type="button" class="cname" aria-label="Switch client"><b>Alex Rivera <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></b></button><span class="iconbtn rec only-phone" aria-label="Recording off"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></span><button type="button" class="iconbtn" aria-label="Client settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+  <p class="status only-desk"><span class="visits"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg> No visits yet</span><span class="rec"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg> Recording off</span></p>
+  <section class="card nextcard"><p class="eyebrow accent">Next for Alex</p><h2>Plan next week</h2>
+    <p>The plan runs out Tue, Jan 5. A draft for the week of Jan 4 was saved at 11:22 PM.</p>
+    <a class="btn" data-primary data-big href="#build">Open the draft</a>
+    <div class="also"><b>Also waiting: close out Thu 31 Dec</b><u>1 promise</u></div></section>
+  <a class="card rowlink solo" href="#run"><b>Today</b><span>Sat 2 Jan · Full Body Tempo</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+  <details class="card group" open><summary>Plan <small>Program, resources, notes, client view</small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></summary>
+    <a class="rowlink" href="#build" aria-current="page"><b>Program</b><span>Draft · week of Jan 4</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <span class="rowlink"><b>Resources</b><span>1 shared</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+    <span class="rowlink"><b>Notes from Coach</b><span>has notes</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+    <span class="rowlink"><b>Client view</b><span>No visits yet</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+  </details>
+  <details class="card group"><summary>Review <small>Sessions, closeout, progress</small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></summary>
+    <a class="rowlink" href="#closeout"><b>Sessions</b><span>Thu 31 Dec · closeout 1</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <span class="rowlink"><b>Progress</b><span>1 day recorded in 12 weeks</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+  </details>
+  <span class="card rowlink solo"><b>Messages</b><span class="count" style="justify-self:end">1</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+</div>
+<div class="pane"><header class="pushed only-phone"><a class="back" href="#plan"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Alex</a><h1>Program</h1><span class="pad44"></span></header><main class="body"><div class="panehead only-desk"><h1>Program</h1><span class="muted">Plan</span></div><div class="build">
+  <div class="build-main">
+    
+    <div class="weekrow">
+      <span class="weekpill">Week of Jan 4 <em>· Draft 11:22 PM</em></span>
+      <span class="weeknav"><button type="button" aria-label="Previous week"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><button type="button">Today</button><button type="button" aria-label="Next week"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></span>
+    </div>
+    <ol class="bdays" aria-label="Week">
+      <li><button type="button">Mon<small>01/04</small></button></li>
+      <li><button type="button" data-has>Tue<small>01/05</small></button></li>
+      <li><button type="button">Wed<small>01/06</small></button></li>
+      <li><button type="button" aria-pressed="true" data-has>Thu<small>01/07</small></button></li>
+      <li><button type="button">Fri<small>01/08</small></button></li>
+      <li><button type="button">Sat<small>01/09</small></button></li>
+      <li><button type="button">Sun<small>01/10</small></button></li>
+    </ol>
+    <div class="build-actions"><button type="button" class="btn">Reuse workout</button><button type="button" class="btn" data-light>Save draft</button><button type="button" class="btn" data-primary>Review changes</button></div>
+    <article class="card workout">
+      <header><h2>Lower &amp; Hinge</h2><span class="tools">Note · Save template · Load template</span></header>
+      <section><h3>Hinge <small>Superset · 3 rounds</small></h3>
+        <div class="ex"><b>Romanian Deadlift</b><span>3 sets · 135 × 8 · RPE 7</span><small>Three seconds down.</small></div>
+        <div class="ex"><b>Rear-Foot Elevated Split Squat</b><span>3 sets · 35 × 8/side · RPE 7.5</span></div>
+      </section>
+      <section><h3>Trunk <small>2 sets</small></h3>
+        <div class="ex"><b>Dead Bug <i class="chip" data-tone="warn">no demo</i></b><span>2 sets · 8/side</span></div>
+      </section>
+      <button type="button" class="dashed">+ Add section</button>
+    </article>
+  </div>
+  <aside class="asset only-desk" aria-label="Exercise library">
+  <header><span class="eyebrow">Exercise library</span><div class="search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg> Search exercises…</div></header>
+  <ul>
+    <li><span>90/90 Hip Switch <i class="tag3d">3D</i></span><span class="add">+</span></li>
+    <li><span>Chest-Supported Row <i class="chip" data-tone="warn">no demo</i></span><span class="add">+</span></li>
+    <li><span>Copenhagen Plank <i class="chip" data-tone="warn">no demo</i></span><span class="add">+</span></li>
+    <li><span>Dead Bug <i class="chip" data-tone="warn">no demo</i></span><span class="add">+</span></li>
+    <li><span>Front Squat <i class="chip" data-tone="warn">no demo</i></span><span class="add">+</span></li>
+    <li><span>Goblet Squat <i class="tag3d">3D</i></span><span class="add">+</span></li>
+    <li><span>Kettlebell Swing <i class="tag3d">3D</i></span><span class="add">+</span></li>
+  </ul>
+</aside>
+</div></main></div>
+</div>
+</section>
+
+<section class="screen" id="run">
+<header class="shell only-desk"><nav aria-label="Coach OS">
+  <span class="brand">COACH <span>OS</span></span>
+  <div class="links"><span class="sched">Schedule</span><span>Library</span><span>Follow-ups</span></div>
+  <span class="more">More ▾</span>
+</nav></header>
+<div class="split">
+<div class="home" data-rail>
+  <div class="idrow"><button type="button" class="cname" aria-label="Switch client"><b>Alex Rivera <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></b></button><span class="iconbtn rec only-phone" aria-label="Recording off"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></span><button type="button" class="iconbtn" aria-label="Client settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+  <p class="status only-desk"><span class="visits"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg> No visits yet</span><span class="rec"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg> Recording off</span></p>
+  <section class="card nextcard"><p class="eyebrow accent">Session running · 12:40</p><h2>Goblet Squat, set 2 of 3</h2>
+    <p>Sat 2 Jan · Full Body Tempo. The note is saving by itself.</p>
+    <a class="btn" data-primary data-big href="#run">Back to the session</a></section>
+  <a class="card rowlink solo" href="#run" aria-current="page"><b>Today</b><span>Sat 2 Jan · Full Body Tempo</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+  <details class="card group" open><summary>Plan <small>Program, resources, notes, client view</small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></summary>
+    <a class="rowlink" href="#build"><b>Program</b><span>Draft · week of Jan 4</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <span class="rowlink"><b>Resources</b><span>1 shared</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+    <span class="rowlink"><b>Notes from Coach</b><span>has notes</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+    <span class="rowlink"><b>Client view</b><span>No visits yet</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+  </details>
+  <details class="card group" open><summary>Review <small>Sessions, closeout, progress</small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></summary>
+    <a class="rowlink" href="#closeout"><b>Sessions</b><span>Thu 31 Dec · closeout 1</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <span class="rowlink"><b>Progress</b><span>1 day recorded in 12 weeks</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+  </details>
+  <span class="card rowlink solo"><b>Messages</b><span class="count" style="justify-self:end">1</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+</div>
+<div class="pane"><div class="runwrap"><header class="runhead only-phone">
+  <a class="iconbtn" href="#home-running" aria-label="Back to Alex"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
+  <div class="who">Alex Rivera<small>RUN</small></div>
+  <span class="clock">12:40</span>
+  <button type="button" class="btn end" data-danger>End</button>
+</header><div class="run">
+  <header class="runhead only-desk" style="position:static;border:1px solid var(--border);border-radius:12px"><div class="who">Alex Rivera<small>RUN</small></div><span class="clock">12:40</span><button type="button" class="btn end" data-danger>End</button></header>
+  <section class="card now" aria-label="Now">
+    <div class="top"><span class="eyebrow accent">Now</span><span class="eyebrow">Set 2 of 3</span></div>
+    <h2>Goblet Squat</h2>
+    <p class="muted">Plan 10 reps at 53 lb, RPE 7.5</p>
+    <p class="muted">In rounds with Single-Arm Dumbbell Row</p>
+    <p class="cue">2-second pause in the hole.</p>
+    <div class="steps">
+      <div class="stepper"><span>Reps</span><button type="button" aria-label="One rep fewer">−</button><output>10</output><button type="button" aria-label="One rep more">+</button></div>
+      <div class="stepper"><span>Load <small>lb</small></span><button type="button" aria-label="Less load">−</button><output>53</output><button type="button" aria-label="More load">+</button></div>
+      <button type="button" class="btn" data-primary data-big>Log set</button>
+      <button type="button" class="btn" style="width:100%">Show 3D demo</button>
+    </div>
+    <div class="under"><span>Single-Arm Dumbbell Row, set 1 is in the note.</span><u>Undo</u></div>
+  </section>
+  <section class="card next" aria-label="Next"><span class="eyebrow">Next</span><h3>Single-Arm Dumbbell Row</h3><p class="muted">3 sets · 45 × 10 · RPE 8</p></section>
+  <section class="card agenda" aria-label="Session agenda">
+  <header><span class="eyebrow">Session agenda</span><span class="chip" data-tone="plain">2 bullets</span></header>
+  <ul>
+    <li><span class="box"></span><span>Check Goblet Squat bottom pause control <i class="kind">check</i></span></li>
+    <li><span class="box"></span><span>Ask how recovery felt after easy loop <i class="kind">talk</i></span></li>
+  </ul>
+  
+</section>
+</div>
+<div class="dock"><div><span class="eyebrow">Note</span><span class="saved">Saved</span></div><div class="field" data-filled>Goblet Squat, set 1: 10 reps at 53 lb (plan 53 × 10 · RPE 7.5)</div></div></div></div>
+</div>
+</section>
+
+<section class="screen" id="home-running">
+<header class="shell "><nav aria-label="Coach OS">
+  <span class="brand">COACH <span>OS</span></span>
+  <div class="links"><span class="sched">Schedule</span><span>Library</span><span>Follow-ups</span></div>
+  <span class="more">More ▾</span>
+</nav></header>
+<div class="split">
+<div class="home">
+  <div class="idrow"><button type="button" class="cname" aria-label="Switch client"><b>Alex Rivera <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></b></button><span class="iconbtn rec only-phone" aria-label="Recording off"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></span><button type="button" class="iconbtn" aria-label="Client settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+  <p class="status only-desk"><span class="visits"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg> No visits yet</span><span class="rec"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg> Recording off</span></p>
+  <section class="card nextcard"><p class="eyebrow accent">Session running · 12:40</p><h2>Goblet Squat, set 2 of 3</h2>
+    <p>Sat 2 Jan · Full Body Tempo. The note is saving by itself.</p>
+    <a class="btn" data-primary data-big href="#run">Back to the session</a></section>
+  <a class="card rowlink solo" href="#run" aria-current="page"><b>Today</b><span>Sat 2 Jan · Full Body Tempo</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+  <details class="card group" open><summary>Plan <small>Program, resources, notes, client view</small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></summary>
+    <a class="rowlink" href="#build"><b>Program</b><span>Draft · week of Jan 4</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <span class="rowlink"><b>Resources</b><span>1 shared</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+    <span class="rowlink"><b>Notes from Coach</b><span>has notes</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+    <span class="rowlink"><b>Client view</b><span>No visits yet</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+  </details>
+  <details class="card group" open><summary>Review <small>Sessions, closeout, progress</small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></summary>
+    <a class="rowlink" href="#closeout"><b>Sessions</b><span>Thu 31 Dec · closeout 1</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <span class="rowlink"><b>Progress</b><span>1 day recorded in 12 weeks</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+  </details>
+  <span class="card rowlink solo"><b>Messages</b><span class="count" style="justify-self:end">1</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+</div>
+<div class="pane" data-behind><div class="runwrap"><header class="runhead only-phone">
+  <a class="iconbtn" href="#home-running" aria-label="Back to Alex"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
+  <div class="who">Alex Rivera<small>RUN</small></div>
+  <span class="clock">12:40</span>
+  <button type="button" class="btn end" data-danger>End</button>
+</header><div class="run">
+  <header class="runhead only-desk" style="position:static;border:1px solid var(--border);border-radius:12px"><div class="who">Alex Rivera<small>RUN</small></div><span class="clock">12:40</span><button type="button" class="btn end" data-danger>End</button></header>
+  <section class="card now" aria-label="Now">
+    <div class="top"><span class="eyebrow accent">Now</span><span class="eyebrow">Set 2 of 3</span></div>
+    <h2>Goblet Squat</h2>
+    <p class="muted">Plan 10 reps at 53 lb, RPE 7.5</p>
+    <p class="muted">In rounds with Single-Arm Dumbbell Row</p>
+    <p class="cue">2-second pause in the hole.</p>
+    <div class="steps">
+      <div class="stepper"><span>Reps</span><button type="button" aria-label="One rep fewer">−</button><output>10</output><button type="button" aria-label="One rep more">+</button></div>
+      <div class="stepper"><span>Load <small>lb</small></span><button type="button" aria-label="Less load">−</button><output>53</output><button type="button" aria-label="More load">+</button></div>
+      <button type="button" class="btn" data-primary data-big>Log set</button>
+      <button type="button" class="btn" style="width:100%">Show 3D demo</button>
+    </div>
+    <div class="under"><span>Single-Arm Dumbbell Row, set 1 is in the note.</span><u>Undo</u></div>
+  </section>
+  <section class="card next" aria-label="Next"><span class="eyebrow">Next</span><h3>Single-Arm Dumbbell Row</h3><p class="muted">3 sets · 45 × 10 · RPE 8</p></section>
+  <section class="card agenda" aria-label="Session agenda">
+  <header><span class="eyebrow">Session agenda</span><span class="chip" data-tone="plain">2 bullets</span></header>
+  <ul>
+    <li><span class="box"></span><span>Check Goblet Squat bottom pause control <i class="kind">check</i></span></li>
+    <li><span class="box"></span><span>Ask how recovery felt after easy loop <i class="kind">talk</i></span></li>
+  </ul>
+  
+</section>
+</div>
+<div class="dock"><div><span class="eyebrow">Note</span><span class="saved">Saved</span></div><div class="field" data-filled>Goblet Squat, set 1: 10 reps at 53 lb (plan 53 × 10 · RPE 7.5)</div></div></div></div>
+</div>
+</section>
+
+<section class="screen" id="review">
+<header class="shell "><nav aria-label="Coach OS">
+  <span class="brand">COACH <span>OS</span></span>
+  <div class="links"><span class="sched">Schedule</span><span>Library</span><span>Follow-ups</span></div>
+  <span class="more">More ▾</span>
+</nav></header>
+<div class="split">
+<div class="home">
+  <div class="idrow"><button type="button" class="cname" aria-label="Switch client"><b>Alex Rivera <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></b></button><span class="iconbtn rec only-phone" aria-label="Recording off"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></span><button type="button" class="iconbtn" aria-label="Client settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+  <p class="status only-desk"><span class="visits"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg> No visits yet</span><span class="rec"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg> Recording off</span></p>
+  <section class="card nextcard"><p class="eyebrow accent">Next for Alex</p><h2>Close out Thursday's session</h2>
+    <p>Hinge &amp; Bracing Check-in, Thu 31 Dec. 1 promise to decide. The recap is published.</p>
+    <a class="btn" data-primary data-big href="#closeout">Open closeout</a>
+    <div class="also"><b>Also waiting: plan runs out Tue, Jan 5</b><u>Open draft</u></div></section>
+  <a class="card rowlink solo" href="#run"><b>Today</b><span>Sat 2 Jan · Full Body Tempo</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+  <details class="card group"><summary>Plan <small>Program, resources, notes, client view</small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></summary>
+    <a class="rowlink" href="#build"><b>Program</b><span>Draft · week of Jan 4</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <span class="rowlink"><b>Resources</b><span>1 shared</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+    <span class="rowlink"><b>Notes from Coach</b><span>has notes</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+    <span class="rowlink"><b>Client view</b><span>No visits yet</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+  </details>
+  <details class="card group" open><summary>Review <small>Sessions, closeout, progress</small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></summary>
+    <a class="rowlink" href="#closeout" aria-current="page"><b>Sessions</b><span>Thu 31 Dec · closeout 1</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <span class="rowlink"><b>Progress</b><span>1 day recorded in 12 weeks</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+  </details>
+  <span class="card rowlink solo"><b>Messages</b><span class="count" style="justify-self:end">1</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+</div>
+<div class="pane" data-behind><header class="pushed only-phone"><a class="back" href="#review"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Alex</a><h1>Sessions</h1><span class="pad44"></span></header><main class="body"><div class="panehead only-desk"><h1>Sessions</h1><span class="muted">Review</span></div><div class="review">
+  
+  
+  <div class="review-main"><section class="card session">
+  <header><p class="eyebrow">Thu 31 Dec</p><button type="button" class="btn only-phone" data-small>All sessions</button><h2>Hinge &amp; Bracing Check-in</h2><p class="muted">No audio · Recap published</p></header>
+  <nav class="parts" aria-label="This session"><button type="button" aria-pressed="true">Closeout · 1</button><button type="button">Notes</button><button type="button">Recap</button><button type="button">Transcript</button></nav>
+</section><section class="card closeout" aria-label="Closeout">
+  <div class="top"><h2>Closeout <span class="chip" data-tone="private">Private</span></h2><span class="meter">Follow-ups open 1 of 7 <i></i></span></div>
+  <p class="muted" style="font-size:13px">Thu, Dec 31 · Independent of the recap (recap approved).</p>
+  <span class="eyebrow">Promises</span>
+  <div class="promise">
+    <div class="head"><span>Coach will send tempo pacing notes before Friday</span><span class="chip">To decide</span></div>
+    <p class="quote"><q>Coach will send tempo pacing notes before Friday.</q> · notes</p>
+    <div class="acts"><button type="button" class="btn" data-primary>Queue</button><button type="button" class="btn">Edit</button><button type="button" class="btn">Decline</button></div>
+  </div>
+  <div class="addrow"><div class="field">Add a promise you made</div><button type="button" class="btn">Add</button></div>
+  <span class="eyebrow">Client file</span>
+  <div class="addrow"><div class="field">A line for Alex's file</div><button type="button" class="btn">Queue note</button></div>
+</section></div>
+</div></main></div>
+</div>
+</section>
+
+<section class="screen" id="closeout">
+<header class="shell only-desk"><nav aria-label="Coach OS">
+  <span class="brand">COACH <span>OS</span></span>
+  <div class="links"><span class="sched">Schedule</span><span>Library</span><span>Follow-ups</span></div>
+  <span class="more">More ▾</span>
+</nav></header>
+<div class="split">
+<div class="home" data-rail>
+  <div class="idrow"><button type="button" class="cname" aria-label="Switch client"><b>Alex Rivera <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></b></button><span class="iconbtn rec only-phone" aria-label="Recording off"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></span><button type="button" class="iconbtn" aria-label="Client settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+  <p class="status only-desk"><span class="visits"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg> No visits yet</span><span class="rec"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg> Recording off</span></p>
+  <section class="card nextcard"><p class="eyebrow accent">Next for Alex</p><h2>Close out Thursday's session</h2>
+    <p>Hinge &amp; Bracing Check-in, Thu 31 Dec. 1 promise to decide. The recap is published.</p>
+    <a class="btn" data-primary data-big href="#closeout">Open closeout</a>
+    <div class="also"><b>Also waiting: plan runs out Tue, Jan 5</b><u>Open draft</u></div></section>
+  <a class="card rowlink solo" href="#run"><b>Today</b><span>Sat 2 Jan · Full Body Tempo</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+  <details class="card group"><summary>Plan <small>Program, resources, notes, client view</small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></summary>
+    <a class="rowlink" href="#build"><b>Program</b><span>Draft · week of Jan 4</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <span class="rowlink"><b>Resources</b><span>1 shared</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+    <span class="rowlink"><b>Notes from Coach</b><span>has notes</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+    <span class="rowlink"><b>Client view</b><span>No visits yet</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+  </details>
+  <details class="card group" open><summary>Review <small>Sessions, closeout, progress</small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></summary>
+    <a class="rowlink" href="#closeout" aria-current="page"><b>Sessions</b><span>Thu 31 Dec · closeout 1</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <span class="rowlink"><b>Progress</b><span>1 day recorded in 12 weeks</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+  </details>
+  <span class="card rowlink solo"><b>Messages</b><span class="count" style="justify-self:end">1</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span>
+</div>
+<div class="pane"><header class="pushed only-phone"><a class="back" href="#review"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Alex</a><h1>Sessions</h1><span class="pad44"></span></header><main class="body"><div class="panehead only-desk"><h1>Sessions</h1><span class="muted">Review</span></div><div class="review">
+  
+  
+  <div class="review-main"><section class="card session">
+  <header><p class="eyebrow">Thu 31 Dec</p><button type="button" class="btn only-phone" data-small>All sessions</button><h2>Hinge &amp; Bracing Check-in</h2><p class="muted">No audio · Recap published</p></header>
+  <nav class="parts" aria-label="This session"><button type="button" aria-pressed="true">Closeout · 1</button><button type="button">Notes</button><button type="button">Recap</button><button type="button">Transcript</button></nav>
+</section><section class="card closeout" aria-label="Closeout">
+  <div class="top"><h2>Closeout <span class="chip" data-tone="private">Private</span></h2><span class="meter">Follow-ups open 1 of 7 <i></i></span></div>
+  <p class="muted" style="font-size:13px">Thu, Dec 31 · Independent of the recap (recap approved).</p>
+  <span class="eyebrow">Promises</span>
+  <div class="promise">
+    <div class="head"><span>Coach will send tempo pacing notes before Friday</span><span class="chip">To decide</span></div>
+    <p class="quote"><q>Coach will send tempo pacing notes before Friday.</q> · notes</p>
+    <div class="acts"><button type="button" class="btn" data-primary>Queue</button><button type="button" class="btn">Edit</button><button type="button" class="btn">Decline</button></div>
+  </div>
+  <div class="addrow"><div class="field">Add a promise you made</div><button type="button" class="btn">Add</button></div>
+  <span class="eyebrow">Client file</span>
+  <div class="addrow"><div class="field">A line for Alex's file</div><button type="button" class="btn">Queue note</button></div>
+</section></div>
+</div></main></div>
+</div>
+</section>
+</body>
+</html>
