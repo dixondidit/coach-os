@@ -17,6 +17,7 @@ import { EMPTY_VALUES, type LoggedSetRecord } from '../../lib/loggedSets';
 import { formatDuration, formatMiles, formatPacePerMile, formatRunHeartRate, type ClientRun } from '../../lib/clientRuns';
 import { CompletionContext, LogContext, RestTimerContext, rowLog, type DayLog } from './workoutContext';
 import RoundsWrittenOut from './RoundsWrittenOut';
+import WorkoutStepThrough from './WorkoutStepThrough';
 import RestTimerBar, { RestChip } from './RestTimerBar';
 import { roundRest, writesOutRounds } from '../../lib/roundsWrittenOut';
 import { adjustRestTimer, parseRestDuration, startRestTimer, type RestTimerState } from '../../lib/restTimer';
@@ -1133,6 +1134,17 @@ function WeeklyManagerInner({ clientName, notesHtml, plan, paused = false, coach
                         {progressMissing && <ProgressMissing signedOut={planWeeks.signedOut} retrying={planWeeks.retrying} onRetry={() => void planWeeks.retryProgress()} />}
                         <SaveNotice status={completion.status} />
                         <SaveNotice status={logged.status} what="logged" />
+                        <WorkoutStepThrough
+                            key={todaysSession.date}
+                            day={todaysSession}
+                            setsLeft={slotsLeft.length}
+                            setsTotal={allSlots.length}
+                            completionFor={(index) => ({ isChecked, setMarks: (marks, checked) => setMarks(index, marks, checked), locked: progressMissing })}
+                            placeOwner={readOnly ? null : owner ?? 'self'}
+                            resume={!targetOccurrence}
+                            isFuture={isFuture}
+                            onLeave={(section) => { if (section !== null) setOpenSection(section); }}
+                        />
                         <div ref={sectionList} className="space-y-2">
                             {sections.map((section, index) => (
                                 <CompletionContext.Provider key={section.key} value={{ isChecked, setMarks: (marks, checked, finishing) => setMarks(index, marks, checked, finishing), locked: progressMissing }}>

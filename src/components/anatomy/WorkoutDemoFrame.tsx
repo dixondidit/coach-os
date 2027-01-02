@@ -4,8 +4,10 @@ import { Maximize, Minimize } from 'lucide-react';
 
 /** Move the same mounted player into a viewport-sized dialog, including on
  * phones without element fullscreen. Changing portal targets would remount it. */
-export default function WorkoutDemoFrame({ title, children }: {
+export default function WorkoutDemoFrame({ title, fill = false, children }: {
   title: string;
+  /** The inline slot takes its parent's height, so the player can size its stage to it. */
+  fill?: boolean;
   children: (expanded: boolean, expandButton: ReactNode) => ReactNode;
 }) {
   const [host] = useState(() => document.createElement('div'));
@@ -43,7 +45,7 @@ export default function WorkoutDemoFrame({ title, children }: {
   );
   return (
     <>
-      <div ref={inline} />
+      <div ref={inline} className={fill ? 'h-full [&>div]:h-full' : undefined} />
       <dialog ref={dialog} aria-label={title} onClose={() => setExpanded(false)}
         className="anatomy-fullscreen fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-[#182337] p-0 text-white open:flex open:flex-col [&>div]:min-h-0 [&>div]:flex-1"
         style={{ padding: 'env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)' }}>

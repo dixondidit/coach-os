@@ -32,7 +32,7 @@ const extended = {
     'audit-p2-build-controls build-cleared-day build-draft-revision build-recorded-history build-week-start exercise-library-workspace exercise-media-editor'],
   reuse: [/reuse|workouthistory/i, 'workout-reuse'],
   dashboard: [/dashboard|workout|progress|runs|timer|feedback|week/i,
-    'client-progress client-progress-dashboard client-runs client-workspace-navigation dashboard-plan-weeks feedback-dialog print-session rest-timer rounds-written-out touch-targets week-strip-midnight workout-side-order'],
+    'client-progress client-progress-dashboard client-runs client-workspace-navigation dashboard-plan-weeks feedback-dialog print-session rest-timer rounds-written-out touch-targets week-strip-midnight workout-side-order workout-step-through'],
   messaging: [/communication|message|notif|push|reminder|habit|session/i,
     'always-notify-email coach-reply-attachments habit-prompts message-hierarchy message-later push-subscriptions push-toggle reply-drafts session-agenda-cockpit session-closeout workout-reminders'],
   media: [mediaChanges,
