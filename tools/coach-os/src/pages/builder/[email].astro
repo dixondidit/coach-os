@@ -37,7 +37,7 @@ try {
 try { programmedThrough = readLastPrescribed(email)[0]?.last; }
 catch (error) { console.error('Could not read plan end date', error); }
 const requestedView = Astro.url.searchParams.get('view');
-const initialMode = requestedView === 'progress' || requestedView === 'messages' || requestedView === 'sessions' || requestedView === 'dashboard' || requestedView === 'build' ? requestedView : 'overview';
+const initialMode = requestedView === 'progress' || requestedView === 'messages' || requestedView === 'sessions' || requestedView === 'dashboard' || requestedView === 'build' || requestedView === 'run' ? requestedView : 'overview';
 // `?view=sessions&session=<id>` opens that session; the workspace checks it belongs to this client.
 const initialSessionId = initialMode === 'sessions' ? Astro.url.searchParams.get('session')?.trim() || undefined : undefined;
 // `?date=YYYY-MM-DD` selects the Cockpit day, or the day Build opens on.

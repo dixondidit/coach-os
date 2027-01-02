@@ -18,7 +18,10 @@ const MEDIA_PORT = Number(process.env.DEMO_MEDIA_PORT || 4325);
 
 const mediaOrigin = `http://127.0.0.1:${MEDIA_PORT}`;
 const workerOrigin = `http://127.0.0.1:${WORKER_PORT}`;
-const coachOsOrigin = `http://127.0.0.1:${COACH_OS_PORT}`;
+// Coach OS listens on loopback unless DEMO_COACH_OS_HOST names an address of this machine (its LAN or
+// tailnet IP), so a phone can open the Studio. Its writes are then accepted from that origin only.
+const COACH_OS_HOST = process.env.DEMO_COACH_OS_HOST || '127.0.0.1';
+const coachOsOrigin = `http://${COACH_OS_HOST}:${COACH_OS_PORT}`;
 
 function demoSeedNeedsRefresh() {
   const readyPath = path.join(demoStateDir, 'ready.json');
@@ -143,7 +146,7 @@ function startProcess(label, command, args, cwd, env) {
 const astroBin = path.join(rootDir, 'node_modules/.bin/astro');
 const coachAstroBin = path.join(coachOsDir, 'node_modules/.bin/astro');
 startProcess('worker', astroBin, ['dev', '--host', '127.0.0.1', '--port', String(WORKER_PORT)], rootDir, demoEnv);
-startProcess('coach-os', coachAstroBin, ['dev', '--host', '127.0.0.1', '--port', String(COACH_OS_PORT)], coachOsDir, coachOsEnv);
+startProcess('coach-os', coachAstroBin, ['dev', '--host', COACH_OS_HOST, '--port', String(COACH_OS_PORT)], coachOsDir, coachOsEnv);
 
 async function shutdown(code = 0) {
   for (const { child } of children) {

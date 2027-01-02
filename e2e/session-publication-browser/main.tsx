@@ -12,6 +12,7 @@ import AnatomyRigPlayer from '../../src/components/anatomy/AnatomyRigPlayer';
 import SessionAgendaCard from '../../tools/coach-os/src/components/SessionAgendaCard';
 import LiveSessionPane from '../../tools/coach-os/src/components/LiveSessionPane';
 import DayLedgerView, { type ShowOnCall } from '../../tools/coach-os/src/components/DayLedgerView';
+import SessionRunScreen from '../../tools/coach-os/src/components/SessionRunScreen';
 import type { LedgerDay } from '../../tools/coach-os/src/lib/dayLedger';
 import { barePlan, type RunPlan } from '../../tools/coach-os/src/lib/liveRunSheet';
 import { localDateStamp } from '../../tools/coach-os/src/lib/liveSessionRecorder';
@@ -121,7 +122,10 @@ function LiveCoach() {
           ? <SessionAgendaCard email="browser.fixture@example.com" active={active} workoutDate={LEDGER_DAY.date}
               workouts={{ [LEDGER_DAY.date]: LEDGER_DAY, [recent.date]: recent }}>{pane}</SessionAgendaCard>
           : pane}</div>
-        <div style={{ width: 360 }}><DayLedgerView day={LEDGER_DAY} onShowOnCall={showOnCall ?? undefined} /></div>
+        {/* `?run`: the phone Run screen beside the pane, handed the call's Show as the client workspace hands it. */}
+        <div style={{ width: 360 }}>{params.has('run')
+          ? <SessionRunScreen email="browser.fixture@example.com" clientName="Browser Fixture" active={active} showOnCall={showOnCall} onExit={() => {}} onOpenBuild={() => {}} />
+          : <DayLedgerView day={LEDGER_DAY} onShowOnCall={showOnCall ?? undefined} />}</div>
       </div>
     </>
   );

@@ -33,6 +33,22 @@ npm run demo:verify
 - **Client Intake Link**: `/intake/demo-intake-token-01`
 - **Client Switching**: Visit `http://127.0.0.1:4321/dashboard?impersonate=alex.rivera@example.com` when `CF_ACCESS_MOCK_MODE=true`
 
+## Try the Run Screen on a Phone
+
+The Run screen is the one-column view for a session in progress: the current set, steppers for reps and load, Log set, what is next, the agenda and the note. Open Alex Rivera's Cockpit, select today's workout and press **Run session**, or go straight to `http://127.0.0.1:4322/builder/alex.rivera@example.com?view=run`.
+
+![The Run screen on a phone: the way in from the Cockpit, the start, the current set, and a logged set](run-screen/run-phone-1.png)
+
+A phone cannot reach a loopback address. To open the Studio from one, start the demo on an address of this machine that the phone can reach, such as its LAN address:
+
+```bash
+DEMO_COACH_OS_HOST=<this machine's address> npm run demo:dev
+```
+
+Then open `http://<this machine's address>:4322/builder/alex.rivera@example.com?view=run` on the phone. Only the Studio listens there, and it accepts writes from that address only. The client app and the mock media server stay on loopback, so demo pictures and videos do not load on the phone. The demo has no sign-in, so use a network you trust.
+
+Logged sets are written as lines in the session's live note. Where the coach is in the workout is kept in that browser. Showing a demo on the client's screen needs a joined live call, which the demo stack cannot start, and the 3D demo needs `ANATOMY_RIG_ASSET_BASE_URL`.
+
 ## Profile the Studio Exercise Library
 
 Install dependencies in both apps and run `npx playwright install chromium` once. From the repository root, run `npm run profile:library`. It builds Studio, starts it on a loopback port with a temporary SQLite database, and stubs thumbnail signing. It does not need demo state or media credentials.

@@ -8,6 +8,8 @@ import ClientCockpitView from './ClientCockpit';
 import ClientMessagesView from './ClientMessages';
 import ClientProgressView from './ClientProgress';
 import ClientDashboardPreview from './ClientDashboardPreview';
+import type { ShowOnCall } from './DayLedgerView';
+import SessionRunScreen from './SessionRunScreen';
 import { canLeaveClientWorkspace } from '../lib/clientWorkspaceNavigation';
 
 /**
@@ -24,13 +26,18 @@ import { canLeaveClientWorkspace } from '../lib/clientWorkspaceNavigation';
  * working state while the coach changes modes. All but the Cockpit load only
  * when first opened. `?date=` carries a selected day: the
  * Cockpit opens on it, and Build moves to it on arrival.
+ *
+ * Run (`?view=run`, issue #126) is the phone screen for the session in
+ * progress. It is opened from the Cockpit's Run session, not from the strip,
+ * and takes the whole window: the strip is hidden while it is up.
  */
 
 const ClientCockpit = memo(ClientCockpitView);
 const ClientMessages = memo(ClientMessagesView);
 const ClientProgress = memo(ClientProgressView);
+const SessionRun = memo(SessionRunScreen);
 
-type Mode = 'overview' | 'progress' | 'messages' | 'sessions' | 'dashboard' | 'build';
+type Mode = 'overview' | 'progress' | 'messages' | 'sessions' | 'dashboard' | 'build' | 'run';
 
 type Builder = typeof import('./PlanBuilder').default;
 type Sessions = typeof import('./SessionReviewWorkspace').default;
@@ -70,6 +77,9 @@ function Workspace(props: Props) {
     const [hasOpenedMessages, setHasOpenedMessages] = useState(props.initialMode === 'messages');
     const [hasOpenedDashboard, setHasOpenedDashboard] = useState(props.initialMode === 'dashboard');
     const [hasOpenedSessions, setHasOpenedSessions] = useState(props.initialMode === 'sessions');
+    const [hasOpenedRun, setHasOpenedRun] = useState(props.initialMode === 'run');
+    // The live pane's sender while a call is joined with the client in it, so Run can put a demo on their screen.
+    const [showOnCall, setShowOnCall] = useState<ShowOnCall | null>(null);
     const [SessionsComponent, setSessionsComponent] = useState<NamedExoticComponent<ComponentProps<Sessions>> | null>(null);
     const [sessionsError, setSessionsError] = useState<string | null>(null);
     const sessionsImportRef = useRef<Promise<void> | null>(null);
@@ -116,9 +126,10 @@ function Workspace(props: Props) {
     const sessionsDirtyRef = useRef(false);
     // True only while a Cockpit agenda edit is unsaved or its save failed; an autosaved note never holds the page.
     const cockpitDirtyRef = useRef(false);
+    const runDirtyRef = useRef(false);
     // Counts Cockpit agenda writes as they are stored, so an open Session Review reads its live capture again.
     const [agendaSaves, setAgendaSaves] = useState(0);
-    const isDirty = () => builderDirtyRef.current || communicationDirtyRef.current || sessionsDirtyRef.current || cockpitDirtyRef.current;
+    const isDirty = () => builderDirtyRef.current || communicationDirtyRef.current || sessionsDirtyRef.current || cockpitDirtyRef.current || runDirtyRef.current;
     const allowNavigationRef = useRef(false);
     const rootRef = useRef<HTMLDivElement>(null);
     const stripRef = useRef<HTMLDivElement>(null);
@@ -210,6 +221,7 @@ function Workspace(props: Props) {
         if (nextMode === 'overview') setHasOpenedCockpit(true);
         if (nextMode === 'progress') setHasOpenedProgress(true);
         if (nextMode === 'messages') setHasOpenedMessages(true);
+        if (nextMode === 'run') setHasOpenedRun(true);
         setMode(nextMode);
     };
 
@@ -241,6 +253,10 @@ function Workspace(props: Props) {
             navigate.current('sessions');
         },
         openProgress: () => navigate.current('progress'),
+        openRun: () => navigate.current('run'),
+        openCockpit: () => navigate.current('overview'),
+        showOnCall: (show: ShowOnCall | null) => setShowOnCall(() => show),
+        runDirty: (dirty: boolean) => { runDirtyRef.current = dirty; },
         agendaStored: () => setAgendaSaves(count => count + 1),
         cockpitDirty: (dirty: boolean) => { cockpitDirtyRef.current = dirty; },
         communicationDirty: (dirty: boolean) => { communicationDirtyRef.current = dirty; },
@@ -250,7 +266,7 @@ function Workspace(props: Props) {
 
     return (
         <div ref={rootRef} className="workspace-shell min-h-screen bg-coach-surface text-coach-ink">
-            <div ref={stripRef} className="workspace-strip">
+            <div ref={stripRef} className="workspace-strip" hidden={mode === 'run'}>
                 <div className="workspace-identity">
                     <select aria-label="Switch client workspace" value={props.clientEmail} onChange={event => switchClient(event.target.value)}>
                         {props.clientOptions.map(option => <option key={option.email} value={option.email}>
@@ -290,7 +306,14 @@ function Workspace(props: Props) {
                     onOpenBuild={actions.openBuild}
                     onOpenProgress={actions.openProgress}
                     onOpenVideo={actions.openVideo}
+                    onRun={actions.openRun}
+                    onShowOnCallChange={actions.showOnCall}
                 />
+            </div>}
+
+            {hasOpenedRun && <div hidden={mode !== 'run'} aria-hidden={mode !== 'run'}>
+                <SessionRun email={props.clientEmail} clientName={clientName} active={mode === 'run'} showOnCall={showOnCall}
+                    onExit={actions.openCockpit} onOpenBuild={actions.openBuild} onDirtyChange={actions.runDirty} onStored={actions.agendaStored} />
             </div>}
 
             {hasOpenedProgress && <div hidden={mode !== 'progress'} aria-hidden={mode !== 'progress'}>
