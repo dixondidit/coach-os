@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan, Run and Review: three navigation mocks · Coach OS</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+  main { max-width: 46rem; margin: 0 auto; padding: 28px 16px 48px; display: grid; gap: 16px; }
+  h1 { font-size: 28px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; }
+  h2 { font-size: 19px; font-weight: 750; }
+  .opt { display: grid; gap: 8px; padding: 16px; }
+  .opt p { color: var(--muted); }
+  .opt nav { display: flex; flex-wrap: wrap; gap: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <p class="eyebrow accent">Issue #126, piece 4 · static mocks, demo data only</p>
+  <h1>Plan, Run and Review: three ways to lay out one client</h1>
+  <p class="muted">Each link opens one moment. Narrow the window to 390 px for the phone layout, or widen it to 1280 px for the desktop. The three mode controls in each mock are real links, so you can move between the moments. Nothing else is wired. The comparison and the recommendation are in README.md beside this file.</p>
+
+  <section class="card opt">
+    <h2>A. Three modes in a bar</h2>
+    <p>Plan, Run and Review are always on screen: a bottom bar on the phone, a switch beside the client's name on the desktop.</p>
+    <nav><a class="btn" href="option-a-mode-bar.html#plan">Planning next week</a><a class="btn" href="option-a-mode-bar.html#today">Session day</a><a class="btn" href="option-a-mode-bar.html#run">Mid-session</a><a class="btn" href="option-a-mode-bar.html#review">After a session</a></nav>
+  </section>
+
+  <section class="card opt">
+    <h2>B. A client home with the next action</h2>
+    <p>One home per client says what to do next and folds everything else under Plan and Review. On the phone every screen is one tap in and one tap back. On the desktop the home stays as a left column.</p>
+    <nav><a class="btn" href="option-b-client-home.html#plan">Home, planning</a><a class="btn" href="option-b-client-home.html#build">Program</a><a class="btn" href="option-b-client-home.html#run">Mid-session</a><a class="btn" href="option-b-client-home.html#home-running">Home, session running</a><a class="btn" href="option-b-client-home.html#review">Home, after a session</a><a class="btn" href="option-b-client-home.html#closeout">Closeout</a></nav>
+  </section>
+
+  <section class="card opt">
+    <h2>C. A strip that follows the session</h2>
+    <p>A three-step strip under the client's name moves by itself: Plan before, Run during, Review after. Tapping a step overrides it.</p>
+    <nav><a class="btn" href="option-c-session-strip.html#plan">Planning next week</a><a class="btn" href="option-c-session-strip.html#today">Session day</a><a class="btn" href="option-c-session-strip.html#run">Mid-session</a><a class="btn" href="option-c-session-strip.html#review">After a session</a></nav>
+  </section>
+</main>
+</body>
+</html>
