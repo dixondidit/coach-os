@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { isMotionSlug, type MotionEntry, type MotionRegistry } from 'anatomy-rig-viewer/registry';
+import { flushSync } from 'react-dom';
+import type { MountedMovementPicker } from 'anatomy-rig-viewer';
+import type { MotionRegistry } from 'anatomy-rig-viewer/registry';
 import {
   ANATOMY_CAMERA_LABELS,
   ANATOMY_CAMERA_PRESETS,
+  anatomyDefaultPhaseForIndex,
+  anatomyPhaseIndex,
   anatomyRigAssetBaseUrlFromDocument,
+  anatomyRigManifestUrl,
   normalizeAnatomyDemo,
-  offeredAnatomyMotions,
+  resolveAnatomyPhaseTime,
   serializeAnatomyDemo,
   type AnatomyCameraPreset,
   type AnatomyDemoSpec,
@@ -24,7 +29,7 @@ type Props = {
   onStage: (anatomyDemo: AnatomyDemoSpec | null) => Promise<void>;
 };
 
-const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5] as const;
+const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5] as const;
 
 export default function AnatomyDemoDrawer({
   exerciseStableId,
@@ -35,7 +40,11 @@ export default function AnatomyDemoDrawer({
 }: Props) {
   const initial = useMemo(() => normalizeAnatomyDemo(anatomyDemo), [anatomyDemo]);
   const [motionId, setMotionId] = useState(initial?.motionId ?? '');
-  const [motionSearch, setMotionSearch] = useState('');
+  // An exercise without a clip opens straight on the picker.
+  const [picking, setPicking] = useState(!initial);
+  const [pickerAttempt, setPickerAttempt] = useState(0);
+  const [pickerReady, setPickerReady] = useState(false);
+  const [pickerError, setPickerError] = useState<string | null>(null);
   const [cameraPreset, setCameraPreset] = useState<AnatomyCameraPreset | ''>(initial?.cameraPreset ?? '');
   const [defaultPhase, setDefaultPhase] = useState(initial?.defaultPhase ?? '');
   const [speed, setSpeed] = useState<number>(initial?.playbackConfig?.speed ?? 1);
@@ -49,34 +58,101 @@ export default function AnatomyDemoDrawer({
   );
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const [registry, setRegistry] = useState<MotionRegistry | null>(null);
-  const [registryLoading, setRegistryLoading] = useState(false);
-  const [registryError, setRegistryError] = useState<string | null>(null);
   const [capturingPoster, setCapturingPoster] = useState(false);
   const [posterStatus, setPosterStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const playerRef = useRef<AnatomyRigPlayerHandle>(null);
+  const pickerHostRef = useRef<HTMLDivElement>(null);
+  const changeClipRef = useRef<HTMLButtonElement>(null);
+  const hasPicked = useRef(false);
 
   const assetBaseUrl = useMemo(() => anatomyRigAssetBaseUrlFromDocument(), []);
 
   useEffect(() => {
     if (!assetBaseUrl) return;
     let active = true;
-    setRegistryLoading(true);
-    setRegistryError(null);
     void loadAnatomyRegistry(assetBaseUrl)
-      .then((loaded) => {
-        if (!active) return;
-        setRegistry(loaded);
-        setRegistryLoading(false);
+      .then((loaded) => { if (active) setRegistry(loaded); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [assetBaseUrl]);
+
+  useEffect(() => {
+    if (!picking) {
+      // Back from the picker: put focus where the choice now shows.
+      if (hasPicked.current) changeClipRef.current?.focus();
+      return;
+    }
+    hasPicked.current = true;
+    const container = pickerHostRef.current;
+    const manifestUrl = anatomyRigManifestUrl(assetBaseUrl);
+    if (!container) return;
+    if (!manifestUrl) {
+      setPickerError('3D assets are not configured for this site');
+      return;
+    }
+    let active = true;
+    let mounted: MountedMovementPicker | null = null;
+    setPickerReady(false);
+    setPickerError(null);
+    void Promise.all([import('anatomy-rig-viewer'), loadAnatomyRegistry(assetBaseUrl)])
+      .then(([viewer, loaded]) => {
+        if (!active) return null;
+        const current = motionId ? loaded.getMotion(motionId) : undefined;
+        const startTime = current ? resolveAnatomyPhaseTime(current, defaultPhase) : null;
+        const pickerSpeeds: readonly number[] = viewer.MOVEMENT_PICKER_SPEEDS;
+        // The picker draws its own header and loading line as soon as it is called.
+        setPickerReady(true);
+        return viewer.mountMovementPicker(container, {
+          manifestUrl,
+          assetBaseUrl,
+          exercise: exerciseName.trim() || undefined,
+          // Coach OS pages are dark (`html[data-workspace]`).
+          theme: 'dark',
+          // The drawer already fills a phone screen, so the picker fills the drawer.
+          layout: 'inline',
+          initial: current
+            ? {
+                motionId,
+                cameraPreset: cameraPreset || undefined,
+                startPhase: startTime === null ? 0 : anatomyPhaseIndex(current.phases, startTime),
+                speed,
+              }
+            : undefined,
+          onChoose: (choice) => {
+            setMotionId(choice.motionId);
+            setCameraPreset(choice.cameraPreset);
+            setDefaultPhase(anatomyDefaultPhaseForIndex(choice.motion.phases, choice.startPhase) ?? '');
+            // The picker offers fewer speeds. A saved speed it cannot show comes back as 1.
+            if (pickerSpeeds.includes(speed) || choice.speed !== 1) setSpeed(choice.speed);
+            setError(null);
+            setPicking(false);
+          },
+          // The picker's own listeners are outside React, which would apply this a frame late.
+          // The library card moves focus on the next frame and needs the dialog closed by then.
+          onClose: () => flushSync(leavePicker),
+        });
+      })
+      .then((picker) => {
+        if (!picker) return;
+        if (!active) {
+          picker.destroy();
+          return;
+        }
+        mounted = picker;
+        container.focus({ preventScroll: true });
       })
       .catch((cause) => {
         if (!active) return;
-        setRegistryError(cause instanceof Error ? cause.message : 'Unable to load motion catalog');
-        setRegistryLoading(false);
+        setPickerReady(false);
+        setPickerError(cause instanceof Error ? cause.message : 'Unable to load the 3D clip library.');
       });
-    return () => { active = false; };
-  }, [assetBaseUrl]);
+    return () => {
+      active = false;
+      mounted?.destroy();
+    };
+  }, [picking, pickerAttempt]);
 
   useEffect(() => {
     if (!posterAssetStableId) {
@@ -99,32 +175,15 @@ export default function AnatomyDemoDrawer({
     };
   }, [posterAssetStableId]);
 
-  const offeredMotions = useMemo<MotionEntry[]>(() => {
-    const all = registry ? offeredAnatomyMotions(registry.listMotions()) : [];
-    return all.sort((left, right) => left.name.localeCompare(right.name));
-  }, [registry]);
-
-  const motions = useMemo<MotionEntry[]>(() => {
-    const query = motionSearch.trim().toLocaleLowerCase();
-    if (!query) return offeredMotions;
-    return offeredMotions.filter((motion) =>
-      motion.id.toLocaleLowerCase().includes(query)
-      || motion.name.toLocaleLowerCase().includes(query)
-      || (motion.category ?? '').toLocaleLowerCase().includes(query),
-    );
-  }, [motionSearch, offeredMotions]);
-
   const selectedMotion = useMemo(
-    () => (registry && motionId ? registry.getMotion(motionId.trim()) ?? null : null),
+    () => (registry && motionId ? registry.getMotion(motionId) ?? null : null),
     [motionId, registry],
   );
 
-  const trimmedMotionId = motionId.trim();
-  const validMotionId = isMotionSlug(trimmedMotionId);
   const draftSpec = useMemo<AnatomyDemoSpec | null>(() => {
-    if (!validMotionId) return null;
+    if (!motionId) return null;
     return normalizeAnatomyDemo({
-      motionId: trimmedMotionId,
+      motionId,
       cameraPreset: cameraPreset || null,
       defaultPhase: defaultPhase.trim() || null,
       playbackConfig: {
@@ -135,22 +194,14 @@ export default function AnatomyDemoDrawer({
       },
       poster: posterAssetStableId ? { mediaAssetStableId: posterAssetStableId } : null,
     });
-  }, [autoMuscleHighlight, autoPlay, cameraPreset, coachVideoFirst, defaultPhase, posterAssetStableId, speed, trimmedMotionId, validMotionId]);
+  }, [autoMuscleHighlight, autoPlay, cameraPreset, coachVideoFirst, defaultPhase, motionId, posterAssetStableId, speed]);
 
   const isDirty = serializeAnatomyDemo(draftSpec) !== serializeAnatomyDemo(initial);
 
-  function selectCatalogMotion(nextId: string) {
-    setMotionId(nextId);
-    setError(null);
-    const nextMotion = registry?.getMotion(nextId);
-    if (nextMotion) {
-      if (!cameraPreset && nextMotion.recommended_views.length > 0) {
-        setCameraPreset(nextMotion.recommended_views[0]);
-      }
-      if (defaultPhase && !nextMotion.phases.some((phase) => phase.label === defaultPhase)) {
-        setDefaultPhase('');
-      }
-    }
+  /** Closing the picker returns to the clip already chosen, or closes the drawer when there is none. */
+  function leavePicker() {
+    if (motionId) setPicking(false);
+    else onClose();
   }
 
   async function handleCapturePoster(blob: Blob) {
@@ -159,10 +210,10 @@ export default function AnatomyDemoDrawer({
     setError(null);
     setPosterStatus('Preparing poster upload…');
     try {
-      const safeName = (trimmedMotionId || exerciseStableId).replace(/[^a-z0-9_-]+/gi, '-');
+      const safeName = (motionId || exerciseStableId).replace(/[^a-z0-9_-]+/gi, '-');
       const file = new File([blob], `${safeName}-anatomy-poster.png`, { type: 'image/png' });
       const contentFingerprint = await fingerprintMediaFile(file);
-      const title = `${exerciseName.trim() || trimmedMotionId} 3D Poster`.slice(0, 200);
+      const title = `${exerciseName.trim() || motionId} 3D Poster`.slice(0, 200);
       setPosterStatus('Reserving media asset…');
       const reservationPayload = await jsonRequest('/api/media-upload-reservations', {
         method: 'POST',
@@ -172,7 +223,7 @@ export default function AnatomyDemoDrawer({
           contentType: file.type,
           sizeBytes: file.size,
           title,
-          description: `3D anatomy poster (${trimmedMotionId})`,
+          description: `3D anatomy poster (${motionId})`,
           sourceNote: 'Captured from anatomy-rig-viewer',
           contentFingerprint,
         }),
@@ -216,14 +267,7 @@ export default function AnatomyDemoDrawer({
   }
 
   async function handleStage() {
-    if (!trimmedMotionId) {
-      setError('Select or enter a 3D motion slug before staging, or click Remove 3D anatomy.');
-      return;
-    }
-    if (!draftSpec) {
-      setError('Motion slug must contain only lowercase letters, digits, and hyphens.');
-      return;
-    }
+    if (!draftSpec) return;
     setSaving(true);
     setError(null);
     try {
@@ -247,6 +291,60 @@ export default function AnatomyDemoDrawer({
     } finally {
       setSaving(false);
     }
+  }
+
+  if (picking) {
+    return (
+      <CoachDialog
+        open
+        variant="drawer"
+        onClose={leavePicker}
+        aria-label={`3D Anatomy Demo for ${exerciseName}`}
+        className="w-[min(1000px,100vw)]"
+      >
+        {!pickerReady && (
+          <div className="flex items-center justify-between gap-3 border-b border-coach-border px-5 py-4">
+            {pickerError ? (
+              <p role="alert" className="text-sm font-semibold text-red-800">Could not load 3D clips: {pickerError}</p>
+            ) : (
+              <p role="status" className="text-sm text-coach-muted">Loading 3D clips…</p>
+            )}
+            <div className="flex flex-none gap-2">
+              {pickerError && assetBaseUrl && (
+                <button
+                  type="button"
+                  onClick={() => setPickerAttempt((attempt) => attempt + 1)}
+                  className="min-h-11 rounded-lg border border-coach-border px-3 text-sm font-bold text-coach-ink hover:bg-coach-surface"
+                >
+                  Try again
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={leavePicker}
+                className="min-h-11 rounded-lg border border-coach-border px-3 text-sm font-bold text-coach-ink hover:bg-coach-surface"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+        <div
+          ref={pickerHostRef}
+          tabIndex={-1}
+          role="group"
+          aria-label="3D clip picker"
+          className="grid min-h-0 flex-1 outline-none"
+          onKeyDownCapture={(event) => {
+            // The picker and the dialog both close on Escape. Answer once, here.
+            if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.stopPropagation();
+            leavePicker();
+          }}
+        />
+      </CoachDialog>
+    );
   }
 
   return (
@@ -280,69 +378,27 @@ export default function AnatomyDemoDrawer({
           </p>
         )}
 
-        <section aria-label="3D motion selection" className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor={`anatomy-motion-select-${exerciseStableId}`} className="text-xs font-bold uppercase tracking-wide text-slate-600">
-              Motion Catalog
-            </label>
-            {registryLoading && <span className="text-xs text-slate-500">Loading catalog…</span>}
-            {registry && <span className="text-xs text-slate-500">{offeredMotions.length} motions available</span>}
-          </div>
-
-          {registryError && (
-            <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
-              Catalog unavailable ({registryError}). You can still enter a motion slug directly below.
-            </p>
-          )}
-
-          {registry && (
-            <div className="space-y-2">
-              <input
-                type="search"
-                aria-label="Filter 3D motions"
-                value={motionSearch}
-                onChange={(event) => setMotionSearch(event.target.value)}
-                placeholder="Search 3D motions (e.g. squat, hinge, shoulder)…"
-                className="w-full rounded-lg border border-coach-border bg-white px-3 py-2 text-sm text-coach-ink"
-              />
-              <select
-                id={`anatomy-motion-select-${exerciseStableId}`}
-                value={registry.hasMotion(trimmedMotionId) ? trimmedMotionId : ''}
-                onChange={(event) => {
-                  if (event.target.value) selectCatalogMotion(event.target.value);
-                }}
-                className="w-full rounded-lg border border-coach-border bg-white px-3 py-2 text-sm text-coach-ink"
-              >
-                <option value="">Choose from catalog…</option>
-                {motions.map((motion) => (
-                  <option key={motion.id} value={motion.id}>
-                    {motion.name} ({motion.id})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div>
-            <label htmlFor={`anatomy-motion-slug-${exerciseStableId}`} className="block text-xs font-semibold text-slate-600">
-              Motion slug
-            </label>
-            <input
-              id={`anatomy-motion-slug-${exerciseStableId}`}
-              type="text"
-              value={motionId}
-              onChange={(event) => { setMotionId(event.target.value.trim().toLowerCase()); setError(null); }}
-              placeholder="e.g. barbell-romanian-deadlift"
-              className="mt-1 w-full rounded-lg border border-coach-border bg-white px-3 py-2 font-mono text-sm text-coach-ink"
-            />
+        <section aria-label="3D clip" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div className="min-w-0 flex-1 basis-56">
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-600">3D clip</p>
+            <p className="mt-1 text-sm font-bold text-coach-ink">{selectedMotion?.name ?? motionId}</p>
             {selectedMotion?.description && (
-              <p className="mt-1.5 text-xs text-slate-600">{selectedMotion.description}</p>
+              <p className="mt-1 text-xs text-slate-600">{selectedMotion.description}</p>
             )}
           </div>
+          <button
+            ref={changeClipRef}
+            type="button"
+            disabled={saving || capturingPoster}
+            onClick={() => setPicking(true)}
+            className="min-h-11 rounded-lg border border-coach-border bg-white px-4 text-sm font-bold text-coach-ink hover:bg-coach-surface disabled:opacity-50"
+          >
+            Change clip
+          </button>
         </section>
 
         <section aria-label="3D viewer preview" className="space-y-2">
-          {draftSpec ? (
+          {draftSpec && (
             <AnatomyRigPlayer
               ref={playerRef}
               anatomyDemo={draftSpec}
@@ -352,10 +408,6 @@ export default function AnatomyDemoDrawer({
               onCapturePoster={handleCapturePoster}
               capturingPoster={capturingPoster}
             />
-          ) : (
-            <div className="flex aspect-[4/3] items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm font-medium text-slate-500">
-              Select a motion above or enter a valid motion slug to preview the 3D anatomy rig.
-            </div>
           )}
         </section>
 
@@ -392,11 +444,14 @@ export default function AnatomyDemoDrawer({
                 className="mt-1 w-full rounded-lg border border-coach-border bg-white px-3 py-2 text-sm text-coach-ink"
               >
                 <option value="">Start of motion</option>
-                {selectedMotion.phases.map((phase) => (
-                  <option key={`${phase.t}-${phase.label}`} value={phase.label}>
-                    {phase.label}
-                  </option>
-                ))}
+                {selectedMotion.phases.map((phase, index) => {
+                  const saved = anatomyDefaultPhaseForIndex(selectedMotion.phases, index);
+                  return saved && (
+                    <option key={index} value={saved}>
+                      {phase.label} ({phase.t.toFixed(1)} s)
+                    </option>
+                  );
+                })}
               </select>
             ) : (
               <input
@@ -521,7 +576,7 @@ export default function AnatomyDemoDrawer({
 
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-coach-border bg-coach-card px-5 py-3">
         <div>
-          {(initial || trimmedMotionId) && (
+          {(initial || motionId) && (
             <button
               type="button"
               disabled={saving || capturingPoster}

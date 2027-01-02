@@ -168,10 +168,11 @@ test.describe('Anatomy Rig Viewer integration (#632)', () => {
       const drawer = page.getByRole('dialog', { name: /3D Anatomy Demo for/ });
       await expect(drawer).toBeVisible();
 
-      const catalogSelect = drawer.getByLabel('Motion Catalog');
-      await expect(catalogSelect.locator('option[value="kettlebell-goblet-squat"]')).toBeAttached();
-      await catalogSelect.selectOption('kettlebell-goblet-squat');
-      await expect(drawer.getByLabel('Motion slug')).toHaveValue('kettlebell-goblet-squat');
+      // A new exercise opens on the clip picker. Find the clip by name and choose it.
+      await drawer.getByRole('searchbox', { name: 'Search clips' }).fill('goblet squat');
+      await drawer.getByRole('button', { name: 'Use Kettlebell Goblet Squat' }).first().click();
+      await expect(drawer.getByRole('region', { name: '3D clip', exact: true })).toContainText('Kettlebell Goblet Squat');
+      await expect(drawer.getByLabel('Camera preset')).toHaveValue('three_quarter');
 
       await drawer.getByLabel('Show my video before the 3D figure').check();
       await Promise.all([
@@ -180,6 +181,7 @@ test.describe('Anatomy Rig Viewer integration (#632)', () => {
       ]);
       await expect(drawer).toBeHidden();
       await editor.getByRole('button', { name: 'Configure 3D anatomy' }).click();
+      await expect(drawer.getByRole('region', { name: '3D clip', exact: true })).toContainText('Kettlebell Goblet Squat');
       await expect(drawer.getByLabel('Show my video before the 3D figure')).toBeChecked();
       await drawer.getByRole('button', { name: 'Cancel' }).click();
       await expect(editor).toContainText('kettlebell-goblet-squat');

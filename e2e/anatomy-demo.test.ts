@@ -8,11 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { D1Database } from '@cloudflare/workers-types';
-import { parseMotionRegistry, validateMotionManifest } from 'anatomy-rig-viewer/registry';
+import { createMovementFinder, parseMotionRegistry, validateMotionManifest } from 'anatomy-rig-viewer/registry';
 import WorkoutDemoControls from '../src/components/anatomy/WorkoutDemoControls';
 import PrintSheet from '../src/components/dashboard/PrintSheet';
 import {
   DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL,
+  anatomyDefaultPhaseForIndex,
   anatomyDemoSchema,
   anatomyPhaseIndex,
   anatomySeekTime,
@@ -641,10 +642,10 @@ test('SSR ExerciseRow (collapsed) and PrintSheet render zero WebGL canvas elemen
   assert.ok(printHtml.includes('3D'));
 });
 
-test('anatomy-rig-viewer v0.9.0 validates pole apparatus, sandbag accessory, and v0.9.0 R2 asset base URL', () => {
+test('anatomy-rig-viewer v0.10.0 validates pole apparatus, sandbag accessory, and v0.10.0 R2 asset base URL', () => {
   assert.equal(
     DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL,
-    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.9.0',
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.10.0',
   );
 
   const v2Manifest = {
@@ -728,15 +729,15 @@ test('anatomy-rig-viewer v0.9.0 validates pole apparatus, sandbag accessory, and
   assert.equal(registry.listMotions().length, 3);
   assert.equal(
     registry.resolveMotionGlbUrl(DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL, 'seated-hip-ir-liftoff'),
-    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.9.0/motions/seated-hip-ir-liftoff.glb',
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.10.0/motions/seated-hip-ir-liftoff.glb',
   );
   assert.equal(
     registry.resolveMotionGlbUrl(DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL, 'two-pole-single-leg-hip-opener'),
-    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.9.0/motions/two-pole-single-leg-hip-opener.glb',
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.10.0/motions/two-pole-single-leg-hip-opener.glb',
   );
   assert.equal(
     registry.resolveMotionGlbUrl(DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL, 'single-hip-step-bridge'),
-    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.9.0/motions/single-hip-step-bridge.glb',
+    'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.10.0/motions/single-hip-step-bridge.glb',
   );
 });
 
@@ -775,6 +776,33 @@ test('pickers leave out prototype clips, and a saved prototype demo still resolv
   const registry = parseMotionRegistry(manifest);
   assert.deepEqual(offeredAnatomyMotions(registry.listMotions()).map((motion) => motion.id), ['bodyweight-squat']);
   assert.equal(registry.getMotion('cane-assisted-walking')?.id, 'cane-assisted-walking');
+
+  // The clip picker lists what the viewer's finder returns.
+  const finder = createMovementFinder(registry.listMotions());
+  assert.equal(finder.total, 1);
+  assert.deepEqual(finder.search('').results.map((result) => result.motion.id), ['bodyweight-squat']);
+  assert.deepEqual(finder.search('cane assisted walking').results.map((result) => result.motion.id), []);
+  assert.equal(finder.bestMatches('Cane Assisted Walking').some((match) => match.motion.id === 'cane-assisted-walking'), false);
+});
+
+test('a phase the clip picker reports by index saves as a default phase that resolves to the same time', () => {
+  const phases = [
+    { t: 0, label: 'Lower' },
+    { t: 1.7, label: 'Pause' },
+    { t: 2.4, label: 'Rise' },
+    { t: 3.1, label: 'Pause' },
+    { t: 4.4, label: 'Lower' },
+  ].map((phase) => ({ ...phase, cue: '', active_muscles: { primary: [], secondary: [] } }));
+
+  assert.deepEqual(
+    phases.map((_, index) => anatomyDefaultPhaseForIndex(phases, index)),
+    [null, 'Pause', 'Rise', '3', '4'],
+  );
+  for (const [index, phase] of phases.entries()) {
+    const saved = anatomyDefaultPhaseForIndex(phases, index);
+    assert.equal(resolveAnatomyPhaseTime({ duration_s: 4.4, phases }, saved) ?? 0, phase.t);
+  }
+  assert.equal(anatomyDefaultPhaseForIndex(phases, 9), null);
 });
 
 test('both Tailwind entrypoints scan src/components/anatomy and Coach OS defines dash theme tokens', () => {
