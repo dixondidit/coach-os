@@ -207,7 +207,7 @@ export default function ExerciseLibraryCard({ exercise, saveState, stagedName, s
           {exercise.anatomyDemo?.motionId && (
             <p className="mt-1 text-xs text-slate-500">
               {exercise.anatomyDemo.cameraPreset ? `${ANATOMY_CAMERA_LABELS[exercise.anatomyDemo.cameraPreset]} view` : 'Default framing'}
-              {exercise.anatomyDemo.defaultPhase ? ` · ${exercise.anatomyDemo.defaultPhase}` : ''}
+              {exercise.anatomyDemo.defaultPhase ? ` · ${/^\d+$/.test(exercise.anatomyDemo.defaultPhase) ? `Phase ${Number(exercise.anatomyDemo.defaultPhase) + 1}` : exercise.anatomyDemo.defaultPhase}` : ''}
               {exercise.anatomyDemo.poster?.mediaAssetStableId ? ' · Poster attached' : ''}
             </p>
           )}

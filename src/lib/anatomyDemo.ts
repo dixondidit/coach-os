@@ -11,7 +11,7 @@ import { z } from 'zod';
  * Safe for Worker SSR, Node Coach OS, and browser islands.
  */
 
-export const DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL = 'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.9.0';
+export const DEFAULT_PUBLIC_ANATOMY_RIG_ASSET_BASE_URL = 'https://pub-bc583ff61e9b4013a2a34c789d2b3813.r2.dev/v0.10.0';
 
 /**
  * Motions a picker should offer. The library tags unfinished clips `prototype`;
@@ -175,6 +175,19 @@ export function resolveAnatomyPhaseTime(
     if (byIndex) return byIndex.t;
   }
   return null;
+}
+
+/**
+ * The saved `defaultPhase` for a phase index, as the clip picker reports it. The label is saved
+ * while it names that phase alone; a repeated label saves the index, which
+ * `resolveAnatomyPhaseTime` also reads. A phase at the start of the clip saves nothing.
+ */
+export function anatomyDefaultPhaseForIndex(phases: MotionEntry['phases'], index: number): string | null {
+  const phase = phases[index];
+  if (!phase || phase.t <= 0) return null;
+  const label = phase.label.trim();
+  const first = phases.findIndex((candidate) => candidate.label.trim().toLowerCase() === label.toLowerCase());
+  return label && first === index ? label : String(index);
 }
 
 // The GLB viewer activates a phase within 0.1 ms of its timestamp. Match that
