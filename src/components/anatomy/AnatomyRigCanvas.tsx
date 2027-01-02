@@ -59,6 +59,7 @@ type Props = {
   registry: MotionRegistry | null;
   workout?: boolean;
   compact?: boolean;
+  fill?: boolean;
   darkSurface?: boolean;
   title?: string;
   liveSelection?: string;
@@ -79,6 +80,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
     registry,
     workout = false,
     compact = false,
+    fill = false,
     darkSurface = false,
     title,
     liveSelection,
@@ -697,16 +699,19 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
 
   const inlineHeight = compact ? 'h-56 sm:h-64'
     : workout ? 'h-[clamp(16rem,42dvh,27rem)] sm:min-h-80' : 'h-64 sm:h-80';
-  const renderPlayer = (expanded = false, expandButton?: ReactNode) => (
+  const renderPlayer = (expanded = false, expandButton?: ReactNode) => {
+    // The stage takes whatever height is left over the controls: the call, the dialog, or a box sized by the page.
+    const fitted = live || expanded || fill;
+    return (
     <div
       ref={rootRef}
       data-anatomy-viewer
       data-anatomy-motion={anatomyDemo.motionId}
-      className={`overflow-hidden ${presentation ? 'h-full' : live || expanded ? 'anatomy-fill' : `rounded-xl border ${surfacePanel}`}`}
+      className={`overflow-hidden ${presentation ? 'h-full' : live || expanded ? 'anatomy-fill' : `${fill ? 'anatomy-fill ' : ''}rounded-xl border ${surfacePanel}`}`}
       style={{ backgroundColor: live || expanded ? backgroundColor : undefined }}
       onPointerDown={() => touchAnatomyContext(instanceId)}
     >
-      <div className={`relative w-full ${presentation ? 'h-full' : live || expanded ? 'anatomy-stage' : inlineHeight}`} style={{ backgroundColor }}>
+      <div className={`relative w-full ${presentation ? 'h-full' : fitted ? 'anatomy-stage' : inlineHeight}`} style={{ backgroundColor }}>
         <div
           ref={stageRef}
           onPointerDownCapture={presentation?.onViewChange}
@@ -722,7 +727,7 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
         )}
       </div>
 
-      {presentation ? presentation.controls && !loading && createPortal(renderStandardControls(), presentation.controls) : <div className={live || expanded ? `anatomy-panel ${surfacePanel}` : undefined}>
+      {presentation ? presentation.controls && !loading && createPortal(renderStandardControls(), presentation.controls) : <div className={fitted ? `anatomy-panel ${surfacePanel}` : undefined}>
         {!workout ? (!live || !loading) && renderStandardControls() : motion && frame && !loading && (
           <WorkoutDemoControls
             motion={motion}
@@ -742,10 +747,11 @@ const AnatomyRigCanvas = forwardRef<AnatomyRigCanvasHandle, Props>(function Anat
         )}
       </div>}
     </div>
-  );
+    );
+  };
 
   return workout && !compact
-    ? <WorkoutDemoFrame title={title || 'Exercise demo'}>{renderPlayer}</WorkoutDemoFrame>
+    ? <WorkoutDemoFrame title={title || 'Exercise demo'} fill={fill}>{renderPlayer}</WorkoutDemoFrame>
     : renderPlayer();
 });
 

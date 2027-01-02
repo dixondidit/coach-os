@@ -362,14 +362,15 @@ export function rowMedia(prescription: GuideLinkedPrescription) {
     // Names what the row rests on, so a different picture remounts its button.
     stillKey: `${posterMotionId ?? ''}|${still ? stillIdentity(still) : ''}`,
     playable,
+    hasMedia,
     hasExpandableContent: hasMedia || Boolean(prescription.notes) || guides.length > 0,
   };
 }
 
 /** A row's open panel: coach notes, Guides, and media. */
 export function RowDetails({ prescription, media }: { prescription: GuideLinkedPrescription; media: ReturnType<typeof rowMedia> }) {
-  const { apiUrl, dashboardUrl } = useDashboardRuntime();
-  const { orderedMedia, legacy, guides, anatomyDemo, visualTabs, hasAnatomy } = media;
+  const { dashboardUrl } = useDashboardRuntime();
+  const { guides } = media;
   return (
     <div className="space-y-4 border-t border-dash-line-soft bg-dash-ground p-4">
       {prescription.notes && <div className="rounded-lg border border-dash-line bg-white p-3"><h4 className="mb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-dash-muted">Coach notes</h4><div className="whitespace-pre-wrap text-sm leading-relaxed text-dash-ink">{prescription.notes}</div></div>}
@@ -385,13 +386,24 @@ export function RowDetails({ prescription, media }: { prescription: GuideLinkedP
           ))}
         </ul>
       )}
-      {hasAnatomy && anatomyDemo
-        ? <AnatomyCoexistenceMedia exerciseName={prescription.name} anatomyDemo={anatomyDemo} tabs={visualTabs} legacy={legacy} apiUrl={apiUrl} />
-        : orderedMedia.length > 0
-          ? <OrderedExerciseMedia exerciseName={prescription.name} media={orderedMedia} apiUrl={apiUrl} />
-          : <LegacyExerciseMedia exerciseName={prescription.name} images={legacy.images} video={legacy.video} />}
+      <ExerciseDemo name={prescription.name} media={media} />
     </div>
   );
+}
+
+/**
+ * A Prescription's demo by itself: the 3D movement, the coach's media, or a
+ * demo from before managed media. `fill` sizes it to the box it is given, for
+ * the step-through player; otherwise it keeps the open row's own heights.
+ */
+export function ExerciseDemo({ name, media, fill = false }: { name: string; media: ReturnType<typeof rowMedia>; fill?: boolean }) {
+  const { apiUrl } = useDashboardRuntime();
+  const { orderedMedia, legacy, anatomyDemo, visualTabs, hasAnatomy } = media;
+  return hasAnatomy && anatomyDemo
+    ? <AnatomyCoexistenceMedia exerciseName={name} anatomyDemo={anatomyDemo} tabs={visualTabs} legacy={legacy} apiUrl={apiUrl} fill={fill} />
+    : orderedMedia.length > 0
+      ? <OrderedExerciseMedia exerciseName={name} media={orderedMedia} apiUrl={apiUrl} fill={fill} />
+      : <LegacyExerciseMedia exerciseName={name} images={legacy.images} video={legacy.video} />;
 }
 
 export type FormCheck = { href: string; workoutLevel: boolean };
@@ -620,12 +632,14 @@ function AnatomyCoexistenceMedia({
   tabs,
   legacy,
   apiUrl,
+  fill = false,
 }: {
   exerciseName: string;
   anatomyDemo: AnatomyDemoSpec;
   tabs: ExerciseVisualTab<PrescriptionMediaSnapshot>[];
   legacy: { images: string[]; video?: string };
   apiUrl: (input: string | URL) => string;
+  fill?: boolean;
 }) {
   const hasLegacy = legacy.images.length > 0 || Boolean(legacy.video);
   const hasMediaTabs = tabs.some((tab) => tab.kind === 'media');
@@ -661,9 +675,9 @@ function AnatomyCoexistenceMedia({
   const showTabBar = tabs.length > 1 || (!hasMediaTabs && hasLegacy);
 
   return (
-    <section aria-label={`Exercise visual demos for ${exerciseName}`}>
+    <section aria-label={`Exercise visual demos for ${exerciseName}`} className={fill ? 'flex h-full flex-col [&>:last-child]:min-h-0 [&>:last-child]:flex-1' : undefined}>
       {showTabBar && (
-        <div role="tablist" aria-label={`Demo views for ${exerciseName}`} className="mb-3 flex gap-2 overflow-x-auto">
+        <div role="tablist" aria-label={`Demo views for ${exerciseName}`} className="mb-3 flex shrink-0 gap-2 overflow-x-auto">
           {tabs.map((tab) => {
             const active = activeTab?.key === tab.key;
             const caption = tab.kind === 'media' && tab.media.caption ? ` · ${tab.media.caption}` : '';
@@ -674,7 +688,7 @@ function AnatomyCoexistenceMedia({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSelectedKey(tab.key)}
-                className={`shrink-0 rounded px-3 py-2 text-xs font-bold ${
+                className={`min-h-11 shrink-0 rounded px-3 py-2 text-xs font-bold ${
                   active ? 'bg-dash-accent text-white' : 'border border-dash-line bg-white text-dash-ink'
                 }`}
               >
@@ -688,7 +702,7 @@ function AnatomyCoexistenceMedia({
               role="tab"
               aria-selected={selectedKey === 'legacy'}
               onClick={() => setSelectedKey('legacy')}
-              className={`shrink-0 rounded px-3 py-2 text-xs font-bold ${
+              className={`min-h-11 shrink-0 rounded px-3 py-2 text-xs font-bold ${
                 selectedKey === 'legacy' ? 'bg-dash-accent text-white' : 'border border-dash-line bg-white text-dash-ink'
               }`}
             >
@@ -705,10 +719,12 @@ function AnatomyCoexistenceMedia({
           media={[activeTab.media]}
           apiUrl={apiUrl}
           hideTabBar
+          fill={fill}
         />
       ) : (
         <AnatomyRigPlayer
           workout
+          fill={fill}
           anatomyDemo={anatomyDemo}
           posterUrl={posterUrl}
           title={exerciseName}
@@ -718,7 +734,7 @@ function AnatomyCoexistenceMedia({
   );
 }
 
-function OrderedExerciseMedia({ exerciseName, media, apiUrl, hideTabBar = false }: { exerciseName: string; media: PrescriptionMediaSnapshot[]; apiUrl: (input: string | URL) => string; hideTabBar?: boolean }) {
+function OrderedExerciseMedia({ exerciseName, media, apiUrl, hideTabBar = false, fill = false }: { exerciseName: string; media: PrescriptionMediaSnapshot[]; apiUrl: (input: string | URL) => string; hideTabBar?: boolean; fill?: boolean }) {
   const initialIndex = Math.max(0, media.findIndex((item) => item.isPrimary));
   const [selectedIndex, setSelectedIndex] = useState(initialIndex);
   const [deliveries, setDeliveries] = useState<Record<string, SignedDelivery>>({});
@@ -788,16 +804,16 @@ function OrderedExerciseMedia({ exerciseName, media, apiUrl, hideTabBar = false 
   const thumbnailState = posterKey ? states[posterKey] || 'idle' : 'idle';
 
   return (
-    <section aria-label={`Exercise media for ${exerciseName}`}>
+    <section aria-label={`Exercise media for ${exerciseName}`} className={fill ? 'flex h-full flex-col' : undefined}>
       {!hideTabBar && media.length > 1 && (
-        <div className="mb-3 flex gap-2 overflow-x-auto" aria-label="Ordered media">
+        <div className="mb-3 flex shrink-0 gap-2 overflow-x-auto" aria-label="Ordered media">
           {media.map((item, index) => {
             const label = accessibleLabel(exerciseName, item);
-            return <button type="button" key={item.exerciseMediaStableId} aria-label={`Show media ${index + 1}: ${label}`} aria-current={index === selectedIndex ? 'true' : undefined} onClick={() => setSelectedIndex(index)} className={`shrink-0 rounded px-3 py-2 text-xs font-bold ${index === selectedIndex ? 'bg-dash-accent text-white' : 'border border-dash-line bg-white text-dash-ink'}`}>{index === 0 ? 'Primary' : `View ${index + 1}`}{item.caption ? ` · ${item.caption}` : ''}</button>;
+            return <button type="button" key={item.exerciseMediaStableId} aria-label={`Show media ${index + 1}: ${label}`} aria-current={index === selectedIndex ? 'true' : undefined} onClick={() => setSelectedIndex(index)} className={`min-h-11 shrink-0 rounded px-3 py-2 text-xs font-bold ${index === selectedIndex ? 'bg-dash-accent text-white' : 'border border-dash-line bg-white text-dash-ink'}`}>{index === 0 ? 'Primary' : `View ${index + 1}`}{item.caption ? ` · ${item.caption}` : ''}</button>;
           })}
         </div>
       )}
-      <div className="relative flex min-h-[240px] w-full items-center justify-center overflow-hidden rounded-lg bg-black">
+      <div className={`relative flex min-h-[240px] w-full items-center justify-center overflow-hidden rounded-lg bg-black ${fill ? 'flex-1 [&>img]:absolute [&>img]:inset-0 [&>img]:max-h-full' : ''}`}>
         {(selected.mediaType === 'image' || selected.mediaType === 'animation') && (
           imageSrc
             ? <img src={imageSrc} alt={selectedLabel} className="h-full max-h-[70vh] w-full object-contain" />

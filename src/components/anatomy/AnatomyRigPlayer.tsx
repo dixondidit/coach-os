@@ -43,6 +43,8 @@ type Props = {
   posterUrl?: string | null;
   workout?: boolean;
   compact?: boolean;
+  /** Size the stage to the box it is given instead of a fixed height (the step-through player). */
+  fill?: boolean;
   darkSurface?: boolean;
   title?: string;
   liveSelection?: string;
@@ -86,6 +88,7 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
     posterUrl,
     workout = false,
     compact = false,
+    fill = false,
     darkSurface = false,
     title,
     liveSelection,
@@ -171,7 +174,7 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
   }, [webglReady, resolvedBaseUrl, registry, unavailableReason, evicted]);
 
   const staticPreviewUrl = evictedSnapshot || posterUrl || null;
-  const fallbackHeight = compact ? 'min-h-[220px]' : 'min-h-[260px]';
+  const fallbackHeight = fill ? 'h-full min-h-[220px]' : compact ? 'min-h-[220px]' : 'min-h-[260px]';
   const cameraLabel = anatomyDemo.cameraPreset ? ANATOMY_CAMERA_LABELS[anatomyDemo.cameraPreset] : '3/4';
 
   const renderStaticFallback = (message: string, action?: { label: string; onClick: () => void }) => (
@@ -188,7 +191,7 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
         <img
           src={staticPreviewUrl}
           alt={title ? `${title} 3D anatomy poster` : `${anatomyDemo.motionId} 3D anatomy poster`}
-          className="max-h-52 w-auto rounded-lg object-contain"
+          className={`${fill ? 'min-h-0 max-h-[70%] flex-1' : 'max-h-52'} w-auto rounded-lg object-contain`}
         />
       ) : (
         <div className="inline-flex items-center gap-2 rounded-full border border-dash-line bg-white px-3 py-1 text-xs font-bold text-dash-accent">
@@ -262,6 +265,7 @@ export const AnatomyRigPlayer = forwardRef<AnatomyRigPlayerHandle, Props>(functi
           registry={registry}
           workout={workout}
           compact={compact}
+          fill={fill}
           darkSurface={darkSurface}
           title={title}
           onUnavailable={unavailable}
